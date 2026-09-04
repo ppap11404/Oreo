@@ -1,29 +1,25 @@
 ---
 name: goal-prompt-fable
 description: >
-  Write a short, direction-only goal prompt for an autonomous Fable 5.1 run on
-  VERA20k — reason, goal at full ambition, a real bar, and a builder /
-  fresh-critic loop, with no method prescribed. Use for any Fable goal prompt,
-  builder/critic prompt, minimal goal prompt, or "just give it the direction"
-  request. The older /goal-prompt over-prescribes for Fable. Never launches
-  the run.
+  Preserve the named goal-prompt-fable invocation for users who want a concise,
+  outcome-focused VERA20k goal prompt. Uses the shared goal-prompt contract without
+  model-specific assumptions or changing session settings. Never launches the goal.
 ---
 
-# Goal Prompt for Fable
+# Concise Goal Prompt
 
-Destination, not route, in 60–150 words.
+Apply [goal-prompt](../goal-prompt/SKILL.md), emphasizing the outcome, its reason,
+comparison bar and completion condition. Keep the prompt as short as its substance
+allows; honor the user's word limit rather than a fixed profile quota.
 
-**The Task.** Why it matters, and the goal at full ambition. A real bar —
-named, fetchable, comparable: the verified gamemd decompile for sim, hash or
-byte identity for refactors and tooling. One boundary. No real bar? Propose
-two or three and stop.
+This name remains available for existing invocations. It does not select Fable,
+override the current model or imply a preferred reasoning effort. Preserve explicit
+model settings from the request; otherwise leave settings unchanged.
 
-**The Build Method.** Divide into the smallest pieces that can be improved
-and judged independently. Each gets a builder and its own fresh-context
-critic that inspects the real output against the bar, names the biggest
-remaining gap, and sends it back until no gap is worth a round. Gate:
-`cargo test -p vera20k --lib`, `/rust-scan --changed`, then the PR.
+Give the executor room to choose design and method. Keep the evidence, production
+validation and independent review needed for the task; brevity does not lower the
+bar or replace completion with “no gap is worth another round.” Do not launch,
+schedule or publish anything while composing the prompt.
 
-Say "Read ENGINE.md first"; it carries every other rule. Prescribe no files,
-steps, or self-verification. Output a fenced prompt with word count and
-effort. Example: [references/profiler-example.md](references/profiler-example.md).
+[Profiler example](references/profiler-example.md) illustrates concise acceptance
+properties without prescribing files, libraries or a model.
