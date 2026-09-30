@@ -1162229,5 +1162229,22 @@
         "scope": "Final code includes restored Event4C7467 class targetclear before incoming depot setter; current fixtures have no depot/falling state, every complete actor/hash/RNG output unchanged."
       }
     }
+  },
+  "incoming_main986_followup": {
+    "path": "foot_bridge_layer.main986.replay.json",
+    "sha256": "8e8c25d8106327e506b713b79ff5a5135955c763baa64ce71953cec9fe985ec8",
+    "bytes": 39218508,
+    "rows_per_context": 819,
+    "contexts": [
+      "depot-final0d1f",
+      "incoming-main986",
+      "Structure-exact-Z-hash-only-control"
+    ],
+    "global_pin_before": "CE21A562A1295C86",
+    "global_pin_final": "B80AAAB95187A8F9",
+    "all601_prior_global_hashes_recovered_by_control": true,
+    "all_three_full_rng_streams_and_ordered_draw_values_match": true,
+    "evidence_level": "Bounded complete Rust fixture comparison plus instruction-level active-retail Building floor/type-call proof; not native world parity",
+    "historical_receipt_sha256_before_reference": "0a07186b637d67af369896484c69f8de39f351d19cfd53b73b585489e2e2af5f"
   }
 }
