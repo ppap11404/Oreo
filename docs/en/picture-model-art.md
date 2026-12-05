@@ -132,7 +132,7 @@ Two more keys, VERA-only, declare art that has no `Picture=` section:
 | Key | Section | Value |
 |---|---|---|
 | `CameoPicture=`, `AltCameoPicture=` | the art section Ares reads `CameoPCX=` from (the rules `Image=`'s) | a PNG drawn as the normal and promoted cameo in place of `Cameo=`/`AltCameo=` SHPs and Ares PCX cameos |
-| `PictureFileName=` | a theater INI's `[TileSetNNNN]` | the stem of the set's tile pictures: template NN draws `{PictureFileName}{NN:02}.png`, its suffix siblings `...a.png`, `...b.png` |
+| `PictureFileName=` | a theater INI's `[TileSetNNNN]` | the stem of the set's tile pictures: template NN draws `{PictureFileName}{NN:02}.png` or its WebP/DDS twin, with `a`, `b`, … suffixes for variants |
 
 A cameo picture is 60x48 or a whole multiple of it (2x art is shrunk as a
 picture is); one that cannot be drawn takes the placeholder cameo, as a
@@ -209,6 +209,10 @@ not change. Without a mask the picture has no house colour and no unlit pixels.
   writes one from a TMP.
 - A pixel at least half covered is drawn; the rest are holes. No mask: a
   tile has no house colour, and its blitter lights every pixel.
+- VERA looks for `.png`, `.webp`, then `.dds`. A DDS is one 2D texture, such
+  as RGBA8, BC1, BC3 or BC7 with straight alpha. Stack the canvases vertically
+  in TMP slot order, including empty slots. For example, three 60×30 slots
+  at 2× need a 120×180 texture. VERA uses the top mip level.
 - Only the colour comes from it. The TMP is still read for everything else
   (height, ramp, land, extra-data placement, Z data, radar colours), so the
   simulation and the tile's Z and occlusion are the TMP's.

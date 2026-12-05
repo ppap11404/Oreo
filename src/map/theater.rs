@@ -16,6 +16,7 @@ use anyhow::Context;
 use crate::assets::asset_manager::{AssetManager, PinnedNames};
 use crate::assets::mix_hash::mix_hash;
 use crate::assets::pal_file::Palette;
+use crate::assets::picture_file::{PictureFrames, check_picture_storage, find_picture};
 use crate::assets::tmp_file::TmpFile;
 use crate::map::bridge_rim_tiles::HighBridgeRimTiles;
 use crate::map::map_file::MapError;
@@ -364,8 +365,8 @@ impl TilesetLookup {
     /// VERA-only, experimental (`docs/en/picture-model-art.md`): the picture
     /// that draws template `tile_id`'s file `variant` in place of its TMP's
     /// pixels: `{stem}.png` for the pristine file, `{stem}a.png`, `b`, ...
-    /// for its suffix siblings. None when its tileset declares no
-    /// `PictureFileName=`.
+    /// for its suffix siblings. A tile's WebP or DDS twin can supply those pixels.
+    /// None when its tileset declares no `PictureFileName=`.
     pub fn picture_filename(&self, tile_id: u16, variant: u8) -> Option<String> {
         let stem = self.picture_stems.get(usize::from(tile_id))?.as_deref()?;
         Some(match variant {
@@ -517,7 +518,7 @@ fn parse_tileset_sections(ini: &IniFile, extension: &str) -> Result<TilesetLooku
         let filename: &str = section.read_name("FileName", 0x40).unwrap_or("");
         let set_name: &str = section.read_name("SetName", 0x40).unwrap_or("No Name");
         // VERA-only, experimental (docs/en/picture-model-art.md): the set's
-        // templates draw from `{PictureFileName}{NN:02}.png`.
+        // templates draw from `{PictureFileName}{NN:02}.png` or a format twin.
         let picture_name = section.read_name("PictureFileName", 0x40);
         let last_tiles_in_set = section.read_int("LastTilesInSet", -1);
         if last_tiles_in_set != -1 && last_tiles_in_set != tiles_in_set {
@@ -1673,28 +1674,35 @@ pub fn inject_template_tiles(
 /// radar colours stay the TMP's, so the simulation and the tile's Z and
 /// occlusion are unchanged.
 struct TilePicture {
-    frames: crate::assets::picture_file::PictureFrames,
+    frames: PictureFrames,
     scale: u32,
 }
 
+fn find_tile_picture<'a, T>(
+    name: &'a str,
+    mut lookup: impl FnMut(&str) -> Option<T>,
+) -> Option<(std::borrow::Cow<'a, str>, T)> {
+    find_picture(name, &mut lookup).or_else(|| {
+        let dds_name = format!("{}.dds", name.strip_suffix(".png")?);
+        let bytes = lookup(&dds_name)?;
+        Some((dds_name.into(), bytes))
+    })
+}
+
 impl TilePicture {
-    /// `name` for `tmp`, else its WebP twin
-    /// (`crate::assets::picture_file::find_picture`); None, reported in the
-    /// game, when it is missing, unreadable or does not fit the TMP's cells.
-    /// The TMP's pixels then draw.
+    /// `name` for `tmp`, with WebP and DDS fallbacks. Missing, unreadable or
+    /// mis-sized pictures are reported and the TMP supplies the pixels.
     fn load(asset_manager: &AssetManager, name: &str, tmp: &TmpFile) -> Option<Self> {
         let max = tmp.tiles.iter().flatten().fold([1u32, 1u32], |max, tile| {
             [max[0].max(tile.pixel_width), max[1].max(tile.pixel_height)]
         });
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-        let found =
-            crate::assets::picture_file::find_picture(name, |name| asset_manager.get_ref(name));
+        let found = find_tile_picture(name, |name| asset_manager.get_ref(name));
         // The browser build's: the picture read for this template alone. Its
         // archive would otherwise keep every tile picture the map draws in
         // wasm memory, which never shrinks, after its cells are cut out.
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-        let shared =
-            crate::assets::picture_file::find_picture(name, |name| asset_manager.get_shared(name));
+        let shared = find_tile_picture(name, |name| asset_manager.get_shared(name));
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         let found = shared
             .as_ref()
@@ -1705,8 +1713,11 @@ impl TilePicture {
             .map(|&(_, bytes)| bytes)
             .ok_or_else(|| "the file is not found".to_owned())
             .and_then(|bytes| {
-                crate::assets::picture_file::PictureFrames::decode(bytes)
-                    .map_err(|error| error.to_string())
+                if file.ends_with(".dds") {
+                    Self::decode_dds_strip(bytes, max, tmp.tiles.len())
+                } else {
+                    PictureFrames::decode(bytes).map_err(|error| error.to_string())
+                }
             })
             .and_then(|frames| {
                 let scale = frames.width / max[0];
@@ -1747,6 +1758,51 @@ impl TilePicture {
                 None
             }
         }
+    }
+
+    /// Read mip zero of a 2D DDS. Equal canvases are stacked vertically in
+    /// TMP slot order, including slots that are empty in the TMP.
+    fn decode_dds_strip(
+        bytes: &[u8],
+        [cell_width, cell_height]: [u32; 2],
+        slots: usize,
+    ) -> Result<PictureFrames, String> {
+        let mut decoder = dds::Decoder::new(bytes).map_err(|error| error.to_string())?;
+        if !decoder.layout().is_texture() {
+            return Err("a tile DDS must be a single 2D texture".to_owned());
+        }
+        let size = decoder.main_size();
+        let scale = size.width / cell_width;
+        let frame_height = u64::from(cell_height) * u64::from(scale);
+        if size.is_empty()
+            || !(1..=8).contains(&scale)
+            || !size.width.is_multiple_of(cell_width)
+            || frame_height.checked_mul(slots as u64) != Some(u64::from(size.height))
+        {
+            return Err(format!(
+                "{}x{} DDS does not fit a vertical strip of {slots} cells at a whole multiple of {cell_width}x{cell_height}",
+                size.width, size.height,
+            ));
+        }
+
+        let storage = size.pixels().saturating_mul(4);
+        // The decoded strip and the individual canvases can coexist.
+        check_picture_storage(storage.saturating_mul(2)).map_err(|error| error.to_string())?;
+        let mut rgba = vec![0; storage as usize];
+        let view = dds::ImageViewMut::new(&mut rgba, size, dds::ColorFormat::RGBA_U8)
+            .ok_or_else(|| "invalid DDS pixel buffer".to_owned())?;
+        decoder
+            .read_surface(view)
+            .map_err(|error| error.to_string())?;
+
+        Ok(PictureFrames {
+            width: size.width,
+            height: frame_height as u32,
+            frames: rgba
+                .chunks_exact(storage as usize / slots)
+                .map(<[u8]>::to_vec)
+                .collect(),
+        })
     }
 }
 
