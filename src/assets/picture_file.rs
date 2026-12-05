@@ -90,14 +90,14 @@ enum Decoder<'a> {
 /// A PNG or APNG being read: the frames are composited here
 /// ([`PngFrames::draw_next`]), since the `png` crate gives each frame's own
 /// region only.
-struct PngFrames<'a> {
+struct PngFrames<'a, T = u8> {
     reader: png::Reader<std::io::Cursor<&'a [u8]>>,
     /// The decoder's output for one frame, its own region's samples.
     buffer: Vec<u8>,
     /// What the frame on the canvas leaves when it is disposed of.
     pending: Dispose,
     /// The canvas region under a `Previous`-disposed frame, before it drew.
-    saved: Vec<u8>,
+    saved: Vec<T>,
 }
 
 /// A WebP being read. An animation's frames are composited here
@@ -202,46 +202,13 @@ impl<'a> FrameStream<'a> {
         if is_webp(bytes) {
             return Self::new_webp(bytes);
         }
-        let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
-        decoder.set_transformations(png::Transformations::normalize_to_color8());
-        let mut reader = decoder.read_info()?;
-        let info = reader.info();
-        let (width, height) = (info.width, info.height);
-        let animation = info.animation_control;
-        let frame_count = animation.map_or(1, |control| control.num_frames);
-        if frame_count == 0 {
-            return Err(PictureError::NoFrames);
-        }
-        let default_in_animation = animation.is_none() || info.frame_control.is_some();
-        let canvas_bytes = (u64::from(width) * u64::from(height)).saturating_mul(4);
-        let buffer_len = reader
-            .output_buffer_size()
-            .ok_or(PictureError::CanvasTooLarge)?;
-        // The decoder's output, composited canvas and a possible Previous
-        // disposal backup can coexist. Check the header before reserving any.
-        check_picture_storage(
-            canvas_bytes
-                .saturating_mul(2)
-                .saturating_add(buffer_len as u64),
-        )?;
-        let canvas_len = usize::try_from(canvas_bytes).map_err(|_| PictureError::CanvasTooLarge)?;
-        let mut buffer = vec![0; buffer_len];
-        if !default_in_animation {
-            reader.next_frame(&mut buffer)?;
-        }
+        let (png, [width, height], frame_count, canvas_len) =
+            PngFrames::<u8>::open(bytes, png::Transformations::normalize_to_color8())?;
         Ok(Self {
-            decoder: Decoder::Png(PngFrames {
-                reader,
-                buffer,
-                pending: Dispose {
-                    region: [0; 4],
-                    op: png::DisposeOp::None,
-                },
-                saved: Vec::new(),
-            }),
+            decoder: Decoder::Png(png),
             width,
             height,
-            frame_count: usize::try_from(frame_count).map_err(|_| PictureError::CanvasTooLarge)?,
+            frame_count,
             next: 0,
             canvas: vec![0; canvas_len],
         })
@@ -398,12 +365,56 @@ impl WebpFrames<'_> {
     }
 }
 
-impl PngFrames<'_> {
+impl<'a, T: PngSample> PngFrames<'a, T> {
+    fn open(
+        bytes: &'a [u8],
+        transformations: png::Transformations,
+    ) -> Result<(Self, [u32; 2], usize, usize), PictureError> {
+        let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+        decoder.set_transformations(transformations);
+        let mut reader = decoder.read_info()?;
+        let info = reader.info();
+        let (width, height) = (info.width, info.height);
+        let animation = info.animation_control;
+        let frame_count = animation.map_or(1, |control| control.num_frames);
+        if frame_count == 0 {
+            return Err(PictureError::NoFrames);
+        }
+        let default_in_animation = animation.is_none() || info.frame_control.is_some();
+        let canvas_bytes = (u64::from(width) * u64::from(height)).saturating_mul(4);
+        let buffer_len = reader
+            .output_buffer_size()
+            .ok_or(PictureError::CanvasTooLarge)?;
+        // The decoder's output, composited canvas and a possible Previous
+        // disposal backup can coexist. Check the header before reserving any.
+        check_picture_storage(
+            canvas_bytes
+                .saturating_mul(2 * std::mem::size_of::<T>() as u64)
+                .saturating_add(buffer_len as u64),
+        )?;
+        let canvas_len = usize::try_from(canvas_bytes).map_err(|_| PictureError::CanvasTooLarge)?;
+        let mut buffer = vec![0; buffer_len];
+        if !default_in_animation {
+            reader.next_frame(&mut buffer)?;
+        }
+        let frames = Self {
+            reader,
+            buffer,
+            pending: Dispose {
+                region: [0; 4],
+                op: png::DisposeOp::None,
+            },
+            saved: Vec::new(),
+        };
+        let frame_count = usize::try_from(frame_count).map_err(|_| PictureError::CanvasTooLarge)?;
+        Ok((frames, [width, height], frame_count, canvas_len))
+    }
+
     /// Dispose of the frame on `canvas` (`size`), then decode frame `index`
     /// and draw it by its blend operation.
     fn draw_next(
         &mut self,
-        canvas: &mut [u8],
+        canvas: &mut [T],
         size: [u32; 2],
         index: usize,
     ) -> Result<(), PictureError> {
@@ -448,18 +459,16 @@ impl PngFrames<'_> {
             let to = (((y + row) * width + x) * 4) as usize;
             let target = &mut canvas[to..to + row_bytes];
             let first = (row * w) as usize;
-            // RGBA output replacing the canvas is copied as it is; anything
-            // else goes pixel by pixel.
             if !over && color == png::ColorType::Rgba {
-                target.copy_from_slice(&samples[first * 4..first * 4 + row_bytes]);
+                T::copy_rgba(samples, first * 4, target);
                 continue;
             }
             for (column, target) in target.chunks_exact_mut(4).enumerate() {
-                let source = rgba_sample(samples, color, first + column);
-                let drawn = match (over, source[3]) {
-                    (false, _) | (true, 255) => source,
-                    (true, 0) => continue,
-                    (true, _) => blend_over(source, (&*target).try_into().unwrap()),
+                let source = rgba_sample::<T>(samples, color, first + column);
+                let drawn = if over {
+                    T::over(source, (&*target).try_into().unwrap())
+                } else {
+                    source
                 };
                 target.copy_from_slice(&drawn);
             }
@@ -468,7 +477,7 @@ impl PngFrames<'_> {
     }
 
     /// Apply the disposal the frame on `canvas`, `width` wide, still owes.
-    fn dispose(&mut self, canvas: &mut [u8], width: u32) {
+    fn dispose(&mut self, canvas: &mut [T], width: u32) {
         let Dispose {
             region: [x, y, w, h],
             op,
@@ -490,7 +499,7 @@ impl PngFrames<'_> {
                 let from = row as usize * row_bytes;
                 target.copy_from_slice(&self.saved[from..from + row_bytes]);
             } else {
-                target.fill(0);
+                target.fill(T::default());
             }
         }
     }
@@ -517,25 +526,184 @@ impl PictureFrames {
     }
 }
 
-/// Pixel `index` of decoded 8-bit samples of `color` as straight RGBA.
-fn rgba_sample(samples: &[u8], color: png::ColorType, index: usize) -> [u8; 4] {
+trait PngSample: Copy + Default {
+    const OPAQUE: Self;
+    fn read(samples: &[u8], offset: usize) -> Self;
+    fn copy_rgba(samples: &[u8], first: usize, target: &mut [Self]) {
+        for (index, value) in target.iter_mut().enumerate() {
+            *value = Self::read(samples, first + index);
+        }
+    }
+    fn over(source: [Self; 4], target: [Self; 4]) -> [Self; 4];
+}
+
+impl PngSample for u8 {
+    const OPAQUE: Self = u8::MAX;
+    fn read(samples: &[u8], offset: usize) -> Self {
+        samples[offset]
+    }
+    fn copy_rgba(samples: &[u8], first: usize, target: &mut [Self]) {
+        target.copy_from_slice(&samples[first..first + target.len()]);
+    }
+    fn over(source: [Self; 4], target: [Self; 4]) -> [Self; 4] {
+        blend_over(source, target)
+    }
+}
+
+impl PngSample for u16 {
+    const OPAQUE: Self = u16::MAX;
+    fn read(samples: &[u8], offset: usize) -> Self {
+        u16::from_be_bytes([samples[offset * 2], samples[offset * 2 + 1]])
+    }
+    fn over(source: [Self; 4], target: [Self; 4]) -> [Self; 4] {
+        let max = u64::from(u16::MAX);
+        let sa = u64::from(source[3]);
+        let source_weight = sa * max;
+        let target_weight = u64::from(target[3]) * (max - sa);
+        let total = source_weight + target_weight;
+        if total == 0 {
+            return target;
+        }
+        let channel = |i: usize| {
+            ((u64::from(source[i]) * source_weight
+                + u64::from(target[i]) * target_weight
+                + total / 2)
+                / total) as u16
+        };
+        [
+            channel(0),
+            channel(1),
+            channel(2),
+            ((total + max / 2) / max) as u16,
+        ]
+    }
+}
+
+fn rgba_sample<T: PngSample>(samples: &[u8], color: png::ColorType, index: usize) -> [T; 4] {
+    let read = |i| T::read(samples, i);
     match color {
         png::ColorType::Grayscale => {
-            let v = samples[index];
-            [v, v, v, 255]
+            let v = read(index);
+            [v, v, v, T::OPAQUE]
         }
         png::ColorType::GrayscaleAlpha => {
-            let v = samples[index * 2];
-            [v, v, v, samples[index * 2 + 1]]
+            let v = read(index * 2);
+            [v, v, v, read(index * 2 + 1)]
         }
         png::ColorType::Rgb => {
-            let s = &samples[index * 3..index * 3 + 3];
-            [s[0], s[1], s[2], 255]
+            let i = index * 3;
+            [read(i), read(i + 1), read(i + 2), T::OPAQUE]
         }
-        // Indexed is expanded to RGB or RGBA by `normalize_to_color8`.
         png::ColorType::Rgba | png::ColorType::Indexed => {
-            samples[index * 4..index * 4 + 4].try_into().unwrap()
+            let i = index * 4;
+            [read(i), read(i + 1), read(i + 2), read(i + 3)]
         }
+    }
+}
+
+#[cfg(test)]
+mod rgba16_tests {
+    use super::*;
+
+    #[test]
+    fn apng_over_and_previous_keep_low_bits() {
+        let mut bytes = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut bytes, 1, 1);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Sixteen);
+            encoder.set_animated(3, 0).unwrap();
+            let mut writer = encoder.write_header().unwrap();
+            let rgba = |values: [u16; 4]| {
+                values
+                    .into_iter()
+                    .flat_map(u16::to_be_bytes)
+                    .collect::<Vec<_>>()
+            };
+            writer
+                .write_image_data(&rgba([1000, 2000, 3000, 65535]))
+                .unwrap();
+            writer.set_blend_op(png::BlendOp::Over).unwrap();
+            writer.set_dispose_op(png::DisposeOp::Previous).unwrap();
+            writer.write_image_data(&rgba([65535, 0, 0, 64])).unwrap();
+            writer.set_dispose_op(png::DisposeOp::None).unwrap();
+            writer.write_image_data(&rgba([0, 0, 0, 0])).unwrap();
+        }
+        let mut stream = FrameStream16::new(&bytes).unwrap();
+        assert_eq!(
+            stream.next_frame().unwrap().unwrap(),
+            [1000, 2000, 3000, 65535]
+        );
+        assert_eq!(
+            stream.next_frame().unwrap().unwrap(),
+            [1063, 1998, 2997, 65535]
+        );
+        assert_eq!(
+            stream.next_frame().unwrap().unwrap(),
+            [1000, 2000, 3000, 65535]
+        );
+    }
+}
+
+/// Streams native RGBA16 PNG samples. The legacy stream still serves callers
+/// that require RGBA8, e.g. the original terrain and UI image paths.
+pub struct FrameStream16<'a> {
+    decoder: WideDecoder<'a>,
+    pub size: [u32; 2],
+    pub frame_count: usize,
+    next: usize,
+    canvas: Vec<u16>,
+}
+
+#[allow(clippy::large_enum_variant)]
+enum WideDecoder<'a> {
+    Png(PngFrames<'a, u16>),
+    Legacy(FrameStream<'a>),
+}
+
+impl<'a> FrameStream16<'a> {
+    pub fn new(bytes: &'a [u8]) -> Result<Self, PictureError> {
+        // The IHDR sample depth is at byte 24. The actual reader still
+        // validates all headers and sizes, including for malformed files.
+        let (decoder, size, frame_count, canvas_len) =
+            if bytes.starts_with(b"\x89PNG\r\n\x1a\n") && bytes.get(24) == Some(&16) {
+                let (png, size, count, len) = PngFrames::open(bytes, png::Transformations::EXPAND)?;
+                (WideDecoder::Png(png), size, count, len)
+            } else {
+                let legacy = FrameStream::new(bytes)?;
+                let size = legacy.size();
+                let count = legacy.frame_count();
+                let len = u64::from(size[0]) * u64::from(size[1]) * 4;
+                check_picture_storage(len * 5)?;
+                (WideDecoder::Legacy(legacy), size, count, len as usize)
+            };
+        Ok(Self {
+            decoder,
+            size,
+            frame_count,
+            next: 0,
+            canvas: vec![0; canvas_len],
+        })
+    }
+
+    pub fn next_frame(&mut self) -> Option<Result<&[u16], PictureError>> {
+        if self.next >= self.frame_count {
+            return None;
+        }
+        let result = match &mut self.decoder {
+            WideDecoder::Png(png) => png.draw_next(&mut self.canvas, self.size, self.next),
+            WideDecoder::Legacy(legacy) => legacy.next_frame()?.map(|frame| {
+                for (wide, &byte) in self.canvas.iter_mut().zip(frame) {
+                    *wide = u16::from(byte) * 257;
+                }
+            }),
+        };
+        self.next = if result.is_ok() {
+            self.next + 1
+        } else {
+            self.frame_count
+        };
+        Some(result.map(|()| self.canvas.as_slice()))
     }
 }
 

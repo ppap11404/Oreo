@@ -174,7 +174,11 @@ struct CaptureTarget {
 }
 
 impl CaptureTarget {
-    fn new(device: &wgpu::Device, config: &wgpu::SurfaceConfiguration) -> Self {
+    fn new(
+        device: &wgpu::Device,
+        config: &wgpu::SurfaceConfiguration,
+        format: wgpu::TextureFormat,
+    ) -> Self {
         Self {
             texture: device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("Hidden Capture Frame"),
@@ -186,17 +190,21 @@ impl CaptureTarget {
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
-                format: config.format,
+                format,
                 // Frames are read back and copied like a window frame's; an
                 // OpenGL surface's own usage is a render target only.
                 usage: config.usage | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
-                view_formats: &config.view_formats,
+                view_formats: if format == config.format {
+                    &config.view_formats
+                } else {
+                    &[]
+                },
             }),
         }
     }
 
     fn resize(&mut self, device: &wgpu::Device, config: &wgpu::SurfaceConfiguration) {
-        *self = Self::new(device, config);
+        *self = Self::new(device, config, self.texture.format());
     }
 
     fn frame(&self) -> GpuFrame {
@@ -367,7 +375,7 @@ impl GpuContext {
         watch_device_loss(&device);
         // RGBA renders on every backend; the readback hands it over as BGRA
         // (`PendingTextureReadback`).
-        let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+        let format = picture_frame_format(&device, wgpu::TextureFormat::Rgba8UnormSrgb);
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                 | wgpu::TextureUsages::COPY_SRC
@@ -381,7 +389,7 @@ impl GpuContext {
             desired_maximum_frame_latency: 2,
             color_space: wgpu::SurfaceColorSpace::Auto,
         };
-        let capture_target = CaptureTarget::new(&device, &config);
+        let capture_target = CaptureTarget::new(&device, &config, format);
         let handoff = super::frame_handoff::FrameHandoff::new();
         let queue = super::frame_handoff::HandoffQueue::new(queue, handoff.waiter());
         Ok(Self {
@@ -672,13 +680,20 @@ impl GpuContext {
             config.present_mode
         );
         surface.configure(&device, &config);
-        let web_present = present_offscreen
-            .then(|| Arc::new(web_present::WebPresent::new(&device, &queue, &config)));
-        let surface_format = if present_offscreen {
+        let ordinary_format = if present_offscreen {
             surface_format.add_srgb_suffix()
         } else {
             surface_format
         };
+        let surface_format = picture_frame_format(&device, ordinary_format);
+        let web_present = (present_offscreen || surface_format != ordinary_format).then(|| {
+            Arc::new(web_present::WebPresent::new(
+                &device,
+                &queue,
+                &config,
+                surface_format,
+            ))
+        });
         // wgpu-hal 30.0.1 Metal acquire_texture returns SurfaceError::Occluded
         // for any macOS NSWindow without NSWindowOcclusionStateVisible, including
         // deliberately hidden captures. Render those frames offscreen with the
@@ -686,7 +701,8 @@ impl GpuContext {
         // capture-driver paths remain shared. Ordinary occluded windows retain
         // swapchain skip/recovery.
         // https://docs.rs/wgpu-hal/30.0.1/src/wgpu_hal/metal/surface.rs.html#347-371
-        let capture_target = hidden_capture.then(|| CaptureTarget::new(&device, &config));
+        let capture_target =
+            hidden_capture.then(|| CaptureTarget::new(&device, &config, surface_format));
         // The timer builds a compute pipeline, and an old driver's shader
         // compiler can fail on one: an Intel Iris Pro's Metal compiler did
         // on wgpu's indirect-call check ([`instance_flags`]). wgpu reports
@@ -983,6 +999,7 @@ impl GpuContext {
                 &self.device,
                 &self.queue,
                 &self.config,
+                self.surface_format,
             )));
         }
         log::debug!("Surface resized to {}x{}", width, height);
@@ -1186,6 +1203,23 @@ fn watch_device_loss(device: &wgpu::Device) {
 /// none gives the fallback the device it was written for. The GPU timer marks
 /// with a compute pass that writes a storage buffer, so the fallback goes
 /// untimed.
+// Keep native-format drawing as the default while the high precision
+// framebuffer is being evaluated with legacy effects and shell presentation.
+fn picture_frame_format(
+    device: &wgpu::Device,
+    fallback: wgpu::TextureFormat,
+) -> wgpu::TextureFormat {
+    if std::env::var_os("VERA20K_PICTURE16").is_some_and(|value| value == "1")
+        && device
+            .features()
+            .contains(wgpu::Features::TEXTURE_FORMAT_16BIT_NORM)
+    {
+        wgpu::TextureFormat::Rgba16Float
+    } else {
+        fallback
+    }
+}
+
 async fn request_device(
     adapter: &wgpu::Adapter,
     texture_dim: u32,
@@ -1218,6 +1252,7 @@ async fn request_device(
         wgpu::Features::empty()
     } else {
         super::gpu_timer::GpuTimer::features(adapter)
+            | (adapter.features() & wgpu::Features::TEXTURE_FORMAT_16BIT_NORM)
     };
     // This call and the surface's configuration are the driver's, and an old
     // one can hang in either: an Intel HD 620's 2017 Vulkan driver never

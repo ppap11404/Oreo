@@ -179,8 +179,13 @@ impl CombatLightRenderer {
             PASS_WINDOW,
             16,
         );
-        let source =
-            super::webgl::camera_source(device, shader_source(super::gpu::webgl_fallback(device)));
+        let source = super::webgl::camera_source(
+            device,
+            shader_source(
+                super::gpu::webgl_fallback(device)
+                    || encoded_format == wgpu::TextureFormat::Rgba16Float,
+            ),
+        );
         // Its per-pixel loop replays at most `PASS_LIGHTS` earlier lights.
         let shader = super::gpu::bounded_loop_module(
             device,

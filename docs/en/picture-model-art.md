@@ -154,7 +154,7 @@ a still WebP is one frame, an animated WebP one frame per `ANMF`, composited
 on its canvas by its blend and dispose flags as an APNG's frames are
 (disposal clears to transparent; the `ANIM` background colour and frame
 durations are ignored). Lossy and lossless frames both read; alpha is kept.
-The format is told by the file's signature, not its name.
+The format is told by the file's signature, not its name. A 16-bit PNG or APNG keeps its samples through sprite frame composition, resizing and mip generation. Supported native devices upload normalized 16-bit picture textures. VERA20K_PICTURE16=1 also uses an experimental linear FP16 composition target, resolved to SDR at presentation.
 
 Every lookup of a picture by a `.png` name (`NAME.png`, `NAME.mask.png`,
 `{PictureFileName}{NN}.png`, `Buildup=` and `BibShape=` names, the interface

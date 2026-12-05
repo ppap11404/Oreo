@@ -1,5 +1,5 @@
-//! Lossless readback of an already-composed GPU texture: a BGRA8 frame or a
-//! rectangle of the R8 tactical A plane.
+//! Readback of a composed BGRA8 or linear FP16 frame, or a rectangle of the
+//! R8 tactical A plane. FP16 frames are encoded as SDR BGRA8 for callers.
 //!
 //! This module never renders a replacement. The app gives it the actual
 //! texture after the production draws have been encoded, and it adds one copy
@@ -45,6 +45,7 @@ pub struct PendingTextureReadback {
     /// The texture was RGBA, whose bytes are swapped to the BGRA the callers
     /// read (Android's surface is RGBA, the desktop's BGRA).
     swizzle_rgba: bool,
+    linear_half: bool,
 }
 
 impl PendingTextureReadback {
@@ -60,11 +61,13 @@ impl PendingTextureReadback {
         width: u32,
         height: u32,
     ) -> Result<Self, FrameReadbackError> {
+        let linear_half = format == wgpu::TextureFormat::Rgba16Float;
         let swizzle_rgba = match format {
             wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb => false,
             // Android configures the surface as RGBA; its red and blue bytes
             // are swapped below so every caller keeps reading BGRA.
             wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Rgba8UnormSrgb => true,
+            wgpu::TextureFormat::Rgba16Float => false,
             other => return Err(FrameReadbackError::UnsupportedFormat(other)),
         };
         Self::encode_rect(
@@ -73,8 +76,13 @@ impl PendingTextureReadback {
             texture,
             [0, 0],
             [width, height],
-            BGRA8_BYTES_PER_PIXEL,
+            if linear_half {
+                8
+            } else {
+                BGRA8_BYTES_PER_PIXEL
+            },
             swizzle_rgba,
+            linear_half,
         )
     }
 
@@ -90,7 +98,7 @@ impl PendingTextureReadback {
         if texture.format().block_copy_size(None) != Some(1) {
             return Err(FrameReadbackError::UnsupportedFormat(texture.format()));
         }
-        Self::encode_rect(device, encoder, texture, origin, size, 1, false)
+        Self::encode_rect(device, encoder, texture, origin, size, 1, false, false)
     }
 
     fn encode_rect(
@@ -101,6 +109,7 @@ impl PendingTextureReadback {
         [width, height]: [u32; 2],
         bytes_per_texel: u32,
         swizzle_rgba: bool,
+        linear_half: bool,
     ) -> Result<Self, FrameReadbackError> {
         if width == 0 || height == 0 {
             return Err(FrameReadbackError::EmptyExtent { width, height });
@@ -155,6 +164,7 @@ impl PendingTextureReadback {
             tight_bytes_per_row,
             padded_bytes_per_row,
             swizzle_rgba,
+            linear_half,
         })
     }
 
@@ -194,6 +204,31 @@ impl PendingTextureReadback {
             )?;
             drop(mapped);
             self.buffer.unmap();
+            if self.linear_half {
+                let mut bgra = Vec::with_capacity(tight.len() / 2);
+                for texel in tight.chunks_exact(8) {
+                    let channel = |i: usize| {
+                        half::f16::from_bits(u16::from_le_bytes([texel[2 * i], texel[2 * i + 1]]))
+                            .to_f32()
+                            .clamp(0.0, 1.0)
+                    };
+                    let encode = |c: f32| {
+                        let srgb = if c <= 0.0031308 {
+                            c * 12.92
+                        } else {
+                            1.055 * c.powf(1.0 / 2.4) - 0.055
+                        };
+                        (srgb * 255.0).round() as u8
+                    };
+                    bgra.extend([
+                        encode(channel(2)),
+                        encode(channel(1)),
+                        encode(channel(0)),
+                        (channel(3) * 255.0).round() as u8,
+                    ]);
+                }
+                return Ok(bgra);
+            }
             if self.swizzle_rgba {
                 for texel in tight.chunks_exact_mut(4) {
                     texel.swap(0, 2);

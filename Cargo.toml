@@ -168,6 +168,7 @@ bytemuck = { version = "1", features = ["derive"] }
 
 # --- Shared with vera20k-core ([workspace.dependencies]) ---
 glam = { workspace = true }
+half = "2"
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
