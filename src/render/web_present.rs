@@ -21,9 +21,12 @@ impl WebPresent {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         config: &wgpu::SurfaceConfiguration,
+        frame_format: wgpu::TextureFormat,
     ) -> Self {
+        let wide = frame_format == wgpu::TextureFormat::Rgba16Float;
+        let view_formats = [config.format];
         let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("Browser composed frame"),
+            label: Some("Offscreen composed frame"),
             size: wgpu::Extent3d {
                 width: config.width,
                 height: config.height,
@@ -32,12 +35,12 @@ impl WebPresent {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: config.format.add_srgb_suffix(),
+            format: frame_format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                 | wgpu::TextureUsages::COPY_SRC
                 | wgpu::TextureUsages::COPY_DST
                 | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[config.format],
+            view_formats: if wide { &[] } else { &view_formats },
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Browser encoded frame copy"),
@@ -50,14 +53,15 @@ impl WebPresent {
     return vec4f(x * 2.0 - 1.0, y * 2.0 - 1.0, 0.0, 1.0);
 }
 @fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
-    return textureLoad(frame, vec2i(pos.xy), 0);
+    let color = textureLoad(frame, vec2i(pos.xy), 0);
+    return color;
 }
 "#
                 .into(),
             ),
         });
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Browser frame presentation"),
+            label: Some("Offscreen frame presentation"),
             layout: None,
             vertex: wgpu::VertexState {
                 module: &shader,
@@ -82,7 +86,7 @@ impl WebPresent {
             cache: None,
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor {
-            format: Some(config.format),
+            format: Some(if wide { frame_format } else { config.format }),
             ..Default::default()
         });
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {

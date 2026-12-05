@@ -248,7 +248,9 @@ impl TerrainDrawRenderer {
         assert!(
             matches!(
                 format,
-                wgpu::TextureFormat::Bgra8UnormSrgb | wgpu::TextureFormat::Rgba8UnormSrgb
+                wgpu::TextureFormat::Bgra8UnormSrgb
+                    | wgpu::TextureFormat::Rgba8UnormSrgb
+                    | wgpu::TextureFormat::Rgba16Float
             ),
             "native terrain output requires the declared sRGB tactical attachment"
         );
@@ -288,7 +290,7 @@ impl TerrainDrawRenderer {
         let webgl = super::gpu::webgl_fallback(device);
         let snapshot_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Terrain encoded RGB565 and native Z snapshot"),
-            source: wgpu::ShaderSource::Wgsl(snapshot_source(webgl).into()),
+            source: wgpu::ShaderSource::Wgsl(snapshot_for_format(webgl, format).into()),
         });
         let snapshot_pipeline_layout =
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -1792,6 +1794,21 @@ enum Tail {
 
 /// Snapshot module source. The WebGL2 fallback loads the scene through its
 /// sRGB view and has a snapshot that also resets its read-only scratch.
+fn snapshot_for_format(webgl: bool, format: wgpu::TextureFormat) -> String {
+    let source = snapshot_source(webgl);
+    if format == wgpu::TextureFormat::Rgba16Float {
+        crate::render::webgl::encoded_shader(
+            &source,
+            &[(
+                "textureLoad(scene, p, 0).rgb",
+                "fallback_load_encoded(textureLoad(scene, p, 0)).rgb",
+            )],
+        )
+    } else {
+        source
+    }
+}
+
 fn snapshot_source(webgl: bool) -> String {
     let snapshot = format!(
         "{}\n{}",
