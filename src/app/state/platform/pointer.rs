@@ -15,6 +15,8 @@ pub(crate) struct OsPointer {
     /// and `apply_cursor_confinement` re-applies it on every focus regain because
     /// the OS drops the clip on alt-tab.
     confined: bool,
+    // A temporary release while a windowed in-game menu is open.
+    released_for_menu: bool,
     /// Whether the last confinement call actually holds the OS pointer in the
     /// client area: `ClipCursor` on Windows, an accepted Confined grab
     /// elsewhere. winit 0.30.12 refuses Confined on macOS and pure Wayland, so
@@ -46,6 +48,7 @@ impl Default for OsPointer {
     fn default() -> Self {
         Self {
             confined: false,
+            released_for_menu: false,
             held: false,
             in_client: true,
             os_cursor_visible: None,
@@ -126,6 +129,10 @@ impl PlatformState {
         self.apply_cursor_confinement();
     }
 
+    pub(crate) fn set_cursor_released_for_menu(&mut self, released: bool) {
+        self.pointer.released_for_menu = released;
+    }
+
     /// The cursor lock (`OsPointer::confined`) clips the OS pointer to the window rectangle ('s
     /// edge-scroll lock), so it cannot leave the game while the player scrolls the
     /// map. The clip needs the game in front: a window that starts behind the
@@ -155,6 +162,7 @@ impl PlatformState {
     }
 
     fn apply_cursor_confinement_impl(&mut self, verbose: bool) {
+        let confined = self.pointer.confined && !self.pointer.released_for_menu;
         // Windows: clip to the client rectangle with the Win32 ClipCursor API.
         // winit's own grab path is deliberately not used here: `refresh_os_cursor`
         // clips a hidden cursor to a one-pixel box at the client centre
@@ -259,7 +267,7 @@ impl PlatformState {
                 // `WM_MOUSEMOVE` (winit guards the same way in `refresh_os_cursor`),
                 // and each spurious move re-runs the enter/leave bookkeeping that
                 // decides who owns the pointer image.
-                let wanted = if cursor_clip_wanted(self.pointer.confined, window_foreground) {
+                let wanted = if cursor_clip_wanted(confined, window_foreground) {
                     Some((clip.left, clip.top, clip.right, clip.bottom))
                 } else {
                     None
@@ -275,7 +283,7 @@ impl PlatformState {
                         clip.top,
                         clip.right,
                         clip.bottom,
-                        self.pointer.confined,
+                        confined,
                         window_foreground
                     );
                 }
@@ -296,15 +304,14 @@ impl PlatformState {
         #[cfg(target_os = "macos")]
         {
             let _ = verbose;
-            self.pointer.held =
-                cursor_clip_wanted(self.pointer.confined, self.focus.window_active());
+            self.pointer.held = cursor_clip_wanted(confined, self.focus.window_active());
         }
         // The browser holds no pointer: winit cannot confine one there, and its
         // release calls `document.exitPointerLock`, which iOS WebKit lacks, so the
         // call threw through every frame and the page stayed black.
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         {
-            let _ = verbose;
+            let _ = (confined, verbose);
             self.pointer.held = false;
         }
         // Other platforms: use winit's Confined grab. On X11 this confines the
@@ -320,7 +327,7 @@ impl PlatformState {
             use winit::window::CursorGrabMode;
             // Other backends expose focus through winit's activation edges; a
             // backgrounded window must leave the pointer free for other apps.
-            let wanted = cursor_clip_wanted(self.pointer.confined, self.focus.window_active());
+            let wanted = cursor_clip_wanted(confined, self.focus.window_active());
             let mode = if wanted {
                 CursorGrabMode::Confined
             } else {
