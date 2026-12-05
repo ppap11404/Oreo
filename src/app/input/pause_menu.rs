@@ -196,7 +196,9 @@ pub(crate) fn current_layout(
     // Game Controls has Options under it; the other pages have the main
     // menu's column in place of the menu's buttons.
     match category {
-        Some(Category::GameControls) | None => layout.add_options_button(),
+        Some(Category::GameControls) | None => {
+            layout.add_options_button(terrain_view_available(match_state))
+        }
         Some(_) => layout.show_options_column(),
     }
     // FF's group heads the Game Options page and has no place on the others.
@@ -933,7 +935,17 @@ fn request_relay_speed(match_state: &mut MatchState, stored: i32) {
     }
 }
 
-pub(crate) fn button_states(match_state: &MatchState) -> [PauseMenuButtonState; 8] {
+fn terrain_view_available(match_state: &MatchState) -> bool {
+    std::env::var_os("VERA20K_TERRAIN_VIEW").is_some_and(|value| value == "1")
+        && matches!(
+            match_state.session_mode(),
+            SessionMode::Campaign | SessionMode::Skirmish
+        )
+        && !match_state.match_diagnostics.is_replay_playback()
+        && match_state.sim_runtime.runtime().is_some()
+}
+
+pub(crate) fn button_states(match_state: &MatchState) -> [PauseMenuButtonState; 9] {
     let ui = &match_state.match_presentation.dialog_ui;
     let template = current_template(&match_state.match_presentation);
     // Native4F17D9..4F1832 applies559C20 eligibility to Load/Delete only, and
@@ -948,7 +960,8 @@ pub(crate) fn button_states(match_state: &MatchState) -> [PauseMenuButtonState; 
         pressed: super::dialog_page::pressed(ui, template.id(button)),
         // C5 timer highlighting is separate from pointer hover. VERA lights
         // Game Controls while its page shows, as a tab.
-        highlighted: button == PauseMenuButton::GameControls && controls_page,
+        highlighted: (button == PauseMenuButton::GameControls && controls_page)
+            || (button == PauseMenuButton::RevealTerrain && match_state.sandbox_full_visibility),
         enabled: if button == PauseMenuButton::SharedPause {
             multiplayer_control(match_state).is_some_and(|control| control.enabled)
         } else {
@@ -978,7 +991,7 @@ fn sync_values(
     gui: &mut vera20k_gui::Gui,
     root: vera20k_gui::NodeId,
     template: PauseMenuTemplate,
-    states: &[PauseMenuButtonState; 8],
+    states: &[PauseMenuButtonState; 9],
     positions: [i32; 2],
 ) {
     use crate::ui::shell::page::set;
@@ -1012,7 +1025,7 @@ pub(crate) fn sync(
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     settings: &RetailOptionsProfile,
-    states: &[PauseMenuButtonState; 8],
+    states: &[PauseMenuButtonState; 9],
 ) -> Option<(PauseMenuLayout, Option<LauncherOptionsLayout>)> {
     let layout = current_layout(
         platform,
@@ -1214,6 +1227,19 @@ fn activate(
     match button {
         // gamemd's 4F11B0 writes state 5 here and BBB opens as its own
         // dialog. VERA shows BBB's settings as the menu's first page.
+        PauseMenuButton::RevealTerrain => {
+            if terrain_view_available(match_state) {
+                match_state.sandbox_full_visibility = !match_state.sandbox_full_visibility;
+                log::info!(
+                    "Terrain view: full map {}",
+                    if match_state.sandbox_full_visibility {
+                        "visible"
+                    } else {
+                        "hidden by normal fog"
+                    }
+                );
+            }
+        }
         PauseMenuButton::GameControls => {
             if let Some(page) = match_state.match_presentation.options_page.as_mut() {
                 page.dialog.select_category(Category::GameControls);
