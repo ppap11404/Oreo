@@ -2906,9 +2906,8 @@ impl ArtRegistry {
         asset_manager: &crate::assets::asset_manager::AssetManager,
         theater_name: &str,
     ) -> Option<PictureFacts> {
-        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         let Some((file, bytes)) = self.find_picture(section, decl, theater_name, |file| {
-            asset_manager.get_ref(file)
+            asset_manager.get_picture_shared(file)
         }) else {
             log::warn!("[{section}] {} is not found; it has no frames", decl.file);
             crate::rules::art_problems::report(
@@ -2919,27 +2918,7 @@ impl ArtRegistry {
             );
             return None;
         };
-        // The browser build reads the file for its header alone: a borrowed
-        // lookup would have its archive keep every picture the binders ask
-        // about (each building's body for its rubble, every animation's) in
-        // wasm memory, which never shrinks, though the atlases read the
-        // pictures they draw again through shares of their own.
-        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-        let Some((file, shared)) = self.find_picture(section, decl, theater_name, |file| {
-            asset_manager.get_shared(file)
-        }) else {
-            log::warn!("[{section}] {} is not found; it has no frames", decl.file);
-            crate::rules::art_problems::report(
-                section,
-                &format!("Picture={}", decl.file),
-                "the file is not found",
-                "it draws nothing",
-            );
-            return None;
-        };
-        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-        let bytes: &[u8] = &shared;
-        let header = match crate::assets::picture_file::PictureHeader::read(bytes) {
+        let header = match crate::assets::picture_file::PictureHeader::read(&bytes) {
             Ok(header) => header,
             Err(error) => {
                 log::warn!("[{section}] {file} cannot be read ({error}); it has no frames");

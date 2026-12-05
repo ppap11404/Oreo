@@ -431,6 +431,9 @@ pub struct AssetStore<Room> {
     /// install for every test thread and copies it from there. In the game
     /// one thread at a time asks, so the lock is never contended.
     mix_file_cache: Mutex<HashMap<i32, MixFileLoad>>,
+    /// Normalized APNGs for explicit `.anim.json` picture sources, scoped by
+    /// theater so a differently mounted archive can supply a different frame.
+    picture_animations: Mutex<HashMap<(Option<String>, String), Option<SharedBytes>>>,
     /// Case-insensitive, non-recursive view of the retail executable directory.
     /// Payloads are owned snapshots at first lookup (including failed reads).
     /// Mutable profile/seed/preview consumers read the filesystem directly.
@@ -493,6 +496,7 @@ impl<Room> Clone for AssetStore<Room> {
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
                     .clone(),
             ),
+            picture_animations: Default::default(),
             room_inis: self.room_inis.clone(),
             loose_files: self.loose_files.clone(),
             audio_pairs: self.audio_pairs.clone(),
@@ -910,6 +914,7 @@ impl<Room: RoomIniSources> AssetStore<Room> {
             archive_catalog: Vec::new(),
             lookup_index: HashMap::new(),
             mix_file_cache: Mutex::new(HashMap::new()),
+            picture_animations: Default::default(),
             room_inis: None,
             loose_files,
             audio_pairs: Vec::new(),
@@ -1454,6 +1459,33 @@ impl<Room: RoomIniSources> AssetStore<Room> {
         }
         let (named, entry_id) = self.lookup_asset_entry(name)?;
         named.archive.get_shared_by_id(entry_id)
+    }
+
+    /// Declared picture art uses the original bytes or an APNG assembled from
+    /// an explicit `.anim.json` sheet/sequence. Readers share the assembled
+    /// bytes, so the header and renderer see the same canvas and frame count.
+    pub fn get_picture_shared(&self, name: &str) -> Option<SharedBytes> {
+        let bytes = self.get_shared(name)?;
+        let key = name.to_ascii_lowercase();
+        if !key.ends_with(".anim.json") {
+            return Some(bytes);
+        }
+        let mut cache = self
+            .picture_animations
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        cache
+            .entry((self.active_theater.clone(), key))
+            .or_insert_with(|| {
+                match super::picture_animation::encode(&bytes, |frame| self.get_shared(frame)) {
+                    Ok(encoded) => Some(Arc::<[u8]>::from(encoded).into()),
+                    Err(error) => {
+                        log::warn!("Picture animation {name} cannot be loaded: {error:#}");
+                        None
+                    }
+                }
+            })
+            .clone()
     }
 
     /// The browser build's: [`Self::get_shared`]'s file as a
@@ -3199,6 +3231,7 @@ mod tests {
             mix_file_cache: Mutex::new(HashMap::new()),
             room_inis: None,
             loose_files: HashMap::new(),
+            picture_animations: Default::default(),
             audio_pairs: Vec::new(),
             ini_roots: Default::default(),
             archive_names: Default::default(),
@@ -3243,6 +3276,7 @@ mod tests {
             mix_file_cache: Mutex::new(HashMap::new()),
             room_inis: None,
             loose_files: HashMap::new(),
+            picture_animations: Default::default(),
             audio_pairs: Vec::new(),
             ini_roots: Default::default(),
             archive_names: Default::default(),

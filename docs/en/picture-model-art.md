@@ -217,6 +217,31 @@ not change. Without a mask the picture has no house colour and no unlit pixels.
   (height, ramp, land, extra-data placement, Z data, radar colours), so the
   simulation and the tile's Z and occlusion are the TMP's.
 
+### Terrain animation pictures
+
+Use `Tile01Anim=MYFALL` and `Tile01AttachesTo=0` in the theater INI section
+named by a tileset’s `SetName=`. In `[MYFALL]` in `artmd.ini`, set
+`Picture=fall.anim.json` and set the ordinary animation timing and loop keys.
+`PictureSize=` is still the canvas size in game pixels. Place the manifest
+and its PNG/WebP images at the mod root.
+
+The manifest can describe a sheet (left to right, then top to bottom):
+
+```json
+{"layout":"sheet","file":"fall-sheet.png","frame_size":[96,144],"frame_count":12}
+```
+
+Or a list of still frames of equal size, in playback order:
+
+```json
+{"layout":"sequence","frames":["fall-00.png","fall-01.png","fall-02.png"]}
+```
+
+The picture loader uses the same frames for counting and drawing. Existing
+SHP, APNG and animated WebP declarations still work. `--map-picture … --ticks 8`
+advances the offline preview eight ticks before rendering it, for checking a
+different stage of an animation.
+
 ### Interface art: `NAME.png`
 
 VERA-only, experimental, presentation only. The interface's SHPs and PCXs

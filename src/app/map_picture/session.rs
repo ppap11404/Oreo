@@ -141,26 +141,32 @@ impl MapPictureSession {
     }
 
     /// Wait for the battle, then put the camera where the next frame goes.
-    pub(crate) fn drive_before_render(
-        &mut self,
-        platform: &crate::app::PlatformState,
-        renderer: &crate::app::renderer_state::RendererState,
-        screen: &GameScreen,
-        match_state: &mut crate::app::match_runtime::state::MatchState,
-        settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
-    ) -> Result<()> {
+    pub(crate) fn drive_before_render(&mut self, state: &mut crate::app::AppState) -> Result<()> {
         ensure!(self.outcome.is_none(), "the map picture already ended");
         ensure!(
             self.started_at.elapsed() < TIMEOUT,
             "the map picture took longer than {} seconds",
             TIMEOUT.as_secs()
         );
-        match screen {
+        match &state.frontend.screen {
             GameScreen::Loading => return Ok(()),
             GameScreen::InGame => {}
             GameScreen::MissionResult { title, detail } => bail!("{title}: {detail}"),
             _ => bail!("{} did not load", self.request.map),
         }
+        if self.plan.is_none() {
+            for _ in 0..self.request.ticks {
+                crate::app::match_runtime::sim_tick::advance_map_picture_step(state)
+                    .context("advance the offline map preview")?;
+            }
+        }
+        let (platform, renderer, screen, match_state, settings) = (
+            &state.platform,
+            &state.renderer,
+            &state.frontend.screen,
+            &mut state.match_state,
+            &state.settings,
+        );
         if self.plan.is_none() {
             self.plan = Some(self.plan(platform, renderer, screen, match_state, settings)?);
             // The battle starts with the cursor at the battlefield's centre
