@@ -31,6 +31,7 @@ pub mod bink_file;
 pub(crate) mod blowfish;
 pub mod client_install;
 pub mod csf_file;
+pub(crate) mod dds_picture;
 pub mod error;
 pub mod fnt_file;
 pub mod format_sniff;

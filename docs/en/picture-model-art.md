@@ -223,7 +223,7 @@ Use `Tile01Anim=MYFALL` and `Tile01AttachesTo=0` in the theater INI section
 named by a tileset’s `SetName=`. In `[MYFALL]` in `artmd.ini`, set
 `Picture=fall.anim.json` and set the ordinary animation timing and loop keys.
 `PictureSize=` is still the canvas size in game pixels. Place the manifest
-and its PNG/WebP images at the mod root.
+and its PNG, WebP or 2D DDS images at the mod root.
 
 The manifest can describe a sheet (left to right, then top to bottom):
 

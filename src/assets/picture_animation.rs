@@ -1,9 +1,10 @@
-//! Normalize a declared picture's sheet or PNG/WebP sequence to the same
+//! Normalize a declared picture's sheet or still-image sequence to the same
 //! full-canvas animation the picture reader uses for APNG art.
 
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 
+use super::dds_picture::DdsPicture;
 use super::picture_file::{
     PictureFrames, PictureHeader, check_picture_storage, encode_frames, find_picture,
 };
@@ -27,20 +28,23 @@ pub(super) fn encode<T: std::ops::Deref<Target = [u8]>>(
     manifest: &[u8],
     mut lookup: impl FnMut(&str) -> Option<T>,
 ) -> Result<Vec<u8>> {
-    ensure!(manifest.len() <= 64 * 1024, "animation manifest exceeds 64 KiB");
+    ensure!(
+        manifest.len() <= 64 * 1024,
+        "animation manifest exceeds 64 KiB"
+    );
     let mut load = |name: &str| -> Result<(T, PictureHeader)> {
         let ext = name.rsplit_once('.').map(|(_, ext)| ext);
         ensure!(
             !name.contains(['/', '\\', ':', '\0'])
-                && ext.is_some_and(
-                    |ext| ext.eq_ignore_ascii_case("png") || ext.eq_ignore_ascii_case("webp")
-                ),
-            "{name:?} must be a local PNG or WebP filename"
+                && ext.is_some_and(|ext| ["png", "webp", "dds"]
+                    .iter()
+                    .any(|format| ext.eq_ignore_ascii_case(format))),
+            "{name:?} must be a local PNG, WebP or DDS filename"
         );
         let (_, bytes) = find_picture(name, &mut lookup)
             .with_context(|| format!("frame image {name:?} was not found"))?;
         let header =
-            PictureHeader::read(&bytes).with_context(|| format!("invalid frame image {name:?}"))?;
+            picture_header(&bytes).with_context(|| format!("invalid frame image {name:?}"))?;
         ensure!(header.frames == 1, "{name:?} must be a still image");
         Ok((bytes, header))
     };
@@ -107,7 +111,22 @@ pub(super) fn encode<T: std::ops::Deref<Target = [u8]>>(
     Ok(encode_frames(size[0], size[1], &frames)?)
 }
 
+fn picture_header(bytes: &[u8]) -> Result<PictureHeader> {
+    if bytes.starts_with(b"DDS ") {
+        let [width, height] = DdsPicture::new(bytes)?.size();
+        return Ok(PictureHeader {
+            width,
+            height,
+            frames: 1,
+        });
+    }
+    Ok(PictureHeader::read(bytes)?)
+}
+
 fn still(bytes: &[u8]) -> Result<Vec<u8>> {
+    if bytes.starts_with(b"DDS ") {
+        return DdsPicture::new(bytes)?.rgba();
+    }
     PictureFrames::decode(bytes)?
         .frames
         .pop()
