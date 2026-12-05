@@ -55,7 +55,8 @@ const PICTURE_VERSION: u32 = 1;
 
 /// One hidden run's job: `vera20k --map-picture <map> --sha256 <hex> --output
 /// <png>`, and for tools/map_render.py `--area view`, `--max-size <w>x<h>` and
-/// with `--area view` `--markers <json>`.
+/// with `--area view` `--markers <json>`. `--ticks <n>` advances the isolated
+/// simulation before rendering; menus leave it at the starting tick.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MapPictureRequest {
     /// The map as the menus name it, or a path, found the way a game finds it.
