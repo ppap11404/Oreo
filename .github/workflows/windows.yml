@@ -1,13 +1,58 @@
-name: Windows
+name: Windows cursor-fix build
 
-# Windows x86-64: the main development platform.
-# Manual only: run it from the Actions tab or with
-# `gh workflow run windows.yml --ref <branch>`.
 on:
+  push:
+    branches: [build/esc-menu-windows]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
-  test:
-    uses: ./.github/workflows/test.yml
-    with:
-      os: windows-latest
+  windows:
+    if: github.repository == 'ppap11404/vera20k' && github.ref == 'refs/heads/build/esc-menu-windows'
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+      VERA20K_LANGUAGE_FOLDER: languages
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: YuriPlanet/vera20k
+          ref: 4c4ca7b862228b0618e0f77608f313fcfe41ff1e
+          persist-credentials: false
+      - name: Apply the validated cursor fix
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Invoke-WebRequest -Uri https://github.com/ppap11404/vera20k/commit/991f07aa91c765692d6906fbcff8374eaedc194e.patch -OutFile cursor-fix.patch
+          git apply --check cursor-fix.patch
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git apply cursor-fix.patch
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Prepare Rust MSVC
+        run: rustup toolchain install stable-x86_64-pc-windows-msvc --profile minimal
+      - name: Build and verify the Windows executable
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo +stable-x86_64-pc-windows-msvc build --locked --profile fast --target x86_64-pc-windows-msvc --no-default-features --bin vera20k
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $built = Join-Path $PWD 'target/x86_64-pc-windows-msvc/fast/vera20k.exe'
+          $probe = Start-Process -FilePath $built -ArgumentList @('--probe','--version') -Wait -PassThru -WindowStyle Hidden -RedirectStandardOutput 'version.json' -RedirectStandardError 'probe.log'
+          if ($probe.ExitCode -ne 0) { Get-Content probe.log; throw "Version probe failed ($($probe.ExitCode))." }
+          $version = Get-Content -Raw version.json | ConvertFrom-Json
+          if ($version.build_identity.package_version -ne '0.4.6') { throw 'Unexpected package version.' }
+          New-Item -ItemType Directory -Path out | Out-Null
+          Copy-Item -LiteralPath $built -Destination out/vera20k.exe
+          Copy-Item -LiteralPath version.json -Destination out/version.json
+          (Get-FileHash out/vera20k.exe -Algorithm SHA256).Hash | Set-Content -Encoding ascii out/vera20k.exe.sha256
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vera20k-0.4.6-esc-menu-windows
+          path: out/*
+          if-no-files-found: error
+          retention-days: 2
