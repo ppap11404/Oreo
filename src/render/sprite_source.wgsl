@@ -69,15 +69,27 @@ fn twin_lod(size: vec2u, uv_dx: vec2f, uv_dy: vec2f) -> f32 {
     return max(log2(max(span, 1e-6)), 0.0);
 }
 
+// Picture pages always bind a house layer with more than one texel in
+// width, even when the art has no house colours.
+fn source_has_picture_alpha() -> bool {
+    return source_hd() && textureDimensions(source_house).x > 1u;
+}
+
+fn source_alpha_hidden(alpha: f32) -> bool {
+    // Keep the ordinary RGBA paths' cutoff. A picture's 1/255 is visible.
+    return alpha <= 0.0 || (alpha < 0.01 && !source_has_picture_alpha());
+}
+
 // An HD page's `premultiplied` colour and `house` layer at a pixel whose
 // nearest level-0 index is `index`, as `source_color` returns a 1x pixel:
-// encoded colour, opaque. A pixel less than half covered at the level
-// sampled, or whose nearest level-0 texel is a hole, is a hole.
+// encoded colour with straight alpha for picture pages. Overlay twins
+// bind a 1x1 house placeholder and retain their opaque coverage test.
 // House-colour texels are black on the page; their owner's ramp colour,
 // from the house ramps, comes in by their coverage at the step their
 // filtered layer gives.
 fn hd_source_color(premultiplied: vec4f, house: vec4f, index: u32, source_palette: u32) -> vec4f {
-    if premultiplied.a < 0.5 || index == 0u {
+    let picture = source_has_picture_alpha();
+    if index == 0u || premultiplied.a <= 0.0 || (!picture && premultiplied.a < 0.5) {
         return vec4f(0.0);
     }
     var colour = premultiplied.rgb;
@@ -86,7 +98,7 @@ fn hd_source_color(premultiplied: vec4f, house: vec4f, index: u32, source_palett
         let ramp = textureLoad(source_ramps, picture_ramp_texel(source_palette, step), 0).rgb;
         colour = colour + srgb_encode(ramp) * house.g;
     }
-    return vec4f(min(colour / premultiplied.a, vec3f(1.0)), 1.0);
+    return vec4f(min(colour / premultiplied.a, vec3f(1.0)), select(1.0, premultiplied.a, picture));
 }
 
 // The index-plane texel `uv` addresses.

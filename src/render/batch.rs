@@ -834,6 +834,7 @@ pub struct BatchRenderer {
     /// binding (`sprite_source.wgsl`): no house layer, and a 1x1 placeholder
     /// for the house ramps, which tells the shader the page is not one.
     default_source_house: wgpu::TextureView,
+    empty_picture_house: wgpu::TextureView,
     default_source_ramps: wgpu::TextureView,
     /// VERA-only, experimental (`docs/en/picture-model-art.md`): the house ramps
     /// every RGBA HD page binds at binding 5 (`picture_atlas::RAMP_STRIP`),
@@ -1015,6 +1016,11 @@ impl BatchRenderer {
             wgpu::TextureFormat::Rg8Unorm,
         )
         .create_view(&Default::default());
+        // A picture with no house colours still binds a two-texel house layer
+        // so the shader can distinguish its alpha from an overlay HD twin.
+        let empty_picture_house =
+            page_texture_on_device(device, queue, &[0; 4], [2, 1], wgpu::TextureFormat::Rg8Unorm)
+                .create_view(&Default::default());
         let default_source_ramps = page_texture_on_device(
             device,
             queue,
@@ -1723,6 +1729,7 @@ impl BatchRenderer {
             texture_bind_group_layout,
             default_source_indices,
             default_source_house,
+            empty_picture_house,
             default_source_ramps,
             picture_ramps,
             picture_ramps_view,
@@ -2140,8 +2147,7 @@ impl BatchRenderer {
     }
 
     /// VERA-only, experimental (`docs/en/zoom-one-pass.md`): an RGBA HD page's
-    /// binding: a picture page's (`picture_zoom::PictureHdPage`), its only
-    /// one, or the overlay atlas's HD art twin (`hd_terrain::RgbaTwin`). Its
+    /// binding for a picture page (`picture_zoom::PictureHdPage`). Its
     /// premultiplied encoded `color` with its mipmaps, sampled linearly
     /// between levels; its level-0 `indices`; its house layer `house` (none:
     /// no house colour); and the house ramps ([`Self::write_picture_ramps`],
@@ -2159,7 +2165,23 @@ impl BatchRenderer {
             "Picture HD binding",
             color,
             indices,
-            house.unwrap_or(&self.default_source_house),
+            house.unwrap_or(&self.empty_picture_house),
+            &self.picture_ramps_view,
+        )
+    }
+
+    pub(crate) fn create_overlay_hd_binding(
+        &self,
+        device: &wgpu::Device,
+        color: &wgpu::TextureView,
+        indices: &wgpu::TextureView,
+    ) -> wgpu::BindGroup {
+        self.hd_binding(
+            device,
+            "Overlay HD binding",
+            color,
+            indices,
+            &self.default_source_house,
             &self.picture_ramps_view,
         )
     }
