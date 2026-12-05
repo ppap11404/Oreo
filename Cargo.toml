@@ -228,6 +228,9 @@ webpki-roots = "1.0"
 # compiled for ureq's rustls, so it adds no crate.
 ring = "0.17"
 
+[target.'cfg(any(windows, target_os = "linux", target_os = "macos"))'.dependencies]
+wgpu = { version = "30.0.1", features = ["spirv"] }
+
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
 wasm-bindgen = { version = "0.2", optional = true }
 wasm-bindgen-futures = { version = "0.4", optional = true }

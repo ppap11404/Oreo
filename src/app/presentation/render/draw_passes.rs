@@ -73,6 +73,12 @@ pub(super) struct DrawPassData<'a> {
         &'a crate::app::presentation::ui_overlays::BuildingStatusTextInstances,
     pub surface_effects: crate::render::terrain_draw::SurfaceLineBatch,
     pub tactical_lines: crate::render::terrain_draw::SurfaceLineBatch,
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    pub reshade_lasers: &'a [crate::render::reshade::Quad],
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    pub reshade_terrain_walk: &'a [u32],
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    pub reshade_seconds: f32,
     pub persistent_lights: std::ops::Range<usize>,
     pub sidebar_unavailable: &'a [SpriteInstance],
     pub sidebar_flash: &'a [SpriteInstance],
@@ -634,6 +640,38 @@ pub(super) fn dispatch_draw_passes(
         pass.set_scissor_rect(tac_x, tac_y, tac_w, tac_h);
     }
 
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    if renderer
+        .reshade
+        .as_ref()
+        .is_some_and(|effects| effects.enabled(crate::render::reshade::Stage::Water))
+        && let Some(terrain) = match_state
+            .sim_runtime
+            .presentation()
+            .and_then(|runtime| runtime.simulation.resolved_terrain())
+    {
+        let camera = renderer.batch_renderer.camera_uniform();
+        let quads = crate::render::reshade::water_quads(
+            terrain,
+            data.terrain,
+            data.reshade_terrain_walk,
+            camera,
+        );
+        if !quads.is_empty() {
+            drop(pass);
+            encode_reshade(
+                renderer,
+                encoder,
+                crate::render::reshade::Stage::Water,
+                [tac_x, tac_y, tac_w, tac_h],
+                data.reshade_seconds,
+                &quads,
+            );
+            pass = begin_main_load_pass(encoder, view, &world_depth);
+            pass.set_scissor_rect(tac_x, tac_y, tac_w, tac_h);
+        }
+    }
+
     let bracket_tex = match_state
         .match_presentation
         .selection_overlay
@@ -973,6 +1011,28 @@ pub(super) fn dispatch_draw_passes(
             pool,
             debug_diamond_tex,
             "debug_heightmap",
+        );
+    }
+
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    {
+        use crate::render::reshade::{Stage, custom_quad};
+        let viewport = [tac_x, tac_y, tac_w, tac_h];
+        encode_reshade(
+            renderer,
+            encoder,
+            Stage::Laser,
+            viewport,
+            data.reshade_seconds,
+            data.reshade_lasers,
+        );
+        encode_reshade(
+            renderer,
+            encoder,
+            Stage::Custom,
+            viewport,
+            data.reshade_seconds,
+            &[custom_quad(viewport)],
         );
     }
 
@@ -1636,6 +1696,29 @@ pub(crate) fn draw_software_cursor(
 // ---------------------------------------------------------------------------
 // Draw helpers — thin wrappers around BatchRenderer methods with atlas lookup
 // ---------------------------------------------------------------------------
+
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+fn encode_reshade(
+    renderer: &RendererState,
+    encoder: &mut wgpu::CommandEncoder,
+    stage: crate::render::reshade::Stage,
+    viewport: [u32; 4],
+    seconds: f32,
+    quads: &[crate::render::reshade::Quad],
+) {
+    if let Some(effects) = renderer.reshade.as_ref() {
+        effects.encode(
+            stage,
+            &renderer.gpu,
+            encoder,
+            renderer.combat_light_renderer.composition_texture(),
+            viewport,
+            renderer.batch_renderer.camera_uniform(),
+            seconds,
+            quads,
+        );
+    }
+}
 
 /// The walk-ordered terrain tiles with each smudge after the tiles `cuts`
 /// counts for it. `CellOverlay_TileDraw @ 0x00480350` blits a cell's tile,

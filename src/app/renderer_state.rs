@@ -22,6 +22,8 @@ pub(crate) struct RendererState {
     /// new or growing, for a player's log of a GPU that cannot keep up.
     pub(crate) pass_log: crate::app::presentation::render::FramePassLog,
     pub(crate) combat_light_renderer: crate::render::combat_light::CombatLightRenderer,
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    pub(crate) reshade: Option<crate::render::reshade::Effects>,
     /// Process GPU resources for the native final client-pixel shake copy.
     pub(crate) screen_presentation: crate::render::screen_presentation::ScreenPresentationPass,
     /// Reusable GPU instance buffers — avoids per-frame GPU buffer allocation.
@@ -331,11 +333,15 @@ impl RendererState {
             depth_view,
             shell_surface_presenter,
         } = parts;
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        let reshade = crate::render::reshade::Effects::load(&gpu);
         Self {
             gpu,
             batch_renderer,
             performance_overlay,
             combat_light_renderer,
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+            reshade,
             screen_presentation: crate::render::screen_presentation::ScreenPresentationPass::new(),
             terrain_draw_renderer,
             pass_log: Default::default(),
