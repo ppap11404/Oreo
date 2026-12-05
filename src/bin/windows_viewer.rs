@@ -1,0 +1,825 @@
+use std::{
+    cell::RefCell,
+    ffi::{OsStr, OsString},
+    mem::size_of,
+    os::windows::ffi::{OsStrExt, OsStringExt},
+    path::{Path, PathBuf},
+    ptr::{null, null_mut},
+};
+
+use anyhow::{Context, Result, ensure};
+use vera20k::asset_tools::{
+    canvas::{self, SheetCell},
+    vxl_preview::{FACINGS, FacingImage, MapTime, PreviewLighting, VoxelPreview, open_game_data},
+};
+use vera20k::assets::asset_manager::AssetManager;
+use vera20k::rules::house_colors::DEFAULT_SCHEME_ENTRY;
+use windows_sys::Win32::{
+    Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
+    Graphics::Gdi::*,
+    System::LibraryLoader::GetModuleHandleW,
+    UI::{
+        Controls::{
+            Dialogs::{
+                GetOpenFileNameW, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST,
+                OPENFILENAMEW,
+            },
+            ICC_BAR_CLASSES, INITCOMMONCONTROLSEX, InitCommonControlsEx, TBM_SETPOS,
+            TBM_SETRANGEMAX, TBM_SETRANGEMIN, TBS_NOTICKS,
+        },
+        Shell::{DragAcceptFiles, DragFinish, DragQueryFileW, HDROP},
+        WindowsAndMessaging::*,
+    },
+};
+
+const OPEN_FILE: u16 = 101;
+const OPEN_ARCHIVE: u16 = 102;
+const PREVIOUS_FRAME: u16 = 103;
+const NEXT_FRAME: u16 = 104;
+const HOUSE_COLOR: u16 = 105;
+const NAME_BOX: u16 = 106;
+const MAP_TIME: u16 = 107;
+const RESET_LIGHT: u16 = 108;
+const TBM_GETPOS: u32 = WM_USER;
+const PREVIEW_TOP: i32 = 112;
+const BACKGROUND: [u8; 3] = [30, 34, 41];
+const MAP_TIMES: [(MapTime, &str, &str); 3] = [
+    (MapTime::Day, "白天", "day"),
+    (MapTime::Dusk, "黄昏", "dusk"),
+    (MapTime::Night, "夜晚", "night"),
+];
+
+struct LightSlider {
+    id: u16,
+    caption: &'static str,
+    unit: &'static str,
+    min: i16,
+    max: i16,
+    x: i32,
+}
+
+const LIGHT_SLIDERS: [LightSlider; 3] = [
+    LightSlider {
+        id: 110,
+        caption: "光源强度",
+        unit: "%",
+        min: 0,
+        max: 200,
+        x: 140,
+    },
+    LightSlider {
+        id: 111,
+        caption: "方位偏移",
+        unit: "°",
+        min: -180,
+        max: 180,
+        x: 320,
+    },
+    LightSlider {
+        id: 112,
+        caption: "仰角偏移",
+        unit: "°",
+        min: -30,
+        max: 60,
+        x: 500,
+    },
+];
+
+fn wide(value: impl AsRef<OsStr>) -> Vec<u16> {
+    value.as_ref().encode_wide().chain([0]).collect()
+}
+
+fn color([r, g, b]: [u8; 3]) -> u32 {
+    u32::from(r) | (u32::from(g) << 8) | (u32::from(b) << 16)
+}
+
+pub(super) fn show_error(message: &str) {
+    // SAFETY: both strings stay alive for the duration of the modal call.
+    unsafe {
+        MessageBoxW(
+            null_mut(),
+            wide(message).as_ptr(),
+            wide("VXL Viewer").as_ptr(),
+            MB_ICONERROR,
+        );
+    }
+}
+
+struct Face {
+    width: i32,
+    height: i32,
+    origin: [i32; 2],
+    bgrx: Vec<u8>,
+}
+
+impl From<FacingImage> for Face {
+    fn from(facing: FacingImage) -> Self {
+        let background = BACKGROUND;
+        let mut bgrx = facing.image.data;
+        for pixel in bgrx.chunks_exact_mut(4) {
+            if pixel[3] == 0 {
+                pixel[..3].copy_from_slice(&background);
+            }
+            pixel.swap(0, 2);
+            pixel[3] = 0;
+        }
+        Self {
+            width: facing.image.w as i32,
+            height: facing.image.h as i32,
+            origin: facing.origin,
+            bgrx,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Viewer {
+    assets: Option<AssetManager>,
+    name_box: HWND,
+    model: Option<VoxelPreview>,
+    faces: Vec<Face>,
+    frame: u32,
+    house: Option<u8>,
+    lighting: PreviewLighting,
+    status: String,
+}
+
+impl Viewer {
+    fn load(&mut self, path: Option<&Path>, name: &str) -> Result<()> {
+        // Load the game archives once; loose paths still work with their own
+        // palette when no game installation is configured.
+        if self.assets.is_none() {
+            self.assets = match open_game_data() {
+                Ok(assets) => Some(assets),
+                Err(_) if path.is_some() => None,
+                Err(error) => return Err(error),
+            };
+        }
+        let model = match path {
+            Some(path) => VoxelPreview::from_file(path, self.assets.as_ref())?,
+            None => VoxelPreview::from_archive(
+                name,
+                self.assets
+                    .as_ref()
+                    .context("Game data is not configured")?,
+            )?,
+        };
+        let house =
+            (model.color_count() > DEFAULT_SCHEME_ENTRY).then_some(DEFAULT_SCHEME_ENTRY as u8);
+        let faces = model.render(0, house, self.lighting)?;
+        self.model = Some(model);
+        self.frame = 0;
+        self.house = house;
+        self.faces = faces.into_iter().map(Face::from).collect();
+        self.refresh_status();
+        Ok(())
+    }
+
+    fn refresh_status(&mut self) {
+        let Some(model) = &self.model else {
+            return;
+        };
+        let house = self.house.map_or_else(
+            || "原始调色板".into(),
+            |index| format!("阵营色 {}", index + 1),
+        );
+        let lighting = if model.has_lighting {
+            "VPL 光照"
+        } else if self.lighting.changes_source() {
+            "调色板近似光照"
+        } else {
+            "无 VPL"
+        };
+        let anim = if model.has_body_hva {
+            ""
+        } else {
+            " | 无车体 HVA"
+        };
+        let palette = if model.uses_embedded_palette {
+            " | VXL 内置调色板"
+        } else {
+            ""
+        };
+        self.status = format!(
+            "{}   |   HVA 帧 {}/{}   |   {house}   |   {lighting}{anim}{palette}",
+            model.name,
+            self.frame + 1,
+            model.frame_count
+        );
+    }
+
+    fn update_pose(&mut self, key: u16) -> Result<()> {
+        let Some(model) = &self.model else {
+            return Ok(());
+        };
+        let frame = match key {
+            PREVIOUS_FRAME if self.frame == 0 => model.frame_count - 1,
+            PREVIOUS_FRAME => self.frame - 1,
+            NEXT_FRAME => (self.frame + 1) % model.frame_count,
+            _ => self.frame,
+        };
+        let house = if key == HOUSE_COLOR && model.color_count() > 0 {
+            match self.house {
+                Some(index) if usize::from(index) + 1 < model.color_count().min(256) => {
+                    Some(index + 1)
+                }
+                Some(_) => None,
+                None => Some(0),
+            }
+        } else {
+            self.house
+        };
+        self.faces = model
+            .render(frame, house, self.lighting)?
+            .into_iter()
+            .map(Face::from)
+            .collect();
+        self.frame = frame;
+        self.house = house;
+        self.refresh_status();
+        Ok(())
+    }
+
+    fn set_lighting(&mut self, lighting: PreviewLighting) -> Result<()> {
+        if self.lighting == lighting {
+            return Ok(());
+        }
+        let old = self.lighting;
+        self.lighting = lighting;
+        if let Err(error) = self.update_pose(0) {
+            self.lighting = old;
+            return Err(error);
+        }
+        Ok(())
+    }
+}
+
+fn chooser(window: HWND) -> Option<PathBuf> {
+    let mut file = vec![0u16; 32768];
+    let filter = wide("体素模型 (*.vxl)\0*.vxl\0所有文件 (*.*)\0*.*\0");
+    let mut config = OPENFILENAMEW {
+        lStructSize: size_of::<OPENFILENAMEW>() as u32,
+        hwndOwner: window,
+        lpstrFilter: filter.as_ptr(),
+        lpstrFile: file.as_mut_ptr(),
+        nMaxFile: file.len() as u32,
+        Flags: OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR,
+        ..Default::default()
+    };
+    // SAFETY: the dialog only uses the live config and its live buffers.
+    if unsafe { GetOpenFileNameW(&mut config) } == 0 {
+        return None;
+    }
+    let count = file.iter().position(|&c| c == 0)?;
+    Some(PathBuf::from(std::ffi::OsString::from_wide(&file[..count])))
+}
+
+fn paint(window: HWND, viewer: &Viewer) {
+    // SAFETY: a WM_PAINT call owns the paint DC until EndPaint. GDI pointers
+    // below all describe initialized buffers that remain live through the call.
+    unsafe {
+        let mut paint = PAINTSTRUCT::default();
+        let dc = BeginPaint(window, &mut paint);
+        if dc.is_null() {
+            return;
+        }
+        let mut bounds = RECT::default();
+        GetClientRect(window, &mut bounds);
+        SetDCBrushColor(dc, color([22, 25, 30]));
+        let brush = GetStockObject(DC_BRUSH);
+        FillRect(dc, &bounds, brush.cast());
+        SelectObject(dc, GetStockObject(DEFAULT_GUI_FONT));
+        SetBkMode(dc, TRANSPARENT as i32);
+        SetTextColor(dc, color([232, 235, 241]));
+        SetStretchBltMode(dc, COLORONCOLOR);
+        let text = |value: &str, mut rect: RECT, flags| {
+            DrawTextW(dc, wide(value).as_ptr(), -1, &mut rect, flags);
+        };
+
+        let usable_width = (bounds.right - 16).max(4);
+        let usable_height = (bounds.bottom - PREVIEW_TOP - 44).max(2);
+        if viewer.faces.is_empty() {
+            text(
+                "打开或拖入 .vxl 文件，也可以输入游戏档案中的素材名。",
+                RECT {
+                    left: 20,
+                    top: PREVIEW_TOP,
+                    right: bounds.right - 20,
+                    bottom: bounds.bottom - 42,
+                },
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+            );
+        } else {
+            let min_x = viewer
+                .faces
+                .iter()
+                .map(|face| face.origin[0])
+                .min()
+                .unwrap_or(0);
+            let min_y = viewer
+                .faces
+                .iter()
+                .map(|face| face.origin[1])
+                .min()
+                .unwrap_or(0);
+            let width = viewer
+                .faces
+                .iter()
+                .map(|face| face.origin[0] + face.width)
+                .max()
+                .unwrap_or(1)
+                - min_x;
+            let height = viewer
+                .faces
+                .iter()
+                .map(|face| face.origin[1] + face.height)
+                .max()
+                .unwrap_or(1)
+                - min_y;
+            let fit = ((usable_width / 4 - 28).max(1) as f32 / width.max(1) as f32)
+                .min((usable_height / 2 - 35).max(1) as f32 / height.max(1) as f32);
+            let scale = if fit >= 1.0 {
+                fit.floor().min(8.0)
+            } else {
+                fit
+            };
+            for (index, (face, (_, label))) in viewer.faces.iter().zip(FACINGS).enumerate() {
+                let col = (index % 4) as i32;
+                let row = (index / 4) as i32;
+                let left = 8 + usable_width * col / 4;
+                let right = 8 + usable_width * (col + 1) / 4 - 5;
+                let top = PREVIEW_TOP + usable_height * row / 2;
+                let bottom = PREVIEW_TOP + usable_height * (row + 1) / 2 - 5;
+                let tile = RECT {
+                    left,
+                    top,
+                    right,
+                    bottom,
+                };
+                SetDCBrushColor(dc, color(BACKGROUND));
+                FillRect(dc, &tile, brush.cast());
+                text(
+                    label,
+                    RECT {
+                        bottom: top + 25,
+                        ..tile
+                    },
+                    DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+                );
+                let x = (left + right - (width as f32 * scale).round() as i32) / 2
+                    + ((face.origin[0] - min_x) as f32 * scale).round() as i32;
+                let y = (top + 24 + bottom - (height as f32 * scale).round() as i32) / 2
+                    + ((face.origin[1] - min_y) as f32 * scale).round() as i32;
+                let bmi = BITMAPINFO {
+                    bmiHeader: BITMAPINFOHEADER {
+                        biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                        biWidth: face.width,
+                        biHeight: -face.height,
+                        biPlanes: 1,
+                        biBitCount: 32,
+                        biCompression: BI_RGB,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                };
+                StretchDIBits(
+                    dc,
+                    x,
+                    y,
+                    (face.width as f32 * scale).round().max(1.0) as i32,
+                    (face.height as f32 * scale).round().max(1.0) as i32,
+                    0,
+                    0,
+                    face.width,
+                    face.height,
+                    face.bgrx.as_ptr().cast(),
+                    &bmi,
+                    DIB_RGB_COLORS,
+                    SRCCOPY,
+                );
+            }
+        }
+        text(
+            &viewer.status,
+            RECT {
+                left: 12,
+                top: bounds.bottom - 35,
+                right: bounds.right - 12,
+                bottom: bounds.bottom - 6,
+            },
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
+        );
+        EndPaint(window, &paint);
+    }
+}
+
+fn control_lighting(window: HWND) -> PreviewLighting {
+    // SAFETY: control IDs belong to this viewer window.
+    unsafe {
+        let selected = SendDlgItemMessageW(window, i32::from(MAP_TIME), CB_GETCURSEL, 0, 0);
+        let [intensity, azimuth, elevation] = LIGHT_SLIDERS.each_ref().map(|slider| {
+            SendDlgItemMessageW(window, i32::from(slider.id), TBM_GETPOS, 0, 0) as i16
+        });
+        PreviewLighting {
+            map: MAP_TIMES
+                .get(selected as usize)
+                .map_or(MapTime::Day, |item| item.0),
+            intensity: intensity as u16,
+            azimuth,
+            elevation,
+        }
+    }
+}
+
+fn show_lighting(window: HWND, lighting: PreviewLighting) {
+    let values = [
+        lighting.intensity as i16,
+        lighting.azimuth,
+        lighting.elevation,
+    ];
+    let selected = MAP_TIMES
+        .iter()
+        .position(|item| item.0 == lighting.map)
+        .unwrap_or(0);
+    let selection_changed = control_lighting(window) != lighting;
+    // SAFETY: control IDs belong to this viewer window. The strings passed to
+    // SetWindowTextW are copied during the call.
+    unsafe {
+        if selection_changed {
+            SendDlgItemMessageW(window, i32::from(MAP_TIME), CB_SETCURSEL, selected, 0);
+        }
+        for (slider, value) in LIGHT_SLIDERS.iter().zip(values) {
+            if selection_changed {
+                SendDlgItemMessageW(
+                    window,
+                    i32::from(slider.id),
+                    TBM_SETPOS,
+                    1,
+                    isize::from(value),
+                );
+            }
+            let label = GetDlgItem(window, i32::from(slider.id) + 10);
+            let text = wide(format!("{}  {value}{}", slider.caption, slider.unit));
+            SetWindowTextW(label, text.as_ptr());
+        }
+    }
+}
+
+fn update_lighting(window: HWND, viewer: &mut Viewer, lighting: PreviewLighting) -> Result<()> {
+    let result = viewer.set_lighting(lighting);
+    show_lighting(window, viewer.lighting);
+    result
+}
+
+fn command(window: HWND, viewer: &mut Viewer, id: u16, notification: u32) {
+    let result = match id {
+        OPEN_FILE => {
+            let Some(path) = chooser(window) else {
+                return;
+            };
+            viewer.load(Some(&path), "")
+        }
+        OPEN_ARCHIVE => {
+            let mut name = [0u16; 256];
+            // SAFETY: the edit belongs to this window and the buffer has the passed length.
+            let len =
+                unsafe { GetWindowTextW(viewer.name_box, name.as_mut_ptr(), name.len() as i32) };
+            viewer.load(None, &String::from_utf16_lossy(&name[..len as usize]))
+        }
+        PREVIOUS_FRAME | NEXT_FRAME | HOUSE_COLOR => viewer.update_pose(id),
+        MAP_TIME if notification == CBN_SELCHANGE => {
+            update_lighting(window, viewer, control_lighting(window))
+        }
+        RESET_LIGHT => update_lighting(window, viewer, PreviewLighting::default()),
+        _ => return,
+    };
+    if let Err(error) = result {
+        viewer.status = format!("{error:#}");
+    }
+    // SAFETY: window is the HWND supplied by the current Windows callback.
+    unsafe {
+        InvalidateRect(window, null(), 0);
+    }
+}
+
+unsafe extern "system" fn wnd_proc(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    // SAFETY: Win32 supplies the documented message parameters. The pointer
+    // stored at WM_NCCREATE is owned by run until the message loop exits.
+    unsafe {
+        if message == WM_NCCREATE {
+            let creation = &*(l as *const CREATESTRUCTW);
+            SetWindowLongPtrW(window, GWLP_USERDATA, creation.lpCreateParams as isize);
+            return DefWindowProcW(window, message, w, l);
+        }
+        if message == WM_DESTROY {
+            PostQuitMessage(0);
+            return 0;
+        }
+        if message == WM_CTLCOLORSTATIC {
+            let dc = w as HDC;
+            SetTextColor(dc, color([232, 235, 241]));
+            SetBkMode(dc, TRANSPARENT as i32);
+            SetDCBrushColor(dc, color([22, 25, 30]));
+            return GetStockObject(DC_BRUSH) as LRESULT;
+        }
+        let state = GetWindowLongPtrW(window, GWLP_USERDATA) as *const RefCell<Viewer>;
+        let Some(state) = state.as_ref() else {
+            return DefWindowProcW(window, message, w, l);
+        };
+        // Common dialogs and control messages may re-enter the parent callback.
+        let Ok(mut viewer) = state.try_borrow_mut() else {
+            return DefWindowProcW(window, message, w, l);
+        };
+        match message {
+            WM_PAINT => paint(window, &viewer),
+            WM_COMMAND => command(window, &mut viewer, w as u16, (w >> 16) as u32),
+            WM_HSCROLL if l != 0 => {
+                if let Err(error) = update_lighting(window, &mut viewer, control_lighting(window)) {
+                    viewer.status = format!("{error:#}");
+                }
+                InvalidateRect(window, null(), 0);
+            }
+            WM_DROPFILES => {
+                let dropped = w as HDROP;
+                let len = DragQueryFileW(dropped, 0, null_mut(), 0);
+                if len > 0 {
+                    let mut path = vec![0u16; len as usize + 1];
+                    DragQueryFileW(dropped, 0, path.as_mut_ptr(), len + 1);
+                    let path = PathBuf::from(std::ffi::OsString::from_wide(&path[..len as usize]));
+                    if let Err(error) = viewer.load(Some(&path), "") {
+                        viewer.status = format!("{error:#}");
+                    }
+                }
+                DragFinish(dropped);
+                InvalidateRect(window, null(), 0);
+            }
+            WM_GETMINMAXINFO => {
+                let bounds = &mut *(l as *mut MINMAXINFO);
+                bounds.ptMinTrackSize.x = 750;
+                bounds.ptMinTrackSize.y = 465;
+            }
+            _ => return DefWindowProcW(window, message, w, l),
+        }
+        0
+    }
+}
+
+fn export_check(model: &VoxelPreview, path: &Path, lighting: PreviewLighting) -> Result<()> {
+    let faces = model.render(0, Some(DEFAULT_SCHEME_ENTRY as u8), lighting)?;
+    ensure!(
+        faces.len() == FACINGS.len(),
+        "Expected all eight compass facings"
+    );
+    let cells: Vec<_> = faces
+        .into_iter()
+        .zip(FACINGS)
+        .map(|(face, (_, label))| SheetCell {
+            image: canvas::upscale_nearest(&face.image, 2),
+            label: label.into(),
+        })
+        .collect();
+    let sheet = canvas::build_contact_sheet(&[model.name.clone()], &cells);
+    canvas::save_png(path, &sheet).map_err(anyhow::Error::msg)
+}
+
+fn parse_sheet_lighting(mut args: impl Iterator<Item = OsString>) -> Result<PreviewLighting> {
+    let mut light = PreviewLighting::default();
+    while let Some(flag) = args.next() {
+        let value = args
+            .next()
+            .with_context(|| format!("{} needs a value", flag.display()))?;
+        let value = value.to_str().context("Expected a UTF-8 lighting option")?;
+        if flag == "--map" {
+            light.map = MAP_TIMES
+                .iter()
+                .find(|item| item.2 == value)
+                .context("--map expects day, dusk, or night")?
+                .0;
+            continue;
+        }
+        let (index, field) = match flag.to_str() {
+            Some("--intensity") => (0, None),
+            Some("--azimuth") => (1, Some(&mut light.azimuth)),
+            Some("--elevation") => (2, Some(&mut light.elevation)),
+            _ => anyhow::bail!("Unknown lighting option {}", flag.display()),
+        };
+        let slider = &LIGHT_SLIDERS[index];
+        let value: i16 = value
+            .parse()
+            .context("Expected a whole number for the light setting")?;
+        ensure!(
+            (slider.min..=slider.max).contains(&value),
+            "{} expects {} to {}",
+            flag.display(),
+            slider.min,
+            slider.max
+        );
+        if let Some(field) = field {
+            *field = value;
+        } else {
+            light.intensity = value as u16;
+        }
+    }
+    Ok(light)
+}
+
+pub(super) fn run() -> Result<()> {
+    let mut args = std::env::args_os().skip(1);
+    let first = args.next();
+    if first.as_deref() == Some(OsStr::new("--sheet")) {
+        let output = PathBuf::from(
+            args.next()
+                .context("--sheet needs an output PNG filename")?,
+        );
+        let model = args
+            .next()
+            .context("--sheet needs a VXL filename or archive asset name")?;
+        let lighting = parse_sheet_lighting(args)?;
+        let input = Path::new(&model);
+        let assets = open_game_data();
+        let preview = if input.is_file() {
+            VoxelPreview::from_file(input, assets.as_ref().ok())?
+        } else {
+            VoxelPreview::from_archive(&model.to_string_lossy(), &assets?)?
+        };
+        return export_check(&preview, &output, lighting);
+    }
+
+    let mut viewer = Viewer::default();
+    let loaded = match first.as_deref().map(Path::new) {
+        Some(path) => viewer.load(Some(path), ""),
+        None => viewer.load(None, "GTNK"),
+    };
+    if let Err(error) = loaded {
+        viewer.status = format!("{error:#}");
+    }
+    let state = Box::new(RefCell::new(viewer));
+    let title = wide("VXL 查看器 | Vera20K");
+    let class = wide("Vera20kVoxelViewer");
+    // SAFETY: the window class and its handles belong to this GUI thread. The
+    // class/title strings live through creation, and state outlives the window.
+    unsafe {
+        let controls = INITCOMMONCONTROLSEX {
+            dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32,
+            dwICC: ICC_BAR_CLASSES,
+        };
+        ensure!(InitCommonControlsEx(&controls) != 0, "初始化光照控件");
+        let instance = GetModuleHandleW(null());
+        let kind = WNDCLASSW {
+            style: CS_HREDRAW | CS_VREDRAW,
+            lpfnWndProc: Some(wnd_proc),
+            hInstance: instance,
+            hCursor: LoadCursorW(null_mut(), IDC_ARROW),
+            lpszClassName: class.as_ptr(),
+            ..Default::default()
+        };
+        ensure!(RegisterClassW(&kind) != 0, "Register VXL Viewer window");
+        let w = CreateWindowExW(
+            0,
+            class.as_ptr(),
+            title.as_ptr(),
+            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            1000,
+            690,
+            null_mut(),
+            null_mut(),
+            instance,
+            (&*state as *const RefCell<Viewer>).cast(),
+        );
+        ensure!(!w.is_null(), "Create VXL Viewer window");
+        let create_control =
+            |kind: &str, label: &str, id: u16, [x, y, width, height]: [i32; 4], style: u32| {
+                let hwnd = CreateWindowExW(
+                    0,
+                    wide(kind).as_ptr(),
+                    wide(label).as_ptr(),
+                    WS_VISIBLE | WS_CHILD | style,
+                    x,
+                    y,
+                    width,
+                    height,
+                    w,
+                    usize::from(id) as HMENU,
+                    instance,
+                    null(),
+                );
+                SendMessageW(
+                    hwnd,
+                    WM_SETFONT,
+                    GetStockObject(DEFAULT_GUI_FONT) as usize,
+                    1,
+                );
+                hwnd
+            };
+        let child = |kind, label, id, x, width, style| {
+            create_control(kind, label, id, [x, 12, width, 29], WS_TABSTOP | style)
+        };
+        child(
+            "BUTTON",
+            "打开 VXL…",
+            OPEN_FILE,
+            12,
+            106,
+            BS_PUSHBUTTON as u32,
+        );
+        state.borrow_mut().name_box = child(
+            "EDIT",
+            "GTNK",
+            NAME_BOX,
+            130,
+            94,
+            WS_BORDER | ES_AUTOHSCROLL as u32,
+        );
+        child(
+            "BUTTON",
+            "打开游戏素材",
+            OPEN_ARCHIVE,
+            232,
+            124,
+            BS_PUSHBUTTON as u32,
+        );
+        child(
+            "BUTTON",
+            "上一帧",
+            PREVIOUS_FRAME,
+            376,
+            112,
+            BS_PUSHBUTTON as u32,
+        );
+        child(
+            "BUTTON",
+            "下一帧",
+            NEXT_FRAME,
+            494,
+            100,
+            BS_PUSHBUTTON as u32,
+        );
+        child(
+            "BUTTON",
+            "阵营色",
+            HOUSE_COLOR,
+            606,
+            106,
+            BS_PUSHBUTTON as u32,
+        );
+        create_control("STATIC", "地图昼夜", 0, [12, 49, 110, 20], 0);
+        let map = create_control(
+            "COMBOBOX",
+            "",
+            MAP_TIME,
+            [12, 71, 110, 110],
+            WS_TABSTOP | CBS_DROPDOWNLIST as u32,
+        );
+        for (_, label, _) in MAP_TIMES {
+            SendMessageW(map, CB_ADDSTRING, 0, wide(label).as_ptr() as LPARAM);
+        }
+        for slider in &LIGHT_SLIDERS {
+            create_control(
+                "STATIC",
+                slider.caption,
+                slider.id + 10,
+                [slider.x, 49, 154, 20],
+                0,
+            );
+            let hwnd = create_control(
+                "msctls_trackbar32",
+                "",
+                slider.id,
+                [slider.x, 71, 154, 28],
+                WS_TABSTOP | TBS_NOTICKS,
+            );
+            SendMessageW(hwnd, TBM_SETRANGEMIN, 0, isize::from(slider.min));
+            SendMessageW(hwnd, TBM_SETRANGEMAX, 0, isize::from(slider.max));
+        }
+        create_control(
+            "BUTTON",
+            "重置",
+            RESET_LIGHT,
+            [666, 71, 58, 27],
+            WS_TABSTOP | BS_PUSHBUTTON as u32,
+        );
+        show_lighting(w, PreviewLighting::default());
+        DragAcceptFiles(w, 1);
+        ShowWindow(w, SW_SHOW);
+        let mut message = MSG::default();
+        loop {
+            let result = GetMessageW(&mut message, null_mut(), 0, 0);
+            ensure!(result != -1, "Read VXL Viewer window messages");
+            if result == 0 {
+                break;
+            }
+            if message.message == WM_KEYDOWN
+                && message.hwnd == state.borrow().name_box
+                && message.wParam == 13
+            {
+                SendMessageW(w, WM_COMMAND, usize::from(OPEN_ARCHIVE), 0);
+            } else if IsDialogMessageW(w, &message) == 0 {
+                TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
+        }
+    }
+    Ok(())
+}

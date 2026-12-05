@@ -262,10 +262,18 @@ fn positive(value: X87Value) -> X87Value {
 /// exercise every flat facing in both normal modes, not every rocking pose
 /// or the final rasterized image. See `tools/voxel_oracle/lighting.py`.
 pub fn blinn_phong_pages(normals_mode: u8, draw_rotation: Mat3) -> [u8; 256] {
+    blinn_phong_pages_with_light(normals_mode, draw_rotation, YR_WORLD_LIGHT)
+}
+
+pub(super) fn blinn_phong_pages_with_light(
+    normals_mode: u8,
+    draw_rotation: Mat3,
+    world_light: Vec3,
+) -> [u8; 256] {
     // Native leaves the gap between the mode's table and slot 253 stale.
     // Retail model indices only use the valid table and fixed ambient tail.
     let mut result = [0u8; 256];
-    let light = model_light(draw_rotation);
+    let light = model_light(draw_rotation, world_light);
     let half_z = Fpu::add(light[2], Fpu::load_i32(1));
     let half = [light[0], light[1], fp_store(half_z)];
     // Z's sum remains on the x87 stack after FST float; X and Y are reloaded.
@@ -326,8 +334,16 @@ pub fn blinn_phong_pages(normals_mode: u8, draw_rotation: Mat3) -> [u8; 256] {
 /// sum is not negative, zero for the rest, then the ambient tail. Native
 /// execution: `tools/voxel_oracle/lighting.py` `diffuse_cases`.
 pub fn diffuse_pages(normals_mode: u8, draw_rotation: Mat3) -> [u8; 256] {
+    diffuse_pages_with_light(normals_mode, draw_rotation, YR_WORLD_LIGHT)
+}
+
+pub(super) fn diffuse_pages_with_light(
+    normals_mode: u8,
+    draw_rotation: Mat3,
+    world_light: Vec3,
+) -> [u8; 256] {
     let mut result = [0u8; 256];
-    let light = model_light(draw_rotation);
+    let light = model_light(draw_rotation, world_light);
     let scale = Fpu::load_i32(16); // the float 16.0 at 0x007F6960
     for (index, normal) in normal_table(normals_mode).iter().enumerate() {
         let normal = normal.map(fp);
@@ -351,8 +367,8 @@ pub fn diffuse_pages(normals_mode: u8, draw_rotation: Mat3) -> [u8; 256] {
 /// it: the rigid inverse (`0x005AFC20`) transposes the basis, and
 /// `MatrixVectorMultiply @ 0x005AF4D0` evaluates row 0 as `(y + z) + x` and
 /// rows 1 and 2 as `(y + x) + z`, storing each as a float.
-fn model_light(draw_rotation: Mat3) -> [X87Value; 3] {
-    let world = YR_WORLD_LIGHT.to_array().map(fp);
+fn model_light(draw_rotation: Mat3, world_light: Vec3) -> [X87Value; 3] {
+    let world = world_light.to_array().map(fp);
     std::array::from_fn(|axis| {
         let column = draw_rotation.col(axis).to_array().map(fp);
         let products: [X87Value; 3] = std::array::from_fn(|i| Fpu::mul(column[i], world[i]));
