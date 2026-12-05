@@ -155,6 +155,14 @@ pub(crate) struct PlannedObjects {
 }
 
 impl PlannedObjects {
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    pub(super) fn object_pieces(&self, object: &PlannedObjectInstance) -> &[ObjectPieceInstance] {
+        match object.sprites {
+            ParentSprites::Object(span) => &self.sprites.pieces[span.range()],
+            ParentSprites::Building(_) => &[],
+        }
+    }
+
     /// Plans `parent`, drawing `pieces` in this order, and hands it back for
     /// its other draws.
     pub(crate) fn object(
