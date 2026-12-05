@@ -1033,14 +1033,30 @@ pub(crate) fn render_game(
     let terrain = &mut state.renderer.terrain_draw_renderer;
     let gpu = &state.renderer.gpu;
     terrain.begin_surface_lines();
-    let laser_draws = presentation
-        .lasers
-        .draws()
-        .filter(|draw| !effect_hidden(draw.to.x, draw.to.y));
+    let laser_draws = || {
+        presentation
+            .lasers
+            .draws()
+            .filter(|draw| !effect_hidden(draw.to.x, draw.to.y))
+    };
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    let reshade_lasers = if state
+        .renderer
+        .reshade
+        .as_ref()
+        .is_some_and(|effects| effects.enabled(crate::render::reshade::Stage::Laser))
+    {
+        laser_draws()
+            .filter_map(|draw| crate::render::reshade::laser_quad(draw, world_camera))
+            .take(64)
+            .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
     let surface_effects = terrain.prepare_surface_lines(
         gpu.device(),
         gpu.queue(),
-        laser_draws,
+        laser_draws(),
         bolt_lines
             .iter()
             .copied()
@@ -1157,6 +1173,14 @@ pub(crate) fn render_game(
             building_status_text: &world.building_status_text,
             surface_effects,
             tactical_lines,
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+            reshade_lasers: &reshade_lasers,
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+            reshade_terrain_walk: &world.terrain.walk,
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+            reshade_seconds: clock_ms as f32 * 0.001,
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+            qgr_emitters: &world.qgr_emitters,
             persistent_lights,
             sidebar_unavailable: &sidebar.unavailable,
             sidebar_flash: &sidebar.flash,
