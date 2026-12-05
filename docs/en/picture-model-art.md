@@ -174,7 +174,9 @@ images in a `.glb` model stay PNG only.
   Or the WebP equivalent ([Formats](#formats-png-or-webp)).
 - Frames may be whole-canvas or the optimised regions with blend and dispose
   operations APNG tools write; the engine composites them.
-- Straight RGBA. A pixel at least half covered is drawn.
+- Straight RGBA. The ordinary sprite pipeline blends the picture with
+  the battlefield using its per-pixel alpha. Zero alpha is a hole. Native
+  packed colour effects still use their own compositing rules.
 
 ### Pictures a game folder declares
 
@@ -288,8 +290,8 @@ and centring take the game size (the SHP's canvas unless `PictureSize=`
 says otherwise).
 
 - **Placement** is the game pixels' (`GamePictureFrames::stream`): a game
-  pixel is drawn when half its picture pixels are. Each frame is cropped to
-  those pixels and placed as the SHP's frames. What the CPU draws (the
+  pixel keeps the average source alpha. Each frame is cropped to the
+  nontransparent pixels and placed as the SHP's frames. What the CPU draws (the
   radar beacon) takes the game pixels' colour, their mean, with index 1 for
   drawn pixels (240 for the mask's unlit ones).
 - **On the GPU** a strip (`CenteredShapeStrip::from_picture_on_device`) is

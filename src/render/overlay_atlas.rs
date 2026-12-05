@@ -431,7 +431,7 @@ impl OverlayAtlas {
     /// overlay, smudge and terrain object draws read the atlas's HD twin this
     /// frame (`on`: the camera zooms in with HD art on,
     /// `render::hd_art::bind_hd_twins`). The page's `texture.bind_group` then
-    /// is the twin's RGBA HD binding (`BatchRenderer::create_picture_hd_binding`
+    /// is the twin's RGBA HD binding (`BatchRenderer::create_overlay_hd_binding`
     /// with this page's index plane), which `sprite_source.wgsl` samples as
     /// it samples a picture page.
     pub(crate) fn bind_hd_twin(
@@ -446,7 +446,7 @@ impl OverlayAtlas {
         };
         let indices = &self.texture.source_indices;
         twin.bind(device, queue, &mut self.texture.bind_group, on, |hd| {
-            batch.create_picture_hd_binding(device, hd, indices, None)
+            batch.create_overlay_hd_binding(device, hd, indices)
         });
     }
 
