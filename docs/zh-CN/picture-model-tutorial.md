@@ -165,3 +165,9 @@ AltCameoPicture=gtnkuico.png   ; 升级后的图标，可选
 `Model=`）、建筑上的 Voxel 炮塔、残骸、围墙、矿石、树、弹坑、粒子、光照贴图，以及地形
 tile（`PictureFileName=`）。鼠标指针、血条等界面图片只要把 `名字.png` 放在同名 SHP
 旁边即可。每一项的细节见 [picture-model-art.md](../en/picture-model-art.md#keys)。
+
+地形可用同名的 `.dds` 作为贴图。在剧场 INI 的 `[TileSetNNNN]` 里写 `PictureFileName=art`，
+第一块对应 `art01.dds`，变体对应 `art01a.dds` 等。加载顺序为 PNG、WebP、DDS。
+DDS 使用单张二维纹理，只读最高分辨率的 mip 层。多格地块把各格的等大画布从上到下排列，
+按 TMP 槽位顺序保留空格。例如三个 60×30 的格子用 2 倍素材时，DDS 为 120×180。
+可导出为 RGBA8、BC1、BC3 或 BC7，使用直通透明度。原 TMP 提供地形数据与遮挡深度。
