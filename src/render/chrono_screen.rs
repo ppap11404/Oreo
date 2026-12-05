@@ -167,7 +167,7 @@ impl ChronoScreenRenderer {
             .device()
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("Chrono native screen shader"),
-                source: wgpu::ShaderSource::Wgsl(shader_source(webgl).into()),
+                source: wgpu::ShaderSource::Wgsl(shader_for_format(webgl, encoded_format).into()),
             });
         let pipeline_layout =
             gpu.device()
@@ -294,6 +294,25 @@ impl ChronoScreenRenderer {
 
 /// The WebGL2 fallback reads the trig table from a data texture and the
 /// retained scene through its sRGB view (see `render::webgl`).
+fn shader_for_format(webgl: bool, format: wgpu::TextureFormat) -> String {
+    if format != wgpu::TextureFormat::Rgba16Float {
+        return shader_source(webgl);
+    }
+    super::webgl::encoded_shader(
+        include_str!("chrono_screen.wgsl"),
+        &[
+            (
+                "let colour = textureLoad(snapshot, sampled, 0);",
+                "let colour = fallback_load_encoded(textureLoad(snapshot, sampled, 0));",
+            ),
+            (
+                "return vec4(vec3<f32>(components) / vec3(31.0,63.0,31.0), 1.0);",
+                "return fallback_store_encoded(vec4(vec3<f32>(components) / vec3(31.0,63.0,31.0), 1.0));",
+            ),
+        ],
+    )
+}
+
 pub(crate) fn shader_source(webgl: bool) -> String {
     const SOURCE: &str = include_str!("chrono_screen.wgsl");
     if !webgl {
