@@ -48,7 +48,7 @@ pub(crate) fn render_pause_menu_shell<R>(
     saved_games: &SavedGamesPage,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
-    buttons: [PauseMenuButtonState; 8],
+    buttons: [PauseMenuButtonState; 9],
 ) -> anyhow::Result<()> {
     let (layout, page_layout) = crate::app::input::pause_menu::sync(
         platform,
@@ -104,6 +104,10 @@ pub(crate) fn render_pause_menu_shell<R>(
                         crate::i18n::tr("VERA:ReturnToGame")
                     }
                     PauseMenuButton::Keyboard => caption(KEYBOARD_LABEL),
+                    PauseMenuButton::RevealTerrain if match_state.sandbox_full_visibility => {
+                        caption(("VERA:RestoreTerrainFog", "Restore Fog"))
+                    }
+                    PauseMenuButton::RevealTerrain => caption(("VERA:RevealTerrain", "Reveal Map")),
                     _ => caption(template.control(button)?.caption()),
                 });
             }
