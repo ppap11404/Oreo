@@ -684,7 +684,7 @@ fn indices_to_rgba(indices: &[u8], palette: &Palette) -> Vec<u8> {
 
 /// Convert one rasterised sprite. `None` when the buffer does not match the
 /// declared size, which a corrupt model can produce and which must not panic.
-fn sprite_to_rgba(sprite: &VxlSprite, palette: &Palette) -> Option<Rgba> {
+pub(super) fn sprite_to_rgba(sprite: &VxlSprite, palette: &Palette) -> Option<Rgba> {
     let expected = (sprite.width as usize).checked_mul(sprite.height as usize)?;
     if expected == 0 || sprite.palette_indices.len() != expected {
         return None;

@@ -123,6 +123,15 @@ pub struct VxlFile {
 }
 
 impl VxlFile {
+    /// Read the first embedded palette page for standalone previews.
+    pub fn embedded_palette(data: &[u8]) -> Option<&[[u8; 3]]> {
+        if data.first_chunk::<16>()? != VXL_MAGIC || read_u32_le(data, 16)? == 0 {
+            return None;
+        }
+        let page = data.get(VXL_FILE_HEADER_SIZE..VXL_FILE_HEADER_SIZE + VXL_PALETTE_PAGE_SIZE)?;
+        Some(page.get(1..VXL_PALETTE_PAGE_SIZE - 1)?.as_chunks::<3>().0)
+    }
+
     /// Parse a VXL file from raw bytes.
     pub fn from_bytes(data: &[u8]) -> Result<Self, AssetError> {
         let (
@@ -191,15 +200,8 @@ impl VxlFile {
             });
         };
 
-        // Read the internal palette from the FIRST page only (typical: palette_count = 1).
-        // Skip the 1-byte prefix; read 256 RGB triplets. Internal palette is informational
-        // — the engine applies the theater palette at draw time.
         #[cfg(any(test, feature = "test-support"))]
-        let palette: Vec<[u8; 3]> = data
-            .get(VXL_FILE_HEADER_SIZE + 1..)
-            .filter(|_| palette_count >= 1)
-            .map(|page| page.as_chunks::<3>().0.iter().take(256).copied().collect())
-            .unwrap_or_default();
+        let palette = Self::embedded_palette(data).unwrap_or_default().to_vec();
 
         let native_body: std::sync::Arc<[u8]> = std::sync::Arc::from(body);
 

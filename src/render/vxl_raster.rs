@@ -628,6 +628,13 @@ const SPRITE_MARGIN: u32 = 2;
 const FP_SHIFT: i32 = 16;
 const FP_SCALE: f32 = (1 << FP_SHIFT) as f32; // 65536.0
 
+/// Local light override for the standalone voxel preview.
+#[derive(Debug, Clone, Copy)]
+pub struct VxlPreviewLight {
+    pub direction: Vec3,
+    pub intensity_percent: u16,
+}
+
 /// Configuration for rendering a single VXL model frame.
 #[derive(Debug, Clone)]
 pub struct VxlRenderParams {
@@ -655,6 +662,7 @@ pub struct VxlRenderParams {
     /// Original753D00 for ordinary bodies; Bullet46B0C0 and VoxelAnim749B70
     /// choose diffuse753C80 regardless of their matrix/HVA policy.
     pub lighting: VxlLighting,
+    pub preview_light: Option<VxlPreviewLight>,
     /// A barrel part's pitch step, `d32 - 8` of the barrel elevation
     /// (`TechnoClass+0x370`); 0 draws it level. Applies to the slope arm
     /// only: no tilting body carries a barrel in retail data.
@@ -700,6 +708,7 @@ impl Default for VxlRenderParams {
             slope_blend: None,
             body_tilt: None,
             lighting: VxlLighting::BlinnPhong,
+            preview_light: None,
             barrel_pitch: 0,
             scale: 1.0,
             use_buffer: false,
@@ -707,6 +716,26 @@ impl Default for VxlRenderParams {
             diffuse: 0.4,
             light_dir,
         }
+    }
+}
+
+impl VxlRenderParams {
+    fn lighting_pages(&self, mode: u8, rotation: Mat3) -> [u8; 256] {
+        let Some(light) = self.preview_light else {
+            return self.lighting.pages(mode, rotation);
+        };
+        let pages = match self.lighting {
+            VxlLighting::BlinnPhong => {
+                vxl_normals::blinn_phong_pages_with_light(mode, rotation, light.direction)
+            }
+            VxlLighting::Diffuse => {
+                vxl_normals::diffuse_pages_with_light(mode, rotation, light.direction)
+            }
+        };
+        pages.map(|page| {
+            let scaled = (u32::from(page) * u32::from(light.intensity_percent) + 50) / 100;
+            scaled.min(u32::from(u8::MAX)) as u8
+        })
     }
 }
 
@@ -1050,7 +1079,7 @@ pub fn prepare_limb_data(
         // camera * locomotor to TechnoClass::Render, so lighting includes
         // the camera but precedes the HVA transform. See the executable
         // vectors in tools/voxel_oracle/lighting.py and vxl_normals.rs.
-        let vpl_pages: [u8; 256] = params.lighting.pages(limb.normals_mode, draw_rotation);
+        let vpl_pages = params.lighting_pages(limb.normals_mode, draw_rotation);
 
         // Section scale: maps grid coordinates to model-space units.
         let sx: f32 = if limb.size_x > 0 {
