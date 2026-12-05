@@ -14,6 +14,7 @@ use std::collections::{HashMap, HashSet};
 use anyhow::Context;
 
 use crate::assets::asset_manager::{AssetManager, PinnedNames};
+use crate::assets::dds_picture::DdsPicture;
 use crate::assets::mix_hash::mix_hash;
 use crate::assets::pal_file::Palette;
 use crate::assets::picture_file::{PictureFrames, check_picture_storage, find_picture};
@@ -1767,36 +1768,27 @@ impl TilePicture {
         [cell_width, cell_height]: [u32; 2],
         slots: usize,
     ) -> Result<PictureFrames, String> {
-        let mut decoder = dds::Decoder::new(bytes).map_err(|error| error.to_string())?;
-        if !decoder.layout().is_texture() {
-            return Err("a tile DDS must be a single 2D texture".to_owned());
-        }
-        let size = decoder.main_size();
-        let scale = size.width / cell_width;
+        let picture = DdsPicture::new(bytes).map_err(|error| error.to_string())?;
+        let [width, height] = picture.size();
+        let scale = width / cell_width;
         let frame_height = u64::from(cell_height) * u64::from(scale);
-        if size.is_empty()
+        if height == 0
             || !(1..=8).contains(&scale)
-            || !size.width.is_multiple_of(cell_width)
-            || frame_height.checked_mul(slots as u64) != Some(u64::from(size.height))
+            || !width.is_multiple_of(cell_width)
+            || frame_height.checked_mul(slots as u64) != Some(u64::from(height))
         {
             return Err(format!(
-                "{}x{} DDS does not fit a vertical strip of {slots} cells at a whole multiple of {cell_width}x{cell_height}",
-                size.width, size.height,
+                "{width}x{height} DDS does not fit a vertical strip of {slots} cells at a whole multiple of {cell_width}x{cell_height}",
             ));
         }
 
-        let storage = size.pixels().saturating_mul(4);
+        let storage = (u64::from(width) * u64::from(height)).saturating_mul(4);
         // The decoded strip and the individual canvases can coexist.
         check_picture_storage(storage.saturating_mul(2)).map_err(|error| error.to_string())?;
-        let mut rgba = vec![0; storage as usize];
-        let view = dds::ImageViewMut::new(&mut rgba, size, dds::ColorFormat::RGBA_U8)
-            .ok_or_else(|| "invalid DDS pixel buffer".to_owned())?;
-        decoder
-            .read_surface(view)
-            .map_err(|error| error.to_string())?;
+        let rgba = picture.rgba().map_err(|error| error.to_string())?;
 
         Ok(PictureFrames {
-            width: size.width,
+            width,
             height: frame_height as u32,
             frames: rgba
                 .chunks_exact(storage as usize / slots)
