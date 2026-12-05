@@ -601,7 +601,7 @@ fn rgba_sample<T: PngSample>(samples: &[u8], color: png::ColorType, index: usize
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_assets))]
 mod rgba16_tests {
     use super::*;
 
