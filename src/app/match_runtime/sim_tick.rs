@@ -1392,6 +1392,19 @@ pub(crate) fn advance_in_game_runtime_exact_step(
     state: &mut AppState,
 ) -> Result<ExactStepReceipt, ExactStepError> {
     let admitted = state.match_state.startup.admits_exact_step();
+    advance_exact_step(state, admitted)
+}
+
+/// A hidden map preview is an ordinary offline game, with no certified receipt.
+pub(crate) fn advance_map_picture_step(state: &mut AppState) -> Result<(), ExactStepError> {
+    let admitted = state.match_state.startup.admits_ordinary_tick();
+    advance_exact_step(state, admitted).map(|_| ())
+}
+
+fn advance_exact_step(
+    state: &mut AppState,
+    admitted: bool,
+) -> Result<ExactStepReceipt, ExactStepError> {
     if !admitted {
         return Err(ExactStepError::MissingAdmittedWorld);
     }

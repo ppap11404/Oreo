@@ -1101,7 +1101,7 @@ fn locate_source(
     theater_name: &str,
 ) -> Option<(String, SharedBytes)> {
     art.find_picture(&source.section, &source.decl, theater_name, |file| {
-        asset_manager.get_shared(file)
+        asset_manager.get_picture_shared(file)
     })
 }
 
