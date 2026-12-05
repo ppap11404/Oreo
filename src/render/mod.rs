@@ -77,6 +77,8 @@ pub(crate) mod radial_indicator;
 pub(crate) mod radiation_beam;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub(crate) mod reshade;
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+pub(crate) mod reshade_qgr;
 pub(crate) mod retained_hud;
 pub(crate) mod scaled_copy;
 pub(crate) mod screen_presentation;

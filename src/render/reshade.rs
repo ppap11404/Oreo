@@ -12,6 +12,7 @@ use wgpu::util::DeviceExt;
 use super::batch::{CameraUniform, SpriteInstance};
 use super::gpu::{GpuContext, block_on};
 use super::laser::LaserDraw;
+use super::reshade_qgr::{Emission, Emitter, QgrEffects};
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::terrain::{TILE_HEIGHT, TILE_WIDTH};
 use crate::rules::terrain_rules::LandType;
@@ -19,9 +20,9 @@ use crate::rules::terrain_rules::LandType;
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub(crate) struct Quad {
-    bounds: [f32; 4],
-    args: [f32; 4],
-    params: [f32; 4],
+    pub(super) bounds: [f32; 4],
+    pub(super) args: [f32; 4],
+    pub(super) params: [f32; 4],
 }
 
 #[repr(C)]
@@ -39,6 +40,7 @@ pub(crate) struct Effects {
     water: Option<wgpu::RenderPipeline>,
     laser: Option<wgpu::RenderPipeline>,
     custom: Option<wgpu::RenderPipeline>,
+    qgr: Option<QgrEffects>,
 }
 
 #[derive(Clone, Copy)]
@@ -52,7 +54,8 @@ impl Effects {
     pub(crate) fn load(gpu: &GpuContext) -> Option<Self> {
         let preset = std::env::var_os("VERA20K_RESHADE").is_some_and(|value| value == "1");
         let custom = std::env::var_os("VERA20K_RESHADE_HLSL").filter(|value| !value.is_empty());
-        if !preset && custom.is_none() {
+        let qgr = QgrEffects::requested();
+        if !preset && custom.is_none() && !qgr {
             return None;
         }
         let compiler = std::env::var_os("VERA20K_DXC").unwrap_or_else(|| "dxc".into());
@@ -61,6 +64,7 @@ impl Effects {
             Path::new(&compiler),
             preset,
             custom.as_deref().map(Path::new),
+            qgr,
         ) {
             Ok(effects) => Some(effects),
             Err(error) => {
@@ -70,7 +74,13 @@ impl Effects {
         }
     }
 
-    fn new(gpu: &GpuContext, compiler: &Path, preset: bool, custom: Option<&Path>) -> Result<Self> {
+    fn new(
+        gpu: &GpuContext,
+        compiler: &Path,
+        preset: bool,
+        custom: Option<&Path>,
+        qgr: bool,
+    ) -> Result<Self> {
         let stage_dir = tempfile::tempdir().context("create HLSL compilation directory")?;
         let dir = stage_dir.path();
         std::fs::write(
@@ -147,8 +157,11 @@ impl Effects {
             .flatten();
         let laser = preset.then(|| load(&builtin, "BlitLaser")).flatten();
         let custom = custom.and_then(|source| load(source, "main"));
+        let qgr = qgr
+            .then(|| QgrEffects::load(gpu, compiler, dir, &layout, &vertex))
+            .flatten();
         ensure!(
-            water.is_some() || laser.is_some() || custom.is_some(),
+            water.is_some() || laser.is_some() || custom.is_some() || qgr.is_some(),
             "no shader loaded"
         );
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -164,7 +177,39 @@ impl Effects {
             water,
             laser,
             custom,
+            qgr,
         })
+    }
+
+    pub(crate) fn bloom_emission(&self, name: &str) -> Option<Emission> {
+        self.qgr.as_ref()?.emission(name)
+    }
+
+    pub(crate) fn indexed_bloom_enabled(&self) -> bool {
+        self.qgr.as_ref().is_some_and(QgrEffects::bloom_enabled)
+    }
+
+    pub(crate) fn encode_qgr(
+        &self,
+        gpu: &GpuContext,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::Texture,
+        viewport: [u32; 4],
+        camera: CameraUniform,
+        seconds: f32,
+        atlas: Option<&super::sprite_atlas::SpriteAtlas>,
+        emitters: &[Emitter],
+    ) {
+        let Some(qgr) = &self.qgr else { return };
+        if viewport[2] == 0 || viewport[3] == 0 {
+            return;
+        }
+        let device = gpu.device();
+        let scratch = self.scratch(device, target);
+        let group = self.frame_group(device, &scratch, viewport, camera, seconds);
+        qgr.encode(
+            gpu, encoder, target, &scratch, &group, viewport, atlas, emitters,
+        );
     }
 
     fn pipeline(&self, stage: Stage) -> Option<&wgpu::RenderPipeline> {
@@ -197,60 +242,15 @@ impl Effects {
         let Some(pipeline) = self.pipeline(stage) else {
             return;
         };
-        let extent = target.size();
         let device = gpu.device();
-        let mut scratch = self.scratch.borrow_mut();
-        if scratch
-            .as_ref()
-            .is_none_or(|texture| texture.size() != extent)
-        {
-            *scratch = Some(device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("ReShade color snapshot"),
-                size: extent,
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: target.format(),
-                usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
-            }));
-        }
-        let scratch = scratch.as_ref().expect("allocated for this extent");
-        let frame = Frame {
-            target_time: [extent.width as f32, extent.height as f32, seconds, 0.0],
-            viewport: viewport.map(|value| value as f32),
-            camera: [camera.camera_pos[0], camera.camera_pos[1], camera.zoom, 0.0],
-        };
-        let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("ReShade frame"),
-            contents: bytemuck::bytes_of(&frame),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
-        let instances = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("ReShade quads"),
-            contents: bytemuck::cast_slice(quads),
-            usage: wgpu::BufferUsages::VERTEX,
-        });
-        let input = scratch.create_view(&Default::default());
-        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("ReShade"),
-            layout: &self.layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&input),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: uniform.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::Sampler(&self.sampler),
-                },
-            ],
-        });
-        encoder.copy_texture_to_texture(target.as_image_copy(), scratch.as_image_copy(), extent);
+        let scratch = self.scratch(device, target);
+        let group = self.frame_group(device, &scratch, viewport, camera, seconds);
+        let instances = quad_buffer(device, quads);
+        encoder.copy_texture_to_texture(
+            target.as_image_copy(),
+            scratch.as_image_copy(),
+            target.size(),
+        );
         let output = target.create_view(&Default::default());
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("ReShade battlefield"),
@@ -271,9 +271,78 @@ impl Effects {
         pass.set_vertex_buffer(0, instances.slice(..));
         pass.draw(0..6, 0..quads.len() as u32);
     }
+
+    fn scratch(&self, device: &wgpu::Device, target: &wgpu::Texture) -> wgpu::Texture {
+        let extent = target.size();
+        let mut scratch = self.scratch.borrow_mut();
+        if scratch
+            .as_ref()
+            .is_none_or(|texture| texture.size() != extent || texture.format() != target.format())
+        {
+            *scratch = Some(device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("ReShade color snapshot"),
+                size: extent,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: target.format(),
+                usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            }));
+        }
+        scratch.as_ref().expect("allocated for this extent").clone()
+    }
+
+    fn frame_group(
+        &self,
+        device: &wgpu::Device,
+        scratch: &wgpu::Texture,
+        viewport: [u32; 4],
+        camera: CameraUniform,
+        seconds: f32,
+    ) -> wgpu::BindGroup {
+        let extent = scratch.size();
+        let frame = Frame {
+            target_time: [extent.width as f32, extent.height as f32, seconds, 0.0],
+            viewport: viewport.map(|value| value as f32),
+            camera: [camera.camera_pos[0], camera.camera_pos[1], camera.zoom, 0.0],
+        };
+        let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("ReShade frame"),
+            contents: bytemuck::bytes_of(&frame),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let input = scratch.create_view(&Default::default());
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("ReShade"),
+            layout: &self.layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&input),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: uniform.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                },
+            ],
+        })
+    }
 }
 
-fn compile(compiler: &Path, dir: &Path, source: &Path, entry: &str) -> Result<Vec<u8>> {
+pub(super) fn quad_buffer(device: &wgpu::Device, quads: &[Quad]) -> wgpu::Buffer {
+    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("ReShade quads"),
+        contents: bytemuck::cast_slice(quads),
+        usage: wgpu::BufferUsages::VERTEX,
+    })
+}
+
+pub(super) fn compile(compiler: &Path, dir: &Path, source: &Path, entry: &str) -> Result<Vec<u8>> {
     let artifact = dir.join(format!("{entry}.spv"));
     let mut command = Command::new(compiler);
     command
@@ -314,7 +383,7 @@ fn compile(compiler: &Path, dir: &Path, source: &Path, entry: &str) -> Result<Ve
     Ok(code)
 }
 
-fn create_pipeline(
+pub(super) fn create_pipeline(
     device: &wgpu::Device,
     format: wgpu::TextureFormat,
     layout: &wgpu::PipelineLayout,
@@ -362,7 +431,7 @@ fn create_pipeline(
     Ok(pipeline)
 }
 
-fn pixel_corner(position: f32, camera: f32, zoom: f32) -> f32 {
+pub(super) fn pixel_corner(position: f32, camera: f32, zoom: f32) -> f32 {
     (position - camera + 0.5).floor() * zoom + if zoom == 1.0 { 0.0 } else { 0.015625 }
 }
 

@@ -28,4 +28,16 @@ float4 main(VeraPixel input) : SV_Target
 
 保存为 `desaturate.hlsl`，将 `$env:VERA20K_RESHADE_HLSL` 指向它的绝对路径。引擎自动提供 HLSL 头文件。采样和输出使用线性 RGB，采样坐标以合成纹理像素为单位，`input.local` 是战场内的 0–1 坐标。头文件还提供战场矩形、游戏时钟和摄像机信息。后处理在战场范围内、血条和侧栏绘制前运行。
 
-现有范围是两个原生重写的视觉效果和一个自定义 HLSL 像素通道。旧版 `.fx` 技术体、ReShade 叠加菜单、旧插件私有语义、对象级动画及激光着色器、贴图包、网格和地图触发动作需单独移植。
+## QGR 的云层和索引泛光
+
+两个选项可以各自启用，也可以叠加。启动时使用同一个 DXC 编译 HLSL。
+
+```powershell
+$env:VERA20K_QGR_CLOUD = 'D:\QGR\reshade-shaders\Textures\cloud_map.jpg'
+$env:VERA20K_QGR_BLOOM_ART = 'D:\QGR\artmd.ini'
+```
+
+- `CloudMapMag` 读取 QGR 的原始云图，按战场坐标和时间滚动，应用云影和沿固定光照方向的柔光。QGR 默认云采样分支直接读取云图，跳过旧插件的深度调试通道。
+- `IndexedNeoBloom` 从指定 ART 读 `FXLightEnable`、`FXLightMaskValue`、`FXLightMaskValueHigh`。可见动画按动画类型匹配，透明的 SHP 像素跳过泛光提取。省略强度时取 94，省略索引时使用白色滤镜。提取、水平模糊、垂直模糊和最终合成为独立通道。战场还应用 QGR 预设的昼夜系数。
+
+这两个效果在血条和侧栏之前合成。云光和模糊核采用简化实现。索引泛光当前覆盖普通 SHP 动画，旧插件的纹理动画遮罩、每像素深度遮挡和镜头污渍需单独接入。该 QGR 预设本身关闭了镜头污渍、曝光适应和深度泛光。旧版 `.fx` 技术体、ReShade 叠加菜单、对象级着色器和地图触发动作也需单独移植。
