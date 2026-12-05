@@ -2055,7 +2055,7 @@ pub fn composite_unit_vxl_cpu(
 
 /// The parts, body first, rasterized and depth-composited; one part is its
 /// own image. `depth` rasterizes each part in turn on the shared depth map.
-fn composite_parts(
+pub(crate) fn composite_parts(
     parts: &[(&VxlFile, Option<&HvaFile>)],
     params: &VxlRenderParams,
     vpl: Option<&VplFile>,

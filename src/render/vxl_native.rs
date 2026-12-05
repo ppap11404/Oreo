@@ -574,7 +574,7 @@ fn prepare_lit(
     // normal mode from limb zero, not switched for every limb.
     let normals_mode = vxl.limbs.first()?.normals_mode;
     let rotation = glam::Mat3::from_mat4(draw_matrix);
-    Some((geometry, params.lighting.pages(normals_mode, rotation)))
+    Some((geometry, params.lighting_pages(normals_mode, rotation)))
 }
 
 /// A crop inside the 256-square buffer, which [`PreparedDraw::crop_indices`]

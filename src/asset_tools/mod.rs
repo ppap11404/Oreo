@@ -82,3 +82,6 @@ mod tests {
         assert_eq!(sanitise_name("", "sound"), "sound");
     }
 }
+
+#[cfg(windows)]
+pub mod vxl_preview;
