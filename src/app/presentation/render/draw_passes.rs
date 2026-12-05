@@ -79,6 +79,8 @@ pub(super) struct DrawPassData<'a> {
     pub reshade_terrain_walk: &'a [u32],
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     pub reshade_seconds: f32,
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    pub qgr_emitters: &'a [crate::render::reshade_qgr::Emitter],
     pub persistent_lights: std::ops::Range<usize>,
     pub sidebar_unavailable: &'a [SpriteInstance],
     pub sidebar_flash: &'a [SpriteInstance],
@@ -1026,6 +1028,18 @@ pub(super) fn dispatch_draw_passes(
             data.reshade_seconds,
             data.reshade_lasers,
         );
+        if let Some(effects) = &renderer.reshade {
+            effects.encode_qgr(
+                &renderer.gpu,
+                encoder,
+                renderer.game_frame_texture(),
+                viewport,
+                renderer.batch_renderer.camera_uniform(),
+                data.reshade_seconds,
+                match_state.match_presentation.sprite_atlas.as_ref(),
+                data.qgr_emitters,
+            );
+        }
         encode_reshade(
             renderer,
             encoder,

@@ -1179,6 +1179,8 @@ pub(crate) fn render_game(
             reshade_terrain_walk: &world.terrain.walk,
             #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             reshade_seconds: clock_ms as f32 * 0.001,
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+            qgr_emitters: &world.qgr_emitters,
             persistent_lights,
             sidebar_unavailable: &sidebar.unavailable,
             sidebar_flash: &sidebar.flash,
