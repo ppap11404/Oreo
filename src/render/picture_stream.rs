@@ -700,8 +700,8 @@ struct HdTile {
     scale: u32,
     extent: [u32; 2],
     levels: u32,
-    color: Vec<u8>,
-    house: Vec<u8>,
+    color: Vec<u16>,
+    house: Vec<u16>,
     indices: Vec<u8>,
 }
 
@@ -725,7 +725,7 @@ impl HdTile {
     }
 
     fn bytes(&self) -> u64 {
-        (self.color.len() + self.house.len() + self.indices.len()) as u64
+        ((self.color.len() + self.house.len()) * 2 + self.indices.len()) as u64
     }
 }
 
@@ -939,14 +939,14 @@ impl PoolPage {
     }
 }
 
-/// An HD page's texture bytes: colour (4) and house layer (2) with their
+/// An HD page's maximum texture bytes: colour (8) and house layer (4) with their
 /// mip levels, index plane (1) at level 0.
 fn page_bytes(side: u32, scale: u32) -> u64 {
     let side = u64::from(side);
     let levels: u64 = (0..page_levels(scale))
         .map(|level| (side >> level) * (side >> level))
         .sum();
-    levels * 6 + side * side
+    levels * 12 + side * side
 }
 
 impl PagePool {

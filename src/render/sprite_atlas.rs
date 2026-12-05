@@ -1814,7 +1814,15 @@ impl<'r> EntityAtlasCoverage<'r> {
                 .resolved_terrain()
                 .into_iter()
                 .flat_map(|terrain| terrain.tile_animations())
-                .map(|anim| anim.anim_name.to_ascii_uppercase())
+                .map(|anim| anim.anim_name.as_str())
+                // The final map sweep can rebuild a terrain animation after
+                // discarding the initial tile-attachment records.
+                .chain(
+                    sim.anims()
+                        .filter(|(_, anim)| anim.terrain_attached() && anim.use_cell_drawer())
+                        .map(|(_, anim)| sim.interner().resolve(anim.type_id())),
+                )
+                .map(str::to_ascii_uppercase)
                 .collect(),
             frozen_keys: rules.map_or_else(HashSet::new, |rules| {
                 fogged_sprite_keys(

@@ -124,13 +124,7 @@ impl HiddenRun {
             Self::Capture(session) => session.drive_before_render(state),
             #[cfg(feature = "video")]
             Self::ReplayVideo(session) => session.drive_before_render(state),
-            Self::Picture(session) => session.drive_before_render(
-                &state.platform,
-                &state.renderer,
-                &state.frontend.screen,
-                &mut state.match_state,
-                &state.settings,
-            ),
+            Self::Picture(session) => session.drive_before_render(state),
         }
     }
 

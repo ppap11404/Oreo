@@ -53,6 +53,8 @@ pub(super) struct WorldInstances {
     pub cell_body_draws: Vec<instances::CellBodyDraw>,
     /// Represented Display parents in their five retained native layer orders.
     pub object_layers: [super::draw_plan_lowering::ObjectLayerPass; 5],
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    pub qgr_emitters: Vec<crate::render::reshade_qgr::Emitter>,
     /// Native separate FoggedObject drawing pass before live building bases.
     pub fogged_objects: super::draw_plan_lowering::ObjectLayerPass,
     /// One BuildingClass::Array-ordered text sweep after Ground2 bodies.
@@ -909,6 +911,34 @@ pub(super) fn build_world_instances(
             &rt.simulation,
         );
     }
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    let qgr_emitters = {
+        use super::draw_plan_lowering::ObjectTexture;
+        use crate::render::reshade_qgr::Emitter;
+        let camera = renderer.batch_renderer.camera_uniform();
+        let mut emitters = Vec::new();
+        if let Some(effects) = &renderer.reshade
+            && effects.indexed_bloom_enabled()
+            && let Some(runtime) = match_state.sim_runtime.presentation()
+        {
+            let sim = &runtime.simulation;
+            for object in planned_objects.iter() {
+                let Some(anim) = sim.anim(object.parent.id) else {
+                    continue;
+                };
+                let Some(emission) = effects.bloom_emission(sim.interner().resolve(anim.type_id()))
+                else {
+                    continue;
+                };
+                for piece in planned_objects.object_pieces(object) {
+                    if let ObjectTexture::ShpPage(page) = piece.target {
+                        emitters.push(Emitter::new(page, &piece.instance, camera, emission));
+                    }
+                }
+            }
+        }
+        emitters
+    };
     let mut object_layers = super::draw_plan_lowering::lower_object_instances(planned_objects);
     let mut fogged_objects = instances::build_fogged_instances(
         platform,
@@ -1010,6 +1040,8 @@ pub(super) fn build_world_instances(
         cell_bodies,
         cell_body_draws,
         object_layers,
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        qgr_emitters,
         fogged_objects,
         building_status_text,
         smudge,

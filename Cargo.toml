@@ -28,6 +28,10 @@ name = "asset"
 path = "src/bin/asset.rs"
 
 [[bin]]
+name = "vxl-viewer"
+path = "src/bin/vxl_viewer.rs"
+
+[[bin]]
 name = "extract-ini"
 path = "src/bin/extract-ini.rs"
 
@@ -160,7 +164,7 @@ raw-window-handle = "0.6"
 # and the startup window's black background (SetClassLongPtrW);
 # `Win32_Graphics_Gdi` adds ClientToScreen (maps the client rect into screen
 # coords) and the stock black brush.
-windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi"] }
+windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_UI_Controls_Dialogs", "Win32_UI_Shell"] }
 # Atlas keys carry an object type name. Already built through winit.
 smol_str = "0.2"
 # bytemuck enables safe transmutation of structs to GPU-friendly byte slices.
@@ -168,6 +172,7 @@ bytemuck = { version = "1", features = ["derive"] }
 
 # --- Shared with vera20k-core ([workspace.dependencies]) ---
 glam = { workspace = true }
+half = "2"
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
@@ -227,6 +232,10 @@ webpki-roots = "1.0"
 # Ed25519 for the updater's signed release manifest (src/app/updater). Already
 # compiled for ureq's rustls, so it adds no crate.
 ring = "0.17"
+
+[target.'cfg(any(windows, target_os = "linux", target_os = "macos"))'.dependencies]
+wgpu = { version = "30.0.1", features = ["spirv"] }
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
 wasm-bindgen = { version = "0.2", optional = true }

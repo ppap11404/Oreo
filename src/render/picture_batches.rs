@@ -96,7 +96,7 @@ impl PictureBatch {
         for ((file, size), (source, frames)) in files {
             // The file was resolved against this same asset manager while
             // gathering the frame IDs.
-            let Some(bytes) = assets.get_shared(&file) else {
+            let Some(bytes) = assets.get_picture_shared(&file) else {
                 continue;
             };
             let estimate = PictureHeader::read(&bytes).map_or(budget, |header| {

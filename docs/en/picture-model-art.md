@@ -132,7 +132,7 @@ Two more keys, VERA-only, declare art that has no `Picture=` section:
 | Key | Section | Value |
 |---|---|---|
 | `CameoPicture=`, `AltCameoPicture=` | the art section Ares reads `CameoPCX=` from (the rules `Image=`'s) | a PNG drawn as the normal and promoted cameo in place of `Cameo=`/`AltCameo=` SHPs and Ares PCX cameos |
-| `PictureFileName=` | a theater INI's `[TileSetNNNN]` | the stem of the set's tile pictures: template NN draws `{PictureFileName}{NN:02}.png`, its suffix siblings `...a.png`, `...b.png` |
+| `PictureFileName=` | a theater INI's `[TileSetNNNN]` | the stem of the set's tile pictures: template NN draws `{PictureFileName}{NN:02}.png` or its WebP/DDS twin, with `a`, `b`, … suffixes for variants |
 
 A cameo picture is 60x48 or a whole multiple of it (2x art is shrunk as a
 picture is); one that cannot be drawn takes the placeholder cameo, as a
@@ -154,7 +154,7 @@ a still WebP is one frame, an animated WebP one frame per `ANMF`, composited
 on its canvas by its blend and dispose flags as an APNG's frames are
 (disposal clears to transparent; the `ANIM` background colour and frame
 durations are ignored). Lossy and lossless frames both read; alpha is kept.
-The format is told by the file's signature, not its name.
+The format is told by the file's signature, not its name. A 16-bit PNG or APNG keeps its samples through sprite frame composition, resizing and mip generation. Supported native devices upload normalized 16-bit picture textures. VERA20K_PICTURE16=1 also uses an experimental linear FP16 composition target, resolved to SDR at presentation.
 
 Every lookup of a picture by a `.png` name (`NAME.png`, `NAME.mask.png`,
 `{PictureFileName}{NN}.png`, `Buildup=` and `BibShape=` names, the interface
@@ -174,7 +174,9 @@ images in a `.glb` model stay PNG only.
   Or the WebP equivalent ([Formats](#formats-png-or-webp)).
 - Frames may be whole-canvas or the optimised regions with blend and dispose
   operations APNG tools write; the engine composites them.
-- Straight RGBA. A pixel at least half covered is drawn.
+- Straight RGBA. The ordinary sprite pipeline blends the picture with
+  the battlefield using its per-pixel alpha. Zero alpha is a hole. Native
+  packed colour effects still use their own compositing rules.
 
 ### Pictures a game folder declares
 
@@ -209,9 +211,38 @@ not change. Without a mask the picture has no house colour and no unlit pixels.
   writes one from a TMP.
 - A pixel at least half covered is drawn; the rest are holes. No mask: a
   tile has no house colour, and its blitter lights every pixel.
+- VERA looks for `.png`, `.webp`, then `.dds`. A DDS is one 2D texture, such
+  as RGBA8, BC1, BC3 or BC7 with straight alpha. Stack the canvases vertically
+  in TMP slot order, including empty slots. For example, three 60×30 slots
+  at 2× need a 120×180 texture. VERA uses the top mip level.
 - Only the colour comes from it. The TMP is still read for everything else
   (height, ramp, land, extra-data placement, Z data, radar colours), so the
   simulation and the tile's Z and occlusion are the TMP's.
+
+### Terrain animation pictures
+
+Use `Tile01Anim=MYFALL` and `Tile01AttachesTo=0` in the theater INI section
+named by a tileset’s `SetName=`. In `[MYFALL]` in `artmd.ini`, set
+`Picture=fall.anim.json` and set the ordinary animation timing and loop keys.
+`PictureSize=` is still the canvas size in game pixels. Place the manifest
+and its PNG, WebP or 2D DDS images at the mod root.
+
+The manifest can describe a sheet (left to right, then top to bottom):
+
+```json
+{"layout":"sheet","file":"fall-sheet.png","frame_size":[96,144],"frame_count":12}
+```
+
+Or a list of still frames of equal size, in playback order:
+
+```json
+{"layout":"sequence","frames":["fall-00.png","fall-01.png","fall-02.png"]}
+```
+
+The picture loader uses the same frames for counting and drawing. Existing
+SHP, APNG and animated WebP declarations still work. `--map-picture … --ticks 8`
+advances the offline preview eight ticks before rendering it, for checking a
+different stage of an animation.
 
 ### Interface art: `NAME.png`
 
@@ -288,8 +319,8 @@ and centring take the game size (the SHP's canvas unless `PictureSize=`
 says otherwise).
 
 - **Placement** is the game pixels' (`GamePictureFrames::stream`): a game
-  pixel is drawn when half its picture pixels are. Each frame is cropped to
-  those pixels and placed as the SHP's frames. What the CPU draws (the
+  pixel keeps the average source alpha. Each frame is cropped to the
+  nontransparent pixels and placed as the SHP's frames. What the CPU draws (the
   radar beacon) takes the game pixels' colour, their mean, with index 1 for
   drawn pixels (240 for the mask's unlit ones).
 - **On the GPU** a strip (`CenteredShapeStrip::from_picture_on_device`) is

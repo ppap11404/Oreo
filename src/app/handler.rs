@@ -3831,9 +3831,23 @@ impl ApplicationHandler for App {
                 &mut state.match_state.match_presentation,
                 &mut state.settings,
             );
-            // cursor lock: the OS drops the clip on focus loss /
-            // Windows key, so re-assert the player's choice every frame while
-            // the window is focused. Presentation-only, never part of the sim.
+            // Let the pointer leave a windowed battle while the in-game menu
+            // or one of its child dialogs is open. Keep the lock preference for
+            // the battlefield and reapply it as soon as the menu closes.
+            use crate::ui::pause_menu::InGameMenuState;
+            let release_for_menu = state.frontend.screen == GameScreen::InGame
+                && state.platform.window.fullscreen().is_none()
+                && matches!(
+                    state.match_state.match_presentation.in_game_menu,
+                    InGameMenuState::Menu
+                        | InGameMenuState::AbortConfirm
+                        | InGameMenuState::Sound
+                        | InGameMenuState::Keyboard
+                        | InGameMenuState::SavedGame(_)
+                );
+            state
+                .platform
+                .set_cursor_released_for_menu(release_for_menu);
             state.platform.reassert_cursor_confinement();
             // Captures keep their sealed input; they never ask for an IME.
             // The browser's composed text waits with the window events a

@@ -1,14 +1,14 @@
 //! The hidden `--map-picture` run. It loads one map the way the
 //! `RA2_QUICKPLAY` sandbox does (a Battle with one house and no starting
-//! forces), with the shroud and fog off, never advances it, and moves the
-//! camera across the picture's rectangle, keeping one production frame at
-//! each place. The frames' battlefields are shrunk into a picture
+//! forces), with the shroud and fog off. A tooling request may advance a
+//! fixed number of simulation ticks before the camera moves across the
+//! picture's rectangle, keeping one production frame at each place. The
+//! frames' battlefields are shrunk into a picture
 //! ([`super::canvas`]). The menus keep the part showing the place of the
 //! map's own preview ([`super::placement`]), its ore and gem fields marked
 //! ([`resource_fields`]); `--area view` keeps all of it unmarked, with the
-//! start markers' JSON when asked ([`write_markers`]). Either is
-//! written as a PNG. Nothing here touches simulation state; the process ends
-//! with the picture.
+//! start markers' JSON when asked ([`write_markers`]). Both are written as
+//! PNGs. The hidden process ends when the picture is complete.
 
 use anyhow::{Context, Result, bail, ensure};
 
@@ -141,26 +141,32 @@ impl MapPictureSession {
     }
 
     /// Wait for the battle, then put the camera where the next frame goes.
-    pub(crate) fn drive_before_render(
-        &mut self,
-        platform: &crate::app::PlatformState,
-        renderer: &crate::app::renderer_state::RendererState,
-        screen: &GameScreen,
-        match_state: &mut crate::app::match_runtime::state::MatchState,
-        settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
-    ) -> Result<()> {
+    pub(crate) fn drive_before_render(&mut self, state: &mut crate::app::AppState) -> Result<()> {
         ensure!(self.outcome.is_none(), "the map picture already ended");
         ensure!(
             self.started_at.elapsed() < TIMEOUT,
             "the map picture took longer than {} seconds",
             TIMEOUT.as_secs()
         );
-        match screen {
+        match &state.frontend.screen {
             GameScreen::Loading => return Ok(()),
             GameScreen::InGame => {}
             GameScreen::MissionResult { title, detail } => bail!("{title}: {detail}"),
             _ => bail!("{} did not load", self.request.map),
         }
+        if self.plan.is_none() {
+            for _ in 0..self.request.ticks {
+                crate::app::match_runtime::sim_tick::advance_map_picture_step(state)
+                    .context("advance the offline map preview")?;
+            }
+        }
+        let (platform, renderer, screen, match_state, settings) = (
+            &state.platform,
+            &state.renderer,
+            &state.frontend.screen,
+            &mut state.match_state,
+            &state.settings,
+        );
         if self.plan.is_none() {
             self.plan = Some(self.plan(platform, renderer, screen, match_state, settings)?);
             // The battle starts with the cursor at the battlefield's centre

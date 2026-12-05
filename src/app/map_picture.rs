@@ -55,7 +55,8 @@ const PICTURE_VERSION: u32 = 1;
 
 /// One hidden run's job: `vera20k --map-picture <map> --sha256 <hex> --output
 /// <png>`, and for tools/map_render.py `--area view`, `--max-size <w>x<h>` and
-/// with `--area view` `--markers <json>`.
+/// with `--area view` `--markers <json>`. `--ticks <n>` advances the isolated
+/// simulation before rendering; menus leave it at the starting tick.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MapPictureRequest {
     /// The map as the menus name it, or a path, found the way a game finds it.
@@ -68,6 +69,8 @@ pub struct MapPictureRequest {
     area: PictureArea,
     /// The largest picture; the menus' [`canvas::MAX_PICTURE`] unless asked.
     max_size: (u32, u32),
+    /// Deterministic offline ticks to advance before drawing the whole image.
+    ticks: u32,
     /// Where the start markers' JSON goes, when asked ([`session`]).
     markers: Option<PathBuf>,
     /// The parent game's temporary mod files, borrowed for this picture.
@@ -95,6 +98,7 @@ impl MapPictureRequest {
             output,
             area: PictureArea::Preview,
             max_size: canvas::MAX_PICTURE,
+            ticks: 0,
             markers: None,
             prepared_mod: None,
         }
@@ -253,8 +257,8 @@ pub(crate) fn parse_args(args: Vec<OsString>) -> Result<MapPictureRequest> {
         .context("missing map after --map-picture")?
         .into_string()
         .map_err(|_| anyhow::anyhow!("the map name is not valid UTF-8"))?;
-    let (mut sha256, mut output, mut area, mut max_size, mut markers, mut prepared_mod) =
-        (None, None, None, None, None, None);
+    let (mut sha256, mut output, mut area, mut max_size, mut markers, mut prepared_mod, mut ticks) =
+        (None, None, None, None, None, None, None);
     while let Some(flag) = args.next() {
         // The parent's RA2 mode (`pictures::start`), which
         // `util::ra2_launch::configure` has already read.
@@ -269,6 +273,7 @@ pub(crate) fn parse_args(args: Vec<OsString>) -> Result<MapPictureRequest> {
             Some("--output") => &mut output,
             Some("--area") => &mut area,
             Some("--max-size") => &mut max_size,
+            Some("--ticks") => &mut ticks,
             Some("--markers") => &mut markers,
             Some("--prepared-mod") => &mut prepared_mod,
             _ => bail!("unknown map-picture option {}", flag.to_string_lossy()),
@@ -312,6 +317,14 @@ pub(crate) fn parse_args(args: Vec<OsString>) -> Result<MapPictureRequest> {
         output: output.context("missing --output")?.into(),
         area,
         max_size,
+        ticks: match ticks {
+            None => 0,
+            Some(ticks) => ticks
+                .to_str()
+                .and_then(|value| value.parse::<u32>().ok())
+                .filter(|&ticks| ticks <= 120)
+                .context("--ticks must be between 0 and 120")?,
+        },
         markers: markers.map(PathBuf::from),
         prepared_mod: prepared_mod.map(PathBuf::from),
     })
@@ -333,6 +346,9 @@ impl MapPictureRequest {
         if self.max_size != canvas::MAX_PICTURE {
             let (width, height) = self.max_size;
             args.extend(["--max-size".into(), format!("{width}x{height}").into()]);
+        }
+        if self.ticks != 0 {
+            args.extend(["--ticks".into(), self.ticks.to_string().into()]);
         }
         if let Some(markers) = &self.markers {
             args.extend(["--markers".into(), markers.clone().into()]);
@@ -452,6 +468,7 @@ mod tests {
         let tool = MapPictureRequest {
             area: PictureArea::View,
             max_size: (1200, 1200),
+            ticks: 12,
             markers: Some(PathBuf::from("markers.json")),
             prepared_mod: Some(PathBuf::from("prepared files")),
             ..menus

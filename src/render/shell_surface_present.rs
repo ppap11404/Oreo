@@ -333,6 +333,7 @@ fn encoded_surface_format(surface_format: wgpu::TextureFormat) -> Result<wgpu::T
         wgpu::TextureFormat::Bgra8UnormSrgb | wgpu::TextureFormat::Rgba8UnormSrgb => {
             Ok(surface_format.remove_srgb_suffix())
         }
+        wgpu::TextureFormat::Rgba16Float => Ok(surface_format),
         _ => bail!(
             "exact stock-shell presentation requires an sRGB BGRA8/RGBA8 \
              swapchain, selected {surface_format:?}"
@@ -515,7 +516,23 @@ fn create_pipeline(
     bind_group_layout: &wgpu::BindGroupLayout,
     encoded_format: wgpu::TextureFormat,
 ) -> wgpu::RenderPipeline {
-    let source = shader_source(super::gpu::webgl_fallback(device));
+    let source = if encoded_format == wgpu::TextureFormat::Rgba16Float {
+        super::webgl::encoded_shader(
+            SHADER_SOURCE,
+            &[
+                (
+                    "let encoded = textureLoad(source, pixel, 0);",
+                    "let encoded = fallback_load_encoded(textureLoad(source, pixel, 0));",
+                ),
+                (
+                    "return vec4f(presented) / 255.0;",
+                    "return fallback_store_encoded(vec4f(presented) / 255.0);",
+                ),
+            ],
+        )
+    } else {
+        shader_source(super::gpu::webgl_fallback(device))
+    };
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("Stock shell RGB565 presentation shader"),
         source: wgpu::ShaderSource::Wgsl(source.into()),
@@ -561,7 +578,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_copy_compatible_color_srgb_surface_formats_are_accepted() {
+    fn composition_accepts_srgb_and_linear_fp16_formats() {
         assert_eq!(
             encoded_surface_format(wgpu::TextureFormat::Bgra8UnormSrgb).unwrap(),
             wgpu::TextureFormat::Bgra8Unorm
@@ -571,7 +588,10 @@ mod tests {
             wgpu::TextureFormat::Rgba8Unorm
         );
         assert!(encoded_surface_format(wgpu::TextureFormat::Bgra8Unorm).is_err());
-        assert!(encoded_surface_format(wgpu::TextureFormat::Rgba16Float).is_err());
+        assert_eq!(
+            encoded_surface_format(wgpu::TextureFormat::Rgba16Float).unwrap(),
+            wgpu::TextureFormat::Rgba16Float
+        );
     }
 
     #[test]

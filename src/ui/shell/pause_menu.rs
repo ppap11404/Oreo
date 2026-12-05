@@ -39,6 +39,8 @@ pub enum PauseMenuButton {
     /// gamemd opens from BBB's 0x52C. [`PauseMenuLayout::add_options_button`]
     /// places it under the Options button where the sidebar has a row for it.
     Keyboard,
+    /// Local terrain inspection in an offline match.
+    RevealTerrain,
 }
 
 impl PauseMenuButton {
@@ -50,7 +52,7 @@ impl PauseMenuButton {
         Self::Abort,
         Self::Resume,
     ];
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::GameControls,
         Self::Load,
         Self::Save,
@@ -59,6 +61,7 @@ impl PauseMenuButton {
         Self::Resume,
         Self::SharedPause,
         Self::Keyboard,
+        Self::RevealTerrain,
     ];
 }
 
@@ -101,6 +104,7 @@ impl PauseMenuTemplate {
         match button {
             PauseMenuButton::SharedPause => 0x7E60,
             PauseMenuButton::Keyboard => 0x7E61,
+            PauseMenuButton::RevealTerrain => 0x7E62,
             button => self.control(button).map_or(0, |control| control.id),
         }
     }
@@ -217,9 +221,21 @@ const RESUME: (&str, &str) = ("GUI:ResumeMission", "Resume Mission");
 /// B5 in [`PauseMenuButton::NATIVE`] order.
 const B5_BUTTONS: [PauseMenuControl; 6] = [
     button(0x521, GAME_CONTROLS, "STT:IGSingleOptButtonControls"),
-    button(0x51e, ("GUI:LoadGame", "Load Game"), "STT:IGSingleOptButtonLoad"),
-    button(0x51f, ("GUI:SaveGame", "Save Game"), "STT:IGSingleOptButtonSave"),
-    button(0x520, ("GUI:DeleteGame", "Delete Game"), "STT:IGSingleOptButtonDelete"),
+    button(
+        0x51e,
+        ("GUI:LoadGame", "Load Game"),
+        "STT:IGSingleOptButtonLoad",
+    ),
+    button(
+        0x51f,
+        ("GUI:SaveGame", "Save Game"),
+        "STT:IGSingleOptButtonSave",
+    ),
+    button(
+        0x520,
+        ("GUI:DeleteGame", "Delete Game"),
+        "STT:IGSingleOptButtonDelete",
+    ),
     button(0x522, ABORT, "STT:IGSingleOptButtonAbort"),
     button(0x686, RESUME, "STT:IGSingleOptButtonBack"),
 ];
@@ -338,7 +354,7 @@ pub const OPTIONS_COLUMN: usize = 8;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PauseMenuLayout {
     pub template: PauseMenuTemplate,
-    buttons: [Option<RectPx>; 8],
+    buttons: [Option<RectPx>; 9],
     /// The rows of the Options page's own sidebar buttons, of which
     /// [`Self::page_column`] gives the first `shown_rows`.
     page_rows: [RectPx; OPTIONS_COLUMN],
@@ -358,7 +374,11 @@ impl PauseMenuLayout {
         self.template
             .buttons()
             .iter()
-            .chain([&PauseMenuButton::SharedPause, &PauseMenuButton::Keyboard])
+            .chain([
+                &PauseMenuButton::SharedPause,
+                &PauseMenuButton::Keyboard,
+                &PauseMenuButton::RevealTerrain,
+            ])
             .filter_map(|button| Some((*button, self.button(*button)?)))
     }
 
@@ -402,10 +422,11 @@ impl PauseMenuLayout {
     /// sidebar. BBA and FF keep a row for the relay's button whether or not
     /// it shows.
     ///
-    /// Keyboard takes the row under Options when one is left, as it is in
+    /// The terrain viewer can insert its reveal toggle after Options.
+    /// Keyboard takes the next row when one is left, as it is in
     /// every stock frame. Without one, the Game Controls page holds the
     /// button instead.
-    pub fn add_options_button(&mut self) {
+    pub fn add_options_button(&mut self, terrain_view: bool) {
         if self.shown_rows.is_some() {
             return;
         }
@@ -426,18 +447,24 @@ impl PauseMenuLayout {
         // 60B000's rows are one button high.
         let rows = usize::try_from((resume.y - controls.y) / controls.h.max(1)).unwrap_or(0);
         let free = rows.saturating_sub(1 + below);
-        let shown = free.min(1);
-        let keyboard = free > 1;
+        let reveal = terrain_view && self.template == PauseMenuTemplate::Offline && free > 0;
+        let shown = (free - usize::from(reveal)).min(1);
+        let keyboard = free > shown + usize::from(reveal);
         let rows_down = |rect: RectPx, rows: usize| rect.translate(0, rows as i32 * controls.h);
         for button in PauseMenuButton::ALL.iter().filter(|b| moved(*b)) {
             if let Some(rect) = self.buttons[*button as usize].as_mut() {
-                *rect = rows_down(*rect, shown + usize::from(keyboard));
+                *rect = rows_down(*rect, shown + usize::from(reveal) + usize::from(keyboard));
             }
         }
         self.page_rows = std::array::from_fn(|row| rows_down(controls, row + 1));
         self.shown_rows = Some(shown);
+        if reveal {
+            self.buttons[PauseMenuButton::RevealTerrain as usize] =
+                Some(rows_down(controls, shown + 1));
+        }
         if keyboard {
-            self.buttons[PauseMenuButton::Keyboard as usize] = Some(rows_down(controls, shown + 1));
+            self.buttons[PauseMenuButton::Keyboard as usize] =
+                Some(rows_down(controls, shown + usize::from(reveal) + 1));
         }
     }
 
@@ -466,7 +493,7 @@ impl PauseMenuLayout {
             }
         });
         self.shown_rows = Some(OPTIONS_COLUMN);
-        self.buttons = [None; 8];
+        self.buttons = [None; 9];
     }
 
     /// FF's group heads the Game Options page, which VERA shows on the left of
@@ -506,10 +533,15 @@ pub fn spec(template: PauseMenuTemplate, positions: [i32; 2], keyboard_help: &st
     let buttons = template
         .buttons()
         .iter()
-        .chain([&PauseMenuButton::SharedPause, &PauseMenuButton::Keyboard])
+        .chain([
+            &PauseMenuButton::SharedPause,
+            &PauseMenuButton::Keyboard,
+            &PauseMenuButton::RevealTerrain,
+        ])
         .map(|button| {
             let help = match button {
                 PauseMenuButton::Keyboard => Some(keyboard_help),
+                PauseMenuButton::RevealTerrain => Some("VERA:RevealTerrainHelp"),
                 button => template.control(*button).and_then(|control| control.help),
             };
             NodeSpec::new(NodeKind::Button)
@@ -581,7 +613,7 @@ pub fn pause_menu_layout(
     template: PauseMenuTemplate,
 ) -> PauseMenuLayout {
     let rects = layout_data::in_game(template.section(), &shell, width, height, button_size);
-    let mut buttons = [None; 8];
+    let mut buttons = [None; 9];
     for button in template.buttons() {
         buttons[*button as usize] = rects.get(template.id(*button));
     }
@@ -717,8 +749,8 @@ mod tests {
             let native = menu(PauseMenuTemplate::Offline);
             assert!(native.page_column().is_empty());
             let mut b5 = native;
-            b5.add_options_button();
-            b5.add_options_button();
+            b5.add_options_button(false);
+            b5.add_options_button(false);
             assert_eq!(b5.page_column(), [row(1)]);
             assert_eq!(b5.button(Keyboard), Some(row(2)));
             assert_eq!(b5.button(GameControls), Some(row(0)));
@@ -731,11 +763,11 @@ mod tests {
 
             for template in [PauseMenuTemplate::Network, PauseMenuTemplate::Internet] {
                 let mut button_first = menu(template);
-                button_first.add_options_button();
+                button_first.add_options_button(false);
                 button_first.enable_shared_pause();
                 let mut relay_first = menu(template);
                 relay_first.enable_shared_pause();
-                relay_first.add_options_button();
+                relay_first.add_options_button(false);
                 assert_eq!(button_first, relay_first);
                 assert_eq!(button_first.page_column(), [row(1)]);
                 assert_eq!(button_first.button(Keyboard), Some(row(2)));

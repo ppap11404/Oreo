@@ -157,6 +157,7 @@ flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 # APNG headers in the core crate: their frame counts reach the simulation as an
 # SHP header's do. `png` is already in the lock via `image`.
 png = "0.18"
+dds = { version = "0.2", default-features = false }
 
 # --- Opus audio overrides ---
 # `<name>.opus` files that replace retail sounds and music (docs/en/opus-audio.md).
