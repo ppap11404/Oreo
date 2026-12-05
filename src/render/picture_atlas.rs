@@ -112,31 +112,31 @@ impl Eq for PictureBytes {}
 /// (`FrameStream`): memory stays at a couple of canvases whatever the frame
 /// count, so no picture is too large to read.
 pub(crate) struct PictureFrameStream<'a> {
-    picture: FrameStream<'a>,
+    picture: crate::assets::picture_file::FrameStream16<'a>,
     mask: Option<FrameStream<'a>>,
 }
 
 impl<'a> PictureFrameStream<'a> {
     pub(crate) fn new(bytes: &'a PictureBytes) -> Result<Self, PictureError> {
         Ok(Self {
-            picture: FrameStream::new(&bytes.picture)?,
+            picture: crate::assets::picture_file::FrameStream16::new(&bytes.picture)?,
             mask: bytes.mask.as_deref().map(FrameStream::new).transpose()?,
         })
     }
 
     /// The picture's canvas in its own pixels.
     pub(crate) fn size(&self) -> [u32; 2] {
-        self.picture.size()
+        self.picture.size
     }
 
     pub(crate) fn frame_count(&self) -> usize {
-        self.picture.frame_count()
+        self.picture.frame_count
     }
 
     /// The next frame's RGBA and its mask's; None past the last frame. A
     /// mask that ends first is an error.
     #[allow(clippy::type_complexity)]
-    pub(crate) fn next_frame(&mut self) -> Option<Result<(&[u8], Option<&[u8]>), PictureError>> {
+    pub(crate) fn next_frame(&mut self) -> Option<Result<(&[u16], Option<&[u8]>), PictureError>> {
         let picture = match self.picture.next_frame()? {
             Ok(frame) => frame,
             Err(error) => return Some(Err(error)),
@@ -175,7 +175,7 @@ enum MaskClass {
 }
 
 /// A picture's frames on the `PictureSize=` canvas at game pixels (straight
-/// RGBA with binary alpha, the mask's class of each pixel), which is what the
+/// RGBA16 with per-pixel alpha, the mask's class of each pixel), which is what the
 /// game reads, CPU consumers draw and the atlas keeps on the GPU for good;
 /// and the file they were shrunk from, whose frames at the picture's own
 /// resolution are streamed from it again when needed
@@ -201,7 +201,7 @@ pub(crate) struct HdSource {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct GameFrame {
-    rgba: Vec<u8>,
+    rgba: Vec<u16>,
     classes: Vec<MaskClass>,
 }
 
@@ -230,17 +230,17 @@ pub(crate) struct PageSprite {
     pub scale: u32,
     /// `size` times `scale`.
     pub texel_size: [u32; 2],
-    pub rgba: Vec<u8>,
+    pub rgba: Vec<u16>,
     pub indices: Vec<u8>,
     /// For [`HouseColor::Deferred`], the house layer: per texel, its ramp
-    /// step times [`HOUSE_LAYER_STEP`] and 255 for a house-colour texel
+    /// step times [`HOUSE_LAYER_STEP`] and alpha for a house-colour texel
     /// (whose RGBA is black), 0 and 0 elsewhere; premultiplied, so the draw
     /// adds the owner's colour by coverage.
-    pub house: Option<Vec<u8>>,
+    pub house: Option<Vec<u16>>,
 }
 
 /// A ramp step's value on the house layer: step 15 is 255.
-pub(crate) const HOUSE_LAYER_STEP: u8 = 17;
+pub(crate) const HOUSE_LAYER_STEP: u16 = 4369;
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum PictureArtError {
@@ -265,10 +265,9 @@ impl GamePictureFrames {
     /// Shrink the picture `bytes` holds, and its mask when it has one, to
     /// `canvas` game pixels, a frame at a time as the file is read (each
     /// frame at the picture's resolution is dropped once shrunk). A game
-    /// pixel is drawn when at least half the picture pixels it covers are;
-    /// its colour is their coverage-weighted mean, and it takes the class
-    /// most of its covered pixels have. Without `canvas` the picture is 1x
-    /// art.
+    /// pixel keeps the average source alpha, its coverage-weighted colour,
+    /// and the mask class with the highest alpha weight. Without `canvas`
+    /// the picture is 1x art.
     pub(crate) fn stream(
         bytes: PictureBytes,
         canvas: Option<[u32; 2]>,
@@ -367,15 +366,16 @@ impl GamePictureFrames {
         for y in top..bottom {
             for x in left..right {
                 let at = (y * width + x) as usize;
-                let mut pixel: [u8; 4] = source.rgba[at * 4..at * 4 + 4].try_into().unwrap();
-                let index = match (pixel[3], source.classes[at]) {
+                let mut pixel: [u8; 4] =
+                    std::array::from_fn(|channel| to_color8(source.rgba[at * 4 + channel]));
+                let index = match (source.rgba[at * 4 + 3], source.classes[at]) {
                     (0, _) => 0,
                     (_, MaskClass::Unlit) => UNLIT_INDEX,
                     (_, MaskClass::House) => match house {
                         HouseColor::Own => LIT_INDEX,
                         HouseColor::Baked(ramp) => {
                             let color = ramp[ramp_step(pixel)];
-                            pixel = [color.r, color.g, color.b, 255];
+                            pixel = [color.r, color.g, color.b, pixel[3]];
                             LIT_INDEX
                         }
                         HouseColor::Deferred => HOUSE_INDEX + ramp_step(pixel) as u8,
@@ -518,7 +518,7 @@ pub(crate) struct StoredPictureFrame {
 /// resampled to [`page_scale`], house-colour pixels as `house` says
 /// (`render::picture_stream`, [`GamePictureFrames::hd_page_sprites`]).
 pub(crate) fn hd_page_sprite(
-    rgba: &[u8],
+    rgba: &[u16],
     mask: Option<&[u8]>,
     canvas: [u32; 2],
     scale: u32,
@@ -598,13 +598,13 @@ pub(crate) fn redraw_page_sprites(
 
 /// The page sprite of the rectangle `origin`, `size` (game pixels) of a frame
 /// `width` pixels wide at `scale` pixels per game pixel, each pixel's mask
-/// class from `class_at` (by pixel index): a pixel is drawn when at least
-/// half covered, as the shrink counts it; premultiplied, so holes are 0;
+/// class from `class_at` (by pixel index). Colour and the house layer are
+/// premultiplied by the source alpha, so holes are 0;
 /// resampled to [`page_scale`] when `scale` is not a power of two. One
 /// implementation for the game-pixel page sprites (`scale` 1) and the HD
 /// ones.
 fn crop_page_sprite(
-    rgba: &[u8],
+    rgba: &[u16],
     class_at: impl Fn(usize) -> MaskClass,
     width: u32,
     scale: u32,
@@ -620,27 +620,34 @@ fn crop_page_sprite(
     for y in origin[1] * scale..origin[1] * scale + hd_size[1] {
         for x in origin[0] * scale..origin[0] * scale + hd_size[0] {
             let at = (y * width + x) as usize;
-            let pixel: [u8; 4] = rgba[at * 4..at * 4 + 4].try_into().unwrap();
+            let pixel: [u16; 4] = rgba[at * 4..at * 4 + 4].try_into().unwrap();
             let mut on_layer = [0; 2];
-            if u32::from(pixel[3]) * 2 < 255 {
+            let alpha = pixel[3];
+            let premultiply =
+                |channel| ((u32::from(channel) * u32::from(alpha) + 32767) / 65535) as u16;
+            if alpha == 0 {
                 out.extend_from_slice(&[0; 4]);
                 indices.push(0);
             } else {
                 let (color, index) = match (class_at(at), house) {
                     (MaskClass::Unlit, _) => ([pixel[0], pixel[1], pixel[2]], UNLIT_INDEX),
                     (MaskClass::House, HouseColor::Baked(ramp)) => {
-                        let color = ramp[ramp_step(pixel)];
-                        ([color.r, color.g, color.b], LIT_INDEX)
+                        let color = ramp[ramp_step(pixel.map(to_color8))];
+                        (
+                            [color.r, color.g, color.b].map(|sample| u16::from(sample) * 257),
+                            LIT_INDEX,
+                        )
                     }
                     (MaskClass::House, HouseColor::Deferred) => {
                         // The colour comes from the house layer.
-                        let step = ramp_step(pixel) as u8;
-                        on_layer = [step * HOUSE_LAYER_STEP, 255];
+                        let step = ramp_step(pixel.map(to_color8)) as u8;
+                        on_layer = [premultiply(u16::from(step) * HOUSE_LAYER_STEP), alpha];
                         ([0; 3], HOUSE_INDEX + step)
                     }
                     _ => ([pixel[0], pixel[1], pixel[2]], LIT_INDEX),
                 };
-                out.extend_from_slice(&[color[0], color[1], color[2], 255]);
+                out.extend_from_slice(&color.map(premultiply));
+                out.push(alpha);
                 indices.push(index);
             }
             if deferred {
@@ -671,7 +678,7 @@ fn crop_page_sprite(
 /// Each game row adds up the `scale` picture rows it covers, one picture
 /// pixel after another, into per-column totals.
 fn shrink_frame(
-    rgba: &[u8],
+    rgba: &[u16],
     mask: Option<&[u8]>,
     picture_width: u32,
     canvas: [u32; 2],
@@ -685,12 +692,12 @@ fn shrink_frame(
     let area = scale * scale;
     let (columns, row_bytes) = (canvas[0] as usize, picture_width as usize * 4);
     let (scale, picture_width) = (scale as usize, picture_width as usize);
-    // Per game column: covered pixels, colour sums, class votes.
-    let mut covered = vec![0u32; columns];
-    let mut sums = vec![[0u32; 3]; columns];
+    // Per game column: alpha sum, weighted colour sums and mask votes.
+    let mut coverage = vec![0u32; columns];
+    let mut sums = vec![[0u64; 3]; columns];
     let mut votes = vec![[0u32; 3]; columns];
     for y in 0..canvas[1] as usize {
-        covered.fill(0);
+        coverage.fill(0);
         sums.fill([0; 3]);
         votes.fill([0; 3]);
         for dy in 0..scale {
@@ -699,31 +706,35 @@ fn shrink_frame(
             let mask_row = mask.map(|mask| &mask[start..start + row_bytes]);
             for x in 0..picture_width {
                 let pixel = &row[x * 4..x * 4 + 4];
-                if u32::from(pixel[3]) * 2 < 255 {
+                let alpha = u32::from(pixel[3]);
+                if alpha == 0 {
                     continue;
                 }
                 let column = x / scale;
-                covered[column] += 1;
+                coverage[column] += alpha;
                 let sum = &mut sums[column];
-                sum[0] += u32::from(pixel[0]);
-                sum[1] += u32::from(pixel[1]);
-                sum[2] += u32::from(pixel[2]);
+                sum[0] += u64::from(pixel[0]) * u64::from(alpha);
+                sum[1] += u64::from(pixel[1]) * u64::from(alpha);
+                sum[2] += u64::from(pixel[2]) * u64::from(alpha);
                 let class =
                     mask_row.map_or(MaskClass::Plain, |mask| mask_class(&mask[x * 4..x * 4 + 4]));
-                votes[column][class as usize] += 1;
+                votes[column][class as usize] += alpha;
             }
         }
         for column in 0..columns {
-            let covered = covered[column];
-            if covered * 2 < area {
+            let coverage = coverage[column];
+            let alpha = ((coverage + area / 2) / area) as u16;
+            if alpha == 0 {
                 out.rgba.extend_from_slice(&[0; 4]);
                 out.classes.push(MaskClass::Plain);
                 continue;
             }
             let sum = sums[column];
-            let mean = |channel: usize| ((sum[channel] + covered / 2) / covered) as u8;
+            let mean = |channel: usize| {
+                ((sum[channel] + u64::from(coverage) / 2) / u64::from(coverage)) as u16
+            };
             out.rgba
-                .extend_from_slice(&[mean(0), mean(1), mean(2), 255]);
+                .extend_from_slice(&[mean(0), mean(1), mean(2), alpha]);
             let votes = votes[column];
             let class = [MaskClass::Plain, MaskClass::House, MaskClass::Unlit]
                 .into_iter()
@@ -745,6 +756,10 @@ fn mask_class(pixel: &[u8]) -> MaskClass {
     } else {
         MaskClass::Plain
     }
+}
+
+pub(crate) fn to_color8(value: u16) -> u8 {
+    ((u32::from(value) + 128) / 257) as u8
 }
 
 /// A house-colour pixel's step on the owner's ramp: its brightness, the
@@ -1262,7 +1277,7 @@ pub(crate) fn rubble_pictures<'a>(
 /// (and its coverage, the plane being premultiplied). In units of
 /// `1 / (from * to)` game pixel, old texel `j` spans `[j * to, (j + 1) * to)`
 /// and new texel `i` spans `[i * from, (i + 1) * from)`.
-fn resample(plane: &[u8], size: [u32; 2], channels: usize, from: u32, to: u32) -> Vec<u8> {
+fn resample(plane: &[u16], size: [u32; 2], channels: usize, from: u32, to: u32) -> Vec<u16> {
     let out_size = size.map(|side| side / from * to);
     let taps = |count: u32| -> Vec<Vec<(usize, u32)>> {
         (0..count)
@@ -1298,7 +1313,7 @@ fn resample(plane: &[u8], size: [u32; 2], channels: usize, from: u32, to: u32) -
                     .iter()
                     .map(|&(j, weight)| across[(j * out_width + x) * channels + channel] * weight)
                     .sum();
-                out.push(((sum + area / 2) / area) as u8);
+                out.push(((sum + area / 2) / area) as u16);
             }
         }
     }
@@ -1327,10 +1342,10 @@ pub(crate) struct PicturePage {
     /// In texels.
     pub size: [u32; 2],
     /// Premultiplied RGBA, level 0.
-    pub rgba: Vec<u8>,
+    pub rgba: Vec<u16>,
     pub indices: Vec<u8>,
-    /// Two bytes a texel.
-    pub house: Option<Vec<u8>>,
+    /// Two 16-bit channels a texel.
+    pub house: Option<Vec<u16>>,
 }
 
 impl PicturePage {
@@ -1386,13 +1401,13 @@ impl PicturePage {
     /// 2x2 mean of the level above (premultiplied, so holes do not darken
     /// edges). The RGBA levels one after another, level 0 first, then the
     /// count.
-    pub(crate) fn mip_chain(&self) -> (Vec<u8>, u32) {
+    pub(crate) fn mip_chain(&self) -> (Vec<u16>, u32) {
         let levels = self.levels();
         (mip_chain(&self.rgba, self.size, 4, levels), levels)
     }
 
     /// [`Self::mip_chain`] of the house layer, when the page has one.
-    pub(crate) fn house_mip_chain(&self) -> Option<Vec<u8>> {
+    pub(crate) fn house_mip_chain(&self) -> Option<Vec<u16>> {
         let levels = self.levels();
         Some(mip_chain(self.house.as_ref()?, self.size, 2, levels))
     }
@@ -1408,7 +1423,7 @@ impl PicturePage {
 /// layer draws exactly as the zeroed placeholder bound for a page without
 /// one (`BatchRenderer::create_picture_hd_binding`): `sprite_source.wgsl`
 /// adds the owner's colour only where the layer's coverage is above 0, and a
-/// house-colour texel's coverage is 255.
+/// house-colour texel's coverage is its alpha.
 #[cfg(any(
     all(test, tests_render_a_r),
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
@@ -1441,11 +1456,11 @@ pub(crate) struct PagedFrame {
     pub size: [u32; 2],
 }
 
-/// `levels` mip levels of `level0`, `channels` bytes a texel: each the 2x2
+/// `levels` mip levels of `level0`, `channels` samples a texel: each the 2x2
 /// mean of the level above, one after another, level 0 first. Each level is
 /// read from the chain being built, so the only copy of `level0` is the
 /// chain's own.
-fn mip_chain(level0: &[u8], size: [u32; 2], channels: usize, levels: u32) -> Vec<u8> {
+fn mip_chain(level0: &[u16], size: [u32; 2], channels: usize, levels: u32) -> Vec<u16> {
     let mut chain =
         Vec::with_capacity(level0.len() + level0.len() / 3 + channels * levels as usize);
     chain.extend_from_slice(level0);
@@ -1464,7 +1479,7 @@ fn mip_chain(level0: &[u8], size: [u32; 2], channels: usize, levels: u32) -> Vec
                         sum[channel] += u32::from(chain[at + channel]);
                     }
                 }
-                chain.extend(sum[..channels].iter().map(|total| ((total + 2) / 4) as u8));
+                chain.extend(sum[..channels].iter().map(|total| ((total + 2) / 4) as u16));
             }
         }
         from += level_len;
@@ -1607,14 +1622,14 @@ fn pack_scale(
         })
 }
 
-/// Copy a `size` plane of `channels` bytes a texel to `at` on a page plane
+/// Copy a `size` plane of `channels` samples a texel to `at` on a page plane
 /// `page_width` wide.
-fn blit_plane(
-    page: &mut [u8],
+fn blit_plane<T: Copy>(
+    page: &mut [T],
     page_width: u32,
     [x, y]: [u32; 2],
     [width, height]: [u32; 2],
-    plane: &[u8],
+    plane: &[T],
     channels: usize,
 ) {
     let row_bytes = width as usize * channels;
@@ -1647,7 +1662,7 @@ mod tests {
     }
 
     /// A 1x frame `size` large, every texel `value`, at canvas origin 0.
-    fn plain_frame(frame: usize, size: [u32; 2], value: u8) -> (PictureFrameId, PictureFrame) {
+    fn plain_frame(frame: usize, size: [u32; 2], value: u16) -> (PictureFrameId, PictureFrame) {
         (
             frame_id(frame),
             PictureFrame {
@@ -1823,15 +1838,21 @@ mod tests {
             (resident.scale, resident.size, resident.texel_size),
             (1, [1, 1], [1, 1])
         );
-        assert_eq!(resident.rgba, RED);
+        assert_eq!(resident.rgba, RED.map(|sample| u16::from(sample) * 257));
         assert!(shrunk.hd_source().is_some_and(|source| source.scale == 4));
         let hd = shrunk.hd_page_sprites(HouseColor::Own);
         let (first, second) = (hd[0].as_ref().unwrap(), hd[1].as_ref().unwrap());
         assert_eq!((first.origin, first.size), (resident.origin, resident.size));
         assert_eq!((first.scale, first.texel_size), (4, [4, 4]));
-        assert_eq!(first.rgba, RED.repeat(16));
+        assert_eq!(
+            first.rgba,
+            RED.map(|sample| u16::from(sample) * 257).repeat(16)
+        );
         assert_eq!((second.origin, second.texel_size), ([1, 0], [4, 4]));
-        assert_eq!(second.rgba, BLUE.repeat(16));
+        assert_eq!(
+            second.rgba,
+            BLUE.map(|sample| u16::from(sample) * 257).repeat(16)
+        );
     }
 
     /// A frame drawn [`HouseColor::Deferred`]: [`plain_frame`] with a house

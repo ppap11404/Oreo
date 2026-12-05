@@ -156,7 +156,7 @@ fn shade(input: VertexOutput, a: u32) -> vec4f {
 fn shade_color(input: VertexOutput, color: vec4f, index: u32, a: u32) -> vec4f {
     // Discard fully transparent pixels so they don't write to the depth buffer.
     // Without this, transparent regions of sprite quads would occlude objects behind them.
-    if (color.a < 0.01) {
+    if (source_alpha_hidden(color.a)) {
         discard;
     }
     // Map lighting happens before the shared DrawState effect branch, matching

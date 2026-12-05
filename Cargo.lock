@@ -3761,6 +3761,7 @@ dependencies = [
  "console_log",
  "getrandom 0.3.4",
  "glam 0.29.3",
+ "half",
  "icu_locale_core",
  "icu_plurals",
  "image",

@@ -11,7 +11,38 @@
 //! renderer's house ramps texture (`BatchRenderer::write_picture_ramps`).
 
 use crate::render::batch::{BatchRenderer, BatchTexture};
-use crate::render::picture_atlas::PicturePage;
+use crate::render::picture_atlas::{PicturePage, to_color8};
+use std::borrow::Cow;
+
+// Request native normalized 16-bit formats when the adapter offers them.
+// The existing 8-bit upload remains the fallback on older or web devices.
+fn formats(device: &wgpu::Device) -> (wgpu::TextureFormat, wgpu::TextureFormat) {
+    if device
+        .features()
+        .contains(wgpu::Features::TEXTURE_FORMAT_16BIT_NORM)
+    {
+        (
+            wgpu::TextureFormat::Rgba16Unorm,
+            wgpu::TextureFormat::Rg16Unorm,
+        )
+    } else {
+        (
+            wgpu::TextureFormat::Rgba8Unorm,
+            wgpu::TextureFormat::Rg8Unorm,
+        )
+    }
+}
+
+fn sample_bytes(samples: &[u16], format: wgpu::TextureFormat) -> Cow<'_, [u8]> {
+    if matches!(
+        format,
+        wgpu::TextureFormat::Rgba16Unorm | wgpu::TextureFormat::Rg16Unorm
+    ) {
+        Cow::Borrowed(bytemuck::cast_slice(samples))
+    } else {
+        Cow::Owned(samples.iter().copied().map(to_color8).collect())
+    }
+}
 
 /// One picture page on the GPU: premultiplied encoded colour with its mip
 /// levels, its level-0 index plane, and its house layer with the colour's
@@ -32,6 +63,7 @@ impl PictureHdPage {
             depth_or_array_layers: 1,
         };
         let (chain, levels) = page.mip_chain();
+        let (color, house) = formats(device);
         let texture = |label, format, mip_level_count, data: &[u8]| {
             device
                 .create_texture_with_data(
@@ -54,12 +86,7 @@ impl PictureHdPage {
         Self {
             // Encoded bytes, as the palette rows: the shader divides by alpha
             // and hands the result to the palette light unchanged.
-            color: texture(
-                "Picture page",
-                wgpu::TextureFormat::Rgba8Unorm,
-                levels,
-                &chain,
-            ),
+            color: texture("Picture page", color, levels, &sample_bytes(&chain, color)),
             indices: texture(
                 "Picture page indices",
                 wgpu::TextureFormat::R8Uint,
@@ -69,9 +96,9 @@ impl PictureHdPage {
             house: page.house_mip_chain().map(|chain| {
                 texture(
                     "Picture page house layer",
-                    wgpu::TextureFormat::Rg8Unorm,
+                    house,
                     levels,
-                    &chain,
+                    &sample_bytes(&chain, house),
                 )
             }),
             size: page.size,
@@ -82,6 +109,7 @@ impl PictureHdPage {
     /// house layer, written a frame at a time ([`Self::write`]): an HD page
     /// of streamed frames (`render::picture_stream`). Zeroed: no coverage.
     pub(crate) fn empty(device: &wgpu::Device, side: u32, levels: u32) -> Self {
+        let (color, house_format) = formats(device);
         let texture = |label, format, mip_level_count| {
             device
                 .create_texture(&wgpu::TextureDescriptor {
@@ -101,13 +129,9 @@ impl PictureHdPage {
                 .create_view(&Default::default())
         };
         Self {
-            color: texture("Picture HD page", wgpu::TextureFormat::Rgba8Unorm, levels),
+            color: texture("Picture HD page", color, levels),
             indices: texture("Picture HD page indices", wgpu::TextureFormat::R8Uint, 1),
-            house: Some(texture(
-                "Picture HD page house layer",
-                wgpu::TextureFormat::Rg8Unorm,
-                levels,
-            )),
+            house: Some(texture("Picture HD page house layer", house_format, levels)),
             size: [side, side],
         }
     }
@@ -117,6 +141,7 @@ impl PictureHdPage {
     /// whose frames without house colour go on pages without one.
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
     pub(crate) fn empty_with(device: &wgpu::Device, side: u32, levels: u32, house: bool) -> Self {
+        let (color, house_format) = formats(device);
         let texture = |label, format, mip_level_count| {
             device
                 .create_texture(&wgpu::TextureDescriptor {
@@ -136,15 +161,9 @@ impl PictureHdPage {
                 .create_view(&Default::default())
         };
         Self {
-            color: texture("Picture page", wgpu::TextureFormat::Rgba8Unorm, levels),
+            color: texture("Picture page", color, levels),
             indices: texture("Picture page indices", wgpu::TextureFormat::R8Uint, 1),
-            house: house.then(|| {
-                texture(
-                    "Picture page house layer",
-                    wgpu::TextureFormat::Rg8Unorm,
-                    levels,
-                )
-            }),
+            house: house.then(|| texture("Picture page house layer", house_format, levels)),
             size: [side, side],
         }
     }
@@ -160,8 +179,8 @@ impl PictureHdPage {
         origin: [u32; 2],
         size: [u32; 2],
         levels: u32,
-        color: &[u8],
-        house: &[u8],
+        color: &[u16],
+        house: &[u16],
         indices: &[u8],
     ) {
         let write = |view: &wgpu::TextureView, chain: &[u8], channels: u32, levels: u32| {
@@ -198,10 +217,23 @@ impl PictureHdPage {
                 offset += len;
             }
         };
-        write(&self.color, color, 4, levels);
+        let format = self.color.texture().format();
+        let color_bytes = format
+            .block_copy_size(None)
+            .expect("color format has a texel size");
+        write(
+            &self.color,
+            &sample_bytes(color, format),
+            color_bytes,
+            levels,
+        );
         write(&self.indices, indices, 1, 1);
         if let Some(view) = &self.house {
-            write(view, house, 2, levels);
+            let format = view.texture().format();
+            let house_bytes = format
+                .block_copy_size(None)
+                .expect("house format has a texel size");
+            write(view, &sample_bytes(house, format), house_bytes, levels);
         }
     }
 

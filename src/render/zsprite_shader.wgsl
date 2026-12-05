@@ -284,7 +284,7 @@ fn zsprite_store(input: VertexOutput, color: vec4f, index: u32, z: i32) -> FragO
 fn fs_main(input: VertexOutput) -> FragOutput {
     let index: u32 = textureLoad(source_indices, source_texel(input.uv), 0).r;
     let color = sampled_source_color(input.uv, index, input.source_palette);
-    if (color.a < 0.01) {
+    if (source_alpha_hidden(color.a)) {
         discard;
     }
     let z = native_candidate(input);
@@ -298,7 +298,7 @@ fn fs_main(input: VertexOutput) -> FragOutput {
 fn fs_write(input: VertexOutput) -> FragOutput {
     let index: u32 = textureLoad(source_indices, source_texel(input.uv), 0).r;
     let color = sampled_source_color(input.uv, index, input.source_palette);
-    if (color.a < 0.01) {
+    if (source_alpha_hidden(color.a)) {
         discard;
     }
     let z = native_candidate(input);
@@ -321,7 +321,7 @@ struct CountedFragOutput {
 fn fs_counted(input: VertexOutput) -> CountedFragOutput {
     let index: u32 = textureLoad(source_indices, source_texel(input.uv), 0).r;
     let color = sampled_source_color(input.uv, index, input.source_palette);
-    if (color.a < 0.01) {
+    if (source_alpha_hidden(color.a)) {
         discard;
     }
     let z = native_candidate(input);
@@ -339,7 +339,7 @@ fn fs_counted(input: VertexOutput) -> CountedFragOutput {
 fn fs_counted_write(input: VertexOutput) -> CountedFragOutput {
     let index: u32 = textureLoad(source_indices, source_texel(input.uv), 0).r;
     let color = sampled_source_color(input.uv, index, input.source_palette);
-    if (color.a < 0.01) {
+    if (source_alpha_hidden(color.a)) {
         discard;
     }
     let z = native_candidate(input);
