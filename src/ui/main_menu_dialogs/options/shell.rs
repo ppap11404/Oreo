@@ -1800,7 +1800,7 @@ mod tests {
             },
         );
         if category == Category::GameControls {
-            menu.add_options_button();
+            menu.add_options_button(false);
         } else {
             menu.show_options_column();
         }

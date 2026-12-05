@@ -578,7 +578,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_copy_compatible_color_srgb_surface_formats_are_accepted() {
+    fn composition_accepts_srgb_and_linear_fp16_formats() {
         assert_eq!(
             encoded_surface_format(wgpu::TextureFormat::Bgra8UnormSrgb).unwrap(),
             wgpu::TextureFormat::Bgra8Unorm
@@ -588,7 +588,10 @@ mod tests {
             wgpu::TextureFormat::Rgba8Unorm
         );
         assert!(encoded_surface_format(wgpu::TextureFormat::Bgra8Unorm).is_err());
-        assert!(encoded_surface_format(wgpu::TextureFormat::Rgba16Float).is_err());
+        assert_eq!(
+            encoded_surface_format(wgpu::TextureFormat::Rgba16Float).unwrap(),
+            wgpu::TextureFormat::Rgba16Float
+        );
     }
 
     #[test]

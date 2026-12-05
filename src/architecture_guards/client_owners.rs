@@ -62,6 +62,8 @@ const CLIENT: &[&str] = &[
     "bin/extract-ini.rs",
     "bin/subtitle-preview.rs",
     "bin/telemetry-serve.rs",
+    "bin/vxl_viewer.rs",
+    "bin/windows_viewer.rs",
     "entry.rs",
     "i18n/",
     "lib.rs",
@@ -229,10 +231,11 @@ const APP_STATE_TAKERS: &[(&str, usize)] = &[
     ("app/lan_service/setup_room.rs", 3),
     ("app/loading/pump.rs", 11),
     ("app/loading/transitions.rs", 2),
+    ("app/map_picture/session.rs", 1),
     ("app/match_runtime/narrative_sync.rs", 3),
     ("app/match_runtime/restore.rs", 1),
     ("app/match_runtime/scenario_pause.rs", 1),
-    ("app/match_runtime/sim_tick.rs", 14),
+    ("app/match_runtime/sim_tick.rs", 16),
     ("app/match_runtime/stage_result.rs", 5),
     ("app/mobile_hud.rs", 23),
     ("app/mod.rs", 6),
@@ -446,6 +449,7 @@ const KEPT_CELLS: &[(&str, usize, Why)] = &[
     ("app/shell_wol/quick_match.rs", 1, FN_CALLBACK),
     ("audio/movie_stream.rs", 3, AUDIO_RING),
     ("audio/web_output.rs", 4, BROWSER_PAGE),
+    ("bin/windows_viewer.rs", 4, WINDOW_CALLBACK),
     ("render/vxl_raster.rs", 3, THREAD_SCRATCH),
     ("touch_hud.rs", 3, TOUCH_BRIDGE),
     ("web.rs", 31, BROWSER_PAGE),
@@ -482,6 +486,8 @@ const CELLS_TO_REMOVE: &[(&str, usize, Why)] = &[
     ("app/renderer_state.rs", 4, VISITOR_FRAME),
     ("render/batch.rs", 2, SHARED_CAMERA),
     ("render/bit_font.rs", 11, SHARED_FONT),
+    ("render/reshade.rs", 3, SHARED_DRAW),
+    ("render/reshade_qgr.rs", 3, SHARED_DRAW),
     ("render/screenshot.rs", 2, SHELL_COMPOSITION),
     ("render/unit_atlas.rs", 5, FIRST_USE_PICTURES),
     ("ui/multiplayer_setup.rs", 2, PAINT_STATE),
@@ -506,6 +512,11 @@ const TOUCH_BRIDGE: Why = Why(
 const FN_CALLBACK: Why = Why(
     "FN_CALLBACK",
     "a local that a callback updates where the function it is passed to takes `Fn`",
+);
+const WINDOW_CALLBACK: Why = Why(
+    "WINDOW_CALLBACK",
+    "the Win32 callback keeps one viewer per window and allows reentrant messages without \
+     handing out a second mutable borrow",
 );
 const THREAD_SCRATCH: Why = Why(
     "THREAD_SCRATCH",
