@@ -351,12 +351,16 @@ fn frozen_building_pieces(
             continue;
         };
         let context = crate::render::sprite_atlas::frozen_anim_palette_context(config);
+        let plain_palette = matches!(
+            context,
+            ShpPaletteContext::AnimPalette | ShpPaletteContext::FrozenAnim
+        );
         let key = ShpSpriteKey {
             palette_context: context,
             type_id: name.into(),
             facing: 0,
             frame,
-            house_color: if context == ShpPaletteContext::AnimPalette {
+            house_color: if plain_palette {
                 HouseColorIndex(0)
             } else {
                 house_color
@@ -373,7 +377,7 @@ fn frozen_building_pieces(
                 .cell_light_at(cell)
                 .map_or(1000, |light| light.top_scalar)
         };
-        let palette = if context == ShpPaletteContext::AnimPalette {
+        let palette = if plain_palette {
             PaletteLight::plain(53, brightness)
         } else {
             PaletteLight::color_scheme(input.lighting.color_scheme_rgb(), brightness)

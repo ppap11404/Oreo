@@ -627,7 +627,18 @@ pub(crate) fn prepare_presentation_manifest(
     let palette_set: Option<crate::render::palette_textures::PaletteSet> =
         palette.zip(global_palette.as_ref()).map(|(pal, global)| {
             let active = voxel_palette_demand(house_colors, rules);
-            crate::render::palette_textures::PaletteSet::new(gpu, pal, global, house_ramps, &active)
+            let custom_palettes = rules.into_iter().flat_map(|rules| {
+                let names: std::collections::BTreeSet<_> = rules
+                    .all_objects()
+                    .filter_map(|object| object.custom_palette_name())
+                    .collect();
+                names.into_iter().filter_map(move |name| {
+                    rules.load_extra_building_palette(asset_manager, theater_ext, Some(name))
+                })
+            });
+            crate::render::palette_textures::PaletteSet::new(
+                gpu, pal, global, house_ramps, &active, custom_palettes,
+            )
         });
     PreparedManifest {
         unit_atlas,

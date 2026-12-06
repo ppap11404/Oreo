@@ -47,8 +47,39 @@ const NETWORK_SECTION: &str = "Network";
 /// VERA's own display preferences. gamemd never reads this section.
 const VERA_SECTION: &str = "VERA";
 
-/// `[VERA] GraphicsAPI=`: the type lives with the Options window's list.
-pub(crate) use crate::ui::main_menu_dialogs::options::GraphicsApi;
+/// The Windows renderer selected at startup. The external client can
+/// override this standalone VERA.INI preference for its own game process.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum GraphicsApi {
+    #[default]
+    Vulkan,
+    DirectX12,
+}
+
+impl GraphicsApi {
+    pub(crate) fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "vulkan" | "vk" => Some(Self::Vulkan),
+            "dx12" | "directx12" | "directx 12" | "d3d12" => Some(Self::DirectX12),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn ini_value(self) -> &'static str {
+        match self {
+            Self::Vulkan => "vulkan",
+            Self::DirectX12 => "dx12",
+        }
+    }
+
+    pub(crate) fn backend(self) -> wgpu::Backend {
+        match self {
+            Self::Vulkan => wgpu::Backend::Vulkan,
+            Self::DirectX12 => wgpu::Backend::Dx12,
+        }
+    }
+}
+
 /// Destination units `OptionsClass__ReadFromINI` passes for NetID (`push 0xC8`).
 const NET_ID_UNITS: usize = 0xC8;
 /// Destination units `[VERA] Display=`'s ReadString copies into. A VERA key, so
@@ -514,7 +545,7 @@ impl Default for RetailOptionsProfile {
             right_click_orders: false,
             lock_cursor: false,
             vera_icon: cfg!(target_os = "android"),
-            graphics_api: GraphicsApi::Auto,
+            graphics_api: GraphicsApi::Vulkan,
             voxel_cache_mode: VoxelCacheMode::default(),
             hd_radar: false,
             smooth_sidebar: false,
@@ -817,7 +848,7 @@ impl RetailOptionsProfile {
             self.lock_cursor = vera.read_bool("LockCursor", self.lock_cursor);
             self.vera_icon = vera.read_bool("VeraIcon", self.vera_icon);
             if let Some(value) = vera.read_name("GraphicsAPI", 32) {
-                self.graphics_api = GraphicsApi::from_ini_value(value);
+                self.graphics_api = GraphicsApi::parse(value).unwrap_or_default();
             }
             if let Some(value) = vera.read_name("VoxelCache", 32) {
                 self.voxel_cache_mode = match value {
@@ -1742,11 +1773,6 @@ impl RetailOptionsProfile {
         self.phobos = setting;
     }
 
-    /// The Options page's Graphics API list, read at the next start.
-    pub(crate) fn choose_graphics_api(&mut self, api: GraphicsApi) {
-        self.graphics_api = api;
-    }
-
     pub(crate) fn choose_voxel_cache_mode(&mut self, mode: VoxelCacheMode) {
         self.voxel_cache_mode = mode;
     }
@@ -2433,7 +2459,7 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         assert!(!unset.hd_radar && !unset.smooth_sidebar && unset.hd_map_previews);
         assert!(!unset.smooth_online_menus && !unset.wide_main_menu);
         assert!(!unset.skirmish_panel_map);
-        assert_eq!(unset.graphics_api, GraphicsApi::Auto);
+        assert_eq!(unset.graphics_api, GraphicsApi::Vulkan);
         let changed = RetailOptionsProfile {
             lock_cursor: true,
             vera_icon: true,
@@ -2454,25 +2480,25 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         assert!(changed.skirmish_panel_map);
         assert_eq!(changed.graphics_api, GraphicsApi::DirectX12);
         // A hand-typed key reads in any case and spelling the player may use;
-        // nonsense means auto.
+        // unrecognized and old automatic settings use Vulkan.
         let typed = load_snapshot(&startup, b"[VERA]\nGraphicsAPI=DirectX12\n").retained_profile;
         assert_eq!(typed.graphics_api, GraphicsApi::DirectX12);
-        assert_eq!(typed.graphics_api.backend(), Some(wgpu::Backend::Dx12));
+        assert_eq!(typed.graphics_api.backend(), wgpu::Backend::Dx12);
         let typed = load_snapshot(&startup, b"[VERA]\nGraphicsAPI= Vulkan \n").retained_profile;
-        assert_eq!(typed.graphics_api.backend(), Some(wgpu::Backend::Vulkan));
+        assert_eq!(typed.graphics_api.backend(), wgpu::Backend::Vulkan);
         let typed = load_snapshot(&startup, b"[VERA]\nGraphicsAPI=unknown\n").retained_profile;
-        assert_eq!(typed.graphics_api, GraphicsApi::Auto);
+        assert_eq!(typed.graphics_api, GraphicsApi::Vulkan);
     }
 
     #[test]
-    fn opengl_in_vera_ini_selects_gl_and_survives_a_settings_save() {
+    fn old_opengl_setting_migrates_to_vulkan_on_save() {
         let startup = RetailStartupOptions::default();
         let input = b"[VERA]\nGraphicsAPI=OpenGL\n";
         let profile = load_snapshot(&startup, input).retained_profile;
-        assert_eq!(profile.graphics_api.backend(), Some(wgpu::Backend::Gl));
+        assert_eq!(profile.graphics_api.backend(), wgpu::Backend::Vulkan);
         let saved = profile.transform_settings(b"");
         let reloaded = load_snapshot(&startup, &saved).retained_profile;
-        assert_eq!(reloaded.graphics_api.backend(), Some(wgpu::Backend::Gl));
+        assert_eq!(reloaded.graphics_api.backend(), wgpu::Backend::Vulkan);
     }
 
     #[test]

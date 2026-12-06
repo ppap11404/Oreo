@@ -39,14 +39,8 @@ impl App {
         };
         log::info!("Closing: the graphics device is lost");
         let saved = save_match(state);
-        // Lost before startup finished: the next start draws through the
-        // other Windows API, and the box says so.
-        let retry = crate::app::persistence::startup_backend::record_loss();
-        state.device_loss.record(GraphicsLost {
-            error,
-            saved,
-            retry,
-        });
+        crate::app::persistence::startup_backend::record_loss();
+        state.device_loss.record(GraphicsLost { error, saved });
         Self::close_game(state, event_loop);
         true
     }

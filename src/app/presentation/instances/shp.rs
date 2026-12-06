@@ -61,6 +61,7 @@ pub(crate) struct ShpInputs<'a> {
     pub atlas: Option<&'a crate::render::sprite_atlas::SpriteAtlas>,
     pub overlay_atlas: Option<&'a crate::render::overlay_atlas::OverlayAtlas>,
     pub unit_atlas: Option<&'a crate::render::unit_atlas::UnitAtlas>,
+    pub voxel_palettes: Option<&'a crate::render::palette_textures::PaletteSet>,
     /// The owner's cell (`MatchPresentationState::voxel_images`), shared with
     /// the other Display-order visitors.
     pub voxel_images: &'a std::cell::RefCell<crate::render::voxel_image_cache::VoxelImageCache>,
@@ -147,6 +148,7 @@ pub(crate) fn shp_inputs<'a>(
         atlas: presentation.sprite_atlas.as_ref(),
         overlay_atlas: presentation.overlay_atlas.as_ref(),
         unit_atlas: presentation.unit_atlas.as_ref(),
+        voxel_palettes: presentation.palette_set.as_ref(),
         voxel_images: &presentation.voxel_images,
         zshape_skips: &presentation.zshape_skips,
         depth_tested_images: super::units::DepthTestedImages::of(
@@ -1514,6 +1516,7 @@ pub(crate) fn shp_visitor<'a>(
                         rules,
                         crate::app::presentation::lighting::TechnoDraw::Voxel,
                     );
+                let gun_start = building_pieces.len();
                 emit_building_turret_vxl(
                     unit_atlas,
                     &mut input.voxel_images.borrow_mut(),
@@ -1540,6 +1543,14 @@ pub(crate) fn shp_visitor<'a>(
                     rules_obj.turret_anim_z_adjust,
                     &mut building_pieces,
                 );
+                if let Some(name) = rules_obj.custom_palette_name()
+                    && let Some(palettes) = input.voxel_palettes
+                    && let Some(row) = palettes.custom_row(name)
+                {
+                    for piece in &mut building_pieces[gun_start..] {
+                        piece.instance.source_palette = row;
+                    }
+                }
             }
         }
 

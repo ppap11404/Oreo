@@ -593,6 +593,7 @@ fn render_original_body_pixels(
                         atlas: Some(&atlas),
                         overlay_atlas: None,
                         unit_atlas: None,
+                        voxel_palettes: None,
                         voxel_images: &voxel_images,
                         zshape_skips: &zshape_skips,
                         depth_tested_images: None,

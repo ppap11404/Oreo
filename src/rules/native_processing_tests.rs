@@ -1828,3 +1828,47 @@ fn ares_palette_requests_use_retained_names_and_resolve_each_loaded_group() {
         );
     }
 }
+
+#[test]
+fn techno_custom_palette_prefers_theater_and_falls_back_to_named_file() {
+    use crate::assets::asset_manager::{AssetManager, test_support::TestDirectory};
+    use crate::rules::ruleset::RuleSet;
+
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let art = IniFile::from_str(
+        "[PALETTEART]\nPalette=wrong\nCustomPalette=colors.PAL\n\
+         [LEGACY]\nPalette=colors.pal\n\
+         [MISSING]\nCustomPalette=absent\n\
+         [BARE]\nCustomPalette=colors\n",
+    );
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &IniFile::from_str(
+            "[BuildingTypes]\n0=TYPE\n1=LEGACY\n2=MISSING\n3=BARE\n\
+             [TYPE]\nImage=PALETTEART\nStrength=10\n\
+             [LEGACY]\nStrength=10\n[MISSING]\nStrength=10\n[BARE]\nStrength=10\n",
+        ),
+        &art,
+    )
+    .unwrap();
+    let root = TestDirectory::new("techno-custom-palette-theater-fallback");
+    for (file, bytes) in [
+        ("COLORSTEM.PAL", &[20; 768][..]),
+        ("COLORS.PAL", &[10; 768][..]),
+        ("COLORSURB.PAL", &[30; 40][..]),
+    ] {
+        std::fs::write(root.path().join(file), bytes).unwrap();
+    }
+    let assets = AssetManager::from_loose_root_for_test(root.path());
+    let read = |type_id, theater| {
+        let name = rules.object(type_id).unwrap().custom_palette_name().unwrap();
+        rules
+            .load_extra_building_palette(&assets, theater, Some(name))
+            .map(|(_, palette)| palette.color(64).r)
+    };
+    assert_eq!(read("TYPE", "tem"), Some(80));
+    assert_eq!(read("TYPE", "sno"), Some(40));
+    assert_eq!(read("TYPE", "urb"), Some(40));
+    assert_eq!(read("BARE", "tem"), Some(80));
+    assert_eq!(read("LEGACY", "tem"), Some(40));
+    assert_eq!(read("MISSING", "tem"), None);
+}

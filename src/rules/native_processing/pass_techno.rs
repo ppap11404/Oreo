@@ -149,10 +149,18 @@ impl RulesPassProcessor {
                 // after ObjectType's Image read. Empty/missing Palette keeps
                 // the previous binding even when this pass changes Image.
                 // A missing Rules [Type] never reaches this block (712194).
-                if let Some(name) = fixed_art
-                    .section_or_empty(&image)
-                    .read_name("Palette", 0x20)
-                {
+                let art = fixed_art.section_or_empty(&image);
+                if ares_way && let Some(name) = art.read_name("CustomPalette", 2048) {
+                    // Store a filename template so the same binding can be
+                    // carried into saved registry state and remapped effects.
+                    let name = name.to_ascii_lowercase();
+                    let stem = name.strip_suffix(".pal").unwrap_or(&name);
+                    references.palette_binding = Some(if stem.contains("~~~") {
+                        format!("{stem}.pal")
+                    } else {
+                        format!("{stem}~~~.pal")
+                    });
+                } else if let Some(name) = art.read_name("Palette", 0x20) {
                     references.palette_binding = Some(name.to_ascii_lowercase());
                 }
                 let member = read_member(&mut self.families, family, index);

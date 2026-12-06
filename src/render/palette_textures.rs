@@ -20,6 +20,8 @@
 //! - Part of render/ — depends on assets/pal_file (Palette) and
 //!   rules/house_colors (HouseColorIndex). No sim deps.
 
+use std::collections::HashMap;
+
 use crate::assets::pal_file::Palette;
 use crate::render::gpu::GpuContext;
 use crate::rules::house_colors::{
@@ -41,12 +43,13 @@ pub const RAMP_SIZE: u32 = 16;
 
 /// GPU resources for voxel sprite color resolution.
 pub struct PaletteSet {
-    /// 256×2 Rgba8Unorm texture: row 0 is the theater palette, row 1
-    /// is the native global UNITSNO.PAL Convert palette (without house remap).
+    /// Row 0 is the theater palette and row 1 is the native UNITSNO.PAL
+    /// Convert. Later rows are the match's custom TechnoType palettes.
     /// Unorm so shaders read the raw `.pal` display bytes as the encoded
     /// colour the shared palette conversion takes.
     pub palette_tex: wgpu::Texture,
     pub palette_view: wgpu::TextureView,
+    custom_rows: HashMap<String, u32>,
     /// 16 × HOUSE_RAMP_ROWS Rgba8Unorm texture: house_ramp[house][i] = RGB substitute
     /// for palette byte (16 + i). Row 0 is the no-remap fallback — populated
     /// with the theater palette's [16, 32) RGB range, so units with
@@ -65,23 +68,30 @@ impl PaletteSet {
     /// Build a new PaletteSet from the current theater palette and the active house list.
     /// `houses[i]` becomes row `i + 1` of the house ramp texture.
     /// Row 0 is the no-remap fallback (theater palette's [16, 32) range).
-    pub fn new(
+    pub fn new<'a>(
         gpu: &GpuContext,
         palette: &Palette,
         global_palette: &Palette,
         ramps: &HouseColorRamps,
         houses: &[HouseColorIndex],
+        custom_palettes: impl IntoIterator<Item = (&'a str, Palette)>,
     ) -> Self {
-        Self::new_on_device(
+        Self::new_with_custom_rows(
             gpu.device(),
             gpu.queue(),
             palette,
             global_palette,
             ramps,
             houses,
+            custom_palettes,
         )
     }
 
+    pub(crate) fn custom_row(&self, name: &str) -> Option<u32> {
+        self.custom_rows.get(name).copied()
+    }
+
+    #[cfg(test)]
     pub(crate) fn new_on_device(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -90,13 +100,37 @@ impl PaletteSet {
         ramps: &HouseColorRamps,
         houses: &[HouseColorIndex],
     ) -> Self {
+        Self::new_with_custom_rows(device, queue, palette, global_palette, ramps, houses, [])
+    }
+
+    fn new_with_custom_rows<'a>(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        palette: &Palette,
+        global_palette: &Palette,
+        ramps: &HouseColorRamps,
+        houses: &[HouseColorIndex],
+        custom_palettes: impl IntoIterator<Item = (&'a str, Palette)>,
+    ) -> Self {
+        let max_custom_rows = device.limits().max_texture_dimension_2d.saturating_sub(2);
         let mut palette_bytes = palette.to_rgba_bytes();
         palette_bytes.extend(global_palette.to_rgba_bytes());
+        let mut custom_rows = HashMap::new();
+        for (name, colors) in custom_palettes {
+            if custom_rows.len() >= max_custom_rows as usize {
+                log::warn!("Voxel palette texture full; remaining types use the theater palette");
+                break;
+            }
+            let row = 2 + custom_rows.len() as u32;
+            custom_rows.insert(name.to_owned(), row);
+            palette_bytes.extend(colors.to_rgba_bytes());
+        }
+        let palette_height = 2 + custom_rows.len() as u32;
         let palette_tex: wgpu::Texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("voxel_palette_tex"),
             size: wgpu::Extent3d {
                 width: PALETTE_ENTRIES,
-                height: 2,
+                height: palette_height,
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,
@@ -117,11 +151,11 @@ impl PaletteSet {
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
                 bytes_per_row: Some(PALETTE_ENTRIES * 4),
-                rows_per_image: Some(2),
+                rows_per_image: Some(palette_height),
             },
             wgpu::Extent3d {
                 width: PALETTE_ENTRIES,
-                height: 2,
+                height: palette_height,
                 depth_or_array_layers: 1,
             },
         );
@@ -229,6 +263,7 @@ impl PaletteSet {
         Self {
             palette_tex,
             palette_view,
+            custom_rows,
             house_ramp_tex,
             house_ramp_view,
             bind_group,

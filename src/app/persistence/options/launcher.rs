@@ -44,7 +44,6 @@ pub(crate) fn launcher_values_from_profile(
         kratos: profile.kratos(),
         npatch: profile.npatch(),
         phobos: profile.phobos(),
-        graphics_api: profile.graphics_api(),
         voxel_cache_mode: profile.voxel_cache_mode(),
         color_vision: profile.color_vision(),
         // Without an HD art pack the list shows Off whatever was saved.
@@ -140,9 +139,6 @@ pub(crate) fn dispatch_launcher_preview_event(
         E::KratosSelected(setting) => settings.choose_kratos(setting),
         E::PhobosSelected(setting) => settings.choose_phobos(setting),
         E::NpatchSelected(setting) => settings.choose_npatch(setting),
-        // Read at the next start (`startup_backend`): this launch keeps the
-        // API it draws through.
-        E::GraphicsApiSelected(api) => settings.choose_graphics_api(api),
         E::VoxelCacheSelected(mode) => settings.choose_voxel_cache_mode(mode),
         // The final-frame pass reads the profile every frame; no atlas or
         // ramp has to be rebuilt.

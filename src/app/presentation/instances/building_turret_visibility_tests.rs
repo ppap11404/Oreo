@@ -127,6 +127,7 @@ impl Patriot {
             atlas: Some(&self.shp),
             overlay_atlas: None,
             unit_atlas: Some(&self.voxel),
+            voxel_palettes: None,
             voxel_images: &voxel_images,
             zshape_skips: &zshape_skips,
             depth_tested_images: None,

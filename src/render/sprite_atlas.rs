@@ -374,6 +374,8 @@ pub enum ShpPaletteContext {
     /// AnimClass's AltPalette override or a producer-specific palette, and
     /// so does AnimClass's Tiled column ([`tiled_anim_key`]).
     AnimPalette,
+    /// Fogged building animation with its own Ares palette request.
+    FrozenAnim,
     SelectedScheme,
     Cell,
     /// AnimClass's selected scheme and cell drawer retain AnimType image
@@ -405,6 +407,7 @@ impl ShpPaletteContext {
             Self::GlobalAnim
             | Self::Harvest
             | Self::AnimPalette
+            | Self::FrozenAnim
             | Self::AnimScheme
             | Self::AnimCell
             | Self::ExtraScheme(_) => ShpImageKind::Animation,
@@ -496,6 +499,10 @@ pub(crate) fn frozen_anim_palette_context(
 ) -> ShpPaletteContext {
     if config.is_none_or(|config| config.should_use_cell_drawer) {
         ShpPaletteContext::AnimScheme
+    } else if config.is_some_and(|config| {
+        !config.alt_palette && !config.tiled && config.custom_palette().is_some()
+    }) {
+        ShpPaletteContext::FrozenAnim
     } else {
         ShpPaletteContext::AnimPalette
     }
@@ -1956,7 +1963,10 @@ fn fogged_sprite_keys<'a>(
                 type_id: name.into(),
                 facing: 0,
                 frame,
-                house_color: if context == ShpPaletteContext::AnimPalette {
+                house_color: if matches!(
+                    context,
+                    ShpPaletteContext::AnimPalette | ShpPaletteContext::FrozenAnim
+                ) {
                     HouseColorIndex(0)
                 } else {
                     color
@@ -2226,7 +2236,7 @@ impl AresCustomPalettes {
     /// The palette file the hook for `key`'s context would use, if any.
     fn file(&self, key: &ShpSpriteKey) -> Option<&str> {
         let by_type = match key.palette_context {
-            ShpPaletteContext::GlobalAnim => &self.anims,
+            ShpPaletteContext::GlobalAnim | ShpPaletteContext::FrozenAnim => &self.anims,
             ShpPaletteContext::BulletDefault
             | ShpPaletteContext::BulletAnim
             | ShpPaletteContext::BulletFirer => &self.bullets,
@@ -2255,7 +2265,9 @@ impl AresCustomPalettes {
         load: &mut impl FnMut(&str) -> bool,
     ) {
         let (by_type, anim) = match key.palette_context {
-            ShpPaletteContext::GlobalAnim => (&mut self.anims, Some(key.type_id.as_str())),
+            ShpPaletteContext::GlobalAnim | ShpPaletteContext::FrozenAnim => {
+                (&mut self.anims, Some(key.type_id.as_str()))
+            }
             ShpPaletteContext::BulletDefault
             | ShpPaletteContext::BulletAnim
             | ShpPaletteContext::BulletFirer => (
@@ -2320,11 +2332,21 @@ fn sprite_palette_for_key(
         ShpPaletteContext::BulletAnim => SpritePaletteChoice::Anim,
         ShpPaletteContext::AnimPalette | ShpPaletteContext::Harvest => SpritePaletteChoice::Anim,
         ShpPaletteContext::BulletFirer => SpritePaletteChoice::Unit,
+        ShpPaletteContext::SelectedScheme
+            if extra_palette_type_ids
+                .is_some_and(|ids| ids.contains(&key.type_id.to_ascii_uppercase())) =>
+        {
+            SpritePaletteChoice::ExtraBuilding
+        }
         ShpPaletteContext::SelectedScheme | ShpPaletteContext::AnimScheme => {
             SpritePaletteChoice::Unit
         }
         ShpPaletteContext::Cell | ShpPaletteContext::AnimCell => SpritePaletteChoice::CellIso,
         ShpPaletteContext::Particle => SpritePaletteChoice::Anim,
+        ShpPaletteContext::FrozenAnim if ares_palettes.file(key).is_some() => {
+            SpritePaletteChoice::AresCustom
+        }
+        ShpPaletteContext::FrozenAnim => SpritePaletteChoice::Anim,
         ShpPaletteContext::GlobalAnim => {
             if art
                 .and_then(|a| a.anim_runtime_config(&key.type_id))

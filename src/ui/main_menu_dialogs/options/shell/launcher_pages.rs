@@ -1,6 +1,6 @@
 use super::*;
 use crate::ui::main_menu_dialogs::options::{
-    HAS_AUDIO_OUTPUT, HAS_GRAPHICS_API, HAS_HD_MAP_PREVIEWS, HAS_VSYNC,
+    HAS_AUDIO_OUTPUT, HAS_HD_MAP_PREVIEWS, HAS_VSYNC,
 };
 use crate::ui::shell::geom::{SDBTNANM_CELL_H, SDBTNANM_CELL_W_NARROW};
 use LauncherCheckboxId as Check;
@@ -60,9 +60,6 @@ pub(super) fn controls(
             if HAS_VSYNC {
                 combo(&mut row, Combo::Display, right, 125);
                 check(&mut row, Check::VSync, x, 152);
-            }
-            if HAS_GRAPHICS_API {
-                combo(&mut row, Combo::GraphicsApi, right, 180);
             }
             check(&mut row, Check::LockCursor, x, 176);
             check(&mut row, Check::OriginalShape, x, 200);
@@ -265,11 +262,7 @@ impl WideColumns {
         let [display, game, audio] = self.0;
         let y = wide_heading(row, Category::Display, display, WIDE_TOP);
         slider(row, Slider::Detail, display, y, 181);
-        let lists = [
-            Some(Combo::Zoom),
-            HAS_VSYNC.then_some(Combo::Display),
-            HAS_GRAPHICS_API.then_some(Combo::GraphicsApi),
-        ];
+        let lists = [Some(Combo::Zoom), HAS_VSYNC.then_some(Combo::Display)];
         let mut y = y + WIDE_ROW_H;
         for id in lists.into_iter().flatten() {
             combo(row, id, display, y);

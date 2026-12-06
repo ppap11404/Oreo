@@ -39,7 +39,7 @@ fn ares_custom_palette_reaches_bullets_and_plain_anims_only() {
          [SeitaadMissile]\nProjectile=SeitaadMissileP\n\
          [SeitaadMissileP]\nImage=NANOBALLSM\n\
          [LooseMissile]\nProjectile=LooseP\n[LooseP]\nImage=LOOSE\n",
-        "[NANOBALLSM]\nCustomPalette=axes~~~.pal\n\
+        "[NANOBALLSM]\nCustomPalette=axes~~~.pal\nShouldUseCellDrawer=no\n\
          [ALTANIM]\nCustomPalette=alt~~~~~~\nAltPalette=yes\n\
          [LOOSE]\nCustomPalette=axes~~~.pal\n",
     );
@@ -57,12 +57,15 @@ fn ares_custom_palette_reaches_bullets_and_plain_anims_only() {
     ]
     .map(|context| key(context, "SeitaadMissileP"));
     let anim = key(ShpPaletteContext::GlobalAnim, "NANOBALLSM");
+    let config = rules.art().anim_runtime_config("NANOBALLSM");
+    let attached = key(attached_anim_palette_context(config), "NANOBALLSM");
+    let frozen = key(frozen_anim_palette_context(config), "NANOBALLSM");
     let schemed = key(ShpPaletteContext::AnimScheme, "NANOBALLSM");
     let alt = key(ShpPaletteContext::GlobalAnim, "ALTANIM");
     let loose = key(ShpPaletteContext::BulletDefault, "LooseP");
     let mut ares = AresCustomPalettes::default();
     let mut opened = Vec::new();
-    for key in bullets.iter().chain([&anim, &schemed, &alt, &loose]) {
+    for key in bullets.iter().chain([&anim, &attached, &frozen, &schemed, &alt, &loose]) {
         ares.register(key, Some(&rules), Some(rules.art()), "sno", &mut |file| {
             opened.push(file.to_owned());
             true
@@ -80,6 +83,8 @@ fn ares_custom_palette_reaches_bullets_and_plain_anims_only() {
         );
     }
     assert_eq!(choose(&anim), SpritePaletteChoice::AresCustom);
+    assert_eq!(choose(&attached), SpritePaletteChoice::AresCustom);
+    assert_eq!(choose(&frozen), SpritePaletteChoice::AresCustom);
     assert_eq!(choose(&schemed), SpritePaletteChoice::Unit);
     assert_eq!(choose(&alt), SpritePaletteChoice::Unit);
     assert_eq!(choose(&loose), SpritePaletteChoice::Bullet);

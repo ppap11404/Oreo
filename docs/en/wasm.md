@@ -174,8 +174,8 @@ the desktop implementations. A browser build without `wasm` is rejected.
   no storage buffers, compute or reinterpreting texture views,
   so the renderers that use them select render-target equivalents there
   (`render::webgl`, `gpu::webgl_fallback`); every other device keeps its path.
-  The desktop's OpenGL compatibility mode asks for the same device, and so
-  does a Metal start whose shader compiler refuses storage arrays
+  A Metal start whose shader compiler refuses storage arrays also uses
+  the fallback rendering passes
   (`gpu::storage_array_refusal`). A native test translates its shaders to
   GLSL ES 3.00, and `VERA20K_TEST_WEBGL_FALLBACK=1` runs the GPU goldens
   through its passes on a native device.

@@ -100,18 +100,18 @@ fn reraised_panic_text(payload: &(dyn Any + Send), worker: &Mutex<Option<String>
 
 fn show_crash(what: String) {
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-    let (lost_device, retry) = {
+    let lost_device = {
         let lost = crate::render::gpu::lost_device();
-        let retry = lost.and_then(|_| crate::app::persistence::startup_backend::record_loss());
-        if lost.is_none() {
-            // A panic on a working device is not the graphics API's fault.
+        if lost.is_some() {
+            crate::app::persistence::startup_backend::record_loss();
+        } else {
             crate::app::persistence::startup_backend::forget_start();
         }
-        (lost, retry)
+        lost
     };
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-    let (lost_device, retry) = (None, None);
-    let (title, text) = crash_message(what, lost_device, retry);
+    let lost_device = None;
+    let (title, text) = crash_message(what, lost_device);
     show_fatal(&title, &text);
 }
 
@@ -119,19 +119,12 @@ fn show_crash(what: String) {
 /// is what the driver said), a panic is the loss's consequence: wgpu panics
 /// on the first buffer it maps on the dead device, which at startup comes
 /// before the frame loop could close the game (`App::close_after_graphics_loss`).
-/// The player then reads about the driver, not about an internal error, and
-/// which API the next start draws through when the loss came before startup
-/// finished (`retry`); the log keeps the panic.
-fn crash_message(
-    mut what: String,
-    lost_device: Option<&str>,
-    retry: Option<wgpu::Backend>,
-) -> (String, String) {
+/// The box reports the driver loss, and the log keeps the panic.
+fn crash_message(mut what: String, lost_device: Option<&str>) -> (String, String) {
     if let Some(error) = lost_device {
         return graphics_lost_message(&GraphicsLost {
             error: error.to_owned(),
             saved: None,
-            retry,
         });
     }
     if let Some((end, _)) = what.char_indices().nth(600) {
@@ -195,33 +188,6 @@ fn software_renderer_message(adapter: &str) -> (String, String) {
     )
 }
 
-/// Tell the player that the graphics API `[VERA] GraphicsAPI=` names
-/// (`named`) found no adapter or could not start here, that the game draws
-/// through `used` instead, and which line to remove. The start goes on while
-/// the box shows.
-pub(crate) fn report_graphics_api_refused(named: wgpu::Backend, used: wgpu::Backend) {
-    if FATAL_MESSAGES.load(Ordering::Acquire) {
-        let (title, message) = graphics_api_refused_message(named, used);
-        show_warning_beside(title, message);
-    }
-}
-
-fn graphics_api_refused_message(named: wgpu::Backend, used: wgpu::Backend) -> (String, String) {
-    use crate::app::persistence::startup_backend::api_name;
-    let named = api_name(named);
-    (
-        crate::i18n::tr_fill("VERA:GraphicsApiRefusedTitle", &[("api", &named)]),
-        crate::i18n::tr_fill(
-            "VERA:GraphicsApiRefusedText",
-            &[
-                ("api", &named),
-                ("used", &api_name(used)),
-                ("log", &log_note()),
-            ],
-        ),
-    )
-}
-
 /// Why the game closed after its graphics device was lost
 /// (`App::close_after_graphics_loss`).
 pub(crate) struct GraphicsLost {
@@ -229,9 +195,7 @@ pub(crate) struct GraphicsLost {
     pub(crate) error: String,
     /// The description the single-player match was saved under.
     pub(crate) saved: Option<String>,
-    /// The API the next start draws through instead, when the loss came
-    /// before startup finished (`persistence::startup_backend::record_loss`).
-    pub(crate) retry: Option<wgpu::Backend>,
+
 }
 
 /// Tell the player that the graphics driver stopped, what was saved and
@@ -247,13 +211,6 @@ fn graphics_lost_message(lost: &GraphicsLost) -> (String, String) {
         text.push(crate::i18n::tr_fill(
             "VERA:GraphicsLostSaved",
             &[("name", name)],
-        ));
-    }
-    if let Some(api) = lost.retry {
-        let api = crate::app::persistence::startup_backend::api_name(api);
-        text.push(crate::i18n::tr_fill(
-            "VERA:GraphicsLostRetry",
-            &[("api", &api)],
         ));
     }
     text.push(log_note());
@@ -531,39 +488,19 @@ mod tests {
     }
 
     #[test]
-    fn the_refused_graphics_api_box_names_both_apis_and_the_line_to_remove() {
-        let (title, text) = graphics_api_refused_message(wgpu::Backend::Gl, wgpu::Backend::Dx12);
-        assert!(
-            title.contains("OpenGL") && !title.contains("MISSING"),
-            "{title}"
-        );
-        assert!(
-            text.contains("OpenGL") && text.contains("DirectX 12"),
-            "{text}"
-        );
-        assert!(
-            text.contains("GraphicsAPI") && !text.contains('{'),
-            "{text}"
-        );
-    }
-
-    #[test]
     fn a_panic_after_the_device_was_lost_tells_about_the_driver() {
         let panic = "panicked at wgpu/src/util/device.rs:72:18:\nFailed to get mapped range \
                      for buffer created with mapped_at_creation"
             .to_owned();
-        let (title, text) = crash_message(panic.clone(), None, None);
+        let (title, text) = crash_message(panic.clone(), None);
         assert_eq!(title, crate::i18n::tr("VERA:CrashTitle"));
         assert!(text.contains(&panic), "{text}");
         let driver = "Unexpected error variant (driver implementation is at fault)";
-        let (title, text) = crash_message(panic.clone(), Some(driver), None);
+        let (title, text) = crash_message(panic, Some(driver));
         assert_eq!(title, crate::i18n::tr("VERA:GraphicsLostTitle"));
         assert!(text.ends_with(driver), "{text}");
         assert!(!text.contains("mapped_at_creation"), "{text}");
         assert!(!text.contains("DirectX 12"), "{text}");
-        // Lost before startup finished on Vulkan: the next start's API is named.
-        let (_, text) = crash_message(panic, Some(driver), Some(wgpu::Backend::Dx12));
-        assert!(text.contains("DirectX 12"), "{text}");
     }
 
     #[test]
@@ -571,7 +508,6 @@ mod tests {
         let lost = GraphicsLost {
             error: "Device is lost".to_owned(),
             saved: Some("Skirmish Game".to_owned()),
-            retry: None,
         };
         let (title, text) = graphics_lost_message(&lost);
         assert!(!title.is_empty() && !title.contains("MISSING"), "{title}");

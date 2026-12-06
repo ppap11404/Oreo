@@ -87,6 +87,7 @@ fn draw_parts(
         atlas: Some(&atlas),
         overlay_atlas: None,
         unit_atlas: None,
+        voxel_palettes: None,
         voxel_images: &Default::default(),
         zshape_skips: &Default::default(),
         depth_tested_images: None,
