@@ -873,6 +873,8 @@ pub struct ObjectType {
     pub forbid_parallel_ai_queues: bool,
     /// Phobos `TargetZoneScanType=` ([`TargetZoneScanType`]).
     pub target_zone_scan_type: TargetZoneScanType,
+    pub no_queue_up_to_enter: Option<bool>,
+    pub transport_board_distance: Option<i32>,
     /// `[BuildingTypes] AIPlanningCount=` — the NPSE count of plan nodes a
     /// computer house's base plan gives this building. The techno reader
     /// extension chain reads it with the current field as its default and
@@ -931,8 +933,8 @@ pub struct ObjectType {
     pub ares_insignia: crate::rules::insignia_type::AresInsignia,
     /// Phobos `Passengers.BySize` (`Valueable<bool>`, default yes): the
     /// passenger-count key `DrawInsignia` indexes `Insignia.PassengersN`
-    /// with. Its other consumer, the NoQueueUpToEnter admission rewrite, is
-    /// not ported.
+    /// with. Quick boarding shares the runtime `Passengers.BySize` value
+    /// with Ares instead of depending on this legacy feature's field.
     #[cfg(feature = "phobos")]
     pub phobos_passengers_by_size: bool,
     /// Phobos `TechnoTypeExt` Iron Curtain / Force Shield overrides

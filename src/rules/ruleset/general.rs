@@ -369,6 +369,8 @@ pub struct GeneralRules {
     /// for a non-retail INI missing the key. A type's own `FlightLevel=`
     /// overrides it through `ObjectType::flight_level`.
     pub flight_level: i32,
+    pub no_queue_up_to_enter: bool,
+    pub transport_board_distance: i32,
     /// `[General] AttackingAircraftSightRange=` (`Rules+0x18`, ReadInt at
     /// `0x00670F2E` over the constructor's 5, `0x00665682`): the radius
     /// `AircraftClass::Fire_At` reveals around the current player's shooting
@@ -1931,6 +1933,8 @@ impl Default for GeneralRules {
             ares_enabled: None,
             kratos_enabled: None,
             phobos_enabled: None,
+            no_queue_up_to_enter: false,
+            transport_board_distance: 384,
             max_waypoint_path_length: 15,
             talk_bubble_time: 300,
             flash_frame_time: 7,
@@ -3007,6 +3011,10 @@ impl GeneralRules {
             ares_enabled,
             kratos_enabled,
             phobos_enabled,
+            no_queue_up_to_enter: phobos_read(|| general.read_bool("NoQueueUpToEnter", false)),
+            transport_board_distance: phobos_read(|| {
+                general.read_int("NoQueueUpToEnter.BoardDistance", defaults.transport_board_distance)
+            }),
             // ReadGeneral 0x0066EDC5..0x0066EE83 reads these into their
             // fields with the current value as default (%-aware ReadDouble).
             hover_height: general.read_int("HoverHeight", defaults.hover_height),

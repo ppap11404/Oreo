@@ -303,6 +303,14 @@ impl RuleSet {
         }
         if self.phobos {
             self.parallel_ai_queues.hash_into(&mut hasher);
+            let quick_boarding = Self::by_upper_id(self.object_list.iter().filter_map(|object| {
+                self.quick_boarding_distance(object)
+                    .map(|radius| (&object.id, (radius, object.ares_passengers_by_size())))
+            }));
+            if !quick_boarding.is_empty() {
+                b"phobos-quick-boarding-v1".hash(&mut hasher);
+                quick_boarding.hash(&mut hasher);
+            }
         }
         if self.ares {
             b"ares-side-defaults-v1".hash(&mut hasher);

@@ -422,6 +422,12 @@ impl ObjectType {
             }),
             requires_stolen_allied_tech: section.read_bool("RequiresStolenAlliedTech", false),
             requires_stolen_soviet_tech: section.read_bool("RequiresStolenSovietTech", false),
+            no_queue_up_to_enter: phobos_read(|| {
+                section.read_phobos_nullable_bool("NoQueueUpToEnter", None)
+            }),
+            transport_board_distance: phobos_read(|| {
+                section.read_phobos_nullable_int("NoQueueUpToEnter.BoardDistance", None)
+            }),
             requires_stolen_third_tech: section.read_bool("RequiresStolenThirdTech", false),
             // Constructor value; only the ordered Process owner reads it.
             image: id.to_owned(),

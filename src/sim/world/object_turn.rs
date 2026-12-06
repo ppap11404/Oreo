@@ -1494,6 +1494,9 @@ impl Simulation {
         if quiet {
             return;
         }
+        if rules.phobos() && sim.try_quick_boarding(stable_id, rules, overlay_registry, effects) {
+            return;
+        }
         // FootClass::AI 0x004DAED0..0x004DAEDC: with vt+0x1D8 (the warp-in)
         // clear, the pending entry (`Unit+0x500`) asks for its slot.
         if sim

@@ -57,6 +57,7 @@ mod idle_sleep_tests;
 mod network_commands;
 mod object_entry;
 mod queued_command;
+mod quick_boarding;
 mod quiet_units;
 #[cfg(all(test, tests_sim_world_p_s))]
 mod quiet_units_tests;

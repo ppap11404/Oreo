@@ -894,6 +894,23 @@ impl RuleSet {
         self.phobos
     }
 
+    /// Phobos' effective vehicle boarding radius, when quick boarding can run.
+    pub(crate) fn quick_boarding_distance(&self, carrier: &ObjectType) -> Option<i32> {
+        if !self.phobos()
+            || carrier.category != ObjectCategory::Vehicle
+            || carrier.passengers <= 0
+            || !carrier
+                .no_queue_up_to_enter
+                .unwrap_or(self.general.no_queue_up_to_enter)
+        {
+            return None;
+        }
+        let radius = carrier
+            .transport_board_distance
+            .unwrap_or(self.general.transport_board_distance);
+        (radius > 0).then_some(radius)
+    }
+
     /// Test-only override for a fixture built from retail rules, where adding a
     /// Phobos key would mean rebuilding every layer. Production reads the
     /// switch from the rules instead.
