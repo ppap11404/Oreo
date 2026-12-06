@@ -1,7 +1,7 @@
 //! Phobos fast entry for mobile transports, after the passenger's movement.
 
 use crate::map::entities::EntityCategory;
-use crate::map::resolved_terrain::NativeCellQuery;
+use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::terrain_rules::LandType;
@@ -14,11 +14,15 @@ use crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS;
 
 use crate::sim::passenger::{BoardingArm, board_passenger};
 
-fn within_boarding_range(a: &GameEntity, b: &GameEntity, sim: &Simulation, distance: i32) -> bool {
+fn within_boarding_range(
+    a: &GameEntity,
+    b: &GameEntity,
+    terrain: Option<&ResolvedTerrainGrid>,
+    distance: i32,
+) -> bool {
     let Some(distance) = u32::try_from(distance).ok().filter(|d| *d > 0) else {
         return false;
     };
-    let terrain = sim.map.resolved_terrain.as_ref();
     let a = object_location(a, terrain);
     let b = object_location(b, terrain);
     a.x.abs_diff(b.x) < distance
@@ -79,8 +83,9 @@ impl Simulation {
         if !self.can_enter_transport(rules, id, carrier_id) {
             return false;
         }
-        if within_boarding_range(passenger, carrier, self, distance) {
-            if self.map.resolved_terrain.as_ref().is_some_and(|terrain| {
+        let terrain = self.map.resolved_terrain.as_ref();
+        if within_boarding_range(passenger, carrier, terrain, distance) {
+            if terrain.is_some_and(|terrain| {
                 let cells = NativeCellQuery::canonical(terrain);
                 let at = (carrier.position.rx() as i16, carrier.position.ry() as i16);
                 cells.land_type(cells.lookup(at)) == i32::from(LandType::Water.as_index())
@@ -98,7 +103,7 @@ impl Simulation {
                 .filter(|linked| {
                     linked.navigation.nav_com() == Some(NavTargetRef::object(carrier_id))
                 })
-                .filter(|linked| within_boarding_range(linked, carrier, self, distance))
+                .filter(|linked| within_boarding_range(linked, carrier, terrain, distance))
                 .and_then(|linked| self.object_type(linked.type_ref(), rules));
             if let Some(reserved) = reserved
                 && let Some(passenger_type) = self.object_type(passenger.type_ref(), rules)

@@ -253,7 +253,7 @@ pub(super) fn build_world_instances(
     let mark_water = renderer
         .reshade
         .as_ref()
-        .is_some_and(|effects| effects.water.is_some());
+        .is_some_and(|effects| effects.water().is_some());
     #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     let mark_water = false;
     // Terrain tiles use the selected TMP owner exactly. A sparse/null cell in

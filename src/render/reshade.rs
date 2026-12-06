@@ -35,7 +35,7 @@ pub(crate) struct Effects {
     layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     scratch: RefCell<Option<wgpu::Texture>>,
-    pub(crate) water: Option<WaterRipples>,
+    water: Option<WaterRipples>,
     laser: Option<wgpu::RenderPipeline>,
     custom: Option<wgpu::RenderPipeline>,
     qgr: Option<QgrEffects>,
@@ -180,6 +180,10 @@ impl Effects {
             custom,
             qgr,
         })
+    }
+
+    pub(crate) fn water(&self) -> Option<&WaterRipples> {
+        self.water.as_ref()
     }
 
     pub(crate) fn bloom_emission(&self, name: &str) -> Option<Emission> {
