@@ -484,8 +484,14 @@ impl NativeRulesRegistryState {
             .into_iter()
             .flatten()
             .map(|member| {
-                // Only Rules read the Ares way allocate the extension.
-                let extension = member.ares_side.as_ref().map(|state| &state.fields);
+                // A map key can enable Ares gameplay after stock Rules
+                // processing. A SideExt that never reached its reader has
+                // no sidebar configuration and must use the stock sidebar.
+                let extension = member
+                    .ares_side
+                    .as_ref()
+                    .filter(|state| state.phase != 0)
+                    .map(|state| &state.fields);
                 (member.native_stored_id.as_str(), extension)
             })
     }

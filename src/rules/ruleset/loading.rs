@@ -2232,7 +2232,7 @@ struct ProjectedCountrySideRegistry {
     country_indices: LookupMap<String, CountryIdx>,
     country_name_indices: LookupMap<String, CountryIdx>,
     side_ids: Vec<String>,
-    side_extensions: Vec<crate::rules::ares_side_extension::AresSideExtension>,
+    side_extensions: Vec<Option<crate::rules::ares_side_extension::AresSideExtension>>,
     side_indices: HashMap<String, SideIdx>,
     country_sides: Vec<Option<SideIdx>>,
 }
@@ -2252,26 +2252,25 @@ fn project_country_side_registry<'a>(
     // initialized defaults, so sides 3 and later get one here; the first
     // three stay empty so their stock getters are unchanged. A stock
     // three-side game keeps the vector empty, as before.
-    let side_extensions =
-        if sides.iter().any(|(_, extension)| extension.is_some()) || sides.len() > 3 {
-            sides
-                .iter()
-                .enumerate()
-                .map(|(index, (_, extension))| {
-                    extension.cloned().unwrap_or_else(|| {
-                    if index >= 3 {
+    let side_extensions = if sides.iter().any(|(_, extension)| extension.is_some())
+        || sides.len() > 3
+    {
+        sides
+            .iter()
+            .enumerate()
+            .map(|(index, (_, extension))| {
+                extension.cloned().or_else(|| {
+                    (index >= 3).then(|| {
                         crate::rules::ares_side_extension::AresSideExtension::extra_side_defaults(
                             index,
                         )
-                    } else {
-                        crate::rules::ares_side_extension::AresSideExtension::default()
-                    }
+                    })
                 })
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     let mut side_indices = HashMap::with_capacity(side_ids.len());
     for (index, id) in side_ids.iter().enumerate() {
         side_indices

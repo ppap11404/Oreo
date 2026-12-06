@@ -321,7 +321,13 @@ impl RuleSet {
                 .collect::<Vec<_>>()
                 .hash(&mut hasher);
             self.side_ids.hash(&mut hasher);
-            self.side_extensions.hash(&mut hasher);
+            // Uninitialized slots previously held the constructor defaults.
+            let uninitialized = crate::rules::ares_side_extension::AresSideExtension::default();
+            self.side_extensions
+                .iter()
+                .map(|side| side.as_ref().unwrap_or(&uninitialized))
+                .collect::<Vec<_>>()
+                .hash(&mut hasher);
         }
         #[cfg(feature = "phobos")]
         {

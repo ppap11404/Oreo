@@ -667,8 +667,7 @@ impl RuleSet {
     /// get the initialized extra-side defaults without Ares.
     pub fn side_sidebar_mix_file_index(&self, index: SideIdx) -> Option<i32> {
         if self.ares || index.0 >= 3 {
-            self.side_extensions
-                .get(usize::from(index.0))
+            self.side_extension(i32::from(index.0))
                 .map(|extension| extension.sidebar_mix_file_index)
         } else {
             None
@@ -679,8 +678,7 @@ impl RuleSet {
     /// the Side array index and Sidebar.MixFileIndex.
     pub fn side_sidebar_yuri_file_names(&self, index: SideIdx) -> Option<bool> {
         if self.ares || index.0 >= 3 {
-            self.side_extensions
-                .get(usize::from(index.0))
+            self.side_extension(i32::from(index.0))
                 .map(|extension| extension.sidebar_yuri_file_names)
         } else {
             None
@@ -699,7 +697,9 @@ impl RuleSet {
         &self,
         side: i32,
     ) -> Option<&crate::rules::ares_side_extension::AresSideExtension> {
-        self.side_extensions.get(usize::try_from(side).ok()?)
+        self.side_extensions
+            .get(usize::try_from(side).ok()?)?
+            .as_ref()
     }
 
     /// Ares Side default fallbacks use the side's array index; a fourth or
@@ -918,6 +918,7 @@ impl RuleSet {
     pub fn parachute_animations(&self) -> impl Iterator<Item = &str> {
         self.side_extensions
             .iter()
+            .flatten()
             .filter_map(|extension| extension.parachute_anim.as_ref()?.as_deref())
             .chain(
                 self.countries
