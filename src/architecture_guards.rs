@@ -2652,10 +2652,13 @@ fn fixture_violations(
             let argument = macro_arguments(source, code, at + needle.len());
             let argument = argument.trim().trim_end_matches(',').trim_end();
             let literal = argument.strip_prefix('"').and_then(|a| a.strip_suffix('"'));
-            if let Some(file) = literal.filter(|file| !file.contains('"'))
-                && !root.join(file).is_file()
-            {
-                missing.push(format!("{rel}: {file}"));
+            if let Some(file) = literal.filter(|file| !file.contains('"')) {
+                let path = root.join(file);
+                if !path.is_file()
+                    && !(file.ends_with(".json") && path.with_extension("json.gz").is_file())
+                {
+                    missing.push(format!("{rel}: {file}"));
+                }
             }
         }
     }

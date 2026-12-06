@@ -645,13 +645,22 @@ def _refuse_executable_hashes(target: Path, documents) -> None:
             "producer (tools/native_oracle.md, Evidence identity).")
 
 
+def _gzip_bytes(data: bytes) -> bytes:
+    buffer = io.BytesIO()
+    with gzip.GzipFile(filename="", fileobj=buffer, mode="wb", compresslevel=9, mtime=0) as output:
+        output.write(data)
+    return buffer.getvalue()
+
+
 def finish_vectors(data, default_path: Path, *, provenance: dict, argv=None,
                    source_paths: dict[str, Path] | None = None,
                    projection=None, raw_archive_sha256: str | None = None) -> None:
     """Default: check without writing. --write deliberately replaces the reference.
 
-    Existing payloads retain their Rust-facing schema. A .meta.json sidecar records
-    provenance and the canonical payload hash. Old files without metadata can be
+    Existing payloads retain their Rust-facing schema. If the default .json
+    has been stored as .json.gz, check and write use that gzip file. An explicit
+    --output selects its own path. A .meta.json sidecar records provenance and
+    the canonical payload hash. Old files without metadata can be
     compared, but their historical provenance is explicitly unknown. Optional
     source_paths hashes the declared sources before invoking the lazy
     generator and refuses to compare or publish if one changed while it ran.
@@ -671,7 +680,7 @@ def finish_vectors(data, default_path: Path, *, provenance: dict, argv=None,
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true", help="compare only (default)")
     mode.add_argument("--write", action="store_true", help="explicitly write outputs and provenance")
-    parser.add_argument("--output", type=Path, default=default_path)
+    parser.add_argument("--output", type=Path)
     args = parser.parse_args(argv)
     if projection is None and raw_archive_sha256 is not None:
         raise OracleError("Full raw archive SHA256 requires a projection")
@@ -687,10 +696,16 @@ def finish_vectors(data, default_path: Path, *, provenance: dict, argv=None,
         provenance = dict(provenance, replay_command=replay)
     # Normalize tuples before comparisons; reject NaN/Infinity in either workflow.
     normalized = json.loads(_canonical(data))
-    target = args.output
-    sidecar = target.with_suffix(".meta.json")
-    archive_path = target.with_suffix(".raw.json.gz")
-    archive_sidecar = target.with_suffix(".raw.meta.json")
+    target = args.output if args.output is not None else default_path
+    if args.output is None and target.suffix == ".json" and not target.is_file():
+        compressed = target.with_suffix(".json.gz")
+        if compressed.is_file():
+            target = compressed
+    compressed_payload = target.name.endswith(".json.gz")
+    json_path = target.with_suffix("") if compressed_payload else target
+    sidecar = json_path.with_suffix(".meta.json")
+    archive_path = json_path.with_suffix(".raw.json.gz")
+    archive_sidecar = json_path.with_suffix(".raw.meta.json")
     archive_record = archive_bytes = raw_archive = raw_document = None
     if projection is not None:
         raw_document = normalized
@@ -698,10 +713,7 @@ def finish_vectors(data, default_path: Path, *, provenance: dict, argv=None,
         digest = hashlib.sha256(raw_archive).hexdigest()
         if raw_archive_sha256 is not None and digest != raw_archive_sha256:
             raise OracleMismatch(f"Full raw evidence changed before projection: expected {raw_archive_sha256}, got {digest}")
-        buffer = io.BytesIO()
-        with gzip.GzipFile(filename="", fileobj=buffer, mode="wb", compresslevel=9, mtime=0) as output:
-            output.write(raw_archive)
-        archive_bytes = buffer.getvalue()
+        archive_bytes = _gzip_bytes(raw_archive)
         assert archive_bytes[4:8] == bytes(4) and archive_bytes[9] == 255
         assert gzip.decompress(archive_bytes) == raw_archive
         archive_record = dict(file=archive_path.name, sha256=hashlib.sha256(archive_bytes).hexdigest(),
@@ -731,7 +743,10 @@ def finish_vectors(data, default_path: Path, *, provenance: dict, argv=None,
         if archive_record is not None:
             archive_path.write_bytes(archive_bytes)
             archive_sidecar.write_text(archive_metadata_text, encoding="utf-8")
-        target.write_text(payload_text, encoding="utf-8")
+        if compressed_payload:
+            target.write_bytes(_gzip_bytes(payload_text.encode("utf-8")))
+        else:
+            target.write_text(payload_text, encoding="utf-8")
         sidecar.write_text(metadata_text, encoding="utf-8")
         print(f"WROTE {target} and {sidecar}; review before accepting changed native references")
         if archive_record is not None:
@@ -739,7 +754,11 @@ def finish_vectors(data, default_path: Path, *, provenance: dict, argv=None,
         return
     if not target.is_file():
         raise OracleError(f"Reference missing: {target}; use --write to deliberately create it")
-    expected = json.loads(target.read_text(encoding="utf-8"))
+    if compressed_payload:
+        with gzip.open(target, "rt", encoding="utf-8") as reference:
+            expected = json.load(reference)
+    else:
+        expected = json.loads(target.read_text(encoding="utf-8"))
     if difference := first_difference(expected, normalized):
         raise OracleMismatch(f"Reference mismatch in {target}: {difference}")
     if sidecar.is_file():

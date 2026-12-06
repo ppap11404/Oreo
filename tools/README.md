@@ -65,6 +65,10 @@ oracle families index their own fixtures and producers.
 The JSON a Rust test reads is the golden. Raw capture archives, receipts and
 validation records are not committed, and the committed JSON holds only fields
 some Rust source names, written compact (no indentation).
+Large goldens may be stored as `.json.gz`. Tests still name their logical
+`.json` path, and a native harness using `finish_vectors` checks or updates
+the gzip file in place. To inspect one without unpacking it in the checkout,
+use `gzip -dc FILE.json.gz`. Provenance sidecars keep their existing names.
 
 On 2026-11-14 the raw archives that no Rust test read were removed and the
 test-read JSON under the `*_oracle` folders was trimmed this way. A harness

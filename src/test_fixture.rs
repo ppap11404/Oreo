@@ -42,6 +42,7 @@ pub fn game_config() -> anyhow::Result<crate::util::config::GameConfig> {
 }
 
 /// UTF-8 text of the fixture at `path`, relative to the checkout root.
+/// JSON fixtures may be stored as `.json.gz` and are decoded before use.
 pub fn text(path: &'static str) -> &'static str {
     fixture(path).text.get_or_init(|| {
         std::str::from_utf8(bytes(path))
@@ -151,9 +152,23 @@ pub fn unhex(text: &str) -> Vec<u8> {
 pub fn bytes(path: &'static str) -> &'static [u8] {
     fixture(path).bytes.get_or_init(|| {
         let full = checkout_root().join(path);
-        std::fs::read(&full)
-            .unwrap_or_else(|error| panic!("cannot read test fixture {}: {error}", full.display()))
-            .leak()
+        match std::fs::read(&full) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound && path.ends_with(".json") => {
+                use std::io::Read;
+
+                let compressed = full.with_extension("json.gz");
+                let mut bytes = Vec::new();
+                std::fs::File::open(&compressed)
+                    .and_then(|file| flate2::read::MultiGzDecoder::new(file).read_to_end(&mut bytes))
+                    .unwrap_or_else(|error| {
+                        panic!("cannot read test fixture {}: {error}", compressed.display())
+                    });
+                bytes
+            }
+            Err(error) => panic!("cannot read test fixture {}: {error}", full.display()),
+        }
+        .leak()
     })
 }
 

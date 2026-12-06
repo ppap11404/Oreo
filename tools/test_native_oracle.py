@@ -375,6 +375,23 @@ class IdentityAndReferenceTests(unittest.TestCase):
                                      substitutions=[], entry_points={"test": CODE})
         self.assertNotIn("native_sha256", metadata)
 
+    def test_gzip_payload_keeps_logical_sidecars_and_comparisons(self):
+        data = {"value": 42, "detail": 5}
+        target = self.target.with_suffix(".json.gz")
+        projection = lambda raw: {"value": raw["value"]}
+        self.finish(data, "--write", "--output", str(target), projection=projection)
+        self.assertEqual(json.loads(gzip.decompress(target.read_bytes())), {"value": 42})
+        self.assertEqual(set(self.files()), {
+            "vectors.json.gz", "vectors.meta.json", "vectors.raw.json.gz", "vectors.raw.meta.json",
+        })
+        before = self.files()
+        self.assertIn("PASS", self.finish(data, projection=projection))
+        self.assertEqual(self.files(), before)
+        self.finish(data, "--write", projection=projection)
+        self.assertEqual(self.files(), before)
+        with self.assertRaises(oracle.OracleMismatch):
+            self.finish(dict(data, value=43), projection=projection)
+
     def test_another_runtime_version_is_not_a_provenance_change(self):
         self.finish({"value": 42}, "--write")
         before = self.files()
