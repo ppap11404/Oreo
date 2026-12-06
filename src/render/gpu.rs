@@ -1487,12 +1487,8 @@ async fn choose_adapter(
     display: OwnedDisplayHandle,
     backends: wgpu::Backends,
 ) -> Result<(wgpu::Instance, wgpu::Surface<'static>, wgpu::Adapter, bool)> {
-    let backends = if cfg!(target_os = "windows") {
-        backends
-    } else {
-        let requested = backends.with_env().difference(wgpu::Backends::GL);
-        if requested.is_empty() { backends } else { requested }
-    };
+    #[cfg(not(target_os = "windows"))]
+    let backends = backends.with_env();
     let instance = instance_with(backends, &display, wgpu::Dx12Compiler::Auto);
     let surface = instance
         .create_surface(window.clone())
@@ -1517,6 +1513,13 @@ async fn choose_adapter(
         );
         log_adapters(&fxc, wgpu::Backends::DX12).await;
         return Ok((fxc, fxc_surface, adapter, true));
+    }
+    #[cfg(not(target_os = "windows"))]
+    if !first.as_ref().is_ok_and(graphics_card)
+        && let Some((gl, gl_surface, adapter)) = gl_compatibility(window, &display, backends).await
+    {
+        log_adapters(&instance, backends).await;
+        return Ok((gl, gl_surface, adapter, false));
     }
     let adapter = first.context("No suitable GPU adapter found — is a GPU available?")?;
     log_adapters(&instance, backends).await;
@@ -1546,6 +1549,73 @@ async fn dx12_card(
         .await
         .ok()?;
     graphics_card(&adapter).then_some((instance, surface, adapter))
+}
+
+/// OpenGL in compatibility mode, for a start whose APIs (`choose_adapter`)
+/// found no graphics card: wgpu leaves only the software renderer then,
+/// which draws nothing playable. Older integrated graphics end up there:
+/// Intel's 4th generation has DirectX 12 resource binding tier 1, which
+/// wgpu-hal 30 `dx12/adapter.rs` refuses ("We require Tier 2"), and no
+/// Vulkan driver. Its OpenGL driver is the card's, and the renderers' WebGL2
+/// fallback draws through it (`webgl_fallback`).
+///
+/// `None`, keeping the start's own adapter, where the start asked for OpenGL
+/// itself (`WGPU_BACKEND=gl`), where it asked for one API and the others
+/// have a card (the record or the player chose that API), and where OpenGL
+/// too offers only a software renderer or no sRGB window surface, which the
+/// compatibility presentation needs (`web_present`).
+#[cfg(not(any(
+    target_os = "windows",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+)))]
+async fn gl_compatibility(
+    window: &Arc<Window>,
+    display: &OwnedDisplayHandle,
+    backends: wgpu::Backends,
+) -> Option<(wgpu::Instance, wgpu::Surface<'static>, wgpu::Adapter)> {
+    if backends.contains(wgpu::Backends::GL) {
+        return None;
+    }
+    if backends != wgpu::Backends::PRIMARY
+        && instance_with(wgpu::Backends::PRIMARY, display, wgpu::Dx12Compiler::Auto)
+            .enumerate_adapters(wgpu::Backends::PRIMARY)
+            .await
+            .iter()
+            .any(graphics_card)
+    {
+        return None;
+    }
+    let gl = instance_with(wgpu::Backends::GL, display, wgpu::Dx12Compiler::Auto);
+    let surface = match gl.create_surface(window.clone()) {
+        Ok(surface) => surface,
+        Err(error) => {
+            log::info!("OpenGL compatibility mode unavailable: {error}");
+            return None;
+        }
+    };
+    let adapter = match gl.request_adapter(&adapter_options(&surface)).await {
+        Ok(adapter) => adapter,
+        Err(error) => {
+            log::info!("OpenGL compatibility mode unavailable: {error}");
+            return None;
+        }
+    };
+    let srgb = surface
+        .get_capabilities(&adapter)
+        .formats
+        .iter()
+        .any(|format| format.is_srgb());
+    let name = adapter.get_info().name;
+    if !graphics_card(&adapter) || !srgb {
+        log::info!(
+            "OpenGL compatibility mode unavailable: {name} is a software renderer or offers no sRGB window surface"
+        );
+        return None;
+    }
+    log::warn!(
+        "No graphics card qualified for Vulkan, DirectX 12 or Metal; using {name} through OpenGL in compatibility mode"
+    );
+    Some((gl, surface, adapter))
 }
 
 /// Whether a start that found no graphics card through its first instance
