@@ -1484,8 +1484,8 @@ pub(crate) struct LauncherOptionsFrameOutput {
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum VoxelCacheMode {
-    #[default]
     Compatibility,
+    #[default]
     Performance,
 }
 

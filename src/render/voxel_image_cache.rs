@@ -72,6 +72,7 @@ use super::vxl_raster::DepthMap;
 
 /// `0x0040F270`'s pool size.
 pub const POOL_BYTES: u32 = 4_000_000;
+const PERFORMANCE_POOL_BYTES: u32 = 10 * POOL_BYTES;
 
 /// One of an ObjectType's four voxel image caches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -164,7 +165,7 @@ impl Default for VoxelImageCache {
         Self {
             use_buffer: false,
             pool_used: 0,
-            pool_limit: POOL_BYTES,
+            pool_limit: PERFORMANCE_POOL_BYTES,
             images: Default::default(),
             flushes: 0,
             depth: vec![0; 65536]
@@ -198,7 +199,11 @@ impl VoxelImageCache {
     /// Apply the local cache budget before drawing the next frame. Growing the
     /// budget keeps existing images; shrinking flushes if they no longer fit.
     pub(crate) fn set_performance_mode(&mut self, enabled: bool) {
-        self.pool_limit = if enabled { 10 * POOL_BYTES } else { POOL_BYTES };
+        self.pool_limit = if enabled {
+            PERFORMANCE_POOL_BYTES
+        } else {
+            POOL_BYTES
+        };
         if self.pool_used > self.pool_limit {
             self.flush_images();
         }

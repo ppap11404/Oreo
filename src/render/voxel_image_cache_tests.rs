@@ -51,6 +51,7 @@ fn a_use_buffer_shadow_leaves_later_misses_depth_tested() {
 #[test]
 fn a_store_that_does_not_fit_flushes_every_cache() {
     let mut cache = VoxelImageCache::default();
+    cache.set_performance_mode(false);
     let mut barrel = body("HTNK", 0);
     barrel.cache = VoxelCache::Barrel;
     assert_eq!(
@@ -88,7 +89,6 @@ fn voxel_cache_modes_preserve_hits_until_the_selected_budget_is_exceeded() {
     let mut cache = VoxelImageCache::default();
     let first = body("MTNK", 0);
     cache.draw(first.clone(), false, 0, [40, 40], |_, _| (None, POOL_BYTES));
-    cache.set_performance_mode(true);
     cache.draw(body("MTNK", 8), false, 0, [40, 40], |_, _| {
         (None, 40_000_000 - POOL_BYTES)
     });
@@ -128,6 +128,7 @@ fn pool_bytes_follow_the_zero_run_encoding() {
 #[test]
 fn a_new_scenario_keeps_the_flag_the_pool_and_unreloaded_types() {
     let mut cache = VoxelImageCache::default();
+    cache.set_performance_mode(false);
     let mut gun = body("GTGCAN", 0);
     gun.cache = VoxelCache::Turret;
     cache.draw(gun.clone(), false, 0, [40, 40], |_, _| {

@@ -521,7 +521,7 @@ impl Default for RetailOptionsProfile {
             lock_cursor: false,
             vera_icon: cfg!(target_os = "android"),
             graphics_api: GraphicsApi::Auto,
-            voxel_cache_mode: VoxelCacheMode::Compatibility,
+            voxel_cache_mode: VoxelCacheMode::default(),
             hd_radar: false,
             smooth_sidebar: false,
             smooth_online_menus: false,
@@ -827,10 +827,12 @@ impl RetailOptionsProfile {
                 self.graphics_api = GraphicsApi::from_ini_value(value);
             }
             if let Some(value) = vera.read_name("VoxelCache", 32) {
-                self.voxel_cache_mode = if value.eq_ignore_ascii_case("performance") {
-                    VoxelCacheMode::Performance
-                } else {
-                    VoxelCacheMode::Compatibility
+                self.voxel_cache_mode = match value {
+                    value if value.eq_ignore_ascii_case("compatibility") => {
+                        VoxelCacheMode::Compatibility
+                    }
+                    value if value.eq_ignore_ascii_case("performance") => VoxelCacheMode::Performance,
+                    _ => VoxelCacheMode::default(),
                 };
             }
             self.hd_radar = vera.read_bool("HdRadar", self.hd_radar);
@@ -2496,14 +2498,14 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
     }
 
     #[test]
-    fn voxel_cache_profile_defaults_to_compatibility_and_round_trips() {
+    fn voxel_cache_profile_defaults_to_performance_and_round_trips() {
         let startup = RetailStartupOptions::default();
         let mut profile = load_snapshot(&startup, b"").retained_profile;
-        assert_eq!(profile.voxel_cache_mode(), VoxelCacheMode::Compatibility);
+        assert_eq!(profile.voxel_cache_mode(), VoxelCacheMode::Performance);
         let invalid = b"[VERA]\nVoxelCache=unknown\n";
         assert_eq!(
             load_snapshot(&startup, invalid).retained_profile.voxel_cache_mode(),
-            VoxelCacheMode::Compatibility
+            VoxelCacheMode::Performance
         );
 
         for mode in [VoxelCacheMode::Performance, VoxelCacheMode::Compatibility] {

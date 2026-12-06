@@ -1777,14 +1777,18 @@ mod tests {
             let face = layout.combo_rect(combo).unwrap();
             dialog.shell_mouse_down(face.x + 4, face.y + face.h / 2, &layout);
             let popup = dialog.shell_popup(&layout).unwrap();
-            assert_eq!((popup.combo, popup.selected), (combo, 0));
+            assert_eq!((popup.combo, popup.selected), (combo, 1));
             dialog.drain_output();
-            let performance = popup.row_rect(1);
-            dialog.shell_mouse_down(performance.x + 4, performance.y + performance.h / 2, &layout);
-            assert_eq!(dialog.values.voxel_cache_mode, VoxelCacheMode::Performance);
+            let compatibility = popup.row_rect(0);
+            dialog.shell_mouse_down(
+                compatibility.x + 4,
+                compatibility.y + compatibility.h / 2,
+                &layout,
+            );
+            assert_eq!(dialog.values.voxel_cache_mode, VoxelCacheMode::Compatibility);
             assert_eq!(
                 dialog.drain_output().events,
-                [LauncherOptionsEvent::VoxelCacheSelected(VoxelCacheMode::Performance)]
+                [LauncherOptionsEvent::VoxelCacheSelected(VoxelCacheMode::Compatibility)]
             );
         }
     }
