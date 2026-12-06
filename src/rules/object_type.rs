@@ -895,6 +895,8 @@ pub struct ObjectType {
     /// another; it names the art.ini section of the type's sprite or voxel.
     /// The ordered Rules processor owns it (`ObjectImageState`).
     pub image: String,
+    /// Optional VPL filename for all VXL parts drawn by this type.
+    pub(crate) voxel_vpl: Option<String>,
     /// Reached first-success SHP requests (ObjectTypeLoadSHP5F9070 or
     /// TechnoRead715820), independent of current ImageFile.
     shp_image_loads: Vec<crate::rules::object_image::ObjectImageLoad>,

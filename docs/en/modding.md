@@ -406,6 +406,22 @@ Strength=200
 Then [pick the mod](#pick-a-mod). As in the original game, a map's own rules win over the
 mod's.
 
+#### Give a voxel unit its own lighting table
+
+Set `VoxelVPL=` in the unit's rules section and put the named `.vpl` in the mod's
+folder or one of its MIX archives.
+
+```ini
+[HTNK]
+VoxelVPL=rhino-lighting.vpl
+```
+
+The table applies to the type's VXL body, turret and barrel. Types that share the
+same `Image=` can use different tables. The lookup returns indices in the
+existing unit palette, including its player-colour range. If the key is
+omitted or the file is missing or invalid, the unit uses the usual `VOXELS.VPL`
+from the game archives or the selected mod.
+
 ### Replace art, sounds, the AI or the main rules
 
 Put your version in your mod's folder under the same name, such as `rulesmd.ini` or

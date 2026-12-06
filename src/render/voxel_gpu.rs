@@ -60,12 +60,28 @@ impl LimbKey {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum VoxelLighting<'a> {
+    Default(Option<&'a VplFile>),
+    Custom(&'a Arc<VplFile>),
+}
+
+impl<'a> VoxelLighting<'a> {
+    pub(super) fn table(self) -> Option<&'a VplFile> {
+        match self {
+            Self::Default(vpl) => vpl,
+            Self::Custom(vpl) => Some(vpl),
+        }
+    }
+}
+
 /// A voxel image drawn into a pose page.
 #[derive(Debug, Clone)]
 pub(crate) enum GpuImage {
     Paint {
         sections: Vec<(LimbKey, RasterParams)>,
         pages: [u8; 256],
+        custom_vpl: Option<Arc<VplFile>>,
         /// The crop: x, y, width, height in the 256-square buffer.
         crop: [i32; 4],
     },
@@ -157,18 +173,14 @@ pub(crate) struct VoxelGpu {
 
 impl VoxelGpu {
     /// `image` for the GPU raster, or None where it stays on the CPU.
-    pub(crate) fn admit(
+    pub(super) fn admit(
         &mut self,
         image: &VoxelImage<'_>,
-        vpl: Option<&VplFile>,
+        lighting: VoxelLighting<'_>,
     ) -> Option<GpuImage> {
         match image {
             VoxelImage::Cpu(_) => None,
             VoxelImage::Paint { vxl, raster, .. } => {
-                // The VPL becomes a texture, at most 2048 rows on WebGL2.
-                if vpl.is_some_and(|vpl| vpl.pages_slice().len() > 2048) {
-                    return None;
-                }
                 let NativeRaster {
                     sections,
                     pages,
@@ -199,6 +211,10 @@ impl VoxelGpu {
                 Some(GpuImage::Paint {
                     sections: admitted,
                     pages: *pages,
+                    custom_vpl: match lighting {
+                        VoxelLighting::Default(_) => None,
+                        VoxelLighting::Custom(vpl) => Some(Arc::clone(vpl)),
+                    },
                     crop: [rect[2], rect[3], rect[4], rect[5]],
                 })
             }
@@ -260,8 +276,8 @@ impl VoxelGpu {
     }
 
     /// Draw each `page_size` page's GPU images, each over its cleared
-    /// rectangle and padding. `vpl` is the one every admitted paint was lit
-    /// with. Once per submission: every draw reads its block from one buffer.
+    /// rectangle and padding. `vpl` is the default lighting table. Every
+    /// draw reads its block from one buffer.
     pub(crate) fn encode(
         &mut self,
         device: &wgpu::Device,
@@ -278,8 +294,10 @@ impl VoxelGpu {
             .raster
             .get_or_insert_with(|| Raster::new(device, queue, vpl, page_size));
         raster.fit_depth(device, page_size);
-        let blocks = draw_blocks(pages, page_size, raster.vpl_rows);
+        raster.prepare_default_vpl(device, queue, vpl);
+        let blocks = draw_blocks(pages, page_size, raster.default_vpl_rows);
         let mut offsets = raster.write_draws(device, queue, &blocks).into_iter();
+        raster.prepare_vpls(device, queue, pages);
         let mut store_ranges = raster.write_stores(device, queue, pages).into_iter();
         self.upload(device, queue);
         let raster = self.raster.as_ref().expect("created above");
@@ -313,8 +331,15 @@ impl VoxelGpu {
                 pass.set_bind_group(0, &raster.draws, &[offset]);
                 pass.draw(0..4, 0..1);
                 match image {
-                    GpuImage::Paint { sections, .. } => {
+                    GpuImage::Paint {
+                        sections,
+                        custom_vpl,
+                        ..
+                    } => {
                         pass.set_pipeline(&raster.paint);
+                        let draws = custom_vpl.as_ref().map_or(&raster.draws, |vpl| {
+                            &raster.custom_vpls[&(Arc::as_ptr(vpl) as usize)].draws
+                        });
                         for (key, _) in sections {
                             let offset = offsets.next().expect("one block per section");
                             let Some(Some(LimbVoxels {
@@ -325,7 +350,7 @@ impl VoxelGpu {
                             else {
                                 continue;
                             };
-                            pass.set_bind_group(0, &raster.draws, &[offset]);
+                            pass.set_bind_group(0, draws, &[offset]);
                             pass.set_bind_group(1, skips, &[]);
                             pass.set_vertex_buffer(0, buffer.slice(..));
                             pass.draw(0..*count, 0..1);
@@ -406,7 +431,7 @@ fn pack_steps([x, y]: [i16; 2]) -> u32 {
 fn draw_blocks(
     pages: &[PagePass<'_>],
     [width, height]: [u32; 2],
-    vpl_rows: u32,
+    default_vpl_rows: u32,
 ) -> Vec<[u8; DRAW_SIZE]> {
     let mut blocks = Vec::new();
     for page in pages {
@@ -417,8 +442,12 @@ fn draw_blocks(
                 GpuImage::Paint {
                     sections,
                     pages: lighting,
+                    custom_vpl,
                     crop,
                 } => {
+                    let vpl_rows = custom_vpl
+                        .as_deref()
+                        .map_or(default_vpl_rows, vpl_row_count);
                     let mut sequence = 0;
                     for (_, params) in sections {
                         blocks.push(paint_draw(
@@ -556,12 +585,44 @@ struct Raster {
     skip_layout: wgpu::BindGroupLayout,
     /// The lighting table: one row of 256 indices per VPL page.
     vpl: wgpu::TextureView,
-    vpl_rows: u32,
+    default_vpl_rows: u32,
+    custom_vpls: HashMap<usize, VplBinding>,
     uniforms: wgpu::Buffer,
     stride: u64,
     draws: wgpu::BindGroup,
     depth: wgpu::TextureView,
     depth_size: [u32; 2],
+}
+
+struct VplBinding {
+    /// Keep the allocation alive while its address is used as the key.
+    _table: Arc<VplFile>,
+    view: wgpu::TextureView,
+    draws: wgpu::BindGroup,
+}
+
+fn vpl_row_count(vpl: &VplFile) -> u32 {
+    // Lighting page indices are bytes on both CPU and GPU.
+    vpl.num_sections.min(256)
+}
+
+fn vpl_texture(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    vpl: Option<&VplFile>,
+) -> wgpu::TextureView {
+    let rows = vpl.map_or(0, vpl_row_count);
+    let texels = match vpl {
+        Some(vpl) if rows > 0 => vpl.pages_slice()[..rows as usize].concat(),
+        _ => vec![0; 256],
+    };
+    uint_texture(
+        device,
+        queue,
+        "Voxel lighting table",
+        [256, rows.max(1)],
+        &texels,
+    )
 }
 
 impl Raster {
@@ -691,19 +752,8 @@ impl Raster {
             true,
             wgpu::CompareFunction::Greater,
         );
-        let pages = vpl.map_or(&[][..], VplFile::pages_slice);
-        let vpl_rows = pages.len() as u32;
-        let vpl = uint_texture(
-            device,
-            queue,
-            "Voxel lighting table",
-            [256, vpl_rows.max(1)],
-            &if pages.is_empty() {
-                vec![0; 256]
-            } else {
-                pages.concat()
-            },
-        );
+        let default_vpl_rows = vpl.map_or(0, vpl_row_count);
+        let vpl = vpl_texture(device, queue, vpl);
         let stride = u64::from(device.limits().min_uniform_buffer_offset_alignment)
             .max(DRAW_SIZE as u64)
             .next_multiple_of(u64::from(
@@ -722,12 +772,50 @@ impl Raster {
             draw_layout,
             skip_layout,
             vpl,
-            vpl_rows,
+            default_vpl_rows,
+            custom_vpls: HashMap::new(),
             uniforms,
             stride,
             draws,
             depth,
             depth_size,
+        }
+    }
+
+    fn prepare_default_vpl(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        vpl: Option<&VplFile>,
+    ) {
+        // A stencil can initialize the raster before the first lit pose loads VOXELS.VPL.
+        let rows = vpl.map_or(0, vpl_row_count);
+        if rows != self.default_vpl_rows {
+            self.default_vpl_rows = rows;
+            self.vpl = vpl_texture(device, queue, vpl);
+            self.draws = draw_group(device, &self.draw_layout, &self.uniforms, &self.vpl);
+        }
+    }
+
+    fn prepare_vpls(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, pages: &[PagePass<'_>]) {
+        for &(_, image) in pages.iter().flat_map(|page| &page.images) {
+            if let GpuImage::Paint {
+                custom_vpl: Some(vpl),
+                ..
+            } = image
+            {
+                self.custom_vpls
+                    .entry(Arc::as_ptr(vpl) as usize)
+                    .or_insert_with(|| {
+                        let view = vpl_texture(device, queue, Some(vpl));
+                        let draws = draw_group(device, &self.draw_layout, &self.uniforms, &view);
+                        VplBinding {
+                            _table: Arc::clone(vpl),
+                            view,
+                            draws,
+                        }
+                    });
+            }
         }
     }
 
@@ -811,6 +899,10 @@ impl Raster {
         if needed > self.uniforms.size() {
             self.uniforms = uniform_buffer(device, needed.next_power_of_two());
             self.draws = draw_group(device, &self.draw_layout, &self.uniforms, &self.vpl);
+            for binding in self.custom_vpls.values_mut() {
+                binding.draws =
+                    draw_group(device, &self.draw_layout, &self.uniforms, &binding.view);
+            }
         }
         let mut bytes = vec![0; needed as usize];
         for (index, draw) in draws.iter().enumerate() {

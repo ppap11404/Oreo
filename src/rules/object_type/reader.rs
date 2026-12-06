@@ -425,6 +425,7 @@ impl ObjectType {
             requires_stolen_third_tech: section.read_bool("RequiresStolenThirdTech", false),
             // Constructor value; only the ordered Process owner reads it.
             image: id.to_owned(),
+            voxel_vpl: section.read_name("VoxelVPL", 0x100).map(str::to_owned),
             shp_image_loads: Vec::new(),
             voxel_image_load: None,
             voxel_model_slots: Default::default(),

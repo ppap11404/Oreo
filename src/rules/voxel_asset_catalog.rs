@@ -1,7 +1,9 @@
 //! Shared physical voxel slots, resolved from the retained native model plan.
 //! Rules owns reads/generations; this immutable catalog owns parsed libraries.
 use super::voxel_model_plan::{LibraryKind, LibraryRequest, ModelPair, ModelSlots, ResolvedPlan};
-use crate::assets::{asset_manager::AssetManager, hva_file::HvaFile, vxl_file::VxlFile};
+use crate::assets::{
+    asset_manager::AssetManager, hva_file::HvaFile, vpl_file::VplFile, vxl_file::VxlFile,
+};
 use crate::rules::{
     object_type::ObjectCategory,
     ruleset::{RuleSet, TypeHandle},
@@ -59,8 +61,14 @@ pub struct LoadedVoxelModel {
     barrel: Option<VoxelPart>,
     indexed: Vec<(Option<VoxelPart>, Option<VoxelPart>)>,
     declared: Option<Arc<DeclaredModel>>,
+    /// Rendering only. The simulation's voxel identities omit lighting.
+    custom_vpl: Option<Arc<VplFile>>,
 }
 impl LoadedVoxelModel {
+    pub fn custom_vpl(&self) -> Option<&Arc<VplFile>> {
+        self.custom_vpl.as_ref()
+    }
+
     /// VERA-only, experimental (`docs/en/picture-model-art.md`): the model a
     /// type whose art declares `Model=` draws instead of its VXL parts, which
     /// are then all `None`. Present only when the model was admitted.
@@ -662,7 +670,21 @@ fn model(
             })
             .collect(),
         declared: None,
+        custom_vpl: None,
     }
+}
+
+fn load_custom_vpl(assets: &AssetManager, name: &str) -> Option<Arc<VplFile>> {
+    let failure = match assets.get_ref(name) {
+        Some(bytes) => match VplFile::from_bytes(bytes) {
+            Ok(vpl) if vpl.num_sections > 0 => return Some(Arc::new(vpl)),
+            Ok(_) => "no lighting pages".to_owned(),
+            Err(error) => error.to_string(),
+        },
+        None => "asset not found".to_owned(),
+    };
+    log::warn!("VoxelVPL={name}: {failure}; using VOXELS.VPL");
+    None
 }
 
 #[derive(Debug, Default, Clone)]
@@ -942,11 +964,12 @@ impl VoxelAssetCatalog {
                 }
             })
         });
+        let mut custom_vpls = BTreeMap::new();
         let models: BTreeMap<_, _> = rules
             .all_objects()
             .map(|object| {
                 let key = (object.category, object.id.to_ascii_uppercase());
-                let loaded = match declared.get(&key) {
+                let mut loaded = match declared.get(&key) {
                     Some(declared) => LoadedVoxelModel {
                         declared: declared.clone(),
                         ..Default::default()
@@ -961,6 +984,17 @@ impl VoxelAssetCatalog {
                     }
                     None => model(&object.voxel_model_slots, &plan, &libraries),
                 };
+                if let Some(name) = object.voxel_vpl.as_ref()
+                    && (loaded.main.is_some()
+                        || loaded.auxiliary.is_some()
+                        || loaded.barrel.is_some()
+                        || !loaded.indexed.is_empty())
+                {
+                    loaded.custom_vpl = custom_vpls
+                        .entry(name.to_ascii_uppercase())
+                        .or_insert_with_key(|name| load_custom_vpl(assets, name))
+                        .clone();
+                }
                 (key, loaded)
             })
             .collect();
