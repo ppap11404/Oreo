@@ -20,7 +20,6 @@ use crate::ui::main_menu_dialogs::options::{
 use crate::ui::main_menu_shell::MainMenuTypedCode;
 use crate::ui::movies_credits_shell::{MovieCatalog, MovieEntry, MovieProgress};
 use crate::ui::wol_options::WolPreferences;
-use crate::util::ares_launch::AresSetting;
 use crate::util::ini_writer::set_ini_values;
 use crate::util::kratos_launch::KratosSetting;
 use crate::util::npatch_launch::NpatchSetting;
@@ -342,11 +341,6 @@ pub(crate) struct RetailOptionsProfile {
     /// value. Defaults to the native rule. Client presentation only: the
     /// simulation never reads it, and the profile writer round-trips the value.
     health_bars: crate::ui::main_menu_dialogs::options::HealthBarMode,
-    /// `[VERA] Ares=Auto|On|Off`: the Ares extension setting
-    /// (`util::ares_launch::AresSetting`). Read at start, like the mod: a
-    /// change applies from the next start. Auto keeps the game's data in
-    /// charge; an unknown value reads as Auto.
-    ares: crate::util::ares_launch::AresSetting,
     /// `[VERA] Kratos=Auto|On|Off`: the Kratos extension setting
     /// (`util::kratos_launch::KratosSetting`). Read at start, like the mod: a
     /// change applies from the next start. Auto keeps the game's data in
@@ -550,7 +544,6 @@ impl Default for RetailOptionsProfile {
             custom_end_game_score: false,
             custom_end_game_movie: false,
             health_bars: crate::ui::main_menu_dialogs::options::HealthBarMode::Vanilla,
-            ares: crate::util::ares_launch::AresSetting::Auto,
             kratos: crate::util::kratos_launch::KratosSetting::Auto,
             npatch: crate::util::npatch_launch::NpatchSetting::Auto,
             phobos: crate::util::phobos_launch::PhobosSetting::Auto,
@@ -586,7 +579,7 @@ pub(crate) struct FormattedProfileSections {
     pub(crate) audio: [(&'static str, String); 7],
     pub(crate) network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
-    pub(crate) vera: [(&'static str, String); 60],
+    pub(crate) vera: [(&'static str, String); 59],
 }
 
 impl RetailOptionsLoad {
@@ -902,12 +895,6 @@ impl RetailOptionsProfile {
                 vera.read_int("HealthBars", self.health_bars.ini_value()),
             );
             // Absent keeps the current value; an unknown one reads as Auto.
-            self.ares = crate::util::ares_launch::AresSetting::from_ini_text(&vera.read_string(
-                "Ares",
-                self.ares.ini_value(),
-                16,
-            ));
-            // Absent keeps the current value; an unknown one reads as Auto.
             self.kratos = crate::util::kratos_launch::KratosSetting::from_ini_text(
                 &vera.read_string("Kratos", self.kratos.ini_value(), 16),
             );
@@ -1106,7 +1093,6 @@ impl RetailOptionsProfile {
                     .to_owned(),
                 ),
                 ("HealthBars", self.health_bars.ini_value().to_string()),
-                ("Ares", self.ares.ini_value().to_string()),
                 ("Kratos", self.kratos.ini_value().to_string()),
                 ("NPatch", self.npatch.ini_value().to_string()),
                 ("Phobos", self.phobos.ini_value().to_string()),
@@ -1535,9 +1521,6 @@ impl RetailOptionsProfile {
     pub(crate) fn health_bars(&self) -> HealthBarMode {
         self.health_bars
     }
-    pub(crate) fn ares(&self) -> AresSetting {
-        self.ares
-    }
     pub(crate) fn kratos(&self) -> KratosSetting {
         self.kratos
     }
@@ -1742,11 +1725,6 @@ impl RetailOptionsProfile {
     /// The Options page's Health Bars list.
     pub(crate) fn choose_health_bars(&mut self, mode: HealthBarMode) {
         self.health_bars = mode;
-    }
-
-    /// The Options page's Ares list, read at the next start.
-    pub(crate) fn choose_ares(&mut self, setting: AresSetting) {
-        self.ares = setting;
     }
 
     /// The Options page's Kratos list, read at the next start.

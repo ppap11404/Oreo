@@ -214,8 +214,7 @@ pub(crate) fn generate_from_game(
         Default::default(),
         crate::app::frontend::startup_options::RetailStartupOptions::default().media_archive_mode,
         active_mod,
-        // The game's files decide, whatever the player's own setting.
-        crate::util::ares_launch::AresSetting::Auto,
+        crate::util::ares_launch::GAME_ARES_SETTING,
         crate::util::kratos_launch::KratosSetting::Auto,
         false,
     )?;

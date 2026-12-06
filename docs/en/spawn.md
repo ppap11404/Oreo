@@ -36,7 +36,7 @@ it lacks the export.
 ## Probe
 
 ```sh
-vera20k --probe [--ra2-dir <dir>] [--map <map-file>] [--mod <folder> | --no-mod] [--ares Auto|On|Off]
+vera20k --probe [--ra2-dir <dir>] [--map <map-file>] [--mod <folder> | --no-mod]
 ```
 
 It reports the multiplayer `version` (`[Settings] ExpectedVersion`) and its parts
@@ -54,8 +54,7 @@ houses, with starts and teams 0 to 29. A build that lacks the field seats 30 in 
 `"shared_starts": true` says the build reads [shared starts](#shared-starts); a build without it
 lacks the field and refuses a shared start.
 The game folder comes from `config.toml` unless `--ra2-dir` names one, the mod from `config.toml`
-unless `--mod` or `--no-mod` chooses, the Ares setting from VERA.INI unless `--ares` names the
-one `spawn.ini`'s `[Settings] Ares=` will, and [RA2 Mode](ra2-mode.md) from VERA.INI or `-ra2`, as
+unless `--mod` or `--no-mod` chooses, [RA2 Mode](ra2-mode.md) from VERA.INI or `-ra2`, as
 the game takes it; `--generate-map` takes RA2 Mode the same way. In the browser, `probe(map_name)` returns the same JSON
 text.
 
@@ -123,9 +122,7 @@ decision.
 - `settings`: the Options switches the game plays (`terrain_deformation`, `superweapon_limit`,
   `building_production_queue` and `original_ai`, the last two left out while off and only ever on
   in a single-player game: a network launch plays them off, as the probe reports them, and its
-  computers play [VERA AI](vera-ai.md)), the Ares setting as the digest
-  counts it (`on` or `off` where the setting decides which game opens; `auto` for Auto and for a
-  setting that opens the game Auto opens, such as Off without a mod), whether
+  computers play [VERA AI](vera-ai.md)), the Ares policy marker used for compatibility with existing launchers, whether
   `ares.mix` is mounted, `kratos: true` when the startup rules enable Kratos,
   `npatch: true` when any NPatch feature or fix plays and `npatch_fixes: true`
   when its fix chains play, `phobos: true` when the startup rules play Phobos
@@ -226,7 +223,7 @@ starts the map holds, which is the options' player count.
 
 The file depends only on the options, this build's generator and the game's files, so the same
 input makes the same bytes on Windows, macOS, Linux and in the browser. A mod's files would change
-it: rooms pass `--no-mod`. VERA.INI's Ares setting and Options switches are not read. Another VERA
+it: rooms pass `--no-mod`. Ares is enabled, and the game options in VERA.INI do not change map generation. Another VERA
 version may make another map from the same code, which the digest check then reports.
 
 In the browser, `generate_map(input)` takes the code or the `.SED` text and returns a promise of

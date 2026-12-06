@@ -157,9 +157,7 @@ Original AI ([VERA AI](../../docs/en/vera-ai.md)) on, which the digest leaves ou
 `ExpectedRulesDigest` refuses the launch. Without these keys, players whose
 builds or rules differ still never play together: a relay launch ends at its start
 with `agreement_mismatch`, a direct one as the launcher notes below say.
-`[Settings] Ares=Auto|On|Off` replaces the player's [Ares setting](../../docs/en/ares.md#the-ares-setting)
-for that launch (an unknown value plays Auto); the probe does not read spawn.ini, so
-pass the same with `--ares <Auto|On|Off>`, or it reports VERA.INI's.
+Ares is always enabled. The game ignores old `[Settings] Ares=` entries, and `--probe` reports the same fixed policy.
 `[Settings] GameMode` selects an `MPModesMD.ini` row by id (default 1): a network
 launch takes a stock row, and a one-human launch any row of the `MPModesMD.ini` the
 game loaded, or row 1 when the id has none, so a

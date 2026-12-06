@@ -3,73 +3,13 @@
 VERA20K has partial, Rust-native support for some Ares extensions. It does not load the
 Ares DLL. Loading a mod's data does not establish support for all its Ares features.
 
-Every build holds all the Ares support VERA20K has; no build option is needed.
-Startup can select Ares reading from a mod's declaration, its mounted `ares.mix`, or
-the player's [Ares setting](#the-ares-setting). Ares keys in the rules or map also
-enable the supported runtime behavior (`src/rules/ares_switch.rs`).
+## Ares at startup <a id="the-ares-setting"></a>
 
-With **No mod** selected, `ares.mix` in the installation is
-ignored (unless the [Ares setting](#the-ares-setting) is On), so an Ares installation can
-play the original game without moving files.
-A selected mod can use its own `ares.mix` or the installation's copy. A mod that needs
-Ares reading from startup can declare it in [`mod.ini`](modding.md#modini):
-
-```ini
-[Extensions]
-Ares=yes
-```
-
-With Auto, this selects Ares reading before archives or INIs load, even without
-`ares.mix`. On selects the same reading; Off refuses a mod with this requirement.
-The declaration does not change the player's saved setting or supply missing assets.
-
-A game selected this way reads its INIs with Ares' syntax (`+=`
-keys, `[Child]:[Base]` sections, a later key winning) and `[#include]`, its Rules are read
-with every Ares key VERA20K reads, available Ares sound bags and string tables are added, and the
-whole simulation, the Country loading screen, the sidebar, superweapon targeting, the HUD's
-markers, the flying credits, `IvanBomb.Image`, messages and sounds, the skirmish shell's random
-countries and flags, the random map generator and the spawn file's Country and Side limits
-take their Ares form. Without startup Ares reading, a game with Ares keys is
-read the stock way and plays only the world, unit and combat parts and the sidebar's Ares
-behaviour (no cameo limit, Ares' cameo order, Shift-click queuing five, `EnemyUIName`) with
-the original sidebar art, so it can play unlike both the original and Ares. A mod
-that requires full startup reading should declare `Ares=yes` and include any assets
-its supported features need.
-
-## The Ares setting
-
-Ares has no master switch of its own in the original: mounting `ares.mix` plays it. VERA
-follows NPatch's three layers: the game's data master switch, the launch setting below, and
-the automatic key detection.
-
-```ini
-[General]
-Ares=yes
-```
-
-`[General] Ares=` is the data master switch. `yes` plays Ares with its default values even
-when no Ares key is present; `no` keeps them off even when one is; absent leaves the answer
-to the keys. The key is a plain read, so its own presence never turns Ares on, and the log
-names it when it decides. A mounted `ares.mix` still plays Ares under `Ares=no`: its INIs
-are already read the Ares way.
-
-**Options → Game Options → Ares** (`[VERA] Ares=` in VERA.INI) chooses how a start
-treats Ares. Like the mod, it is read at start and holds until the next one:
-
-| Setting | What it does |
-| --- | --- |
-| **Auto** (default) | A selected mod declaring `[Extensions] Ares=yes`, or mounting `ares.mix`, gets Ares reading from startup. Otherwise Ares keys in the rules, mode or map enable their supported runtime behavior. |
-| **On** | Every game is an Ares game, as if its mod shipped `ares.mix`: its INIs load with Ares' syntax and `[#include]`, its Rules are read the Ares way, and Ares plays, the original game too. The installation's `ares.mix` mounts even with **No mod**, so a map alone can use all of this. |
-| **Off** | `ares.mix` stays unmounted and Ares keys do not turn Ares on. A mod declaring that it requires Ares is refused, with a message telling the player to choose Auto or On and restart. |
-
-With On, the original game plays unlike gamemd wherever Ares itself does, such as the
-[gameplay bugfixes](ares-bugfixes.md). A `-SPAWN` launch file's `[Settings] Ares=Auto|On|Off`
-replaces the setting for that launch, and `vera20k --probe --ares <setting>` reports
-the digest such a launch is checked against. The effective launch policy is part of
-the network agreement where it decides the game ([Networking](Networking.md#room-rules)):
-a player set to Off plays the original game with players set to Auto, and is refused
-only where an Ares key would turn Ares on for them. A save keeps the answer it was
-started with.
+This build always uses Ares for games, including unmodded games. It reads INIs
+with Ares syntax (`+=`, inheritance, last value wins and `[#include]`) and
+mounts available Ares assets. A mod may still declare `[Extensions] Ares=yes`.
+Existing `[VERA] Ares=` and `[Settings] Ares=` values have no effect.
+The game and `--probe` use the same policy for network agreement.
 
 A save records no Ares capability; a save from an older build with the retired `ares`
 feature does not load.

@@ -1,18 +1,10 @@
-//! Whether the game this process opened for play is an Ares game: it ships
-//! Ares's `ares.mix`, or the player's Ares setting says so.
+//! Ares launch policy and the process-wide answer used by readers.
 //!
 //! Ares.dll patches a whole launch: once it is loaded, every INI text load
 //! takes its syntax and every Rules read its replacements. VERA has no DLL to
-//! load. Its launch is an Ares launch when the game it opens for play ships
-//! `ares.mix` (`AssetManager::ships_ares`). With no mod selected, the
-//! installation's `ares.mix` is ignored unless the player's Ares setting is
-//! On; a selected mod can use that copy or its own.
-//!
-//! The player's Ares setting ([`AresSetting`], `[VERA] Ares=` in VERA.INI or
-//! `[Settings] Ares=` in a `-SPAWN` launch file) can override that answer for
-//! the whole launch: On plays every game as an Ares game, Off none. The asset
-//! manager holds the setting (`AssetManager::ares_setting`), and the Rules
-//! owner reads it from there.
+//! load. Game launches always use the Ares rules and INI syntax, and can
+//! use the installation's or the selected mod's `ares.mix` when present.
+//! The asset inspection tools and tests can still select a reader explicitly.
 //!
 //! The asset manager owns the answer, and code with a manager or a RuleSet in
 //! reach asks it, or opens a reading scope from it
@@ -28,13 +20,15 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
+/// Ares policy shared by game launches and their launcher probes.
+pub const GAME_ARES_SETTING: AresSetting = AresSetting::On;
+
 /// The launch's answer: a process-wide value because Ares.dll is loaded for a
 /// whole process, and read from threads that hold no manager. Written only by
 /// [`open_for_play`].
 static SHIPS_ARES: AtomicBool = AtomicBool::new(false);
 
-/// VERA: the player's Ares extension setting for a launch. Like a mod, it is
-/// chosen before the game's files open and holds until the next start.
+/// Ares policy for asset loading, rule inspection and comparison.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum AresSetting {
     /// The game's data decides (`rules::ares_switch`): a selected mod that
@@ -71,12 +65,6 @@ impl AresSetting {
             "off" | "no" | "false" | "0" => Some(Self::Off),
             _ => None,
         }
-    }
-
-    /// [`Self::parse`], where a value it does not know reads as
-    /// [`Self::Auto`], so an unknown value never changes the game.
-    pub fn from_ini_text(text: &str) -> Self {
-        Self::parse(text).unwrap_or_default()
     }
 
     /// VERA: this setting where it decides which game opens, else

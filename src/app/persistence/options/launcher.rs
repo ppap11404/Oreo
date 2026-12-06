@@ -41,7 +41,6 @@ pub(crate) fn launcher_values_from_profile(
         sidebar: profile.sidebar(),
         sidebar_columns: profile.sidebar_columns(),
         health_bars: profile.health_bars(),
-        ares: profile.ares(),
         kratos: profile.kratos(),
         npatch: profile.npatch(),
         phobos: profile.phobos(),
@@ -138,7 +137,6 @@ pub(crate) fn dispatch_launcher_preview_event(
         E::HealthBarModeSelected(mode) => settings.choose_health_bars(mode),
         // Read at start, as the mod is: this launch keeps the setting it
         // opened its files with.
-        E::AresSelected(setting) => settings.choose_ares(setting),
         E::KratosSelected(setting) => settings.choose_kratos(setting),
         E::PhobosSelected(setting) => settings.choose_phobos(setting),
         E::NpatchSelected(setting) => settings.choose_npatch(setting),

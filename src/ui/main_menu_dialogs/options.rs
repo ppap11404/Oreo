@@ -77,13 +77,7 @@ pub(crate) const HAS_MODS: bool = !BROWSER;
 /// none.
 pub(crate) const HAS_SET_WINDOW_SIZE: bool = !BROWSER && !cfg!(target_os = "android");
 
-/// The `[VERA] Ares=` list's rows, top to bottom; the first is the default.
-pub(crate) fn ares_choices() -> Vec<crate::util::ares_launch::AresSetting> {
-    use crate::util::ares_launch::AresSetting;
-    vec![AresSetting::Auto, AresSetting::On, AresSetting::Off]
-}
-
-/// The `[VERA] Ares=` list's row text.
+/// Ares policy text for network compatibility diagnostics.
 pub(crate) fn ares_label(setting: crate::util::ares_launch::AresSetting) -> String {
     use crate::util::ares_launch::AresSetting;
     crate::i18n::tr(match setting {
@@ -845,9 +839,6 @@ pub(crate) enum LauncherComboId {
     /// VERA's interface language. Its rows are each language's own name for
     /// itself, so they need no translation.
     Language,
-    /// The Ares extension setting, from the next start
-    /// (`util::ares_launch::AresSetting`).
-    Ares,
     /// The Kratos extension setting, from the next start
     /// (`util::kratos_launch::KratosSetting`).
     Kratos,
@@ -1206,7 +1197,6 @@ pub(crate) const ROWS: &[Row] = {
         row!(Gameplay, Checkbox(AutoRepair), "AutoRepair"),
         #[cfg(target_os = "android")]
         row!(Gameplay, Checkbox(Ra2Mode), "Ra2Mode"),
-        row!(Gameplay, List(Ares), "AresSetting"),
         row!(Gameplay, List(Kratos), "KratosSetting"),
         row!(Extensions, List(Npatch), "NPatchSetting"),
         row!(Extensions, List(Phobos), "PhobosSetting"),
@@ -1422,8 +1412,6 @@ pub(crate) enum LauncherOptionsEvent {
     SidebarColumnsSelected(SidebarColumns),
     HealthBarModeSelected(HealthBarMode),
     /// Played from the next start.
-    AresSelected(crate::util::ares_launch::AresSetting),
-    /// Played from the next start.
     KratosSelected(crate::util::kratos_launch::KratosSetting),
     NpatchSelected(crate::util::npatch_launch::NpatchSetting),
     /// Played from the next start.
@@ -1502,7 +1490,6 @@ pub(crate) struct LauncherOptionsValues {
     pub(crate) sidebar: SidebarSize,
     pub(crate) sidebar_columns: SidebarColumns,
     pub(crate) health_bars: HealthBarMode,
-    pub(crate) ares: crate::util::ares_launch::AresSetting,
     pub(crate) kratos: crate::util::kratos_launch::KratosSetting,
     pub(crate) npatch: crate::util::npatch_launch::NpatchSetting,
     pub(crate) phobos: crate::util::phobos_launch::PhobosSetting,
@@ -1539,7 +1526,6 @@ impl Default for LauncherOptionsValues {
             sidebar: SidebarSize::default(),
             sidebar_columns: SidebarColumns::default(),
             health_bars: HealthBarMode::default(),
-            ares: Default::default(),
             kratos: Default::default(),
             npatch: Default::default(),
             phobos: Default::default(),
@@ -1983,7 +1969,6 @@ impl OptionsDialogState {
             E::SidebarSelected(size) => v.sidebar = *size,
             E::SidebarColumnsSelected(columns) => v.sidebar_columns = *columns,
             E::HealthBarModeSelected(mode) => v.health_bars = *mode,
-            E::AresSelected(setting) => v.ares = *setting,
             E::KratosSelected(setting) => v.kratos = *setting,
             E::NpatchSelected(setting) => v.npatch = *setting,
             E::PhobosSelected(setting) => v.phobos = *setting,
@@ -2280,7 +2265,7 @@ mod tests {
         assert_eq!(
             count(|s| matches!(s, Setting::List(_))),
             // Graphics API and Output Device only appear on supported builds.
-            11 + usize::from(HAS_GRAPHICS_API) + usize::from(HAS_AUDIO_OUTPUT)
+            10 + usize::from(HAS_GRAPHICS_API) + usize::from(HAS_AUDIO_OUTPUT)
         );
         for (index, setting) in placed.iter().enumerate() {
             assert!(!placed[index + 1..].contains(setting), "{setting:?}");

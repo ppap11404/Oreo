@@ -78,23 +78,12 @@ A previous map's scalars or extra Types cannot become defaults for the next room
 Offline loads keep the original retaining reset. No packet changes are required;
 mixed builds use the existing refusal, and a rollback restores the earlier retention.
 
-Whether Ares plays in a match is decided from that same data: the rules, mode
-and map, whether the selected mod loads `ares.mix`, and the player's
-[Ares setting](ares.md#the-ares-setting), which the rules agreement covers where it
-decides which game opens and a match's start where it decides whether Ares plays
-([below](#room-rules)). With
-**No mod** selected and the setting on Auto, the installation's `ares.mix` is ignored and
-the game keeps the original archive order and INI readers. A selected mod
-can load its own `ares.mix` or use the installation's copy; that game's INIs and
-rules are read the Ares way. Without it Ares plays only
-from Ares keys in the rules, mode or map, read the stock way ([Ares](ares.md)).
-A game loading `ares.mix` adds one byte to the rules digest, so its digest differs
-from the same files read without it; a game without it adds nothing.
-Players on one build reach the same answer. Older builds, including those that
-load an installed `ares.mix` with No mod selected, are refused by the existing
-build check. A rollback restores that build's earlier selection and INI reading.
-Ares needs no build feature; the retired `ares` feature's `false` is kept only in the
-replay and save rules hash (`RuleSet::simulation_config_hash`).
+[Ares](ares.md#the-ares-setting) is enabled throughout the game. A selected mod
+can load its own `ares.mix` or use the installation's copy. The rules digest
+covers the effective loading policy and archive selection, and the match's
+start compares the loaded rules. Older builds are refused by the build check.
+The retired `ares` build feature's `false` is kept in the replay and save rules hash.
+
 Whether Phobos plays is decided from the same rules, mode and map
 ([the Phobos switch](phobos.md#the-phobos-switch)); the rules parts name the answer
 and the player's launch setting (`settings.phobos`, `settings.ini.VERA.Phobos`), so
@@ -1011,13 +1000,9 @@ theaters, Advanced, Fair Starts, Extras, Presets and Export Map. A map for more 
 LAN in the host's options and online as `random_map` ([lobby protocol](lobby-protocol.md)).
 The generated rules digest covers VERA's town catalogue and `[Extras]`, which each game
 resolves from its own files, so players whose games would build different towns are
-refused at Start as on any rules difference. In a game read the Ares way (Ares.dll
-loaded: the mod ships `ares.mix`, or the Ares setting is On) the seed's effective digest
-also covers its `UrbanAreas=` key and the generated rules digest Ares' `[Urban]` lists;
-the rules agreement already covers which way each game
-reads, so nothing new is exchanged. A guest reading the other way accepts the host's
-seed bytes and is refused by that agreement, whose text names the Ares setting. A
-preview larger than the 512 KiB preview
+refused at Start as on any rules difference. The seed's effective digest also
+covers its `UrbanAreas=` key, and the generated rules digest covers Ares' `[Urban]`
+lists. A preview larger than the 512 KiB preview
 transfer, as Enormous and Colossal maps make, is written at half size until it fits.
 A LAN guest of another build is refused at the build check. Online, an older guest
 cannot read options carrying such a map and says the update was invalid, in a room that
@@ -1134,7 +1119,7 @@ Official online rooms compare the pinned files after loading. The effective
 start comparison also covers the map and its required assets. When the door
 still refuses a join because the rules files differ, or the digest a start, each game
 says what it changes from the original game, its mod, `config.toml`'s INI roots, its
-Ares setting where it decides which game opens, changed game files, and a missing patch
+Ares loading policy, changed game files, and a missing patch
 1.001 or retail archives that hold other rules, with what to do about those two
 (`agreement::original_game_changes`),
 or that it plays the original (`agreement::rules_differ_text`);
@@ -1177,26 +1162,8 @@ the Building Production Queue, says so and sends its options again
 (`lobby_refused_newest_option`). A rollback of the game plays every room without it; a
 rollback of the lobby refuses it again, which the host's game handles the same way.
 
-The player's [Ares setting](ares.md#the-ares-setting) (`[VERA] Ares=`, or a launch
-file's `[Settings] Ares=`) is not a room rule: like the mod, each game reads it at start
-and plays its own. The rules digest counts it only where it decides which game opens
-(`AresSetting::where_it_decides`, `ProcessAssets::agreed_ares_setting`): On, which makes
-every game an Ares game and adds the byte a mounted `ares.mix` adds, unless Auto mounts
-`ares.mix` for the game too (a selected mod with one in reach); and Off, which adds its
-own words, only when Auto would mount it or the game's own rules (the Rules root, a
-mod's LANGRULE) hold an Ares key that Off keeps from turning Ares on. Auto, and a
-setting that opens the game Auto opens, adds nothing: a player set to Off plays the
-original game with players set to Auto, and one set to On plays a mod that ships
-`ares.mix` with them. A player whose setting does decide the game is refused in the
-room, and that game's text names the setting (`agreement::own_changes_text`). Off also
-keeps a mode's or a map's Ares key from turning Ares on, which no room knows before the
-match loads: each game adds whether Ares plays in the match it loaded to the rules its
-start certifies (`agreement::start_rules`), so those players are refused at the start,
-and the game set to Off names its setting there (`agreement::start_changes_text`). The
-other players' games cannot tell why and say only that another game differs. Nothing new
-is exchanged. A game from before this is another version and is refused by the build
-check first; a rollback compares the setting itself again, and one past the setting
-reads none and plays Auto.
+Ares is always enabled. Existing Ares values in VERA.INI and spawn.ini have no
+effect. Players still compare the rules and assets loaded by their games.
 
 The launcher probe and the room compare whether the startup rules enable Kratos.
 The named rules part is `settings.kratos: true`. When Kratos is off both the agreement

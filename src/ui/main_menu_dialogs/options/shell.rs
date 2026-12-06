@@ -1036,12 +1036,6 @@ impl OptionsDialogState {
                 |look| look.label(),
                 E::HdLookSelected,
             ),
-            LauncherComboId::Ares => LauncherList::new(
-                super::ares_choices(),
-                &v.ares,
-                |s| super::ares_label(*s),
-                E::AresSelected,
-            ),
             LauncherComboId::Kratos => LauncherList::new(
                 super::kratos_choices(),
                 &v.kratos,

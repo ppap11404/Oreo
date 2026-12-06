@@ -714,8 +714,6 @@ pub fn probe(map_name: Option<String>) -> Result<String, JsValue> {
         // The mod `set_mod` chose, as config.toml names it on the desktop.
         crate::app::mods::launch_mod(&config.paths, None)
             .map_err(|message| JsValue::from_str(&message))?,
-        // The Ares setting the browser's VERA.INI holds, as its start reads it.
-        profile.ares(),
         profile.kratos(),
     )
     .map_err(error)?;

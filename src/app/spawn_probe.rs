@@ -313,7 +313,6 @@ pub(crate) fn probe(
     media_archive_mode: MediaArchiveMode,
     map: Option<&str>,
     active_mod: Option<crate::app::mods::ActiveMod>,
-    ares_setting: crate::util::ares_launch::AresSetting,
     kratos_setting: crate::util::kratos_launch::KratosSetting,
 ) -> Result<ProbeReport> {
     let root = &config.paths.ra2_dir;
@@ -322,7 +321,7 @@ pub(crate) fn probe(
         personal_rules,
         media_archive_mode,
         active_mod,
-        ares_setting,
+        crate::util::ares_launch::GAME_ARES_SETTING,
         kratos_setting,
         true,
     )?;
@@ -673,14 +672,13 @@ fn color_names(
 
 /// Desktop `--probe [--ra2-dir DIR] [--map PATH]`: the game folder comes from
 /// config.toml as for play unless `--ra2-dir` names one, the mod from
-/// config.toml unless `--mod` or `--no-mod` chooses, and the Ares setting from
-/// VERA.INI unless `--ares` names the one spawn.ini will.
+/// config.toml unless `--mod` or `--no-mod` chooses. Ares is enabled as it
+/// is for every game launch.
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub(crate) fn run_desktop(
     ra2_dir: Option<&Path>,
     map: Option<&Path>,
     mod_switch: Option<&crate::app::mods::ModSwitch>,
-    ares: Option<crate::util::ares_launch::AresSetting>,
 ) -> Result<ProbeReport> {
     let config = crate::util::config::GameConfig::load()?;
     let mut config = match ra2_dir {
@@ -695,7 +693,6 @@ pub(crate) fn run_desktop(
     let profile = existing_profile(config.paths.settings_dir());
     config.use_ra2_mode(profile.ra2_mode());
     let personal_rules = existing_personal_rules(&profile);
-    let ares = ares.unwrap_or(profile.ares());
     let map = map
         .map(|path| {
             ensure_file(path)?;
@@ -711,7 +708,6 @@ pub(crate) fn run_desktop(
         crate::app::frontend::startup_options::RetailStartupOptions::default().media_archive_mode,
         map.as_deref(),
         crate::app::mods::launch_mod(&config.paths, mod_switch).map_err(anyhow::Error::msg)?,
-        ares,
         profile.kratos(),
     )
 }
@@ -771,7 +767,7 @@ mod tests {
     fn agreed_ini_of(directory: &Path) -> crate::app::rules_parts::AgreedIni {
         let profile = existing_profile(directory);
         crate::app::rules_parts::agreed_ini(
-            profile.ares(),
+            crate::util::ares_launch::GAME_ARES_SETTING,
             profile.kratos(),
             profile.npatch(),
             profile.phobos(),
@@ -791,7 +787,7 @@ mod tests {
         let guest = TestDirectory::new("agreed-ini-guest");
         host.write(
             "VERA.INI",
-            b"[VERA]\nAres=yes\nKratos=on\nNPatch=On\nTerrainDeformation=true\nSuperweaponLimit=7\nWasmBudget=5000\n",
+            b"[VERA]\nAres=Off\nKratos=on\nNPatch=On\nTerrainDeformation=true\nSuperweaponLimit=7\nWasmBudget=5000\n",
         );
         let ini = agreed_ini_of(host.path());
         assert_eq!(
