@@ -165,6 +165,9 @@ pub(crate) use foot_speed::owner_current_speed_from_fraction;
 pub use foot_speed::owner_speed_bonus;
 pub use foot_speed::{SpeedRules, owner_current_speed};
 
+pub(crate) use foot_approach::{
+    airborne_attack_approach_ready, airborne_attack_preserves_destination, approach_deploy_tail,
+};
 pub use movement_commands::DestinationTiming;
 pub(crate) use movement_commands::can_accept_destination;
 pub use movement_commands::movement_goal_cell;
@@ -173,7 +176,6 @@ pub(crate) use movement_commands::prepare_walk_destination;
 pub(crate) use navcom::target_cell_coord;
 #[cfg(test)]
 pub(crate) use navcom::track_stop_moving;
-pub(crate) use foot_approach::approach_deploy_tail;
 // Legacy batch tick used by focused movement fixtures.
 pub(crate) use foot_approach::owns_foot_approach;
 pub(crate) use foot_coordinate::foot_current_coordinate;

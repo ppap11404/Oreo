@@ -2869,21 +2869,42 @@ impl Simulation {
             self.map.resolved_terrain.as_ref(),
             destination,
         );
+        // Normally Stop_Moving clears NavCom before the Attack handler runs.
+        // An airborne Jumpjet can retain or update its approach immediately.
         let kept_flight = if mission == MissionType::Attack
             && destination.is_none()
             && let Some(target @ combat::TargetKind::Entity(_)) = target
-        {
-            match self.retarget_airborne_infantry_attack(
+            && crate::sim::movement::airborne_attack_approach_ready(
+                &self.substrate.entities,
+                &self.interner,
+                &self.terrain_objects,
+                self.map.zone_grid.as_ref(),
+                &self.map.resolved_terrain,
                 entity_id,
                 target,
-                previous_attack,
                 rules,
-                frame_effects,
             ) {
-                Ok(handled) => handled,
-                Err(cause) => {
-                    log::debug!("Airborne attack approach for {entity_id}: {cause}");
-                    false
+            if previous_attack == Some(target) {
+                true
+            } else {
+                match self.approach_foot_target(
+                    entity_id,
+                    rules,
+                    Some(rules.overlay_registry()),
+                    frame_effects,
+                    true,
+                ) {
+                    Ok(approach) => {
+                        approach.is_some()
+                            || crate::sim::movement::airborne_attack_preserves_destination(
+                                &self.substrate.entities,
+                                entity_id,
+                            )
+                    }
+                    Err(cause) => {
+                        log::debug!("Airborne attack approach for {entity_id}: {cause}");
+                        false
+                    }
                 }
             }
         } else {
