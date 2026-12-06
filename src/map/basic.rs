@@ -113,8 +113,9 @@ pub struct BasicSection {
     pub post_score: Option<String>,
     /// Scenario+0x144C movie (`ReadMovie` at `0x0068A0C0`), before MapSelect.
     pub pre_map_select: Option<String>,
-    /// Show the local battlefield render FPS for this scenario.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Show the local battlefield render FPS. Saves retain this in the
+    /// map source's presentation metadata rather than the positional record.
+    #[serde(skip)]
     pub show_fps: Option<bool>,
 }
 
