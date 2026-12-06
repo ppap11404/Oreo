@@ -28,7 +28,7 @@ auras whose weapon has a zero-damage warhead. See the
 | `0x4250C9`, `0x42511B`, `0x42513F` | `1000AD10` | Expired Flamer/Scorch fires: a Flamer anim makes one to three SmallFire/LargeFire anims (two RandomRanged(0,99) rolls); a Scorch anim under height 10 off water/beach/ice/rock makes a SmallFire attached to its owner | residual: retail sets no `SmallFire=`/`LargeFire=` and no `Flamer=yes`, so the arms make nothing (the Flamer rolls still draw); needs `MapClass::GetRandomCoordsNear` |
 | `0x4242CA` | `1000B210` | A `TrailerSeperation=` below 1 spawns no trailer (the original divides by it, so a negative one spawns on signed multiples) | ported: `trailer_cadence_matches` under `rules.ares()` |
 | ParticleType `DamageRange` | `100291A0`; hook `0x62C23D` `100297C0` | Valueable<double>, 0. Above zero a Gas particle collects the objects of every cell within `ceil(range)` in CellSpreadEnumerator order whose Location is within `range * 256` leptons (at most 0x100), then damages each still alive with the original distance, no attacker and the system's owner House | ported: `particles::gas::damage_in_range` |
-| ParticleType `Palette` | hook `0x62D015` `10029790` | Particles draw through their type's palette | presentation: not ported (also the Ares smoke records below draw through ANIM.PAL) |
+| ParticleType `Palette` | hook `0x62D015` `10029790` | Particles draw through their type's palette | ported: indexed Gas, Smoke and Fire, including Ares smoke records. A missing palette falls back to ANIM.PAL. |
 
 ## ParticleSystemExt
 
@@ -83,8 +83,7 @@ Residuals:
 - Native division traps (a zero `SpawnFrames` period, a zero StateAI period) spawn or
   advance nothing in VERA; a spark or smoke record whose cell VERA cannot evaluate
   (slope type above 20) dies.
-- Presentation: smoke records draw through ANIM.PAL, not the type's Ares `Palette=`; a
-  point whose colour index has no next list entry is skipped (Ares reads past the
+- Presentation: a point whose colour index has no next list entry is skipped (Ares reads past the
   list); the Detail query runs after the whole Display traversal rather than between
   the Air and Top layers.
 - A stock ParticleClass spark (one Ares leaves alone) still answers walls with the stock

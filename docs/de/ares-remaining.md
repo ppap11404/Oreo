@@ -71,7 +71,6 @@ Offen: ein Paar, dessen zwei Typen sich in TurretCount oder IsGattling untersche
 - Für die Einheitengrafik sind weiterhin die oben genannten gemischten Schusswaffen-Ziehungen erforderlich. Der Turm einer `Turret=yes` NoSpawnAlt-Einheit über ihrem WO-Rumpf (`0x73B6E3`) ist ein Rest in [ares-techno-hooks.md](ares-techno-hooks.md).
 - Technos: die Schadensfunken- und Rauchpartikelsystemlisten (`DamageSparksParticleSystems`, `DamageSmokeParticleSystems`; `0x6FAD49`, `0x702894`). Siehe [ares-techno-hooks.md](ares-techno-hooks.md).
 - Seitenleiste und Bildschirme: das Beobachter-Strip-Art (`0x6AA0CA`, `0x6AA164`; [ares-country-presentation.md](ares-country-presentation.md)), der Tooltip der Geld-Superwaffe (`0x6A932B`).
-- Paletten: `Palette` (`0x62D015`) eines ParticleTypes. Siehe [ares-anim-particles.md](ares-anim-particles.md) und [ares-bugfixes.md](ares-bugfixes.md).
 - Audio: der Bewegungssound unter einem Magnetron (`0x4DAA68`, `0x7101CF`), der amphibische Wassersound (`0x51D799`) sowie lose WAV-Samples und zusätzliche Audiotaschen (`0x4016F0`).
 - Das Ares-Kampagnenmenü (uimd.ini `[UISettings]` `CampaignList`, `Campaign1`..`Campaign4`, die Kampagnenschlüssel `DebugOnly`/`HoverSound`/`Summary`) und unbegrenzte Spielerfarben (`[Colors] Count` über 8). Die Standardeinstellungen von Ares stimmen mit der Engine überein. Siehe [ares-sidebar-ui-hooks.md](ares-sidebar-ui-hooks.md).
 - Ares' MapSnapshot-Tastaturbefehl (Hook `0x533058`); FPSCounter, TogglePower und die Debug-Befehle befinden sich in [ares-commands.md](ares-commands.md).

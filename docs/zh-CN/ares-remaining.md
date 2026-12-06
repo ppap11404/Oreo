@@ -71,7 +71,6 @@ lang: zh-CN
 - 单位美术仍需要上面的混合索引炮绘制。`Turret=yes` 的 NoSpawnAlt 单位把炮塔画在它的 WO 车体上（`0x73B6E3`），这是 [ares-techno-hooks.md](ares-techno-hooks.md) 中的一处残留。
 - 科技对象（Technos）：伤害火花与烟雾的粒子系统列表（`DamageSparksParticleSystems`、`DamageSmokeParticleSystems`；`0x6FAD49`、`0x702894`）。见 [ares-techno-hooks.md](ares-techno-hooks.md)。
 - 侧边栏与界面：观战者条的美术（`0x6AA0CA`、`0x6AA164`；[ares-country-presentation.md](ares-country-presentation.md)）、Money 超级武器的工具提示（`0x6A932B`）。
-- 调色板：ParticleType 的 `Palette`（`0x62D015`）。见 [ares-anim-particles.md](ares-anim-particles.md) 与 [ares-bugfixes.md](ares-bugfixes.md)。
 - 音频：磁控管下的移动音效（`0x4DAA68`、`0x7101CF`）、两栖单位的水声（`0x51D799`），以及散装的 WAV 采样与额外的音频包（`0x4016F0`）。
 - Ares 的战役菜单（uimd.ini `[UISettings]` 的 `CampaignList`、`Campaign1`..`Campaign4`，以及战役键 `DebugOnly`/`HoverSound`/`Summary`）与不限数量的玩家颜色（`[Colors] Count` 大于 8）。Ares 的默认值与引擎一致。见 [ares-sidebar-ui-hooks.md](ares-sidebar-ui-hooks.md)。
 - Ares 的 MapSnapshot 键盘命令（钩子 `0x533058`）；FPSCounter、TogglePower 与调试命令在 [ares-commands.md](ares-commands.md) 中。

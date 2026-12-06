@@ -36,6 +36,7 @@ use crate::render::picture_atlas::{BufferedPictureFrames, PictureBatch, PictureS
 use crate::rules::art_data::{self, ArtRegistry};
 use crate::rules::effect_asset_catalog::available_effect_anim_frame_count;
 use crate::rules::house_colors::{HouseColorIndex, HouseColorRamps};
+use crate::rules::particle_type::ParticleTypeId;
 use crate::rules::projectile_type::ProjectileType;
 use crate::rules::ruleset::RuleSet;
 use smol_str::StrExt;
@@ -92,7 +93,7 @@ fn register_effect_anim_frames(
             house_color: HouseColorIndex(0),
         });
     }
-    if palette_context != ShpPaletteContext::Particle {
+    if palette_context.image_kind() != ShpImageKind::Particle {
         frame_counts.insert(anim_type.to_ascii_uppercase(), count);
     }
     count
@@ -370,6 +371,8 @@ pub enum ShpPaletteContext {
     /// ParticleRead644F6D owns a different ObjectType shape from a same-named
     /// AnimType. DrawIt62D015 selects the global ANIM Convert87F6C0.
     Particle,
+    /// Two ParticleTypes can share the same Image= and select distinct palettes.
+    ParticlePalette(ParticleTypeId),
     /// FoggedObject4D2176 selects the literal ANIM.PAL Convert without
     /// AnimClass's AltPalette override or a producer-specific palette, and
     /// so does AnimClass's Tiled column ([`tiled_anim_key`]).
@@ -411,7 +414,7 @@ impl ShpPaletteContext {
             | Self::AnimScheme
             | Self::AnimCell
             | Self::ExtraScheme(_) => ShpImageKind::Animation,
-            Self::Particle => ShpImageKind::Particle,
+            Self::Particle | Self::ParticlePalette(_) => ShpImageKind::Particle,
             Self::BulletDefault | Self::BulletAnim | Self::BulletFirer => ShpImageKind::Projectile,
             Self::Legacy | Self::SelectedScheme | Self::Cell => ShpImageKind::Object,
         }
@@ -2175,9 +2178,8 @@ pub(crate) enum SpritePaletteChoice {
     /// The selected successfully loaded extra building palette for the
     /// active theater (`RuleSet::load_extra_building_palette`).
     ExtraBuilding,
-    /// An Ares AnimType `CustomPalette=` file ([`AresCustomPalettes`]). Both
-    /// hooks hand over its plain convert with no ColorScheme, so 16..31 keep
-    /// the file's own colours.
+    /// A plain Ares palette from ParticleType `Palette=` or AnimType
+    /// `CustomPalette=`. With no ColorScheme, 16..31 keep the file's colours.
     AresCustom,
 }
 
@@ -2230,12 +2232,16 @@ pub(crate) fn sprite_palette_choice(
 struct AresCustomPalettes {
     anims: HashMap<String, String>,
     bullets: HashMap<String, String>,
+    particles: HashMap<ParticleTypeId, String>,
 }
 
 impl AresCustomPalettes {
     /// The palette file the hook for `key`'s context would use, if any.
     fn file(&self, key: &ShpSpriteKey) -> Option<&str> {
         let by_type = match key.palette_context {
+            ShpPaletteContext::ParticlePalette(id) => {
+                return self.particles.get(&id).map(String::as_str);
+            }
             ShpPaletteContext::GlobalAnim | ShpPaletteContext::FrozenAnim => &self.anims,
             ShpPaletteContext::BulletDefault
             | ShpPaletteContext::BulletAnim
@@ -2342,7 +2348,12 @@ fn sprite_palette_for_key(
             SpritePaletteChoice::Unit
         }
         ShpPaletteContext::Cell | ShpPaletteContext::AnimCell => SpritePaletteChoice::CellIso,
-        ShpPaletteContext::Particle => SpritePaletteChoice::Anim,
+        ShpPaletteContext::ParticlePalette(_) if ares_palettes.file(key).is_some() => {
+            SpritePaletteChoice::AresCustom
+        }
+        ShpPaletteContext::Particle | ShpPaletteContext::ParticlePalette(_) => {
+            SpritePaletteChoice::Anim
+        }
         ShpPaletteContext::FrozenAnim if ares_palettes.file(key).is_some() => {
             SpritePaletteChoice::AresCustom
         }

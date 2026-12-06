@@ -600,6 +600,19 @@ pub(crate) fn prepare_sprite_atlas(
     // palette), not unit.pal — tracked in the effect registry so step 2 can
     // pick the correct palette. Only the SHP header is read here.
     let mut registered_effects = EffectRegistry::default();
+    let mut ares_palettes = AresCustomPalettes::default();
+    let mut ares_palette_files: HashMap<String, Option<Palette>> = HashMap::new();
+    let mut load_ares_palette = |file: &str| {
+        ares_palette_files
+            .entry(file.to_owned())
+            .or_insert_with(|| {
+                asset_manager
+                    .get_ref(file)
+                    .and_then(|data| Palette::from_bytes(data).ok())
+            })
+            .is_some()
+    };
+    let mut particle_palettes: HashMap<String, Vec<ParticleTypeId>> = HashMap::new();
     let effect_names: Vec<(String, ShpImageKind)> = match previous_atlas {
         None => rules
             .map(|rules| {
@@ -607,10 +620,24 @@ pub(crate) fn prepare_sprite_atlas(
                     .into_iter()
                     .map(|name| (name, ShpImageKind::Animation))
                     .collect();
-                let particles: std::collections::BTreeSet<_> = rules
-                    .particle_types_iter()
-                    .map(|particle| particle.image.clone())
-                    .collect();
+                let mut particles = std::collections::BTreeSet::new();
+                for (index, particle) in rules.particle_types_iter().enumerate() {
+                    use crate::rules::particle_type::ParticleBehavesLike::{Railgun, Spark};
+                    if rules.ares()
+                        && !matches!(particle.behaves_like, Spark | Railgun)
+                        && !art.is_some_and(|art| art.declares_picture(&particle.image))
+                        && let Some(file) = particle.ares_palette.as_deref()
+                        && load_ares_palette(file)
+                    {
+                        let id = ParticleTypeId(index as u32);
+                        ares_palettes.particles.insert(id, file.to_owned());
+                        particle_palettes
+                            .entry(particle.image.to_ascii_uppercase())
+                            .or_default()
+                            .push(id);
+                    }
+                    particles.insert(particle.image.clone());
+                }
                 names.extend(
                     particles
                         .into_iter()
@@ -708,6 +735,21 @@ pub(crate) fn prepare_sprite_atlas(
                             .frames
                             .insert(name_upper.clone(), (name.clone(), raw_count));
                         registered_effects.type_ids.insert(name.clone());
+                    }
+                    if *kind == ShpImageKind::Particle
+                        && let Some(variants) = particle_palettes.get(&name_upper)
+                    {
+                        for &id in variants {
+                            register_effect_anim_frames(
+                                &mut needed,
+                                &mut active_anim_frame_counts,
+                                name,
+                                raw_count,
+                                false,
+                                false,
+                                ShpPaletteContext::ParticlePalette(id),
+                            );
+                        }
                     }
                     if let Some(file) = file {
                         shp_files.insert((*kind, name_upper), file.to_string());
@@ -973,19 +1015,8 @@ pub(crate) fn prepare_sprite_atlas(
             });
         }
     }
-    let mut ares_palette_files: HashMap<String, Option<Palette>> = HashMap::new();
-    let mut ares_palettes = AresCustomPalettes::default();
     for key in &new_keys {
-        ares_palettes.register(key, rules, art, theater_ext, &mut |file| {
-            ares_palette_files
-                .entry(file.to_owned())
-                .or_insert_with(|| {
-                    asset_manager
-                        .get_ref(file)
-                        .and_then(|data| Palette::from_bytes(data).ok())
-                })
-                .is_some()
-        });
+        ares_palettes.register(key, rules, art, theater_ext, &mut load_ares_palette);
     }
     let palette_choices: Vec<SpritePaletteChoice> = new_keys
         .iter()

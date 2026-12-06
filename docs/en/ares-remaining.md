@@ -106,8 +106,6 @@ Resurrection's nine pairs) have no such pair.
 - Sidebar and screens: the observer strip art (`0x6AA0CA`, `0x6AA164`;
   [ares-country-presentation.md](ares-country-presentation.md)), the Money superweapon
   tooltip (`0x6A932B`).
-- Palettes: a ParticleType's `Palette` (`0x62D015`). See
-  [ares-anim-particles.md](ares-anim-particles.md) and [ares-bugfixes.md](ares-bugfixes.md).
 - Audio: the move sound under a Magnetron (`0x4DAA68`, `0x7101CF`), the amphibious
   water sound (`0x51D799`), and loose WAV samples and extra audio bags (`0x4016F0`).
 - Unlimited player colours (`[Colors] Count` above 8). Ares' defaults match the

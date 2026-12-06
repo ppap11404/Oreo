@@ -22,7 +22,7 @@ lang: zh-CN
 | `0x4250C9`、`0x42511B`、`0x42513F` | `1000AD10` | 到期时的 Flamer/Scorch 火焰：Flamer 动画会生成一到三个 SmallFire/LargeFire 动画（两次 `RandomRanged(0,99)`）；高度低于 10 且位于水/海滩/冰/岩石上的 Scorch 动画会生成一个附着在其所有者身上的 SmallFire | 残留：原版没有设置 `SmallFire=`/`LargeFire=`，也没有 `Flamer=yes`，因此这些分支什么也不生成（Flamer 的抽取仍会发生）；需要 `MapClass::GetRandomCoordsNear` |
 | `0x4242CA` | `1000B210` | `TrailerSeperation=` 低于 1 时不生成尾迹（原版用它做除数，因此负值会在带符号的倍数上生成） | 已移植：`rules.ares()` 下的 `trailer_cadence_matches` |
 | ParticleType `DamageRange` | `100291A0`；钩子 `0x62C23D` `100297C0` | `Valueable<double>`，默认 0。大于零时，Gas 粒子按 CellSpreadEnumerator 顺序收集 `ceil(range)` 内所有格子的对象，其 Location 落在 `range * 256` lepton 内（最多 0x100 个），然后用原版距离、无攻击者、系统的所有者阵营逐个伤害仍存活的对象 | 已移植：`particles::gas::damage_in_range` |
-| ParticleType `Palette` | 钩子 `0x62D015` `10029790` | 粒子用其类型的调色板绘制 | 表现层：未移植（下面 Ares 的烟雾记录也用 ANIM.PAL 绘制） |
+| ParticleType `Palette` | 钩子 `0x62D015` `10029790` | 粒子用其类型的调色板绘制 | 已移植。支持使用索引色的毒气、烟雾与火焰，包括 Ares 烟雾记录。缺少指定色盘时回退到 ANIM.PAL。 |
 
 ## ParticleSystemExt
 
@@ -49,5 +49,5 @@ lang: zh-CN
 - `UseLineTrail=`（ARTMD.INI，粒子图像所在段）不会为粒子类型读取，一律按 false 计。触发条件：模组在粒子图像上设置它；影响：该系统改跑 Ares 的模拟而不是 ParticleClass；没有任何原版图像设置它。
 - VERA 不保留 `LaserFenceFrame`（`+0x618`），因此火花会把 `LaserFence=yes` 的建筑当作已通电段；VERA 目前还不会建造围栏段。
 - 原生的除法陷阱（`SpawnFrames` 周期为零、StateAI 周期为零）在 VERA 里不生成也不推进任何东西；VERA 无法判定所在格子的火花或烟雾记录（坡度类型高于 20）会消亡。
-- 表现层：烟雾记录用 ANIM.PAL 绘制，而不是类型的 Ares `Palette=`；颜色索引没有下一个列表项的点会被跳过（Ares 会读过列表末尾）；Detail 查询在整趟 Display 遍历之后运行，而不是在 Air 与 Top 层之间。
+- 表现层：颜色索引没有下一个列表项的点会被跳过（Ares 会读过列表末尾）；Detail 查询在整趟 Display 遍历之后运行，而不是在 Air 与 Top 层之间。
 - 原版 ParticleClass 火花（Ares 不会接管的那种）仍用原版列表回应墙壁，而不是 Ares 的 `Wall=` 钩子 `0x480534`（`particles::spark`）。
