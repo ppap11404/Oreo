@@ -15,7 +15,7 @@
 
 use std::collections::HashMap;
 
-use crate::map::theater::{TileImage, TileKey};
+use crate::map::theater::{TileImage, TileKey, TilesetBounds};
 use crate::render::atlas_growth;
 use crate::render::batch::BatchRenderer;
 use crate::render::batch::BatchTexture;
@@ -57,6 +57,7 @@ pub struct TileAtlas {
     /// Tile key → UV rectangle + rendering metadata. Lookup-only: the
     /// terrain instance build reads it for every visible cell each draw.
     uv_map: LookupMap<TileKey, TileUV>,
+    pub(crate) water_surface_tiles: Option<TilesetBounds>,
     /// VERA's HD art terrain (`render::hd_terrain::RgbaTwin`), when this
     /// start has a pack with tiles.
     hd: Option<crate::render::hd_terrain::RgbaTwin>,
@@ -97,6 +98,14 @@ impl TileAtlas {
         self.uv_map.get(&key).copied()
     }
 
+    pub(crate) fn is_water_surface(&self, tile_id: u16) -> bool {
+        self.water_surface_tiles.is_some_and(|bounds| {
+            tile_id
+                .checked_sub(bounds.start)
+                .is_some_and(|offset| offset < bounds.count)
+        })
+    }
+
     /// Number of tiles in the atlas.
     pub fn tile_count(&self) -> usize {
         self.uv_map.len()
@@ -126,6 +135,7 @@ pub fn build_atlas(
             depth_texture_view,
             zdepth_bind_group,
             uv_map: LookupMap::default(),
+            water_surface_tiles: None,
             hd: None,
         };
     }
@@ -240,6 +250,7 @@ pub fn build_atlas(
         depth_texture_view,
         zdepth_bind_group,
         uv_map,
+        water_surface_tiles: None,
         hd,
     }
 }

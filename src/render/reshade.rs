@@ -9,13 +9,11 @@ use anyhow::{Context, Result, ensure};
 use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
 
-use super::batch::{CameraUniform, SpriteInstance};
+use super::batch::CameraUniform;
 use super::gpu::{GpuContext, block_on};
 use super::laser::LaserDraw;
 use super::reshade_qgr::{Emission, Emitter, QgrEffects};
-use crate::map::resolved_terrain::ResolvedTerrainGrid;
-use crate::map::terrain::{TILE_HEIGHT, TILE_WIDTH};
-use crate::rules::terrain_rules::LandType;
+use super::reshade_water::WaterRipples;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -37,7 +35,7 @@ pub(crate) struct Effects {
     layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     scratch: RefCell<Option<wgpu::Texture>>,
-    water: Option<wgpu::RenderPipeline>,
+    pub(crate) water: Option<WaterRipples>,
     laser: Option<wgpu::RenderPipeline>,
     custom: Option<wgpu::RenderPipeline>,
     qgr: Option<QgrEffects>,
@@ -45,7 +43,6 @@ pub(crate) struct Effects {
 
 #[derive(Clone, Copy)]
 pub(crate) enum Stage {
-    Water,
     Laser,
     Custom,
 }
@@ -153,7 +150,11 @@ impl Effects {
                 }
             };
         let water = preset
-            .then(|| load(&builtin, "ShowWaterDepthMap"))
+            .then(|| {
+                WaterRipples::load(device, gpu.surface_format(), compiler, dir, &layout, &vertex)
+                    .map_err(|error| log::warn!("ReShade water ripples disabled: {error:#}"))
+                    .ok()
+            })
             .flatten();
         let laser = preset.then(|| load(&builtin, "BlitLaser")).flatten();
         let custom = custom.and_then(|source| load(source, "main"));
@@ -214,7 +215,6 @@ impl Effects {
 
     fn pipeline(&self, stage: Stage) -> Option<&wgpu::RenderPipeline> {
         match stage {
-            Stage::Water => self.water.as_ref(),
             Stage::Laser => self.laser.as_ref(),
             Stage::Custom => self.custom.as_ref(),
         }
@@ -293,7 +293,7 @@ impl Effects {
         scratch.as_ref().expect("allocated for this extent").clone()
     }
 
-    fn frame_group(
+    pub(super) fn frame_group(
         &self,
         device: &wgpu::Device,
         scratch: &wgpu::Texture,
@@ -433,57 +433,6 @@ pub(super) fn create_pipeline(
 
 pub(super) fn pixel_corner(position: f32, camera: f32, zoom: f32) -> f32 {
     (position - camera + 0.5).floor() * zoom + if zoom == 1.0 { 0.0 } else { 0.015625 }
-}
-
-fn is_water(terrain: &ResolvedTerrainGrid, rx: u16, ry: u16) -> bool {
-    terrain
-        .cell(rx, ry)
-        .is_some_and(|cell| cell.land_type == LandType::Water.as_index())
-}
-
-pub(crate) fn water_quads(
-    terrain: &ResolvedTerrainGrid,
-    tiles: &[SpriteInstance],
-    walk: &[u32],
-    camera: CameraUniform,
-) -> Vec<Quad> {
-    tiles
-        .iter()
-        .zip(walk)
-        .filter_map(|(tile, &key)| {
-            let rx = key as u16;
-            let ry = ((key >> 16) as u16).checked_sub(rx)?;
-            if tile.size != [TILE_WIDTH, TILE_HEIGHT] || !is_water(terrain, rx, ry) {
-                return None;
-            }
-            // Estimate shore distance from the live terrain's nearest land along
-            // the tile axes. Map boundaries count as shore.
-            let distance = (1..=4)
-                .find(|&step| {
-                    ![
-                        (rx.checked_sub(step), Some(ry)),
-                        (rx.checked_add(step), Some(ry)),
-                        (Some(rx), ry.checked_sub(step)),
-                        (Some(rx), ry.checked_add(step)),
-                    ]
-                    .into_iter()
-                    .all(|(x, y)| x.zip(y).is_some_and(|(x, y)| is_water(terrain, x, y)))
-                })
-                .unwrap_or(5);
-            let [x, y] = tile.position;
-            let [camera_x, camera_y] = camera.camera_pos;
-            Some(Quad {
-                bounds: [
-                    pixel_corner(x, camera_x, camera.zoom),
-                    pixel_corner(y, camera_y, camera.zoom),
-                    TILE_WIDTH * camera.zoom,
-                    TILE_HEIGHT * camera.zoom,
-                ],
-                args: [0.0; 4],
-                params: [f32::from(distance - 1) * 0.25, 0.0, 0.0, 0.0],
-            })
-        })
-        .collect()
 }
 
 pub(crate) fn laser_quad(draw: LaserDraw, camera: CameraUniform) -> Option<Quad> {

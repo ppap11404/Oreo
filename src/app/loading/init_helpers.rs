@@ -207,14 +207,14 @@ pub(crate) fn cells_by_distance_from(cells: &[(u16, u16)], anchor: (u16, u16)) -
 /// TerrainDeformation=`.
 pub(crate) fn build_tile_atlas(
     asset_manager: &AssetManager,
-    lookup: &theater::TilesetLookup,
-    palette: &Palette,
-    _ext: &str,
+    theater: &theater::TheaterData,
     grid: &TerrainGrid,
     terrain_deformation: bool,
     gpu: &GpuContext,
     batch: &BatchRenderer,
 ) -> Option<TileAtlas> {
+    let lookup = &theater.lookup;
+    let palette = &theater.iso_palette;
     let cell_pairs: Vec<(i32, u8)> = grid
         .cells
         .iter()
@@ -289,7 +289,8 @@ pub(crate) fn build_tile_atlas(
         return None;
     }
 
-    let atlas: TileAtlas = tile_atlas::build_atlas(gpu.device(), gpu.queue(), batch, &images);
+    let mut atlas = tile_atlas::build_atlas(gpu.device(), gpu.queue(), batch, &images);
+    atlas.water_surface_tiles = theater.water_surface_tiles();
     log::info!("Atlas built: {} tiles", atlas.tile_count());
     Some(atlas)
 }

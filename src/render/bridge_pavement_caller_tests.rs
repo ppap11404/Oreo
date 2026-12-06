@@ -85,6 +85,7 @@ fn retail_pavement_live_damage_changes_actual_terrain_pixels() {
                 uv_size: [1.0; 2],
                 pixel_size: [image.width as f32, image.height as f32],
                 draw_offset: [image.offset_x as f32, image.offset_y as f32],
+                water_surface: false,
             })
         };
         let instances = super::build_visible_instances(

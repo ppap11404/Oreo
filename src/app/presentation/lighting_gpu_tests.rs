@@ -78,6 +78,7 @@ fn stock_lamp_loaded_by_scenario_changes_actual_terrain_pixels() {
         uv_size: [1.0; 2],
         pixel_size: [tile.width as f32, tile.height as f32],
         draw_offset: [tile.offset_x as f32, tile.offset_y as f32],
+        water_surface: false,
     };
     let grid = TerrainGrid {
         cells: vec![TerrainCell {

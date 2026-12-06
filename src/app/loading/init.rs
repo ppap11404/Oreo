@@ -3463,9 +3463,7 @@ fn load_map_first_step(
                                                 match &theater_result {
                                                     Some(td) => build_tile_atlas(
                                                         services.asset_manager,
-                                                        &td.lookup,
-                                                        &td.iso_palette,
-                                                        td.extension,
+                                                        td,
                                                         &grid,
                                                         rules.combat_damage.terrain_deformation,
                                                         services.gpu,

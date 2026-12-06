@@ -299,6 +299,7 @@ fn retail_crater11_matches_original_cell_raster() {
                     uv_size: entry.uv_size,
                     pixel_size: entry.pixel_size,
                     draw_offset: [entry.offset_x, entry.offset_y],
+                    water_surface: false,
                 })
             };
             let camera = view(row, size);
@@ -392,6 +393,7 @@ fn retail_crater11_matches_original_cell_raster() {
                     uv_size: entry.uv_size,
                     pixel_size: entry.pixel_size,
                     draw_offset: [entry.offset_x, entry.offset_y],
+                    water_surface: false,
                 })
             };
             let build =
@@ -696,6 +698,7 @@ fn retail_paid_destruction_and_replacement_reach_smudge_rendering() {
                 uv_size: entry.uv_size,
                 pixel_size: entry.pixel_size,
                 draw_offset: [entry.offset_x, entry.offset_y],
+                water_surface: false,
             })
         };
         build_visible_instances(

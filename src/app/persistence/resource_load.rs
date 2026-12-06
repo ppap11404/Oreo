@@ -332,9 +332,7 @@ impl PreparedSavedGame {
         );
         let tile_atlas = init_helpers::build_tile_atlas(
             assets,
-            &theater.lookup,
-            &theater.iso_palette,
-            theater.extension,
+            theater,
             &terrain_grid,
             rules.combat_damage.terrain_deformation,
             gpu,

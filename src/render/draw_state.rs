@@ -70,6 +70,8 @@ pub const FX_SHADOW: u32 = 1 << 6;
 /// Voxel body waterline clip. `sinking_row` carries Techno+3CA's retained
 /// world row; ordinary alpha remains in its own lane.
 pub(crate) const FX_SINKING_CLIP: u32 = 1 << 7;
+/// The TMP instance belongs to the theater's pure-water set (zdepth_shader.wgsl).
+pub(crate) const FX_TERRAIN_WATER: u32 = 1 << 8;
 
 /// Resolved native visual character; the simulation owns the query and clock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -218,6 +218,8 @@ pub struct TilePlacement {
     /// Draw offset from the standard diamond origin (pixels).
     /// Negative values shift the sprite left/up to accommodate extra data regions.
     pub draw_offset: [f32; 2],
+    /// This exact atlas tile belongs to the theater's pure-water set.
+    pub water_surface: bool,
 }
 
 /// UV lookup function type: maps (tile_id, sub_tile) → optional placement data.
