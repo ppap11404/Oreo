@@ -258,6 +258,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
     // The NPatch branch writer added the launch setting; earlier saves decode
     // it as Auto.
     const NPATCH_SETTING_FIELD: (&str, &[&str]) = ("NPatchInputs", &["setting"]);
+    // The NPatch superweapon action writer followed the airstrike marker.
+    const NPATCH_ACTIONS: (&str, &[&str]) = ("NPatchInputs", &["action_keys"]);
     // The NPatch fix keeps the exact PrismSupportModifier beside the native
     // scaled value; earlier saves held only the native value.
     const NPATCH_MODIFIER: (&str, &[&str]) = ("PrismSupportRules", &["npatch_modifier"]);
@@ -310,7 +312,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
     const PARASITE_SLOT: (&str, &[&str]) = ("ParasiteState", &["weapon_slot"]);
     macro_rules! absent {
         ($($field:expr),* $(,)?) => {
-            &[$($field,)* TEMPORAL_GUNNER, PARASITE_SLOT]
+            &[$($field,)* NPATCH_ACTIONS, TEMPORAL_GUNNER, PARASITE_SLOT]
         };
     }
     let absent_fields: &'static [_] = match source {
@@ -1135,7 +1137,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         | DERELICT_MANAGER_STORES => absent![RA2_DEFENSE, AIRSTRIKE_MARKER],
         RA2_BASE_DEFENSE_AND_MANAGER_STORES => absent![AIRSTRIKE_MARKER],
         RA2_BASE_DEFENSE => absent![AIRSTRIKE_MARKER],
-        PHOBOS_AIRSTRIKE_MARKER | BEFORE_ARES_WEAPON_MANAGERS => absent![],
+        PHOBOS_AIRSTRIKE_MARKER => absent![],
+        BEFORE_ARES_WEAPON_MANAGERS => &[TEMPORAL_GUNNER, PARASITE_SLOT],
         _ => return None,
     };
     Some(save_codec::PreviousLayout {
@@ -1436,12 +1439,13 @@ mod tests {
     }
 
     #[test]
-    fn the_previous_ra2_manager_writer_needs_the_marker_and_special_weapon_state() {
+    fn the_previous_ra2_manager_writer_needs_the_marker_and_new_weapon_inputs() {
         let previous = previous_layout(RA2_BASE_DEFENSE_AND_MANAGER_STORES).unwrap();
         assert_eq!(
             previous.absent_fields,
             &[
                 ("AirstrikeState", &["marker_owner"][..]),
+                ("NPatchInputs", &["action_keys"][..]),
                 (
                     "TemporalState",
                     &["weapon_slot", "parked_link", "borrowed_gunner"][..]
@@ -1468,6 +1472,7 @@ mod tests {
                 &[
                     ("ProcessedType", &["ra2_base_defense"][..]),
                     ("AirstrikeState", &["marker_owner"][..]),
+                    ("NPatchInputs", &["action_keys"][..]),
                     (
                         "TemporalState",
                         &["weapon_slot", "parked_link", "borrowed_gunner"][..]
@@ -1527,7 +1532,8 @@ mod tests {
         // Later saves added the storm, sensor deposit, AI profile, commander,
         // Phobos key reads, deployment cue, NPatch's side rules fields, its
         // extra-Side reader flag, RA2 Mode's base defense values, airstrike
-        // marker and special-weapon state. Building facts keep their bytes.
+        // marker, NPatch action inputs and special-weapon state. Building
+        // facts keep their bytes.
         let owners: Vec<_> = previous
             .absent_fields
             .iter()
@@ -1546,6 +1552,7 @@ mod tests {
                 "NativeRulesRegistryState",
                 "ProcessedType",
                 "AirstrikeState",
+                "NPatchInputs",
                 "TemporalState",
                 "ParasiteState",
             ]
