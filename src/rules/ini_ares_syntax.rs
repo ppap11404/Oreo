@@ -34,12 +34,9 @@
 //!   later one wins and is listed last. The merge arm's PutString does so
 //!   already.
 //!
-//! The fresh arm copies before the new section object is linked, so PutString
-//! finds an earlier section of that name or appends one of its own: a section
-//! that inherits and has entries of its own becomes two sections of one name,
-//! and readers see whichever the CRC index answers (Ares bug 895552: in the
-//! main rules file the child loses either its own keys or the base's). In an
-//! included file the copy and the child's entries share one section.
+//! VERA seeds the pending child directly in the fresh arm, avoiding the
+//! duplicate section produced by the native copy (Ares bug 895552). Both
+//! arms apply the child's own keys after the inherited keys.
 //!
 //! RESIDUALS:
 //! - VERA numbers `+` keys from 0 per INI and continues through its included
@@ -272,16 +269,8 @@ impl CopyBudget {
     }
 }
 
-/// `IniSectionIncludes::CopySection` (Ares.dll `10065380`): PutString each
-/// entry of `base`, in list order, under `name`, once [`CopyBudget`] admits
-/// the copy.
-fn copy_section(
-    ini: &mut IniFile,
-    index: &mut LiveSectionIndex,
-    written: &mut WrittenSections,
-    base: usize,
-    name: &str,
-) {
+/// Admit the base's physical entries against the shared inheritance budget.
+fn section_to_copy<'a>(ini: &'a mut IniFile, base: usize, name: &str) -> Option<&'a IniSection> {
     let bytes = ini.sections[base]
         .physical_entries()
         .map(|(key, value)| key.len() + value.len())
@@ -295,9 +284,24 @@ fn copy_section(
             "Section '{name}' does not inherit from '{}': the INI's inherited sections exceed VERA's copy limit.",
             ini.sections[base].name
         );
-        return;
+        return None;
     }
-    let entries: Vec<(String, String)> = ini.sections[base]
+    Some(&ini.sections[base])
+}
+
+/// `IniSectionIncludes::CopySection` (Ares.dll `10065380`): PutString each
+/// entry of the base, in list order, into the INI already being loaded.
+fn copy_section(
+    ini: &mut IniFile,
+    index: &mut LiveSectionIndex,
+    written: &mut WrittenSections,
+    base: usize,
+    name: &str,
+) {
+    let Some(base) = section_to_copy(ini, base, name) else {
+        return;
+    };
+    let entries: Vec<_> = base
         .physical_entries()
         .map(|(key, value)| (key.to_owned(), value.to_owned()))
         .collect();
@@ -322,19 +326,22 @@ pub(super) fn load_fresh(text: &str) -> IniFile {
     let mut ini = IniFile::empty();
     ini.ares_copies.load(text.len());
     let mut index = LiveSectionIndex::new();
-    let mut written = WrittenSections::default();
     // The section being read, linked only once it ends.
     let mut current: Option<(IniSection, HashMap<i32, String>)> = None;
     for line in read_lines(text) {
         match lex_line(&line) {
             Some(NativeLine::Header { name, tail }) => {
                 link(&mut ini, &mut index, current.take());
-                // `_PreProcess2`, then `_CopySection2` once the new section
-                // object exists, still unlinked.
-                if let Some(base) = pre_process(&mut index, tail) {
-                    copy_section(&mut ini, &mut index, &mut written, base, name);
+                let mut section = IniSection::new(name.to_owned());
+                let mut by_crc = HashMap::new();
+                if let Some(base) = pre_process(&mut index, tail)
+                    && let Some(base) = section_to_copy(&mut ini, base, name)
+                {
+                    for (key, value) in base.physical_entries() {
+                        replace_entry(&mut section, &mut by_crc, key, value);
+                    }
                 }
-                current = Some((IniSection::new(name.to_owned()), HashMap::new()));
+                current = Some((section, by_crc));
             }
             Some(NativeLine::Entry { key, value }) => {
                 if let Some((section, by_crc)) = &mut current {
