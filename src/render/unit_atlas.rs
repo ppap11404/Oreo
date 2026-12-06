@@ -2088,7 +2088,7 @@ pub(crate) fn composite_parts(
 /// Each layer's per-pixel depth is compared against the shared depth buffer,
 /// so turret voxels behind the body are correctly occluded (and vice versa).
 /// Pixels are palette indices (1 byte each); byte 0 = transparent.
-fn composite_vxl_layers(layers: &[VxlSprite]) -> VxlSprite {
+pub(crate) fn composite_vxl_layers(layers: &[VxlSprite]) -> VxlSprite {
     if layers.is_empty() {
         return VxlSprite {
             palette_indices: vec![0],

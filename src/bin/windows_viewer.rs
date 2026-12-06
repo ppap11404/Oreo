@@ -40,6 +40,7 @@ const HOUSE_COLOR: u16 = 105;
 const NAME_BOX: u16 = 106;
 const MAP_TIME: u16 = 107;
 const RESET_LIGHT: u16 = 108;
+const TURRET: u16 = 109;
 const TBM_GETPOS: u32 = WM_USER;
 const PREVIEW_TOP: i32 = 112;
 const BACKGROUND: [u8; 3] = [30, 34, 41];
@@ -139,6 +140,8 @@ struct Viewer {
     model: Option<VoxelPreview>,
     faces: Vec<Face>,
     frame: u32,
+    frame_count: u32,
+    turret: Option<u8>,
     house: Option<u8>,
     lighting: PreviewLighting,
     status: String,
@@ -166,9 +169,13 @@ impl Viewer {
         };
         let house =
             (model.color_count() > DEFAULT_SCHEME_ENTRY).then_some(DEFAULT_SCHEME_ENTRY as u8);
-        let faces = model.render(0, house, self.lighting)?;
+        let turret = model.default_turret();
+        let frame_count = model.frame_count(turret)?;
+        let faces = model.render(0, house, self.lighting, turret)?;
         self.model = Some(model);
         self.frame = 0;
+        self.frame_count = frame_count;
+        self.turret = turret;
         self.house = house;
         self.faces = faces.into_iter().map(Face::from).collect();
         self.refresh_status();
@@ -204,7 +211,7 @@ impl Viewer {
             "{}   |   HVA 帧 {}/{}   |   {house}   |   {lighting}{anim}{palette}",
             model.name,
             self.frame + 1,
-            model.frame_count
+            self.frame_count
         );
     }
 
@@ -213,9 +220,9 @@ impl Viewer {
             return Ok(());
         };
         let frame = match key {
-            PREVIOUS_FRAME if self.frame == 0 => model.frame_count - 1,
+            PREVIOUS_FRAME if self.frame == 0 => self.frame_count - 1,
             PREVIOUS_FRAME => self.frame - 1,
-            NEXT_FRAME => (self.frame + 1) % model.frame_count,
+            NEXT_FRAME => (self.frame + 1) % self.frame_count,
             _ => self.frame,
         };
         let house = if key == HOUSE_COLOR && model.color_count() > 0 {
@@ -229,12 +236,23 @@ impl Viewer {
         } else {
             self.house
         };
+        self.apply_pose(frame, house, self.turret)
+    }
+
+    fn apply_pose(&mut self, frame: u32, house: Option<u8>, turret: Option<u8>) -> Result<()> {
+        let Some(model) = &self.model else {
+            return Ok(());
+        };
+        let frame_count = model.frame_count(turret)?;
+        let frame = frame % frame_count;
         self.faces = model
-            .render(frame, house, self.lighting)?
+            .render(frame, house, self.lighting, turret)?
             .into_iter()
             .map(Face::from)
             .collect();
         self.frame = frame;
+        self.frame_count = frame_count;
+        self.turret = turret;
         self.house = house;
         self.refresh_status();
         Ok(())
@@ -471,6 +489,32 @@ fn update_lighting(window: HWND, viewer: &mut Viewer, lighting: PreviewLighting)
     result
 }
 
+fn show_turrets(window: HWND, viewer: &Viewer) {
+    // SAFETY: the combo box belongs to this window and copies each label.
+    unsafe {
+        let combo = GetDlgItem(window, i32::from(TURRET));
+        SendMessageW(combo, CB_RESETCONTENT, 0, 0);
+        let mut selection = None;
+        let numbers = viewer.model.iter().flat_map(VoxelPreview::turret_numbers);
+        for (row, number) in numbers.enumerate() {
+            let label = if number == 0 {
+                "默认".to_owned()
+            } else {
+                number.to_string()
+            };
+            SendMessageW(combo, CB_ADDSTRING, 0, wide(label).as_ptr() as LPARAM);
+            if viewer.turret == Some(number) {
+                selection = Some(row);
+            }
+        }
+        if SendMessageW(combo, CB_GETCOUNT, 0, 0) == 0 {
+            SendMessageW(combo, CB_ADDSTRING, 0, wide("无").as_ptr() as LPARAM);
+            selection = Some(0);
+        }
+        SendMessageW(combo, CB_SETCURSEL, selection.unwrap_or(usize::MAX), 0);
+    }
+}
+
 fn command(window: HWND, viewer: &mut Viewer, id: u16, notification: u32) {
     let result = match id {
         OPEN_FILE => {
@@ -487,12 +531,28 @@ fn command(window: HWND, viewer: &mut Viewer, id: u16, notification: u32) {
             viewer.load(None, &String::from_utf16_lossy(&name[..len as usize]))
         }
         PREVIOUS_FRAME | NEXT_FRAME | HOUSE_COLOR => viewer.update_pose(id),
+        TURRET if notification == CBN_SELCHANGE => {
+            // SAFETY: the combo box belongs to this viewer window.
+            let selected =
+                unsafe { SendDlgItemMessageW(window, i32::from(TURRET), CB_GETCURSEL, 0, 0) };
+            match viewer.model.as_ref().and_then(|model| {
+                usize::try_from(selected)
+                    .ok()
+                    .and_then(|row| model.turret_numbers().nth(row))
+            }) {
+                Some(number) => viewer.apply_pose(viewer.frame, viewer.house, Some(number)),
+                None => Ok(()),
+            }
+        }
         MAP_TIME if notification == CBN_SELCHANGE => {
             update_lighting(window, viewer, control_lighting(window))
         }
         RESET_LIGHT => update_lighting(window, viewer, PreviewLighting::default()),
         _ => return,
     };
+    if matches!(id, OPEN_FILE | OPEN_ARCHIVE) || (id == TURRET && result.is_err()) {
+        show_turrets(window, viewer);
+    }
     if let Err(error) = result {
         viewer.status = format!("{error:#}");
     }
@@ -551,6 +611,7 @@ unsafe extern "system" fn wnd_proc(window: HWND, message: u32, w: WPARAM, l: LPA
                     }
                 }
                 DragFinish(dropped);
+                show_turrets(window, &viewer);
                 InvalidateRect(window, null(), 0);
             }
             WM_GETMINMAXINFO => {
@@ -565,7 +626,12 @@ unsafe extern "system" fn wnd_proc(window: HWND, message: u32, w: WPARAM, l: LPA
 }
 
 fn export_check(model: &VoxelPreview, path: &Path, lighting: PreviewLighting) -> Result<()> {
-    let faces = model.render(0, Some(DEFAULT_SCHEME_ENTRY as u8), lighting)?;
+    let faces = model.render(
+        0,
+        Some(DEFAULT_SCHEME_ENTRY as u8),
+        lighting,
+        model.default_turret(),
+    )?;
     ensure!(
         faces.len() == FACINGS.len(),
         "Expected all eight compass facings"
@@ -737,32 +803,40 @@ pub(super) fn run() -> Result<()> {
             "打开游戏素材",
             OPEN_ARCHIVE,
             232,
-            124,
+            108,
             BS_PUSHBUTTON as u32,
         );
         child(
             "BUTTON",
             "上一帧",
             PREVIOUS_FRAME,
-            376,
-            112,
+            350,
+            82,
             BS_PUSHBUTTON as u32,
         );
         child(
             "BUTTON",
             "下一帧",
             NEXT_FRAME,
-            494,
-            100,
+            440,
+            82,
             BS_PUSHBUTTON as u32,
         );
         child(
             "BUTTON",
             "阵营色",
             HOUSE_COLOR,
-            606,
-            106,
+            530,
+            80,
             BS_PUSHBUTTON as u32,
+        );
+        create_control("STATIC", "炮塔", 0, [621, 19, 32, 20], 0);
+        create_control(
+            "COMBOBOX",
+            "",
+            TURRET,
+            [657, 12, 67, 230],
+            WS_TABSTOP | CBS_DROPDOWNLIST as u32 | WS_VSCROLL,
         );
         create_control("STATIC", "地图昼夜", 0, [12, 49, 110, 20], 0);
         let map = create_control(
@@ -801,6 +875,7 @@ pub(super) fn run() -> Result<()> {
             WS_TABSTOP | BS_PUSHBUTTON as u32,
         );
         show_lighting(w, PreviewLighting::default());
+        show_turrets(w, &state.borrow());
         DragAcceptFiles(w, 1);
         ShowWindow(w, SW_SHOW);
         let mut message = MSG::default();
