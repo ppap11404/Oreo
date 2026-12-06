@@ -450,6 +450,23 @@ pub(crate) fn weapon_for_index(
     })
 }
 
+/// Ares Init_1 (6F407D) takes the first matching weapon in slot order,
+/// checking the base weapon and then its elite counterpart in each slot.
+pub(crate) fn ares_special_weapon<'r>(
+    object: &ObjectType,
+    rules: &'r RuleSet,
+    matches: impl Fn(&crate::rules::warhead_type::WarheadType) -> bool,
+) -> Option<(i32, &'r crate::rules::weapon_type::WeaponType)> {
+    (0..object.weapon_record_count()).find_map(|slot| {
+        [object.weapon_at(slot), object.elite_weapon_at(slot)]
+            .into_iter()
+            .flatten()
+            .filter_map(|name| rules.weapon(name))
+            .find(|weapon| rules.weapon_warhead(weapon).is_some_and(&matches))
+            .map(|weapon| (slot as i32, weapon))
+    })
+}
+
 /// `TechnoClass::IsNotSprayAttack @ 0x0070DD70`: the type's `SprayAttack`
 /// byte at `+0x691`, negated. `GetDeployWeapon @ 0x0070E120` consumes this
 /// full 0/1 result as its `GetWeapon @ 0x0070E140` index.

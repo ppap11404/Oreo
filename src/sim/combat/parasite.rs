@@ -1,7 +1,7 @@
 //! ParasiteClass: attack dogs and Terror Drones (`Parasite=` warheads).
 //!
 //! Native owner: one `ParasiteClass` (vtable `0x007EF890`, size `0x58`) per
-//! non-building Techno whose weapon-0 warhead is a Parasite, allocated by
+//! non-building Techno with a Parasite weapon, allocated by
 //! `TechnoClass::Init_Managers @ 0x006F40FC..0x006F414E` into Foot+69C. The
 //! firer's `LimboLaunch=` shot limbos it inside the bullet
 //! (`TechnoClass::Fire @ 0x006FF749..0x006FF872`); the Parasite detonation arm
@@ -78,6 +78,7 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::ext_modules::module_target_before;
 use crate::sim::find_nearby_cell::techno_nearby_location;
+use crate::sim::game_entity::GameEntity;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
@@ -152,6 +153,8 @@ pub(crate) struct ParasiteState {
     /// Parasite+44..54: retained animation and manager-controlled progress.
     /// Load6295B0 preserves these while restarting only the two timers.
     grapple: grapple::GrappleState,
+    /// Ares Init_1's parasite slot. Stock uses slot zero.
+    weapon_slot: i32,
 }
 
 impl std::hash::Hash for ParasiteState {
@@ -165,6 +168,10 @@ impl std::hash::Hash for ParasiteState {
             b"parasite-grapple-v371".hash(state);
             self.grapple.hash(state);
         }
+        if self.weapon_slot != 0 {
+            b"ares-parasite-weapon-slot".hash(state);
+            self.weapon_slot.hash(state);
+        }
     }
 }
 
@@ -177,6 +184,7 @@ impl ParasiteState {
             suppression: CdTimer::started(frame as i32, 0),
             damage: CdTimer::started(frame as i32, 0),
             grapple: Default::default(),
+            weapon_slot: 0,
         }
     }
 
@@ -285,9 +293,17 @@ impl FootParasite {
     }
 
     /// `TechnoClass::Init_Managers @ 0x006F4145`: allocate this owner's
-    /// ParasiteClass ([`type_allocates_parasite`]).
+    /// ParasiteClass with the initialized weapon slot.
+    #[cfg(test)]
     pub(crate) fn allocate_class(&mut self, frame: u32) {
-        self.class = Some(Box::new(ParasiteState::constructed(frame)));
+        self.allocate_class_in_slot(frame, 0);
+    }
+
+    pub(crate) fn allocate_class_in_slot(&mut self, frame: u32, weapon_slot: i32) {
+        self.class = Some(Box::new(ParasiteState {
+            weapon_slot,
+            ..ParasiteState::constructed(frame)
+        }));
     }
 
     fn class_mut(&mut self) -> Option<&mut ParasiteState> {
@@ -332,24 +348,35 @@ pub(crate) fn owner_uses_grapple(object: &ObjectType) -> bool {
 /// `TechnoClass::Init_Managers @ 0x006F40FC..0x006F412A`: non-buildings whose
 /// weapon 0 (the elite weapon when elite, through `GetWeapon(0)`) carries a
 /// Parasite warhead own a ParasiteClass.
-pub(crate) fn type_allocates_parasite(
+pub(crate) fn parasite_init_slot(
     rules: &RuleSet,
     object: &ObjectType,
     category: EntityCategory,
     veterancy: u16,
-) -> bool {
-    category != EntityCategory::Structure
-        && weapon_zero(rules, object, veterancy)
-            .and_then(|weapon| rules.weapon_warhead(weapon))
-            .is_some_and(|warhead| warhead.parasite)
+) -> Option<i32> {
+    if !category.is_foot() {
+        return None;
+    }
+    if rules.ares() {
+        return super::combat_weapon::ares_special_weapon(object, rules, |warhead| {
+            warhead.parasite
+        })
+        .map(|(slot, _)| slot);
+    }
+    super::combat_weapon::weapon_for_index(object, veterancy, 0)?
+        .weapon(rules)
+        .and_then(|weapon| rules.weapon_warhead(weapon))
+        .filter(|warhead| warhead.parasite)
+        .map(|_| 0)
 }
 
-fn weapon_zero<'r>(
+fn parasite_weapon<'r>(
     rules: &'r RuleSet,
     object: &ObjectType,
-    veterancy: u16,
+    owner: &GameEntity,
 ) -> Option<&'r crate::rules::weapon_type::WeaponType> {
-    super::combat_weapon::weapon_for_index(object, veterancy, 0)?.weapon(rules)
+    let slot = owner.parasite.class()?.weapon_slot;
+    super::combat_weapon::weapon_for_index(object, owner.veterancy.rank(), slot)?.weapon(rules)
 }
 
 /// `CanInfect @ 0x0062A8E0` for AttachTo, through the same
@@ -732,7 +759,7 @@ impl Simulation {
             self.parasite_grapple(owner, victim, rules, overlay_registry, effects);
             return;
         }
-        let Some(weapon) = weapon_zero(rules, owner_object, owner_entity.veterancy.rank()) else {
+        let Some(weapon) = parasite_weapon(rules, owner_object, owner_entity) else {
             return;
         };
         let Some(warhead_name) = weapon.warhead.as_deref() else {
@@ -930,8 +957,7 @@ impl Simulation {
             .class()
             .is_some_and(|s| s.suppression.remaining(frame as i32) != 0);
         let (speed_type, movement_zone) = (owner_object.speed_type, owner_object.movement_zone);
-        let rof =
-            weapon_zero(rules, owner_object, owner_entity.veterancy.rank()).map_or(0, |w| w.rof);
+        let rof = parasite_weapon(rules, owner_object, owner_entity).map_or(0, |w| w.rof);
         let Some(victim_entity) = self.substrate.entities.get(victim) else {
             return;
         };

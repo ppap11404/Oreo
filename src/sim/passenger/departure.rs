@@ -83,7 +83,9 @@ pub fn depart_cargo_head(
         route,
         DepartureRoute::Vehicle | DepartureRoute::LandedAircraft | DepartureRoute::DeathEscape
     ) && cargo.is_empty();
-    if emptied {
+    let returns_temporal = rules.ares()
+        && removed.is_some_and(|(id, _)| transport.temporal.borrowed_gunner() == Some(id));
+    if emptied && !returns_temporal {
         // Foot4DE710 also calls the empty-hold reset when RemoveFirst returns
         // null. Keep that lifecycle effect before reporting NoCargo.
         remove_gunner(
@@ -118,6 +120,21 @@ pub fn depart_cargo_head(
         open_topped: prior.is_some_and(|link| link.open_topped),
     };
     let result = attempt(sim, passenger_id, effects);
+    // An Ares gunner keeps lending the device if placement fails and the
+    // cargo head is restored. Return it only when this gunner actually leaves.
+    if returns_temporal && result.is_ok() {
+        remove_gunner(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.houses,
+            &mut sim.power_states,
+            rules,
+            transport_id,
+            Some(passenger_id),
+        );
+    }
     // Wasm module `TransportExited` and `PassengerRemoved` (RFC 0001
     // appendix 4.3), once the route placed the passenger.
     if result.is_ok() {
@@ -148,7 +165,8 @@ pub fn depart_cargo_head(
             &sim.session,
             &mut sim.scenario_rng,
             &mut sim.substrate,
-            &sim.houses,
+            &mut sim.houses,
+            &mut sim.power_states,
             rules,
             link.transport_id,
             passenger_id,
@@ -243,7 +261,8 @@ fn restore_departure_hold(
     session: &ScenarioSession,
     scenario_rng: &mut SimRng,
     substrate: &mut ObjectSubstrate,
-    houses: &Houses,
+    houses: &mut Houses,
+    power_states: &mut crate::sim::power_system::PowerStates,
     rules: &RuleSet,
     transport_id: u64,
     passenger_id: u64,
@@ -276,6 +295,7 @@ fn restore_departure_hold(
             scenario_rng,
             substrate,
             houses,
+            power_states,
             rules,
             transport_id,
             passenger_id,

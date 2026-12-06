@@ -83,6 +83,20 @@ Every `HasSpotlight=` Techno gets its BuildingLight at TechnoClass::Unlimbo
   `sim/world/selection_voice.rs`: the firing voice;
   `sim/world/world_spawn/construction.rs`: TurretROT.
 
+## Special weapons and IFV gunners
+
+On construction, Ares Init_1 scans weapon records in slot order, including
+the extended records and the elite counterpart in each slot. The first
+mind-control weapon initializes capture capacity. The first parasite or
+Temporal weapon initializes its device and retains the slot across promotion
+and type conversion. A parasite resolves that slot at the owner's current
+rank for its bite, grapple and release.
+
+An IFV uses its selected mode while borrowing a Temporal gunner's device.
+When the gunner leaves, it returns the borrowed device, releases its warp
+target and reinstalls the vehicle's own device. A refused unload preserves the
+loan. The saved simulation retains both devices and the donor.
+
 ## Residuals
 
 - Deactivated cursor and click actions (`Hooks.Deactivated.cpp`): the cell
@@ -129,9 +143,7 @@ Every `HasSpotlight=` Techno gets its BuildingLight at TechnoClass::Unlimbo
   retail infantryman heals. The arms follow the game's Ares switch
   (`RuleSet::ares`) in every build, and so do their cursors through the
   Ares cursor owner (`app::input::ares_cursor`).
-- Init_1's capture manager and parasite for any weapon slot and the
-  parasite slot hooks (0x629804, 0x62A020, 0x62A7B1); the gunner temporal
-  swap (0x74642C, 0x74653C); Hover DeployToLand (0x513EAA, 0x514A21,
+- Hover DeployToLand (0x513EAA, 0x514A21,
   0x514DFE); the Occupier+VehicleThief expiry
   (0x4D9A83).
 - Dormant in retail: flying carriers (0x414338, 0x6B783B).
@@ -257,12 +269,12 @@ Hooks the 3.0 DLL removed (34 in these files) are not listed.
 | `53C450` | TechnoClass_CanBePermaMC | `10049DA0` | ported earlier |
 | `54C767` | JumpjetLocomotionClass_State4_54C550_DeployDir | `100499F0` | ported: jumpjet DeployDir only with a DeployingAnim |
 | `5F3FB2` | ObjectClass_Update_MaxFallRate | `10049BA0` | ported earlier |
-| `629804` | ParasiteClass_UpdateSquiddy | `10049C60` | residual: parasite weapon slot (Init_1 parasite part) |
-| `62A020` | ParasiteClass_Update | `10049C30` | residual: parasite weapon slot (Init_1 parasite part) |
-| `62A7B1` | Parasite_ExitUnit | `10049C90` | residual: parasite weapon slot (Init_1 parasite part) |
+| `629804` | ParasiteClass_UpdateSquiddy | `10049C60` | ported: grapple uses the retained parasite slot |
+| `62A020` | ParasiteClass_Update | `10049C30` | ported: bite uses the retained parasite slot |
+| `62A7B1` | Parasite_ExitUnit | `10049C90` | ported: release uses the retained parasite slot |
 | `6B783B` | SpawnManagerClass_Update_SpawnHigh | `10049CC0` | residual: flying carrier aims spawns at its cell |
 | `6F3283` | TechnoClass_CanScatter_KillDriver | `10049F90` | ported earlier |
-| `6F407D` | TechnoClass_Init_1 | `1004A530` | ported earlier: Temporal slot; capture manager and parasite of any slot are residual |
+| `6F407D` | TechnoClass_Init_1 | `1004A530` | ported: capture, parasite and Temporal initialize from the first applicable weapon, including high and elite slots |
 | `6F4103` | TechnoClass_Init_2 | `1004A870` | equivalent: skips the stock managers; Init_1 replaces them |
 | `6F526C` | TechnoClass_DrawExtras_PowerOff | `10049FE0` | ported: the wrench gate, frame and offset and the power-off marker (`app/presentation/ui_overlays.rs`) |
 | `6F6A58` | TechnoClass_DrawHealthBar_HidePips_KillDriver | `1004A260` | ported earlier |
@@ -328,8 +340,8 @@ Hooks the 3.0 DLL removed (34 in these files) are not listed.
 | `7418AA` | UnitClass_CrushCell_CrushDamage | `1004BCE0` | ported earlier |
 | `7441B6` | UnitClass_MarkOccupationBits | `1004BFF0` | ported: `track_host::track_raw_mark_at` records the marked plane (`GameEntity::ares_alt_occupation`) |
 | `744216` | UnitClass_UnmarkOccupationBits | `1004C3E0` | ported: `track_host::track_raw_mark_at` also clears the recorded plane; VERA's retail bridge crossings and collapses mark and clear one plane, so it matters only for a deck-high Unit over a Cell without the bridge bit |
-| `74642C` | UnitClass_ReceiveGunner | `1004C110` | residual: gunner temporal swap |
-| `74653C` | UnitClass_RemoveGunner | `1004C2A0` | residual: gunner temporal swap |
+| `74642C` | UnitClass_ReceiveGunner | `1004C110` | ported: park the IFV's own Temporal device before borrowing its gunner's |
+| `74653C` | UnitClass_RemoveGunner | `1004C2A0` | ported: return the borrowed device and reinstall the IFV's own |
 | `746B89` | UnitClass_GetUIName | `1004BF20` | ported earlier |
 | `746C55` | UnitClass_GetUIName_Space | `1004BF90` | ported earlier |
 | `747BCF` | UnitTypeClass_LoadFromINI_Turrets | `1004C620` | ported earlier |

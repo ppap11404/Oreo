@@ -635,6 +635,75 @@ fn ares_a_cloaking_host_keeps_its_drone() {
     assert_eq!(arena.eater_of(tank), Some(drone));
 }
 
+#[test]
+fn ares_high_weapon_slots_install_capture_and_parasite_managers() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let base = RULES
+        .replacen("[General]\n", "[General]\nAres=yes\n", 1)
+        .replacen("[Warheads]\n", "[Warheads]\n6=ControlWH\n", 1)
+        .replacen(
+            "[DRON]\nPrimary=DroneJump\n",
+            "[DRON]\nTurretCount=127\nWeaponCount=127\nWeapon1=M60\n\
+             EliteWeapon126=Control\nWeapon127=DroneJump\n",
+            1,
+        );
+    let ini = IniFile::from_str(&format!(
+        "{base}\n[Control]\nDamage=3\nROF=60\nRange=6\nProjectile=Invisible\n\
+         Speed=100\nWarhead=ControlWH\n[ControlWH]\nMindControl=yes\n\
+         Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    ));
+    let rules = rules_with_ini(&ini);
+    assert!(rules.ares());
+    let mut arena = Arena::new(&rules);
+    let drone = arena.spawn(&rules, "DRON", "Russians", (10, 10));
+    let captive = arena.spawn(&rules, "MTNK", "Americans", (12, 10));
+    let source = arena.sim.substrate.entities.get_mut(drone).unwrap();
+    assert_eq!(source.capture_manager().unwrap().max_control(), 3);
+    let object = rules.object("DRON").unwrap();
+    assert_eq!(object.elite_weapon_at(125), Some("Control"));
+    assert_eq!(
+        super::parasite_weapon(&rules, object, source).unwrap().id,
+        "DroneJump"
+    );
+    source.veterancy.set_elite();
+    source.set_gunner_selection_for_test(125, 125);
+    arena.attack(drone, captive);
+    arena.until(&rules, 120, |sim| {
+        sim.substrate
+            .capture_manager(drone)
+            .unwrap()
+            .victims()
+            .any(|victim| victim == captive)
+    });
+
+    let tank = arena.spawn(&rules, "MTNK", "Americans", (11, 10));
+    arena
+        .sim
+        .substrate
+        .entities
+        .get_mut(drone)
+        .unwrap()
+        .set_gunner_selection_for_test(126, 126);
+    arena.infect(&rules, drone, tank);
+
+    let initial_health = arena
+        .sim
+        .substrate
+        .entities
+        .get(tank)
+        .unwrap()
+        .health
+        .current();
+    arena.until(&rules, 120, |sim| {
+        sim.substrate.entities.get(tank).unwrap().health.current() < initial_health
+    });
+    assert_eq!(arena.eater_of(tank), Some(drone));
+    assert_eq!(
+        arena.sim.substrate.capture_manager(drone).unwrap().count(),
+        1
+    );
+}
+
 /// NPatch NPExt item 26 (#2957): a drone whose aircraft host is killed in
 /// flight releases at the host's air coordinate and crashes there; stock
 /// snaps it to the ground cell under the kill.

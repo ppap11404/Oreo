@@ -202,12 +202,30 @@ pub struct TemporalLink {
 
 /// An object's Temporal state: its own link when it fires a Temporal weapon,
 /// and the head of the chain warping it.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TemporalState {
     /// `TechnoClass+0x274` TemporalImUsing.
     link: Option<Box<TemporalLink>>,
     /// `TechnoClass+0x278` TemporalTargetingMe: the chain head's attacker.
     head: Option<u64>,
+    /// Ares' first Temporal weapon at construction. Conversion retains the slot.
+    weapon_slot: i32,
+    /// Ares saves the vehicle's device while a gunner lends theirs.
+    parked_link: Option<Box<TemporalLink>>,
+    borrowed_gunner: Option<u64>,
+}
+
+impl std::hash::Hash for TemporalState {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.link.hash(state);
+        self.head.hash(state);
+        if self.weapon_slot != 0 || self.borrowed_gunner.is_some() || self.parked_link.is_some() {
+            b"ares-temporal-weapon-and-gunner".hash(state);
+            self.weapon_slot.hash(state);
+            self.parked_link.hash(state);
+            self.borrowed_gunner.hash(state);
+        }
+    }
 }
 
 impl TemporalState {
@@ -237,6 +255,14 @@ impl TemporalState {
         self.link.is_some()
     }
 
+    pub(crate) fn borrowed_gunner(&self) -> Option<u64> {
+        self.borrowed_gunner
+    }
+
+    pub(crate) fn weapon_slot(&self) -> i32 {
+        self.weapon_slot
+    }
+
     /// `TemporalClass+0x48 WarpRemaining` on this object's own link.
     pub fn warp_remaining(&self) -> Option<i32> {
         self.link.as_ref().map(|link| link.warp_remaining)
@@ -244,7 +270,7 @@ impl TemporalState {
 
     /// Every object id this state names, for the snapshot reference check.
     pub(crate) fn references(&self) -> impl Iterator<Item = u64> + '_ {
-        self.head.into_iter().chain(
+        self.head.into_iter().chain(self.borrowed_gunner).chain(
             self.link
                 .iter()
                 .flat_map(|link| link.target.into_iter().chain(link.prev).chain(link.next)),
@@ -255,8 +281,8 @@ impl TemporalState {
     #[cfg(any(test, feature = "test-support"))]
     pub fn warped_by_for_test(head: u64) -> Self {
         Self {
-            link: None,
             head: Some(head),
+            ..Self::default()
         }
     }
 }
@@ -310,14 +336,21 @@ impl GameEntity {
 /// class whose rookie `GetWeapon(0)` warhead is Temporal (the managers are
 /// built before a map reader sets veterancy, as for the CaptureManager).
 pub(crate) fn init_temporal(object_type: &ObjectType, rules: &RuleSet) -> TemporalState {
-    let temporal = crate::sim::combat::combat_weapon::weapon_for_index(object_type, 0, 0)
-        .and_then(|record| record.weapon_id)
-        .and_then(|weapon_name| rules.weapon(weapon_name))
-        .and_then(|weapon| rules.weapon_warhead(weapon))
-        .is_some_and(|warhead| warhead.temporal);
+    use crate::sim::combat::combat_weapon::{ares_special_weapon, weapon_for_index};
+
+    let slot = if rules.ares() {
+        ares_special_weapon(object_type, rules, |warhead| warhead.temporal).map(|(slot, _)| slot)
+    } else {
+        weapon_for_index(object_type, 0, 0)
+            .and_then(|record| record.weapon(rules))
+            .and_then(|weapon| rules.weapon_warhead(weapon))
+            .filter(|warhead| warhead.temporal)
+            .map(|_| 0)
+    };
     TemporalState {
-        link: temporal.then(Box::<TemporalLink>::default),
-        head: None,
+        link: slot.map(|_| Box::default()),
+        weapon_slot: slot.unwrap_or(0),
+        ..TemporalState::default()
     }
 }
 
@@ -334,6 +367,35 @@ pub(crate) enum TemporalShotTarget {
 }
 
 impl Simulation {
+    /// Ares 74642C parks the IFV's own device while it borrows the gunner's.
+    pub(crate) fn temporal_receive_ares_gunner(
+        substrate: &mut ObjectSubstrate,
+        houses: &mut Houses,
+        power_states: &mut PowerStates,
+        ifv: u64,
+        gunner: u64,
+    ) -> bool {
+        if !substrate
+            .entities
+            .get(gunner)
+            .is_some_and(|entity| entity.temporal.has_link())
+            || !substrate
+                .entities
+                .get(ifv)
+                .is_some_and(|entity| entity.temporal.borrowed_gunner.is_none())
+        {
+            return false;
+        }
+        // Only the installed device may own a live chain under the IFV's ID.
+        Self::temporal_release_if_warping(substrate, houses, power_states, ifv, true);
+        if let Some(entity) = substrate.entities.get_mut(ifv) {
+            let _ = entity.note_names();
+            entity.temporal.parked_link = entity.temporal.link.take();
+            entity.temporal.borrowed_gunner = Some(gunner);
+        }
+        substrate.temporal_receive_gunner(ifv, gunner)
+    }
+
     fn temporal_link(substrate: &ObjectSubstrate, attacker: u64) -> Option<&TemporalLink> {
         substrate
             .entities
@@ -948,6 +1010,10 @@ fn temporal_owner_damage(
     attacker: u64,
     rules: &RuleSet,
 ) -> i32 {
+    if rules.ares() {
+        return ares_warp_weapon(entities, interner, attacker, rules)
+            .map_or(0, |weapon| weapon.damage);
+    }
     let Some(entity) = entities.get(attacker) else {
         return 0;
     };
@@ -1299,8 +1365,7 @@ impl Simulation {
 /// the owner's current rank.
 ///
 /// RESIDUAL: native fixes the slot at construction; this reads the
-/// owner's current type, which differs only after a type conversion
-/// that moves its Temporal weapon to another slot.
+/// owner's current type at the retained slot.
 fn ares_warp_warhead<'r>(
     entities: &EntityStore,
     interner: &StringInterner,
@@ -1314,7 +1379,8 @@ fn ares_warp_warhead<'r>(
     )
 }
 
-/// Ares GetWarpWeapon: the owner's weapon in that slot for its rank.
+/// Ares GetWarpWeapon uses the retained slot and the owner's current rank.
+/// A Gunner vehicle fires the weapon selected by its current IFV mode.
 fn ares_warp_weapon<'r>(
     entities: &EntityStore,
     interner: &StringInterner,
@@ -1323,29 +1389,17 @@ fn ares_warp_weapon<'r>(
 ) -> Option<&'r crate::rules::weapon_type::WeaponType> {
     let entity = entities.get(owner)?;
     let object = interner.object_type(entity.type_ref(), rules)?;
-    let count = if object.turret_count > 0 {
-        object.weapon_count.max(0) as usize
+    let slot = if object.gunner && object.turret_count > 0 && !object.is_gattling {
+        entity.current_weapon_number()
     } else {
-        2
+        entity.temporal.weapon_slot
     };
-    let temporal = |weapon: Option<&str>| {
-        weapon
-            .and_then(|weapon| rules.weapon(weapon))
-            .and_then(|weapon| weapon.warhead.as_deref())
-            .and_then(|warhead| rules.warhead(warhead))
-            .is_some_and(|warhead| warhead.temporal)
-    };
-    let slot = (0..count)
-        .find(|&slot| temporal(object.weapon_at(slot)) || temporal(object.elite_weapon_at(slot)))
-        .unwrap_or(0);
-    crate::sim::combat::combat_weapon::get_weapon(
-        entity,
-        object,
-        slot as i32,
-        entities,
-        rules,
-        interner,
-    )
+    crate::sim::combat::combat_weapon::get_weapon(entity, object, slot, entities, rules, interner)
+        .filter(|weapon| {
+            rules
+                .weapon_warhead(weapon)
+                .is_some_and(|warhead| warhead.temporal)
+        })
 }
 
 /// Ares TemporalClass_Fire_HealthFactor (10053C20, hook 0x71AFB2): the
@@ -1669,14 +1723,30 @@ impl Simulation {
         houses: &mut Houses,
         power_states: &mut PowerStates,
         ifv: u64,
-        gunner: u64,
+        gunner: Option<u64>,
         ares: bool,
+        legacy_transfer: bool,
     ) -> bool {
-        if !substrate.temporal_move_link(ifv, gunner) {
-            return false;
+        let borrowed = substrate
+            .entities
+            .get(ifv)
+            .and_then(|entity| entity.temporal.borrowed_gunner);
+        let receiver = borrowed.or(gunner.filter(|_| legacy_transfer));
+        let moved_to = receiver.filter(|&receiver| substrate.temporal_move_link(ifv, receiver));
+        if let Some(receiver) = moved_to {
+            Self::temporal_release_if_warping(substrate, houses, power_states, receiver, ares);
         }
-        Self::temporal_release_if_warping(substrate, houses, power_states, gunner, ares);
-        true
+        if borrowed.is_some() {
+            if moved_to.is_none() {
+                Self::temporal_release_if_warping(substrate, houses, power_states, ifv, ares);
+            }
+            if let Some(entity) = substrate.entities.get_mut(ifv) {
+                let _ = entity.note_names();
+                entity.temporal.link = entity.temporal.parked_link.take();
+                entity.temporal.borrowed_gunner = None;
+            }
+        }
+        moved_to.is_some() && moved_to == gunner
     }
 
     /// `AnimClass(type, coord, 0, 1, 0x600, 0, 0)`, then the ZAdjust store

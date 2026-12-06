@@ -394,15 +394,16 @@ impl Simulation {
         ) {
             ge.initialize_ammo_from_type(obj);
         }
-        // InitManagers6F40FC..6F414E: a weapon-0 Parasite warhead owns its
-        // ParasiteClass (Foot+69C) from construction, not from the first shot.
-        if crate::sim::combat::parasite::type_allocates_parasite(
+        // Stock InitManagers6F40FC..6F414E reads weapon zero. Ares Init_1
+        // finds the first parasite slot before the object enters the world.
+        if let Some(slot) = crate::sim::combat::parasite::parasite_init_slot(
             rules,
             obj,
             category,
             ge.veterancy.rank(),
         ) {
-            ge.parasite.allocate_class(session.binary_frame());
+            ge.parasite
+                .allocate_class_in_slot(session.binary_frame(), slot);
         }
         install_authored_bridge(ge, origin);
 

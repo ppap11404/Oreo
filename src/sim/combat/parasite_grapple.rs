@@ -289,7 +289,7 @@ impl Simulation {
         let Some(kind) = self.object_type(source.type_ref(), rules) else {
             return;
         };
-        let Some(weapon) = weapon_zero(rules, kind, source.veterancy.rank()) else {
+        let Some(weapon) = parasite_weapon(rules, kind, source) else {
             return;
         };
         let Some(warhead_name) = weapon.warhead.as_deref() else {
