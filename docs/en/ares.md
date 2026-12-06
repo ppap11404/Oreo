@@ -125,7 +125,9 @@ Supported extensions:
 - [Extended IFV modes](../../src/rules/gunner_turrets.rs): Gunner vehicles read
   `WeaponCount` beyond the original eighteen slots, including normal/elite weapons,
   ART firing offsets and `WeaponTurretIndexN` mappings. `WeaponUINameN` supplies
-  the current mode's full tooltip name. Other games retain the original bound
+  the current mode's full tooltip name. A game whose rules are read in Ares mode
+  loads up to 127 indexed turret and barrel slots (`TurretCount=127`, indices
+  0–126). Slot 0 uses `TUR`/`BARL` without a number. Other games retain the original bound
   and FV-only mapping. Barrel geometry and `TurretLocked` retain their separate
   support limits documented in the [firing-offset owner](../../src/rules/weapon_offsets.rs).
 - [Type selection groups](https://ares-developers.github.io/Ares-docs/new/typeselect.html):

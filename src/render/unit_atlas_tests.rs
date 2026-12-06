@@ -518,6 +518,75 @@ fn retail_ifv_models_draw_four_distinct_guns_and_share_body_and_shadow() {
 }
 
 #[test]
+fn ares_indexed_model_draws_turret_and_barrel_126() {
+    use crate::assets::{hva_file::minimal_test_hva, vxl_file::minimal_test_vxl};
+    use crate::map::source::test_support::TestDirectory;
+    use crate::rules::voxel_frame_catalog::detect_hva_frame_count;
+
+    let directory = TestDirectory::new("ares-127-gun-slots");
+    let base = minimal_test_vxl();
+    let hva = minimal_test_hva();
+    let write_pair = |name: &str, vxl: &[u8]| {
+        std::fs::write(directory.path().join(format!("{name}.VXL")), vxl).unwrap();
+        std::fs::write(directory.path().join(format!("{name}.HVA")), &hva).unwrap();
+    };
+    write_pair("FV", &base);
+    for index in 0..127 {
+        let mut voxels = base.clone();
+        // The test VXL's three span colour bytes, after its offsets.
+        for offset in [864, 866, 871] {
+            voxels[offset] = if index == 126 { 126 } else { 18 };
+        }
+        write_pair(&voxel_gun_basename("FV", VxlLayer::Turret, index), &voxels);
+    }
+    let mut barrel = base.clone();
+    for offset in [864, 866, 871] {
+        barrel[offset] = 200;
+    }
+    write_pair(&voxel_gun_basename("FV", VxlLayer::Barrel, 126), &barrel);
+
+    let assets = AssetManager::from_loose_root_for_test(directory.path());
+    let art = IniFile::from_str("[FV]\nVoxel=yes\n");
+    for (ares, count, loaded) in [(false, 127, 18), (true, 127, 127), (true, 128, 127)] {
+        let _read_mode = crate::rules::ares_switch::read_ares_way(ares);
+        let ini = IniFile::from_str(&format!(
+            "[VehicleTypes]\n0=FV\n[FV]\nGunner=yes\nTurret=yes\nTurretCount={count}\n"
+        ));
+        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
+        rules.install_art_fixture(crate::rules::art_data::ArtRegistry::from_ini(&art));
+        rules.bind_effect_assets(&assets, "TEM", "TEMPERATE");
+        let model = UnitModel::load(&assets, "FV", Some(&rules)).unwrap();
+        assert_eq!(model.guns.len(), loaded);
+        assert!(model.gun_parts(127).0.is_none());
+        let layers =
+            crate::rules::voxel_frame_catalog::seed_layers_for(&assets, "FV", Some(&rules));
+        for (layer, color) in [(VxlLayer::Turret, 126), (VxlLayer::Barrel, 200)] {
+            let key = UnitSpriteKey {
+                type_id: "FV".into(),
+                turret_index: 126,
+                facing: 64,
+                layer,
+                frame: 1,
+                slope_type: 0,
+                barrel_pitch: 0,
+            };
+            assert_eq!(layers.contains(&(layer, 126)), ares);
+            let sprite = model.render(&key, None, None, &mut None, false);
+            if ares {
+                let (sprite, _) = sprite.expect("selected gun part is rendered");
+                assert!(sprite.palette_indices.contains(&color), "{layer:?}");
+                assert_eq!(
+                    detect_hva_frame_count(&assets, "FV", layer, 126, Some(&rules)),
+                    2
+                );
+            } else {
+                assert!(sprite.is_none(), "{layer:?}");
+            }
+        }
+    }
+}
+
+#[test]
 fn indexed_model_loader_requires_turret_pairs_but_allows_absent_barrels() {
     use crate::map::source::test_support::TestDirectory;
     use crate::rules::retail_ini_fixture::retail_assets;

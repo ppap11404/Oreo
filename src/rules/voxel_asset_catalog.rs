@@ -208,13 +208,13 @@ fn fnv1a64(bytes: &[u8]) -> u64 {
 /// `5F8110`. The model is admitted when the file decodes, has a `body` node
 /// with a forward length and, for a unit that loads indexed guns
 /// (`5F865F`), a `turretN` node for each of its first `TurretCount=` guns
-/// (at most 18): a missing one fails the whole load, as a missing indexed
-/// TUR VXL clears the main model at `5F8ACB`. Barrels and an ordinary
-/// turret are optional, as their VXL files are. Refusals are logged.
-/// `object` is None for art that is not a type's own voxel body (building
-/// guns, voxel projectiles, debris), which needs no indexed nodes.
+/// (up to 18 in stock or 127 with Ares). A missing indexed turret fails the
+/// whole load, just as a missing indexed TUR VXL clears the main model at
+/// `5F8ACB`. Barrels and an ordinary turret are optional. Refusals are logged.
+/// `object` pairs a voxel type with the Rules reading mode. It is None for
+/// standalone guns, projectiles and debris, which need no indexed nodes.
 fn admit_declared_model(
-    object: Option<&crate::rules::object_type::ObjectType>,
+    object: Option<(&crate::rules::object_type::ObjectType, bool)>,
     section: &str,
     decl: &crate::rules::art_data::ModelDecl,
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
@@ -304,14 +304,15 @@ fn admit_declared_model(
         );
         return None;
     };
-    let indexed = object.filter(|object| {
+    let indexed = object.filter(|(object, _)| {
         object.category == ObjectCategory::Vehicle
             && object.has_turret
             && object.turret_count > 0
             && !object.is_gattling
     });
-    if let Some(object) = indexed {
-        let count = object.turret_count.clamp(0, 18) as u32;
+    if let Some((object, ares)) = indexed {
+        let count =
+            super::voxel_model_plan::indexed_gun_slot_count(object.turret_count, ares) as u32;
         if let Some(missing) = (0..count).find(|&i| model.part(ModelPart::Turret(i)).is_none()) {
             log::warn!(
                 "[{section}] Model={} has no turret{missing} node for TurretCount={}; \
@@ -332,7 +333,9 @@ fn admit_declared_model(
         }
     }
     let no_spawn_alt = object
-        .is_some_and(|object| object.category == ObjectCategory::Vehicle && object.no_spawn_alt())
+        .is_some_and(|(object, _)| {
+            object.category == ObjectCategory::Vehicle && object.no_spawn_alt()
+        })
         .then(|| no_spawn_alt_model(section, decl, half_sizes, assets))
         .flatten()
         .map(Arc::new);
@@ -805,7 +808,13 @@ impl VoxelAssetCatalog {
             else {
                 continue;
             };
-            let admitted = admit_declared_model(Some(object), section, decl, &mut decoded, assets);
+            let admitted = admit_declared_model(
+                Some((object, rules.ares_form())),
+                section,
+                decl,
+                &mut decoded,
+                assets,
+            );
             folder.note_stand_in(
                 &decl.file,
                 admitted

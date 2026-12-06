@@ -44,7 +44,7 @@ Ares 可与每个构建都包含、并由游戏数据开启的 Phobos 和 NPatch
 - [通用生产先决条件](ares-prerequisites.md)，含 `Prerequisite.Lists`、`Prerequisite.Negative`、`Prerequisite.RequiredTheaters` 和 `Prerequisite.StolenTechs`。
 - [工厂来源限制](../../src/sim/production/can_build.rs)（`BuiltAt`、`Factory.ExplicitOnly`）和[国家计划资格](../../tools/rules_oracle/ares_factory_owners.md)（`FactoryOwners`、被禁止的国家和永久计划）。
 - [车辆驾驶员](../../src/sim/vehicle_theft.rs)：`CanDrive`、国家 `CanBeDriven`、车辆盗窃和驾驶员替换，以及乘客和幸存者交接。[KillDriver](../../src/sim/vehicle_theft/driver_kill.rs) 尊重类型/等级保护、健康和概率门；无人驾驶的车体会停止行动，直到新驾驶员进入。`Foot` 的 `Operator` 要求会停用空车体，并在合格乘客进入时通过共享的电力/EMP 准入恢复它。建筑专用的 Operator 更新仍在此路径之外。每种类型的 `Survivor.*`、`Crew.TechnicianChance`、`Crew.EngineerChance` 和可空飞机 `Crashable` 共享现有的机组与安置所有者。这些路径在游戏运行 Ares 时生效。
-- [扩展 IFV 模式](../../src/rules/gunner_turrets.rs)：炮手车辆读取超出原版十八个槽位的 `WeaponCount`，包括普通/精英武器、ART 射击偏移和 `WeaponTurretIndexN` 映射。`WeaponUINameN` 提供当前模式的完整工具提示名称。其他游戏保留原版边界和仅 FV 映射。炮管几何和 `TurretLocked` 保留[开火偏移所有者](../../src/rules/weapon_offsets.rs)中记录的单独支持限制。
+- [扩展 IFV 模式](../../src/rules/gunner_turrets.rs)：炮手车辆读取超出原版十八个槽位的 `WeaponCount`，包括普通/精英武器、ART 射击偏移和 `WeaponTurretIndexN` 映射。`WeaponUINameN` 提供当前模式的完整工具提示名称。以 Ares 模式读取规则时，`TurretCount=127` 可加载 0–126 号炮塔及配套炮管，0 号的 `TUR` 和 `BARL` 文件名省略编号。其他游戏保留原版边界和仅 FV 映射。炮管几何和 `TurretLocked` 保留[开火偏移所有者](../../src/rules/weapon_offsets.rs)中记录的单独支持限制。
 - [类型选择组](https://ares-developers.github.io/Ares-docs/new/typeselect.html)：保留的 `GroupAs` 键在 T 轻按、按住 T 点击/框选和加选移除中共享类型 ID 的不区分大小写命名空间。`General/TypeSelectUseDeploy` 控制自动部署形态的种子。没有 Ares 的游戏中，两个标签都会被忽略，原版选择仍然有效。
 - [NoManualFire](../../src/app/input/context_order.rs) 阻止普通的手动攻击；C4 和渗透仍不完整。
 - [AttachEffect](ares-attach-effect.md)：地面弹头效果和类型自有效果、生命周期、动画、速度/火力/装甲/ROF 乘数、临时隐身和强制解除隐身。时间和空中受害者的收集仍在此链之外；手动游戏验收仍待完成。
