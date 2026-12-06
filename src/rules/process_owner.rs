@@ -672,10 +672,8 @@ impl NativeRulesProcessOwner {
             .map(|(id, _)| id)
     }
 
-    /// Whether this process reads its Rules the Ares way: its game ships
-    /// `ares.mix` (`AssetManager::ships_ares`). Every registry it makes or
-    /// restores reads that way, so the loading screen and theme take their
-    /// Ares form by it before a RuleSet exists.
+    /// Whether this process starts scenarios with Ares rules enabled.
+    /// A resumed legacy scenario retains the rule semantics it was saved with.
     pub fn reads_ares_way(&self) -> bool {
         self.sources.ships_ares
     }
@@ -929,15 +927,12 @@ impl NativeRulesProcessOwner {
         &self,
         processed: &ProcessedRulesLayers,
     ) -> Result<RuleSet, RulesError> {
-        // A game reads its Rules one way, the way it says by shipping
-        // `ares.mix` or not (`AssetManager::ships_ares`): Rules read the other
-        // way are another game's.
-        if processed.native_registry_state().reads_ares_way() != self.sources.ships_ares {
-            return Err(RulesError::InvalidSavedState(if self.sources.ships_ares {
-                "saved Rules are from a game without Ares, and the game now open ships ares.mix"
-            } else {
-                "saved Rules are from a game with Ares (ares.mix), which the game now open is not"
-            }));
+        // Legacy stock saves predate always-on Ares. Resume with their saved
+        // rules so the simulation and saved rules hash retain their semantics.
+        if processed.native_registry_state().reads_ares_way() && !self.sources.ships_ares {
+            return Err(RulesError::InvalidSavedState(
+                "saved Rules require Ares support in the active game",
+            ));
         }
         processed.validate_saved_state()?;
         let mut rules = RuleSet::from_processed_rules(processed)?;
@@ -1097,7 +1092,7 @@ impl NativeRulesProcessOwner {
 
         let (layers, skip_root_color_add_and_mode) =
             self.random_map_preview_layers(mode_rules_override);
-        let state = self.take_pre_reset_state(false);
+        let state = self.take_pre_reset_state(false)?;
         match layers.process_with_fixed_art_and_registry_state_recovering(
             &self.sources.fixed_art,
             state,
@@ -1161,15 +1156,17 @@ impl NativeRulesProcessOwner {
     /// Ares6847B7/1002F8F0 color and552D58/1001E0E0 PAL consumers run earlier.
     /// The app must transfer any retired scene's runtime Rules writes first.
     /// Generated RMG saved-DL admission deliberately keeps its existing path.
-    pub fn prepare_noncampaign_scenario_prefix(&mut self) -> NativeNonCampaignPrefixPreparation {
-        let state = self.take_pre_reset_state(true);
+    pub fn prepare_noncampaign_scenario_prefix(
+        &mut self,
+    ) -> Result<NativeNonCampaignPrefixPreparation, RulesError> {
+        let state = self.take_pre_reset_state(true)?;
         let trace = process_native_noncampaign_rules_prepass(state, &self.scenario_root());
         let identity = Arc::new(());
         self.registry = Some(NativeRulesRegistryOwner::PreparedNonCampaign {
             trace,
             identity: Arc::clone(&identity),
         });
-        NativeNonCampaignPrefixPreparation { identity }
+        Ok(NativeNonCampaignPrefixPreparation { identity })
     }
 
     /// Retire an attempt which will not reach the destructive Type reset.
@@ -1200,8 +1197,18 @@ impl NativeRulesProcessOwner {
     /// The same pre-reset ownership transfer serves both atomic loading and
     /// first-frame preparation. Check before take so a rejected transition
     /// cannot drop the pending trace or leave the owner empty during unwinding.
-    fn take_pre_reset_state(&mut self, clear_classes: bool) -> NativeRulesRegistryState {
+    fn take_pre_reset_state(
+        &mut self,
+        clear_classes: bool,
+    ) -> Result<NativeRulesRegistryState, RulesError> {
         self.assert_no_prepared_prefix();
+        // Fresh scenarios return to the launch policy after a legacy save.
+        if self.registry.as_ref().is_some_and(|owner| {
+            owner.registry_state().reads_ares_way() != self.sources.ships_ares
+        }) {
+            let cold = self.sources.cold_registry()?;
+            self.registry = Some(NativeRulesRegistryOwner::BeforeReset(cold));
+        }
         let mut state = self
             .registry
             .take()
@@ -1214,7 +1221,7 @@ impl NativeRulesProcessOwner {
         if clear_classes && state.reads_ares_way() {
             state.clear_scenario_global_controls();
         }
-        state
+        Ok(state)
     }
 
     fn take_prepared_noncampaign_trace(
@@ -1327,7 +1334,7 @@ impl NativeRulesProcessOwner {
         let (pre_reset_trace, mode_rules_override) = match prefix {
             NativeScenarioRulesPrefix::NonCampaign(mode)
             | NativeScenarioRulesPrefix::RandomMap(mode) => {
-                let state = self.take_pre_reset_state(clear_classes);
+                let state = self.take_pre_reset_state(clear_classes)?;
                 (
                     process_native_noncampaign_rules_prepass(state, &self.scenario_root()),
                     mode,
@@ -1341,7 +1348,7 @@ impl NativeRulesProcessOwner {
                 mode_rules_override,
             ),
             NativeScenarioRulesPrefix::Campaign(named) => {
-                let state = self.take_pre_reset_state(true);
+                let state = self.take_pre_reset_state(true)?;
                 let mut campaign_sources =
                     vec![&self.sources.selected_rules_root, map_rules_overrides];
                 if let Some(named) = named {

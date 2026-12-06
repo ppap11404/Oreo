@@ -1235,7 +1235,11 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
         }
         if !matches!(
             preamble.layout,
-            DERELICT_POWER_LATCH | DERELICT_MANAGER_STORES | RA2_BASE_DEFENSE_AND_MANAGER_STORES
+            DERELICT_POWER_LATCH
+                | DERELICT_MANAGER_STORES
+                | RA2_BASE_DEFENSE_AND_MANAGER_STORES
+                | PHOBOS_AIRSTRIKE_MARKER
+                | BEFORE_ARES_WEAPON_MANAGERS
         ) {
             validate_old_power_latches(&decoded)?;
         }

@@ -60,7 +60,7 @@ fn ares_country_loading_prefix_exposes_both_primary_passes_before_type_reset() {
         Some([17, 128, 240])
     );
 
-    let preparation = owner.prepare_noncampaign_scenario_prefix();
+    let preparation = owner.prepare_noncampaign_scenario_prefix().unwrap();
     assert_eq!(child(&owner).files(), ("child.shp", "child.pal"));
     assert_eq!(child(&owner).labels()[0], "Name:Child");
     assert_eq!(early.files().1, "parent.pal", "early PAL stays immutable");
