@@ -1,5 +1,5 @@
 use std::{
-    cell::RefCell,
+    cell::{Cell, OnceCell, RefCell},
     ffi::{OsStr, OsString},
     mem::size_of,
     os::windows::ffi::{OsStrExt, OsStringExt},
@@ -28,6 +28,10 @@ use windows_sys::Win32::{
             ICC_BAR_CLASSES, INITCOMMONCONTROLSEX, InitCommonControlsEx, TBM_SETPOS,
             TBM_SETRANGEMAX, TBM_SETRANGEMIN, TBS_NOTICKS,
         },
+        HiDpi::{
+            DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForSystem, GetDpiForWindow,
+            SetProcessDpiAwarenessContext, SetThreadDpiAwarenessContext, SystemParametersInfoForDpi,
+        },
         Shell::{DragAcceptFiles, DragFinish, DragQueryFileW, HDROP},
         WindowsAndMessaging::*,
     },
@@ -44,6 +48,9 @@ const RESET_LIGHT: u16 = 108;
 const TURRET: u16 = 109;
 const EXPORT_LIGHT: u16 = 113;
 const TBM_GETPOS: u32 = WM_USER;
+const BASE_DPI: u32 = 96;
+const INITIAL_SIZE: [i32; 2] = [1000, 690];
+const MINIMUM_SIZE: [i32; 2] = [750, 465];
 const PREVIEW_TOP: i32 = 112;
 const BACKGROUND: [u8; 3] = [30, 34, 41];
 const MAP_TIMES: [(MapTime, &str, &str); 3] = [
@@ -87,6 +94,88 @@ const LIGHT_SLIDERS: [LightSlider; 3] = [
         x: 441,
     },
 ];
+
+fn dpi_pixels(value: i32, dpi: u32) -> i32 {
+    let base = BASE_DPI as i32;
+    (value * dpi as i32 + value.signum() * (base / 2)) / base
+}
+
+struct ViewerControl {
+    window: HWND,
+    bounds: [i32; 4],
+}
+
+struct ViewerWindow {
+    viewer: RefCell<Viewer>,
+    dpi: Cell<u32>,
+    font: Cell<HFONT>,
+    controls: OnceCell<Vec<ViewerControl>>,
+}
+
+impl ViewerWindow {
+    fn font(&self) -> HFONT {
+        let font = self.font.get();
+        if font.is_null() {
+            // SAFETY: a stock font is owned by GDI for the life of the process.
+            unsafe { GetStockObject(DEFAULT_GUI_FONT) }
+        } else {
+            font
+        }
+    }
+
+    fn update_dpi(&self, dpi: u32) {
+        self.dpi.set(dpi);
+        // SAFETY: the window and its children belong to this GUI thread. The
+        // replaced font remains live until every control has switched fonts.
+        unsafe {
+            let mut metrics = NONCLIENTMETRICSW {
+                cbSize: size_of::<NONCLIENTMETRICSW>() as u32,
+                ..Default::default()
+            };
+            let font = if SystemParametersInfoForDpi(
+                SPI_GETNONCLIENTMETRICS,
+                metrics.cbSize,
+                (&mut metrics as *mut NONCLIENTMETRICSW).cast(),
+                0,
+                dpi,
+            ) != 0
+            {
+                CreateFontIndirectW(&metrics.lfMessageFont)
+            } else {
+                null_mut()
+            };
+            let old_font = self.font.replace(font);
+            if let Some(controls) = self.controls.get() {
+                for control in controls {
+                    let [x, y, width, height] = control.bounds.map(|value| dpi_pixels(value, dpi));
+                    SetWindowPos(
+                        control.window,
+                        null_mut(),
+                        x,
+                        y,
+                        width,
+                        height,
+                        SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW,
+                    );
+                    SendMessageW(control.window, WM_SETFONT, self.font() as WPARAM, 0);
+                }
+            }
+            if !old_font.is_null() {
+                DeleteObject(old_font);
+            }
+        }
+    }
+}
+
+impl Drop for ViewerWindow {
+    fn drop(&mut self) {
+        let font = self.font.get();
+        if !font.is_null() {
+            // SAFETY: the GUI loop has ended and the viewer controls are gone.
+            unsafe { DeleteObject(font) };
+        }
+    }
+}
 
 fn wide(value: impl AsRef<OsStr>) -> Vec<u16> {
     value.as_ref().encode_wide().chain([0]).collect()
@@ -328,7 +417,8 @@ fn export_lighting(window: HWND, lighting: PreviewLighting) -> Result<Option<Pat
     Ok(Some(path))
 }
 
-fn paint(window: HWND, viewer: &Viewer) {
+fn paint(window: HWND, viewer: &Viewer, dpi: u32, font: HFONT) {
+    let px = |value| dpi_pixels(value, dpi);
     // SAFETY: a WM_PAINT call owns the paint DC until EndPaint. GDI pointers
     // below all describe initialized buffers that remain live through the call.
     unsafe {
@@ -342,7 +432,7 @@ fn paint(window: HWND, viewer: &Viewer) {
         SetDCBrushColor(dc, color([22, 25, 30]));
         let brush = GetStockObject(DC_BRUSH);
         FillRect(dc, &bounds, brush.cast());
-        SelectObject(dc, GetStockObject(DEFAULT_GUI_FONT));
+        let old_font = SelectObject(dc, font);
         SetBkMode(dc, TRANSPARENT as i32);
         SetTextColor(dc, color([232, 235, 241]));
         SetStretchBltMode(dc, COLORONCOLOR);
@@ -350,16 +440,17 @@ fn paint(window: HWND, viewer: &Viewer) {
             DrawTextW(dc, wide(value).as_ptr(), -1, &mut rect, flags);
         };
 
-        let usable_width = (bounds.right - 16).max(4);
-        let usable_height = (bounds.bottom - PREVIEW_TOP - 44).max(2);
+        let preview_top = px(PREVIEW_TOP);
+        let usable_width = (bounds.right - px(16)).max(4);
+        let usable_height = (bounds.bottom - preview_top - px(44)).max(2);
         if viewer.faces.is_empty() {
             text(
                 "打开或拖入 .vxl 文件，也可以输入游戏档案中的素材名。",
                 RECT {
-                    left: 20,
-                    top: PREVIEW_TOP,
-                    right: bounds.right - 20,
-                    bottom: bounds.bottom - 42,
+                    left: px(20),
+                    top: preview_top,
+                    right: bounds.right - px(20),
+                    bottom: bounds.bottom - px(42),
                 },
                 DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
             );
@@ -390,8 +481,8 @@ fn paint(window: HWND, viewer: &Viewer) {
                 .max()
                 .unwrap_or(1)
                 - min_y;
-            let fit = ((usable_width / 4 - 28).max(1) as f32 / width.max(1) as f32)
-                .min((usable_height / 2 - 35).max(1) as f32 / height.max(1) as f32);
+            let fit = ((usable_width / 4 - px(28)).max(1) as f32 / width.max(1) as f32)
+                .min((usable_height / 2 - px(35)).max(1) as f32 / height.max(1) as f32);
             let scale = if fit >= 1.0 {
                 fit.floor().min(8.0)
             } else {
@@ -400,10 +491,10 @@ fn paint(window: HWND, viewer: &Viewer) {
             for (index, (face, (_, label))) in viewer.faces.iter().zip(FACINGS).enumerate() {
                 let col = (index % 4) as i32;
                 let row = (index / 4) as i32;
-                let left = 8 + usable_width * col / 4;
-                let right = 8 + usable_width * (col + 1) / 4 - 5;
-                let top = PREVIEW_TOP + usable_height * row / 2;
-                let bottom = PREVIEW_TOP + usable_height * (row + 1) / 2 - 5;
+                let left = px(8) + usable_width * col / 4;
+                let right = px(8) + usable_width * (col + 1) / 4 - px(5);
+                let top = preview_top + usable_height * row / 2;
+                let bottom = preview_top + usable_height * (row + 1) / 2 - px(5);
                 let tile = RECT {
                     left,
                     top,
@@ -415,14 +506,14 @@ fn paint(window: HWND, viewer: &Viewer) {
                 text(
                     label,
                     RECT {
-                        bottom: top + 25,
+                        bottom: top + px(25),
                         ..tile
                     },
                     DT_CENTER | DT_VCENTER | DT_SINGLELINE,
                 );
                 let x = (left + right - (width as f32 * scale).round() as i32) / 2
                     + ((face.origin[0] - min_x) as f32 * scale).round() as i32;
-                let y = (top + 24 + bottom - (height as f32 * scale).round() as i32) / 2
+                let y = (top + px(24) + bottom - (height as f32 * scale).round() as i32) / 2
                     + ((face.origin[1] - min_y) as f32 * scale).round() as i32;
                 let bmi = BITMAPINFO {
                     bmiHeader: BITMAPINFOHEADER {
@@ -456,13 +547,16 @@ fn paint(window: HWND, viewer: &Viewer) {
         text(
             &viewer.status,
             RECT {
-                left: 12,
-                top: bounds.bottom - 35,
-                right: bounds.right - 12,
-                bottom: bounds.bottom - 6,
+                left: px(12),
+                top: bounds.bottom - px(35),
+                right: bounds.right - px(12),
+                bottom: bounds.bottom - px(6),
             },
             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
         );
+        if !old_font.is_null() {
+            SelectObject(dc, old_font);
+        }
         EndPaint(window, &paint);
     }
 }
@@ -623,16 +717,49 @@ unsafe extern "system" fn wnd_proc(window: HWND, message: u32, w: WPARAM, l: LPA
             SetDCBrushColor(dc, color([22, 25, 30]));
             return GetStockObject(DC_BRUSH) as LRESULT;
         }
-        let state = GetWindowLongPtrW(window, GWLP_USERDATA) as *const RefCell<Viewer>;
+        let state = GetWindowLongPtrW(window, GWLP_USERDATA) as *const ViewerWindow;
         let Some(state) = state.as_ref() else {
             return DefWindowProcW(window, message, w, l);
         };
+        if message == WM_GETMINMAXINFO {
+            let bounds = &mut *(l as *mut MINMAXINFO);
+            let [width, height] = MINIMUM_SIZE.map(|value| dpi_pixels(value, state.dpi.get()));
+            bounds.ptMinTrackSize.x = width;
+            bounds.ptMinTrackSize.y = height;
+            return 0;
+        }
+        if message == WM_DPICHANGED {
+            let dpi = (w & 0xffff) as u32;
+            if dpi != 0 {
+                state.update_dpi(dpi);
+                if let Some(rect) = (l as *const RECT).as_ref() {
+                    SetWindowPos(
+                        window,
+                        null_mut(),
+                        rect.left,
+                        rect.top,
+                        rect.right - rect.left,
+                        rect.bottom - rect.top,
+                        SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS,
+                    );
+                }
+            }
+        }
+        if matches!(message, WM_DPICHANGED | WM_EXITSIZEMOVE) {
+            RedrawWindow(
+                window,
+                null(),
+                null_mut(),
+                RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN,
+            );
+            return 0;
+        }
         // Common dialogs and control messages may re-enter the parent callback.
-        let Ok(mut viewer) = state.try_borrow_mut() else {
+        let Ok(mut viewer) = state.viewer.try_borrow_mut() else {
             return DefWindowProcW(window, message, w, l);
         };
         match message {
-            WM_PAINT => paint(window, &viewer),
+            WM_PAINT => paint(window, &viewer, state.dpi.get(), state.font()),
             WM_COMMAND => command(window, &mut viewer, w as u16, (w >> 16) as u32),
             WM_HSCROLL if l != 0 => {
                 if let Err(error) = update_lighting(window, &mut viewer, control_lighting(window)) {
@@ -654,11 +781,6 @@ unsafe extern "system" fn wnd_proc(window: HWND, message: u32, w: WPARAM, l: LPA
                 DragFinish(dropped);
                 show_turrets(window, &viewer);
                 InvalidateRect(window, null(), 0);
-            }
-            WM_GETMINMAXINFO => {
-                let bounds = &mut *(l as *mut MINMAXINFO);
-                bounds.ptMinTrackSize.x = 750;
-                bounds.ptMinTrackSize.y = 465;
             }
             _ => return DefWindowProcW(window, message, w, l),
         }
@@ -760,12 +882,25 @@ pub(super) fn run() -> Result<()> {
     if let Err(error) = loaded {
         viewer.status = format!("{error:#}");
     }
-    let state = Box::new(RefCell::new(viewer));
+    let state = Box::new(ViewerWindow {
+        viewer: RefCell::new(viewer),
+        dpi: Cell::new(BASE_DPI),
+        font: Cell::new(null_mut()),
+        controls: OnceCell::new(),
+    });
     let title = wide("VXL 查看器 | Vera20K");
     let class = wide("Vera20kVoxelViewer");
     // SAFETY: the window class and its handles belong to this GUI thread. The
     // class/title strings live through creation, and state outlives the window.
     unsafe {
+        // Draw native child controls at the monitor's DPI so the compositor
+        // can move the window without rescaling its legacy backing bitmap.
+        if SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) == 0 {
+            SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        }
+        let system_dpi = GetDpiForSystem();
+        state.dpi.set(system_dpi);
+        let [width, height] = INITIAL_SIZE.map(|value| dpi_pixels(value, system_dpi));
         let controls = INITCOMMONCONTROLSEX {
             dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32,
             dwICC: ICC_BAR_CLASSES,
@@ -788,16 +923,32 @@ pub(super) fn run() -> Result<()> {
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
-            1000,
-            690,
+            width,
+            height,
             null_mut(),
             null_mut(),
             instance,
-            (&*state as *const RefCell<Viewer>).cast(),
+            (&*state as *const ViewerWindow).cast(),
         );
         ensure!(!w.is_null(), "Create VXL Viewer window");
-        let create_control =
-            |kind: &str, label: &str, id: u16, [x, y, width, height]: [i32; 4], style: u32| {
+        let dpi = GetDpiForWindow(w);
+        state.update_dpi(dpi);
+        if dpi != system_dpi {
+            let [width, height] = INITIAL_SIZE.map(|value| dpi_pixels(value, dpi));
+            SetWindowPos(
+                w,
+                null_mut(),
+                0,
+                0,
+                width,
+                height,
+                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+        let mut controls = Vec::new();
+        let mut create_control =
+            |kind: &str, label: &str, id: u16, bounds: [i32; 4], style: u32| {
+                let [x, y, width, height] = bounds.map(|value| dpi_pixels(value, dpi));
                 let hwnd = CreateWindowExW(
                     0,
                     wide(kind).as_ptr(),
@@ -812,15 +963,11 @@ pub(super) fn run() -> Result<()> {
                     instance,
                     null(),
                 );
-                SendMessageW(
-                    hwnd,
-                    WM_SETFONT,
-                    GetStockObject(DEFAULT_GUI_FONT) as usize,
-                    1,
-                );
+                SendMessageW(hwnd, WM_SETFONT, state.font() as WPARAM, 0);
+                controls.push(ViewerControl { window: hwnd, bounds });
                 hwnd
             };
-        let child = |kind, label, id, x, width, style| {
+        let mut child = |kind, label, id, x, width, style| {
             create_control(kind, label, id, [x, 12, width, 29], WS_TABSTOP | style)
         };
         child(
@@ -831,7 +978,7 @@ pub(super) fn run() -> Result<()> {
             106,
             BS_PUSHBUTTON as u32,
         );
-        state.borrow_mut().name_box = child(
+        state.viewer.borrow_mut().name_box = child(
             "EDIT",
             "GTNK",
             NAME_BOX,
@@ -923,7 +1070,8 @@ pub(super) fn run() -> Result<()> {
             WS_TABSTOP | BS_PUSHBUTTON as u32,
         );
         show_lighting(w, PreviewLighting::default());
-        show_turrets(w, &state.borrow());
+        let _ = state.controls.set(controls);
+        show_turrets(w, &state.viewer.borrow());
         DragAcceptFiles(w, 1);
         ShowWindow(w, SW_SHOW);
         let mut message = MSG::default();
@@ -934,7 +1082,7 @@ pub(super) fn run() -> Result<()> {
                 break;
             }
             if message.message == WM_KEYDOWN
-                && message.hwnd == state.borrow().name_box
+                && message.hwnd == state.viewer.borrow().name_box
                 && message.wParam == 13
             {
                 SendMessageW(w, WM_COMMAND, usize::from(OPEN_ARCHIVE), 0);

@@ -164,7 +164,7 @@ raw-window-handle = "0.6"
 # and the startup window's black background (SetClassLongPtrW);
 # `Win32_Graphics_Gdi` adds ClientToScreen (maps the client rect into screen
 # coords) and the stock black brush.
-windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_UI_Controls_Dialogs", "Win32_UI_Shell"] }
+windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_UI_Controls_Dialogs", "Win32_UI_HiDpi", "Win32_UI_Shell"] }
 # Atlas keys carry an object type name. Already built through winit.
 smol_str = "0.2"
 # bytemuck enables safe transmutation of structs to GPU-friendly byte slices.
