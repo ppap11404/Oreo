@@ -37,6 +37,7 @@ use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::foot_path::estimate_zone_cost;
 use crate::sim::movement::ground_pose::object_distance_to;
 use crate::sim::movement::infantry_action::infantry_do_action;
+use crate::sim::movement::jumpjet_movement::jumpjet_flight::{STATE_HOLD, STATE_TRANSLATE};
 use crate::sim::movement::navcom::locomotor_stop_moving;
 use crate::sim::movement::track_path::assign_null_destination;
 use crate::sim::movement::walk_head::foot_force_immediate_destination;
@@ -843,6 +844,74 @@ pub(crate) fn owns_foot_approach(
 }
 
 impl Simulation {
+    /// An explicit attack on an object while already flying. The normal MegaMission
+    /// clears NavCom through Stop_Moving, which sends a Jumpjet back toward its own
+    /// cell before the Attack handler next runs. Commit the new approach before
+    /// the next flight step, keeping an existing approach on duplicate orders.
+    pub(crate) fn retarget_airborne_infantry_attack(
+        &mut self,
+        id: u64,
+        target: TargetKind,
+        previous_attack: Option<TargetKind>,
+        rules: &RuleSet,
+        effects: &mut FrameEffects<'_>,
+    ) -> Result<bool, String> {
+        let eligible = self.substrate.entities.get(id).is_some_and(|actor| {
+            actor.category() == EntityCategory::Infantry
+                && actor.attack_target.target() == Some(target)
+                && self
+                    .object_type(actor.type_ref(), rules)
+                    .is_some_and(|object| object.jumpjet && object.hover_attack)
+                && actor
+                    .locomotor
+                    .as_ref()
+                    .filter(|loco| loco.piggyback().is_none())
+                    .and_then(|loco| loco.jumpjet_runtime())
+                    .is_some_and(|jet| matches!(jet.phase(), STATE_HOLD | STATE_TRANSLATE))
+        });
+        if !eligible
+            || !owns_foot_approach(
+                &self.substrate.entities,
+                &self.interner,
+                &self.terrain_objects,
+                self.map.zone_grid.as_ref(),
+                &self.map.resolved_terrain,
+                id,
+                rules,
+            )
+        {
+            return Ok(false);
+        }
+        if previous_attack == Some(target) {
+            return Ok(true);
+        }
+        let destination = self.approach_foot_target_inner(
+            id,
+            rules,
+            Some(rules.overlay_registry()),
+            effects,
+            true,
+        )?;
+        if destination.is_some() {
+            return Ok(true);
+        }
+
+        // In range, an existing hold or the approach to the current cell can
+        // finish without sending another Stop_Moving. A cruise away from this
+        // cell still needs the normal braking order.
+        Ok(self.substrate.entities.get(id).is_none_or(|actor| {
+            actor
+                .locomotor
+                .as_ref()
+                .and_then(|loco| loco.jumpjet_runtime())
+                .is_some_and(|jet| {
+                    jet.phase() == STATE_HOLD
+                        || coord_cell(jet.destination())
+                            == (actor.position.rx() as i16, actor.position.ry() as i16)
+                })
+        }))
+    }
+
     /// Common Foot4D5690 body (Unit741689 and Infantry52236C pass false).
     /// Its only RNG is PlaceInfantryInCell's centre-row draw: on a CloseRange
     /// infantryman's spot requests (the pre-search arm and each ring
@@ -873,6 +942,17 @@ impl Simulation {
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
+    ) -> Result<Option<NavTargetRef>, String> {
+        self.approach_foot_target_inner(id, rules, registry, frame_effects, false)
+    }
+
+    fn approach_foot_target_inner(
+        &mut self,
+        id: u64,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+        airborne_attack_order: bool,
     ) -> Result<Option<NavTargetRef>, String> {
         let Some(actor) = self.substrate.entities.get(id) else {
             return Ok(None);
@@ -965,7 +1045,11 @@ impl Simulation {
                 Some(&target),
             ),
         };
-        let mission = actor.mission.current().known();
+        let mission = if airborne_attack_order {
+            Some(MissionType::Attack)
+        } else {
+            actor.mission.current().known()
+        };
         let human = self
             .houses
             .get(&actor.owner())
@@ -1025,7 +1109,8 @@ impl Simulation {
         // fresh coord-to-Cell query: a Dummy may already have been restamped.
         let cells = NativeCellQuery::canonical(terrain);
         let mut clear_nav = false;
-        if let Some(nav) = actor.navigation.nav_com()
+        if !airborne_attack_order
+            && let Some(nav) = actor.navigation.nav_com()
             && object.can_recalc_approach_target
             && !can_fire
         {
@@ -1059,7 +1144,8 @@ impl Simulation {
         let actor = self.substrate.entities.get(id).unwrap();
         let terrain = self.map.resolved_terrain.as_ref().unwrap();
         let cells = NativeCellQuery::canonical(terrain);
-        if actor.navigation.nav_com().is_some()
+        if !airborne_attack_order
+            && actor.navigation.nav_com().is_some()
             && !super::air_movement::is_high_flying_in_query(
                 actor,
                 &cells,

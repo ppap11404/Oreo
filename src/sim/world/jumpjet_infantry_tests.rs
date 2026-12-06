@@ -382,6 +382,81 @@ fn retail_rocketeer_hover_raises_its_cell_tag_on_absolute_frames_after_restore()
     );
 }
 
+#[test]
+#[ignore = "requires a retail RA2/YR install (RA2_DIR or config.toml)"]
+fn airborne_rocketeer_keeps_chasing_when_attack_orders_repeat_or_change() {
+    use crate::sim::combat::TargetKind;
+    use crate::sim::command::{Command, CommandEnvelope};
+    use crate::sim::movement::ground_pose::position_world_coord;
+    use crate::sim::movement::jumpjet_movement::jumpjet_flight::STATE_TRANSLATE;
+
+    let (mut scenario, rocketeer, x, y) = retail_dustbowl_rocketeer();
+    let sim = &mut scenario.runtime.simulation;
+    let rules = &scenario.runtime.resources.rules;
+    let targets = [y - 1, y + 1].map(|ry| {
+        sim.spawn_object("CABHUT", "Russians", x + 16, ry, 0, rules)
+            .expect("a stationary target ahead of the Rocketeer")
+    });
+    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, rules);
+
+    let americans = sim.interner.intern("Americans");
+    let attack = |sim: &super::Simulation, target| {
+        CommandEnvelope::new(
+            americans,
+            sim.session.tick() + 1,
+            Command::Attack {
+                attacker_id: rocketeer,
+                target_id: target,
+            },
+        )
+    };
+    let initial = attack(sim, targets[0]);
+    retail_frame(&mut scenario, vec![initial]);
+    for _ in 0..90 {
+        let sim = &scenario.runtime.simulation;
+        let p = pose(sim, rocketeer);
+        if p.phase == STATE_TRANSLATE && p.fraction > 52_428 {
+            break;
+        }
+        retail_frame(&mut scenario, Vec::new());
+    }
+
+    let sim = &scenario.runtime.simulation;
+    assert!(pose(sim, rocketeer).fraction > 52_428);
+    let location = |sim: &super::Simulation| {
+        position_world_coord(&sim.substrate.entities.get(rocketeer).unwrap().position)
+    };
+    let mut previous_x = location(sim).x;
+    let mut seen = [false; 2];
+    for frame in 0..28 {
+        let sim = &scenario.runtime.simulation;
+        let orders = if frame % 3 == 0 {
+            vec![attack(sim, targets[(frame / 6) % targets.len()])]
+        } else {
+            Vec::new()
+        };
+        retail_frame(&mut scenario, orders);
+        let sim = &scenario.runtime.simulation;
+        let current = location(sim);
+        assert!(
+            current.x > previous_x,
+            "the straight-ahead chase paused at frame {frame}"
+        );
+        previous_x = current.x;
+        let actor = sim.substrate.entities.get(rocketeer).unwrap();
+        let jet = actor.locomotor.as_ref().unwrap().jumpjet_runtime().unwrap();
+        assert_eq!(jet.phase(), STATE_TRANSLATE);
+        assert!(
+            jet.destination().x > current.x,
+            "the waypoint returned behind the Rocketeer"
+        );
+        for (index, &target) in targets.iter().enumerate() {
+            seen[index] |= actor.attack_target.target() == Some(TargetKind::Entity(target));
+        }
+    }
+    assert!(seen.into_iter().all(|acquired| acquired));
+}
+
 /// A Rocketeer on Dustbowl flies to a cell eight cells away and holds there,
 /// then is ordered to attack a conscript eight cells beyond, which it closes
 /// on. At cruise speed it takes Fly, in the hold Hover and at each shot
