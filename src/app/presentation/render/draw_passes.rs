@@ -480,7 +480,7 @@ pub(super) fn dispatch_draw_passes(
     let tactical = [tac_x, tac_y, tac_w, tac_h];
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     let water = renderer.reshade.as_ref().and_then(|effects| {
-        let water = effects.water.as_ref()?;
+        let water = effects.water()?;
         let camera = renderer.batch_renderer.camera_uniform();
         if camera._pad > 0.5 {
             return None;
