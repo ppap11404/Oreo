@@ -25,6 +25,8 @@ pub(crate) enum SurfaceLineBlend {
     Brighten { amount: i32 },
     /// 4BDF00 pre-scales its RGB by the retained float then admits any >7.
     Add([u8; 3]),
+    /// The same color addition with coverage sampled at each output pixel.
+    AddAtPixel([u8; 3]),
     /// 4BFD30 receives an already packed surface word.
     Replace(u16),
     /// DSurface4BC750's paired antialiased stores; callers represented here

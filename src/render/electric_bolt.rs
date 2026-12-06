@@ -5,6 +5,7 @@
 //! this producer returns immutable DSurface4BFD30 lines to the shared compositor.
 //! Native comparisons: tools/procedural_drawing_oracle/electric_bolt.json.
 
+use super::native_surface_format::RGB565;
 use super::surface_line::{SurfaceLine, SurfaceLineBlend, SurfaceLineViewport, clip_line};
 use crate::sim::projectile::ProjectileCoord;
 use crate::sim::rng::MainRngDraws;
@@ -46,6 +47,7 @@ pub(crate) struct ElectricBoltDraw {
     pub z_adjust: i32,
     pub phase: i32,
     pub alternate_color: bool,
+    pub draw_as_laser: bool,
     /// Ares `Bolt.Color1..3` (EBolt_Draw_Colors, Ares.dll 100561F0, hook
     /// 0x4C1F33), packed by PackBoltColor 100560D0 with the surface's shifts
     /// and returned by the colour 1/2/3 hooks (10056190 at 0x4C24BE, 100561B0
@@ -116,17 +118,23 @@ impl ElectricBoltDraw {
         } else {
             palette.ordinary
         };
-        let color = |slot: usize, palette_word: u16| {
-            self.colors[slot].map_or(palette_word, |rgb| {
-                super::native_surface_format::RGB565.pack_rgb8(rgb)
-            })
-        };
         // Strands 1, 2 and 0 draw colours 1, 2 and 3.
-        let strand_colors = [
-            color(2, palette.center),
-            color(0, outer_color),
-            color(1, outer_color),
-        ];
+        let overrides = [self.colors[2], self.colors[0], self.colors[1]];
+        let palette_words = [palette.center, outer_color, outer_color];
+        let strand_blends: [SurfaceLineBlend; 3] = std::array::from_fn(|strand| {
+            let custom = overrides[strand];
+            let word = palette_words[strand];
+            if self.draw_as_laser {
+                let rgb = custom.unwrap_or_else(|| RGB565.unpack_rgb8(word));
+                SurfaceLineBlend::AddAtPixel(rgb)
+            } else {
+                SurfaceLineBlend::Replace(custom.map_or(word, |rgb| RGB565.pack_rgb8(rgb)))
+            }
+        });
+        let halo = match strand_blends[0] {
+            SurfaceLineBlend::AddAtPixel(rgb) => Some(rgb.map(|channel| channel / 4)),
+            _ => None,
+        };
         loop {
             while current.length > 64 && depth < pending.len() {
                 // The original uses ADD/SAR, including negative odd sums and
@@ -209,7 +217,7 @@ impl ElectricBoltDraw {
             for strand in [1, 2, 0] {
                 let from = current.from[strand];
                 let to = current.to[strand];
-                emit(SurfaceLine {
+                let line = SurfaceLine {
                     from: project(from),
                     to: project(to),
                     z_adjust: [
@@ -220,8 +228,25 @@ impl ElectricBoltDraw {
                             .wrapping_sub(adjust_for_z_standard(to[2]))
                             .wrapping_sub(2),
                     ],
-                    blend: SurfaceLineBlend::Replace(strand_colors[strand]),
-                });
+                    blend: strand_blends[strand],
+                };
+                // Add a dim row on either side of the center strand. All rows
+                // share the bolt lifetime and the ordered laser pixel compositor.
+                if let (0, Some(rgb)) = (strand, halo)
+                    && line.from != line.to
+                {
+                    let dx = line.from[0].abs_diff(line.to[0]);
+                    let dy = line.from[1].abs_diff(line.to[1]);
+                    let axis = usize::from(dx >= dy);
+                    for step in [-1, 1] {
+                        let mut flank = line;
+                        flank.from[axis] = flank.from[axis].wrapping_add(step);
+                        flank.to[axis] = flank.to[axis].wrapping_add(step);
+                        flank.blend = SurfaceLineBlend::AddAtPixel(rgb);
+                        emit(flank);
+                    }
+                }
+                emit(line);
             }
             if depth == 0 {
                 break;

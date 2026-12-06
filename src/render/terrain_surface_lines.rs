@@ -257,13 +257,13 @@ fn raster_draw(
     let (rgb, mode, strength) = match line.blend {
         SurfaceLineBlend::Mix { rgb, strength } => (packed_rgb(rgb), 0, strength),
         SurfaceLineBlend::Brighten { amount } => (0, 8, amount),
-        SurfaceLineBlend::Add(rgb) => (packed_rgb(rgb), 1, 0),
+        SurfaceLineBlend::Add(rgb) | SurfaceLineBlend::AddAtPixel(rgb) => (packed_rgb(rgb), 1, 0),
         SurfaceLineBlend::Replace(word) => (u32::from(word), 2, 0),
         SurfaceLineBlend::Antialiased { .. } => unreachable!(),
     };
     let emit_pixel = |pixel: crate::render::surface_line::LinePixel| {
         //4BDF00 advances A only with Y; packed4BFD30 advances both axes.
-        let sample = if mode == 1 {
+        let sample = if matches!(line.blend, SurfaceLineBlend::Add(_)) {
             [pixel.clipped_start_x, pixel.point[1]]
         } else {
             pixel.point

@@ -161,6 +161,7 @@ fn visit_lines(row: &Value, index: usize) -> (Vec<SurfaceLine>, Vec<bool>, Vec<u
                 z_adjust: integer(&bolt["z_adjust"]),
                 phase: integer(&bolt["phase"]),
                 alternate_color: bolt["alternate"].as_bool().unwrap(),
+                draw_as_laser: false,
                 colors: [None; 3],
             };
             let admitted = draw.lines(
@@ -477,6 +478,7 @@ fn ares_bolt_colors_replace_their_strand_palette_words() {
         z_adjust: 0,
         phase: 0,
         alternate_color: false,
+        draw_as_laser: false,
         colors: [Some([255, 0, 0]), None, Some([0, 0, 255])],
     };
     let input = serde_json::json!({ "camera": [0, 0], "clip": [-10000, -10000, 20000, 20000] });
