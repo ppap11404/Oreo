@@ -155,7 +155,8 @@ pub struct DrawDecision {
 ///
 /// `remap_row` is the palette-ramp selection. `fx_params.x` is the final alpha
 /// multiplier selected by the native translucency bits; `fx_params.y` preserves
-/// those selector bits for diagnostics; `fx_params.z` is unused (1.0);
+/// those selector bits for diagnostics; `fx_params.z` is the flat shadow Z
+/// adjustment for a wide building body (otherwise unused);
 /// for voxel unit bodies (`Z_GRADIENT_VOXEL_VIEW_CLIP_FLAG`, split or not)
 /// and raw SHP frames (`Z_GRADIENT_RAW_FRAME_FLAG`), `fx_params.w` carries
 /// the tactical scissor height in world pixels (zero means full viewport);

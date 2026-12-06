@@ -78,7 +78,8 @@ pub struct SpriteInstance {
     /// shapes also pack their channel/stride; see `pack_overlay_z_gradient`.
     pub z_gradient: u32,
     /// World-pixel origin of the z-shape canvas (`native_z::zshape_origin`),
-    /// or raw overlay origin adjusted for the frame's encoded file offset.
+    /// a wide building's projected front corner, or the raw overlay origin
+    /// adjusted for the frame's encoded file offset.
     pub zshape_origin: [f32; 2],
     /// Selected native palette conversion; default preserves precomposed RGBA.
     pub palette_light: crate::render::palette_light::PaletteLight,

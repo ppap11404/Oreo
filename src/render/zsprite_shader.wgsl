@@ -229,6 +229,18 @@ fn native_candidate(input: VertexOutput) -> i32 {
         }
         z = z - shape_delta;
     }
+    if ((input.z_gradient & 0x8000u) != 0u) {
+        // The unshaped vertical walk seeds the whole building from its
+        // lowest row, which makes the front wall too near at the sides.
+        let front_corner = input.zshape_origin;
+        let front_row = front_corner.y - 0.5 * abs(input.world_pos.x - front_corner.x);
+        let front_z = 32768 + z_origin - i32(floor(front_row)) + i32(round(input.z_adjust));
+        // At the foot of the sprite, keep the cap at least as near as its
+        // own flat shadow. The strict depth test then preserves the original
+        // shadow silhouette even when the body overhangs its footprint.
+        let shadow_z = 32768 + z_origin - i32(floor(input.world_pos.y)) + i32(round(input.fx_params.z));
+        z = max(z, min(front_z, shadow_z));
+    }
 
     return z;
 }

@@ -27,6 +27,8 @@ use crate::sim::vision::{
 use crate::ui::game_screen::GameScreen;
 use smol_str::StrExt;
 
+const FOGGED_BUILDING_SHADOW_Z_ADJUST_PX: i32 = -2;
+
 pub(crate) fn build_fogged_instances(
     platform: &PlatformState,
     renderer: &RendererState,
@@ -263,7 +265,12 @@ fn frozen_building_pieces(
     };
     if let Some(entry) = input.atlas.get(&body_key) {
         let mut instance = sprite(entry, [x, y], depth, palette);
-        let zshape = input.building_zshape.is_some() && !body.no_zshape;
+        let front_corner = if body.no_zshape {
+            None
+        } else {
+            native_z::wide_building_front_corner(&object.foundation, [x, y])
+        };
+        let zshape = input.building_zshape.is_some() && !body.no_zshape && front_corner.is_none();
         let normal_z = if body.no_zshape {
             0
         } else {
@@ -276,7 +283,12 @@ fn frozen_building_pieces(
             native_z::pack_building_z_gradient(zshape, entry.extended)
                 | native_z::shp_frame_flag(entry.extended)
         };
-        if zshape {
+        if let Some(corner) = front_corner {
+            instance.z_gradient |= native_z::Z_GRADIENT_BUILDING_FOUNDATION_FLAG;
+            instance.zshape_origin = corner;
+            instance.draw_state.fx_params[2] =
+                super::lifted_z_adjust(lift, FOGGED_BUILDING_SHADOW_Z_ADJUST_PX);
+        } else if zshape {
             let origin = native_z::zshape_origin(
                 native_z::FOGGED_ZSHAPE_ANCHOR,
                 (x as i32, y as i32),
@@ -309,7 +321,7 @@ fn frozen_building_pieces(
         };
         if let Some(entry) = input.atlas.get(&shadow_key) {
             let mut instance = sprite(entry, [x, y], depth, palette.with_brightness(1000));
-            instance.z_adjust = super::lifted_z_adjust(lift, -2);
+            instance.z_adjust = super::lifted_z_adjust(lift, FOGGED_BUILDING_SHADOW_Z_ADJUST_PX);
             instance.z_gradient = pack_z_gradient(ZGradient::Flat, false);
             pieces.push(ObjectPieceInstance {
                 target: ObjectTexture::SpriteAtlasEdit(

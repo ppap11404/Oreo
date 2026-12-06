@@ -1054,20 +1054,36 @@ pub(crate) fn shp_visitor<'a>(
             let zshape = input.building_zshape.is_some()
                 && foundation.0 <= ZSHAPE_MAX_FOUNDATION_WIDTH
                 && gate_open_frame.is_none();
-            let origin = native_z::zshape_origin(
-                native_z::ZSHAPE_ANCHOR,
-                (sx.round() as i32, sy.round() as i32),
-                foundation,
-                point_move,
-                input.building_zshape.unwrap_or_default(),
+            let front_corner = if gate_open_frame.is_none() {
+                object_type.and_then(|object| {
+                    native_z::wide_building_front_corner(&object.foundation, [sx, sy])
+                })
+            } else {
+                None
+            };
+            let gradient = native_z::pack_building_z_gradient(
+                zshape,
+                entry.is_some_and(|entry| entry.extended),
             );
+            let (gradient, origin) = if let Some(corner) = front_corner {
+                (
+                    gradient | native_z::Z_GRADIENT_BUILDING_FOUNDATION_FLAG,
+                    corner,
+                )
+            } else {
+                let (x, y) = native_z::zshape_origin(
+                    native_z::ZSHAPE_ANCHOR,
+                    (sx.round() as i32, sy.round() as i32),
+                    foundation,
+                    point_move,
+                    input.building_zshape.unwrap_or_default(),
+                );
+                (gradient, [x as f32, y as f32])
+            };
             (
                 lifted_z_adjust(lift_px, normal_z_adjust + SHP_DRAW_Z_ADJUST_PX),
-                native_z::pack_building_z_gradient(
-                    zshape,
-                    entry.is_some_and(|entry| entry.extended),
-                ),
-                [origin.0 as f32, origin.1 as f32],
+                gradient,
+                origin,
             )
         } else {
             // Unit no-turret SHP branch 0x73CE0D..0x73CE7F, active for SQD:
@@ -1130,6 +1146,10 @@ pub(crate) fn shp_visitor<'a>(
                 z_gradient: z_gradient | native_z::shp_frame_flag(entry.extended),
                 zshape_origin,
             };
+            if z_gradient & native_z::Z_GRADIENT_BUILDING_FOUNDATION_FLAG != 0 {
+                instance.draw_state.fx_params[2] =
+                    lifted_z_adjust(lift_px, EMBEDDED_SHADOW_Z_ADJUST_PX);
+            }
             if z_gradient & native_z::Z_GRADIENT_ZSHAPE_FLAG != 0 {
                 let skip = native_z::zshape_lead_skip(
                     input.building_viewport.camera[0],
@@ -1634,12 +1654,14 @@ pub(crate) fn embedded_shp_shadow_piece(
         frame_count,
         body_instance,
         anchor,
-        // Techno70647A/70649E (and70654F/706576 for visual state1) combine
-        // both -2 terms before CC_Draw_Shape: -4 - AdjustForZ(Location.Z).
-        lifted_z_adjust(lift_px, -4),
+        // The same flat shadow depth bounds the wide building's body cap.
+        lifted_z_adjust(lift_px, EMBEDDED_SHADOW_Z_ADJUST_PX),
         policy,
     )
 }
+
+/// Techno70647A/70649E combines the two -2 terms before CC_Draw_Shape.
+const EMBEDDED_SHADOW_Z_ADJUST_PX: i32 = -4;
 
 /// The second-half frame `body + frames / 2` of the body's SHP, drawn
 /// centred at `anchor` through the darkening blitter (flags `0x2E01` for a
