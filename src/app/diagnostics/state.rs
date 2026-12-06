@@ -90,7 +90,8 @@ impl RenderTimingMeter {
     }
 }
 
-/// Rolling frame-time tracker. Sampled once per `render_frame`.
+/// Rolling frame-time tracker.
+#[derive(Debug)]
 pub(crate) struct FrameTimer {
     samples: VecDeque<Duration>,
     last_tick: Option<Instant>,
@@ -104,7 +105,7 @@ impl FrameTimer {
         }
     }
 
-    /// Record one frame boundary. Call from the top of `render_frame`.
+    /// Record one frame boundary.
     pub(crate) fn sample(&mut self, now: Instant) {
         if let Some(prev) = self.last_tick {
             let dt = now - prev;
@@ -116,7 +117,6 @@ impl FrameTimer {
         self.last_tick = Some(now);
     }
 
-    #[cfg(feature = "telemetry-dashboard")]
     pub(crate) fn fps(&self) -> f32 {
         let ms = self.frame_ms_mean();
         if ms > 0.0 { 1000.0 / ms } else { 0.0 }

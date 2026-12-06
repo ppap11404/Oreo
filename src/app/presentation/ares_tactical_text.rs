@@ -1,4 +1,6 @@
-//! Ares 3.0's lines at the bottom left of the battlefield:
+//! VERA's render FPS and Ares 3.0's lines at the bottom left of the battlefield.
+//!
+//! Ares:
 //! TacticalClass_Draw_TheDarkSideOfTheMoon (Ares.dll `1006BE80`, hook
 //! `0x006D4B25`, `Misc/Surfaces.cpp`), which runs after
 //! `TacticalClass::Draw`'s timer lines and before its outcome banner
@@ -35,6 +37,9 @@ use crate::ui::game_screen::GameScreen;
 const RELEASE_NOTE_LABEL: &str = "TXT_RELEASE_NOTE";
 const RED: [u8; 3] = [255, 0, 0];
 const WHITE: [u8; 3] = [255, 255, 255];
+const FPS_MARGIN: i32 = 8;
+const FPS_PADDING_X: i32 = 5;
+const FPS_PADDING_Y: i32 = 3;
 
 /// One line's text, colour, and where it prints in the battlefield's pixels:
 /// its top left and the black box behind it (`x, y, width, height`).
@@ -67,8 +72,8 @@ pub(crate) fn fps_text(frame_rate: u32, average: f64) -> String {
     format!("FPS: {frame_rate:<4} Avg: {average:.2}")
 }
 
-/// The lines from the bottom up, placed on a battlefield `view_height`
-/// tall; `measure` is a text's ComputeTextRect width and height. The
+/// The lines from the bottom up in battlefield pixels. `measure` gives
+/// the width and height of each line as in ComputeTextRect. The
 /// release note shows when the string table gives it text: Ares
 /// draws whatever its lookup returns, and `ares.csf`, which every Ares
 /// install loads, holds the label, so a game that lacks it reads as Ares'
@@ -76,15 +81,16 @@ pub(crate) fn fps_text(frame_rate: u32, average: f64) -> String {
 pub(crate) fn place_lines(
     release_note: Option<&str>,
     fps: Option<String>,
-    view_height: i32,
+    rendered_fps: Option<f32>,
+    view_size: (u32, u32),
     measure: impl Fn(&str) -> [i32; 2],
 ) -> Vec<PlacedLine> {
     let note = release_note
         .filter(|note| !note.is_empty())
         .map(|note| (note.to_owned(), RED));
     let fps = fps.map(|text| (text, WHITE));
-    let mut bottom = view_height;
-    note.into_iter()
+    let mut bottom = view_size.1 as i32;
+    let mut lines: Vec<_> = note.into_iter()
         .chain(fps)
         .map(|(text, rgb)| {
             let [width, height] = measure(&text);
@@ -97,11 +103,30 @@ pub(crate) fn place_lines(
                 fill: [0, y, width, height],
             }
         })
-        .collect()
+        .collect();
+    if let Some(rendered_fps) = rendered_fps {
+        let text = if rendered_fps > 0.0 {
+            format!("{rendered_fps:.0} FPS")
+        } else {
+            "-- FPS".to_owned()
+        };
+        let [text_width, text_height] = measure(&text);
+        let width = text_width + 2 * FPS_PADDING_X;
+        let height = text_height + 2 * FPS_PADDING_Y;
+        let y = bottom - FPS_MARGIN - height;
+        if y >= 0 && FPS_MARGIN + width <= view_size.0 as i32 {
+            lines.push(PlacedLine {
+                text,
+                rgb: WHITE,
+                at: [FPS_MARGIN + FPS_PADDING_X, y + FPS_PADDING_Y],
+                fill: [FPS_MARGIN, y, width, height],
+            });
+        }
+    }
+    lines
 }
 
-/// The lines' fill boxes and text instances, or empty pairs outside a game
-/// Ares plays, outside the in-game screen and in a map picture.
+/// The bottom-left fill boxes and text instances in the in-game view.
 pub(crate) fn build_instances(
     platform: &PlatformState,
     renderer: &RendererState,
@@ -111,27 +136,33 @@ pub(crate) fn build_instances(
     strings: &Strings,
     settings: &RetailOptionsProfile,
 ) -> (Vec<SpriteInstance>, Vec<SpriteInstance>) {
-    if !rules.is_some_and(RuleSet::ares)
-        || frontend.screen != GameScreen::InGame
-        || (platform.capture.running() && platform.capture.map_picture())
+    let capturing = platform.capture.running();
+    if frontend.screen != GameScreen::InGame || (capturing && platform.capture.map_picture())
     {
         return (Vec::new(), Vec::new());
     }
     let presentation = &match_state.match_presentation;
-    let fps = presentation.ares_fps_counter.then(|| {
+    let ares = rules.is_some_and(RuleSet::ares);
+    let fps = (ares && presentation.ares_fps_counter).then(|| {
         let detail = presentation.detail.borrow();
         fps_text(detail.frame_rate(), detail.average_frame_rate())
     });
-    let release_note = strings.table().and_then(|csf| csf.get(RELEASE_NOTE_LABEL));
+    let release_note = strings
+        .table()
+        .filter(|_| ares)
+        .and_then(|csf| csf.get(RELEASE_NOTE_LABEL));
+    // Diagnostic captures use a controlled clock and keep their pixels reproducible.
+    let rendered_fps = (!capturing && match_state.map_basic.show_fps == Some(true))
+        .then(|| match_state.network_quality.battlefield_fps());
     let font = &renderer.bit_font;
-    let (_, view_height) = crate::app::input::camera::tactical_viewport_size(
+    let view_size = crate::app::input::camera::tactical_viewport_size(
         platform,
         renderer,
         &frontend.screen,
         &match_state.match_presentation,
         settings,
     );
-    let lines = place_lines(release_note, fps, view_height as i32, |text| {
+    let lines = place_lines(release_note, fps, rendered_fps, view_size, |text| {
         let [_, _, width, height] = font.compute_text_rect(text, [0, 0], 0, [0, 0]);
         [width, height]
     });
