@@ -8,6 +8,8 @@
 use crate::rules::ini_parser::IniFile;
 use crate::util::{base64, lzo};
 
+pub mod lua;
+
 pub const SECTION: &str = "VeraWasm";
 pub const RULES_PACK: &str = "VeraWasmRulesPack";
 pub const UI_PACK: &str = "VeraWasmUIPack";

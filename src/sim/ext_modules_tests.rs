@@ -1114,6 +1114,90 @@ fn a_saved_match_resumes_its_modules_exactly() {
     );
 }
 
+#[test]
+fn lua_rules_run_from_a_mod_and_resume_after_save() {
+    let Some((retail, _)) = crate::rules::retail_ini_fixture::retail_assets() else {
+        return;
+    };
+    let scratch = tempfile::tempdir().expect("test Lua mod folder");
+    std::fs::write(
+        scratch.path().join("mod.ini"),
+        "[Mod]\nName=Lua save test\n",
+    )
+    .expect("write mod manifest");
+    let vanilla = scenario_with_computer().expect("retail map loads");
+    let house = neutral_index(&vanilla);
+    let source = format!(
+        r#"
+local tick = 0
+local total = 0
+function on_start()
+  assert(io == nil and os == nil and package == nil and debug == nil)
+  vera.log("lua-started")
+end
+function on_frame(frame)
+  assert(vera.frame() == frame)
+  tick = tick + 1
+  local roll, status = vera.random(1, 100)
+  assert(status == 0)
+  total = total + roll
+  if tick == 30 then
+    local _, status = vera.action("AddMoney", {}, {{value = total}})
+    assert(status == 0)
+    vera.log("lua-paid")
+  end
+end
+"#,
+        house_ref(house)
+    );
+    std::fs::write(scratch.path().join("rules.lua"), &source).expect("write rules.lua");
+    let mut live = crate::headless_scenario::load_with_mod_folder(
+        &retail,
+        MAP,
+        SEED,
+        session_against_computer(MAP),
+        scratch.path(),
+    )
+    .expect("game loader finds Lua rules in the mod");
+    let agreement = |scene: &HeadlessScenario| {
+        scene
+            .sim()
+            .ext_modules()
+            .network_rules_digest("fixture".into())
+    };
+    assert_ne!(agreement(&live), agreement(&vanilla));
+    for _ in 0..20 {
+        live.tick();
+    }
+    assert_eq!(
+        live.sim().ext_modules().status(),
+        [(ModuleSource::Mod, None)]
+    );
+    let log = live.runtime.simulation.ext_modules_mut().take_log();
+    assert!(log.iter().any(|line| line == "lua-started"), "{log:?}");
+    let initial_credits = credits(&live, house);
+
+    // The existing save container must hold the module bytes and the Lua VM's
+    // local variables. Removing the source must not affect continuation.
+    std::fs::remove_file(scratch.path().join("rules.lua")).expect("remove the test fixture script");
+    let mut resumed = saved_and_loaded(&live);
+    assert_eq!(agreement(&resumed), agreement(&live));
+    for _ in 0..32 {
+        live.tick();
+        resumed.tick();
+        assert_eq!(ext_hash(&live), ext_hash(&resumed));
+        assert_eq!(credits(&live, house), credits(&resumed, house));
+        assert_eq!(
+            live.sim().ext_modules().status(),
+            [(ModuleSource::Mod, None)]
+        );
+    }
+    assert!(credits(&resumed, house) > initial_credits);
+    let log = resumed.runtime.simulation.ext_modules_mut().take_log();
+    assert!(log.iter().any(|line| line == "lua-paid"), "{log:?}");
+    assert!(!log.iter().any(|line| line == "lua-started"));
+}
+
 pub(super) fn prop(name: &str) -> i32 {
     vera20k_wasm_ext::property_id(name).expect("known property")
 }
