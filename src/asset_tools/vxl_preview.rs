@@ -14,8 +14,7 @@ use crate::map::lighting::{
 };
 use crate::render::{
     unit_atlas::composite_vxl_layers,
-    vxl_normals::world_light,
-    vxl_raster::{VxlPreviewLight, VxlRenderParams, render_vxl},
+    vxl_raster::{VxlLightOverride, VxlRenderParams, render_vxl},
 };
 use crate::rules::{
     color_scheme::parse_color_schemes,
@@ -23,8 +22,8 @@ use crate::rules::{
     ini_parser::IniFile,
     voxel_frame_catalog::{VxlLayer, voxel_gun_basename},
 };
+use crate::util::config::VoxelLightConfig;
 use anyhow::{Context, Result, ensure};
-use glam::Vec3;
 
 pub const FACINGS: [(u8, &str); 8] = [
     (0, "N"),
@@ -93,25 +92,15 @@ impl Default for PreviewLighting {
 
 impl PreviewLighting {
     pub fn changes_source(self) -> bool {
-        self.intensity != 100 || self.azimuth != 0 || self.elevation != 0
+        self.light_config() != VoxelLightConfig::default()
     }
 
-    fn source(self) -> Option<VxlPreviewLight> {
-        if !self.changes_source() {
-            return None;
-        }
-        let mut direction = world_light();
-        if self.azimuth != 0 || self.elevation != 0 {
-            let azimuth = direction.y.atan2(direction.x) + f32::from(self.azimuth).to_radians();
-            let elevation = direction.z.asin() + f32::from(self.elevation).to_radians();
-            let (y, x) = azimuth.sin_cos();
-            let (z, horizontal) = elevation.sin_cos();
-            direction = Vec3::new(x * horizontal, y * horizontal, z);
-        }
-        Some(VxlPreviewLight {
-            direction,
+    pub fn light_config(self) -> VoxelLightConfig {
+        VoxelLightConfig {
             intensity_percent: self.intensity,
-        })
+            azimuth_offset_deg: self.azimuth,
+            elevation_offset_deg: self.elevation,
+        }
     }
 }
 
@@ -380,7 +369,7 @@ impl VoxelPreview {
                 .with_house_colors(ramps.ramp(HouseColorIndex(index))),
             _ => self.palette.clone(),
         };
-        let preview_light = lighting.source();
+        let preview_light = VxlLightOverride::from_config(lighting.light_config());
         let fallback = if self.vpl.is_none() && preview_light.is_some() {
             Some(approximate_vpl(&palette)?)
         } else {

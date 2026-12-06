@@ -14,6 +14,7 @@ use vera20k::asset_tools::{
 };
 use vera20k::assets::asset_manager::AssetManager;
 use vera20k::rules::house_colors::DEFAULT_SCHEME_ENTRY;
+use vera20k::util::config::VoxelLightConfig;
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
     Graphics::Gdi::*,
@@ -21,8 +22,8 @@ use windows_sys::Win32::{
     UI::{
         Controls::{
             Dialogs::{
-                GetOpenFileNameW, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST,
-                OPENFILENAMEW,
+                CommDlgExtendedError, GetOpenFileNameW, GetSaveFileNameW, OFN_FILEMUSTEXIST,
+                OFN_NOCHANGEDIR, OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST, OPENFILENAMEW,
             },
             ICC_BAR_CLASSES, INITCOMMONCONTROLSEX, InitCommonControlsEx, TBM_SETPOS,
             TBM_SETRANGEMAX, TBM_SETRANGEMIN, TBS_NOTICKS,
@@ -41,6 +42,7 @@ const NAME_BOX: u16 = 106;
 const MAP_TIME: u16 = 107;
 const RESET_LIGHT: u16 = 108;
 const TURRET: u16 = 109;
+const EXPORT_LIGHT: u16 = 113;
 const TBM_GETPOS: u32 = WM_USER;
 const PREVIEW_TOP: i32 = 112;
 const BACKGROUND: [u8; 3] = [30, 34, 41];
@@ -64,25 +66,25 @@ const LIGHT_SLIDERS: [LightSlider; 3] = [
         id: 110,
         caption: "光源强度",
         unit: "%",
-        min: 0,
-        max: 200,
-        x: 140,
+        min: *VoxelLightConfig::INTENSITY.start(),
+        max: *VoxelLightConfig::INTENSITY.end(),
+        x: 137,
     },
     LightSlider {
         id: 111,
         caption: "方位偏移",
         unit: "°",
-        min: -180,
-        max: 180,
-        x: 320,
+        min: *VoxelLightConfig::AZIMUTH.start(),
+        max: *VoxelLightConfig::AZIMUTH.end(),
+        x: 289,
     },
     LightSlider {
         id: 112,
         caption: "仰角偏移",
         unit: "°",
-        min: -30,
-        max: 60,
-        x: 500,
+        min: *VoxelLightConfig::ELEVATION.start(),
+        max: *VoxelLightConfig::ELEVATION.end(),
+        x: 441,
     },
 ];
 
@@ -290,6 +292,40 @@ fn chooser(window: HWND) -> Option<PathBuf> {
     }
     let count = file.iter().position(|&c| c == 0)?;
     Some(PathBuf::from(std::ffi::OsString::from_wide(&file[..count])))
+}
+
+fn export_lighting(window: HWND, lighting: PreviewLighting) -> Result<Option<PathBuf>> {
+    let mut file = wide("voxel-lighting.toml");
+    file.resize(32768, 0);
+    let filter = wide("TOML 配置片段 (*.toml)\0*.toml\0");
+    let title = wide("导出光照配置片段");
+    let extension = wide("toml");
+    let mut config = OPENFILENAMEW {
+        lStructSize: size_of::<OPENFILENAMEW>() as u32,
+        hwndOwner: window,
+        lpstrFilter: filter.as_ptr(),
+        lpstrFile: file.as_mut_ptr(),
+        nMaxFile: file.len() as u32,
+        lpstrTitle: title.as_ptr(),
+        lpstrDefExt: extension.as_ptr(),
+        Flags: OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR,
+        ..Default::default()
+    };
+    // SAFETY: the dialog only uses this configuration and its live buffers.
+    if unsafe { GetSaveFileNameW(&mut config) } == 0 {
+        // SAFETY: this reads the status of the common dialog just closed.
+        let error = unsafe { CommDlgExtendedError() };
+        ensure!(error == 0, "无法打开光照导出对话框 (0x{error:X})");
+        return Ok(None);
+    }
+    let count = file
+        .iter()
+        .position(|&c| c == 0)
+        .context("导出文件名过长")?;
+    let path = PathBuf::from(OsString::from_wide(&file[..count]));
+    std::fs::write(&path, lighting.light_config().to_toml())
+        .with_context(|| format!("写入 {}", path.display()))?;
+    Ok(Some(path))
 }
 
 fn paint(window: HWND, viewer: &Viewer) {
@@ -548,6 +584,11 @@ fn command(window: HWND, viewer: &mut Viewer, id: u16, notification: u32) {
             update_lighting(window, viewer, control_lighting(window))
         }
         RESET_LIGHT => update_lighting(window, viewer, PreviewLighting::default()),
+        EXPORT_LIGHT => export_lighting(window, viewer.lighting).map(|saved| {
+            if let Some(path) = saved {
+                viewer.status = format!("已导出光照配置  |  {}", path.display());
+            }
+        }),
         _ => return,
     };
     if matches!(id, OPEN_FILE | OPEN_ARCHIVE) || (id == TURRET && result.is_err()) {
@@ -854,14 +895,14 @@ pub(super) fn run() -> Result<()> {
                 "STATIC",
                 slider.caption,
                 slider.id + 10,
-                [slider.x, 49, 154, 20],
+                [slider.x, 49, 144, 20],
                 0,
             );
             let hwnd = create_control(
                 "msctls_trackbar32",
                 "",
                 slider.id,
-                [slider.x, 71, 154, 28],
+                [slider.x, 71, 144, 28],
                 WS_TABSTOP | TBS_NOTICKS,
             );
             SendMessageW(hwnd, TBM_SETRANGEMIN, 0, isize::from(slider.min));
@@ -871,7 +912,14 @@ pub(super) fn run() -> Result<()> {
             "BUTTON",
             "重置",
             RESET_LIGHT,
-            [666, 71, 58, 27],
+            [593, 71, 50, 27],
+            WS_TABSTOP | BS_PUSHBUTTON as u32,
+        );
+        create_control(
+            "BUTTON",
+            "导出光照…",
+            EXPORT_LIGHT,
+            [651, 71, 73, 27],
             WS_TABSTOP | BS_PUSHBUTTON as u32,
         );
         show_lighting(w, PreviewLighting::default());
