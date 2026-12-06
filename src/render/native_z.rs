@@ -263,6 +263,10 @@ pub const fn unit_composite(packed_gradient: u32) -> bool {
 /// (`render::draw_state::DrawState`).
 pub const Z_GRADIENT_RAW_FRAME_FLAG: u32 = 0x4000;
 
+/// Limit the native vertical walk against the projected front edge of a
+/// large, rectangular building. `zshape_origin` carries its front corner.
+pub const Z_GRADIENT_BUILDING_FOUNDATION_FLAG: u32 = 0x8000;
+
 /// The flag an SHP frame's format adds to its gradient word; `extended` is
 /// format bit 0x02.
 pub const fn shp_frame_flag(extended: bool) -> u32 {
@@ -561,6 +565,35 @@ pub const FOGGED_ZSHAPE_ANCHOR: (i32, i32) = (0x90, 0xAC);
 /// `BuildingClass_DrawBody @ 0x0043D787`: a foundation width of 8 or more
 /// draws without a z-shape (`CMP EAX, 8 / JL`).
 pub const ZSHAPE_MAX_FOUNDATION_WIDTH: u16 = 7;
+
+/// Project the front corner from the back tip of the foundation. The two
+/// visible edges rise one pixel for every two pixels away from this corner.
+/// Only use the envelope for full rectangles: a custom list can omit cells
+/// or extend outside its declared dimensions.
+pub fn wide_building_front_corner(
+    foundation: &crate::rules::foundation::Foundation,
+    back_corner: [f32; 2],
+) -> Option<[f32; 2]> {
+    let (width, height) = foundation.dimensions();
+    if width <= ZSHAPE_MAX_FOUNDATION_WIDTH || height == 0 {
+        return None;
+    }
+    let width = i32::from(width);
+    let height = i32::from(height);
+    let occupied = foundation
+        .cell_offsets()
+        .try_fold(0usize, |count, (x, y)| {
+            ((0..width).contains(&i32::from(x)) && (0..height).contains(&i32::from(y)))
+                .then_some(count + 1)
+        })?;
+    if occupied as u64 != (width as u64) * (height as u64) {
+        return None;
+    }
+    Some([
+        back_corner[0] + (width - height) as f32 * (crate::map::terrain::TILE_WIDTH / 2.0),
+        back_corner[1] + (width + height) as f32 * HEIGHT_LEVEL_PX as f32,
+    ])
+}
 
 /// World-pixel origin of the z-shape frame for one building.
 ///

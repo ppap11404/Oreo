@@ -15,12 +15,11 @@ use crate::rules::ini_parser::{IniFile, IniSection};
 use crate::ui::chat_translation::ChatTranslation;
 use crate::ui::main_menu_dialogs::options::{
     ColorVisionMode, DisplayTarget, HealthBarMode, LauncherCheckboxId, SidebarColumns, SidebarSize,
-    Zoom,
+    VoxelCacheMode, Zoom,
 };
 use crate::ui::main_menu_shell::MainMenuTypedCode;
 use crate::ui::movies_credits_shell::{MovieCatalog, MovieEntry, MovieProgress};
 use crate::ui::wol_options::WolPreferences;
-use crate::util::ares_launch::AresSetting;
 use crate::util::ini_writer::set_ini_values;
 use crate::util::kratos_launch::KratosSetting;
 use crate::util::npatch_launch::NpatchSetting;
@@ -48,8 +47,39 @@ const NETWORK_SECTION: &str = "Network";
 /// VERA's own display preferences. gamemd never reads this section.
 const VERA_SECTION: &str = "VERA";
 
-/// `[VERA] GraphicsAPI=`: the type lives with the Options window's list.
-pub(crate) use crate::ui::main_menu_dialogs::options::GraphicsApi;
+/// The Windows renderer selected at startup. The external client can
+/// override this standalone VERA.INI preference for its own game process.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum GraphicsApi {
+    #[default]
+    Vulkan,
+    DirectX12,
+}
+
+impl GraphicsApi {
+    pub(crate) fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "vulkan" | "vk" => Some(Self::Vulkan),
+            "dx12" | "directx12" | "directx 12" | "d3d12" => Some(Self::DirectX12),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn ini_value(self) -> &'static str {
+        match self {
+            Self::Vulkan => "vulkan",
+            Self::DirectX12 => "dx12",
+        }
+    }
+
+    pub(crate) fn backend(self) -> wgpu::Backend {
+        match self {
+            Self::Vulkan => wgpu::Backend::Vulkan,
+            Self::DirectX12 => wgpu::Backend::Dx12,
+        }
+    }
+}
+
 /// Destination units `OptionsClass__ReadFromINI` passes for NetID (`push 0xC8`).
 const NET_ID_UNITS: usize = 0xC8;
 /// Destination units `[VERA] Display=`'s ReadString copies into. A VERA key, so
@@ -206,6 +236,8 @@ pub(crate) struct RetailOptionsProfile {
     vera_icon: bool,
     /// `[VERA] GraphicsAPI=`: see [`GraphicsApi`]. `auto` by default.
     graphics_api: GraphicsApi,
+    /// `[VERA] VoxelCache=`, a local rendering preference.
+    voxel_cache_mode: VoxelCacheMode,
     /// `[VERA] HdRadar=`: when the sidebar draws at a whole multiple of its
     /// pixels, the radar draws at that multiple too (`render::radar::hd`).
     /// Off by default; presentation only.
@@ -340,11 +372,6 @@ pub(crate) struct RetailOptionsProfile {
     /// value. Defaults to the native rule. Client presentation only: the
     /// simulation never reads it, and the profile writer round-trips the value.
     health_bars: crate::ui::main_menu_dialogs::options::HealthBarMode,
-    /// `[VERA] Ares=Auto|On|Off`: the Ares extension setting
-    /// (`util::ares_launch::AresSetting`). Read at start, like the mod: a
-    /// change applies from the next start. Auto keeps the game's data in
-    /// charge; an unknown value reads as Auto.
-    ares: crate::util::ares_launch::AresSetting,
     /// `[VERA] Kratos=Auto|On|Off`: the Kratos extension setting
     /// (`util::kratos_launch::KratosSetting`). Read at start, like the mod: a
     /// change applies from the next start. Auto keeps the game's data in
@@ -518,7 +545,8 @@ impl Default for RetailOptionsProfile {
             right_click_orders: false,
             lock_cursor: false,
             vera_icon: cfg!(target_os = "android"),
-            graphics_api: GraphicsApi::Auto,
+            graphics_api: GraphicsApi::Vulkan,
+            voxel_cache_mode: VoxelCacheMode::default(),
             hd_radar: false,
             smooth_sidebar: false,
             smooth_online_menus: false,
@@ -547,7 +575,6 @@ impl Default for RetailOptionsProfile {
             custom_end_game_score: false,
             custom_end_game_movie: false,
             health_bars: crate::ui::main_menu_dialogs::options::HealthBarMode::Vanilla,
-            ares: crate::util::ares_launch::AresSetting::Auto,
             kratos: crate::util::kratos_launch::KratosSetting::Auto,
             npatch: crate::util::npatch_launch::NpatchSetting::Auto,
             phobos: crate::util::phobos_launch::PhobosSetting::Auto,
@@ -821,7 +848,16 @@ impl RetailOptionsProfile {
             self.lock_cursor = vera.read_bool("LockCursor", self.lock_cursor);
             self.vera_icon = vera.read_bool("VeraIcon", self.vera_icon);
             if let Some(value) = vera.read_name("GraphicsAPI", 32) {
-                self.graphics_api = GraphicsApi::from_ini_value(value);
+                self.graphics_api = GraphicsApi::parse(value).unwrap_or_default();
+            }
+            if let Some(value) = vera.read_name("VoxelCache", 32) {
+                self.voxel_cache_mode = match value {
+                    value if value.eq_ignore_ascii_case("compatibility") => {
+                        VoxelCacheMode::Compatibility
+                    }
+                    value if value.eq_ignore_ascii_case("performance") => VoxelCacheMode::Performance,
+                    _ => VoxelCacheMode::default(),
+                };
             }
             self.hd_radar = vera.read_bool("HdRadar", self.hd_radar);
             self.smooth_sidebar = vera.read_bool("SmoothSidebar", self.smooth_sidebar);
@@ -889,12 +925,6 @@ impl RetailOptionsProfile {
             self.health_bars = crate::ui::main_menu_dialogs::options::HealthBarMode::from_ini_value(
                 vera.read_int("HealthBars", self.health_bars.ini_value()),
             );
-            // Absent keeps the current value; an unknown one reads as Auto.
-            self.ares = crate::util::ares_launch::AresSetting::from_ini_text(&vera.read_string(
-                "Ares",
-                self.ares.ini_value(),
-                16,
-            ));
             // Absent keeps the current value; an unknown one reads as Auto.
             self.kratos = crate::util::kratos_launch::KratosSetting::from_ini_text(
                 &vera.read_string("Kratos", self.kratos.ini_value(), 16),
@@ -1085,8 +1115,15 @@ impl RetailOptionsProfile {
                 ("LockCursor", format_bool(self.lock_cursor).to_string()),
                 ("VeraIcon", format_bool(self.vera_icon).to_string()),
                 ("GraphicsAPI", self.graphics_api.ini_value().to_owned()),
+                (
+                    "VoxelCache",
+                    match self.voxel_cache_mode {
+                        VoxelCacheMode::Compatibility => "compatibility",
+                        VoxelCacheMode::Performance => "performance",
+                    }
+                    .to_owned(),
+                ),
                 ("HealthBars", self.health_bars.ini_value().to_string()),
-                ("Ares", self.ares.ini_value().to_string()),
                 ("Kratos", self.kratos.ini_value().to_string()),
                 ("NPatch", self.npatch.ini_value().to_string()),
                 ("Phobos", self.phobos.ini_value().to_string()),
@@ -1442,6 +1479,10 @@ impl RetailOptionsProfile {
     pub(crate) fn graphics_api(&self) -> GraphicsApi {
         self.graphics_api
     }
+
+    pub(crate) fn voxel_cache_mode(&self) -> VoxelCacheMode {
+        self.voxel_cache_mode
+    }
     pub(crate) fn wide_main_menu(&self) -> bool {
         self.wide_main_menu
     }
@@ -1510,9 +1551,6 @@ impl RetailOptionsProfile {
     }
     pub(crate) fn health_bars(&self) -> HealthBarMode {
         self.health_bars
-    }
-    pub(crate) fn ares(&self) -> AresSetting {
-        self.ares
     }
     pub(crate) fn kratos(&self) -> KratosSetting {
         self.kratos
@@ -1720,11 +1758,6 @@ impl RetailOptionsProfile {
         self.health_bars = mode;
     }
 
-    /// The Options page's Ares list, read at the next start.
-    pub(crate) fn choose_ares(&mut self, setting: AresSetting) {
-        self.ares = setting;
-    }
-
     /// The Options page's Kratos list, read at the next start.
     pub(crate) fn choose_kratos(&mut self, setting: KratosSetting) {
         self.kratos = setting;
@@ -1740,9 +1773,8 @@ impl RetailOptionsProfile {
         self.phobos = setting;
     }
 
-    /// The Options page's Graphics API list, read at the next start.
-    pub(crate) fn choose_graphics_api(&mut self, api: GraphicsApi) {
-        self.graphics_api = api;
+    pub(crate) fn choose_voxel_cache_mode(&mut self, mode: VoxelCacheMode) {
+        self.voxel_cache_mode = mode;
     }
 
     /// The Options page's Colour Vision list.
@@ -2427,7 +2459,7 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         assert!(!unset.hd_radar && !unset.smooth_sidebar && unset.hd_map_previews);
         assert!(!unset.smooth_online_menus && !unset.wide_main_menu);
         assert!(!unset.skirmish_panel_map);
-        assert_eq!(unset.graphics_api, GraphicsApi::Auto);
+        assert_eq!(unset.graphics_api, GraphicsApi::Vulkan);
         let changed = RetailOptionsProfile {
             lock_cursor: true,
             vera_icon: true,
@@ -2448,25 +2480,48 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         assert!(changed.skirmish_panel_map);
         assert_eq!(changed.graphics_api, GraphicsApi::DirectX12);
         // A hand-typed key reads in any case and spelling the player may use;
-        // nonsense means auto.
+        // unrecognized and old automatic settings use Vulkan.
         let typed = load_snapshot(&startup, b"[VERA]\nGraphicsAPI=DirectX12\n").retained_profile;
         assert_eq!(typed.graphics_api, GraphicsApi::DirectX12);
-        assert_eq!(typed.graphics_api.backend(), Some(wgpu::Backend::Dx12));
+        assert_eq!(typed.graphics_api.backend(), wgpu::Backend::Dx12);
         let typed = load_snapshot(&startup, b"[VERA]\nGraphicsAPI= Vulkan \n").retained_profile;
-        assert_eq!(typed.graphics_api.backend(), Some(wgpu::Backend::Vulkan));
+        assert_eq!(typed.graphics_api.backend(), wgpu::Backend::Vulkan);
         let typed = load_snapshot(&startup, b"[VERA]\nGraphicsAPI=unknown\n").retained_profile;
-        assert_eq!(typed.graphics_api, GraphicsApi::Auto);
+        assert_eq!(typed.graphics_api, GraphicsApi::Vulkan);
     }
 
     #[test]
-    fn opengl_in_vera_ini_selects_gl_and_survives_a_settings_save() {
+    fn old_opengl_setting_migrates_to_vulkan_on_save() {
         let startup = RetailStartupOptions::default();
         let input = b"[VERA]\nGraphicsAPI=OpenGL\n";
         let profile = load_snapshot(&startup, input).retained_profile;
-        assert_eq!(profile.graphics_api.backend(), Some(wgpu::Backend::Gl));
+        assert_eq!(profile.graphics_api.backend(), wgpu::Backend::Vulkan);
         let saved = profile.transform_settings(b"");
         let reloaded = load_snapshot(&startup, &saved).retained_profile;
-        assert_eq!(reloaded.graphics_api.backend(), Some(wgpu::Backend::Gl));
+        assert_eq!(reloaded.graphics_api.backend(), wgpu::Backend::Vulkan);
+    }
+
+    #[test]
+    fn voxel_cache_profile_defaults_to_performance_and_round_trips() {
+        let startup = RetailStartupOptions::default();
+        let mut profile = load_snapshot(&startup, b"").retained_profile;
+        assert_eq!(profile.voxel_cache_mode(), VoxelCacheMode::Performance);
+        let invalid = b"[VERA]\nVoxelCache=unknown\n";
+        assert_eq!(
+            load_snapshot(&startup, invalid).retained_profile.voxel_cache_mode(),
+            VoxelCacheMode::Performance
+        );
+
+        for mode in [VoxelCacheMode::Performance, VoxelCacheMode::Compatibility] {
+            profile.choose_voxel_cache_mode(mode);
+            let saved = profile.transform_settings(b"[VERA]\nUnowned=keep\n");
+            assert_eq!(
+                load_snapshot(&startup, &saved)
+                    .retained_profile
+                    .voxel_cache_mode(),
+                mode
+            );
+        }
     }
 
     #[test]

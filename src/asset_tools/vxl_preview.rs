@@ -13,17 +13,17 @@ use crate::map::lighting::{
     LightingConfig, build_cell_light_grid_from_heights_and_units_with_detail, normal_profile_units,
 };
 use crate::render::{
-    unit_atlas::composite_parts,
-    vxl_normals::world_light,
-    vxl_raster::{VxlPreviewLight, VxlRenderParams},
+    unit_atlas::composite_vxl_layers,
+    vxl_raster::{VxlLightOverride, VxlRenderParams, render_vxl},
 };
 use crate::rules::{
     color_scheme::parse_color_schemes,
     house_colors::{HouseColorIndex, HouseColorRamps},
     ini_parser::IniFile,
+    voxel_frame_catalog::{VxlLayer, voxel_gun_basename},
 };
+use crate::util::config::VoxelLightConfig;
 use anyhow::{Context, Result, ensure};
-use glam::Vec3;
 
 pub const FACINGS: [(u8, &str); 8] = [
     (0, "N"),
@@ -92,25 +92,15 @@ impl Default for PreviewLighting {
 
 impl PreviewLighting {
     pub fn changes_source(self) -> bool {
-        self.intensity != 100 || self.azimuth != 0 || self.elevation != 0
+        self.light_config() != VoxelLightConfig::default()
     }
 
-    fn source(self) -> Option<VxlPreviewLight> {
-        if !self.changes_source() {
-            return None;
-        }
-        let mut direction = world_light();
-        if self.azimuth != 0 || self.elevation != 0 {
-            let azimuth = direction.y.atan2(direction.x) + f32::from(self.azimuth).to_radians();
-            let elevation = direction.z.asin() + f32::from(self.elevation).to_radians();
-            let (y, x) = azimuth.sin_cos();
-            let (z, horizontal) = elevation.sin_cos();
-            direction = Vec3::new(x * horizontal, y * horizontal, z);
-        }
-        Some(VxlPreviewLight {
-            direction,
+    pub fn light_config(self) -> VoxelLightConfig {
+        VoxelLightConfig {
             intensity_percent: self.intensity,
-        })
+            azimuth_offset_deg: self.azimuth,
+            elevation_offset_deg: self.elevation,
+        }
     }
 }
 
@@ -148,13 +138,18 @@ struct Part {
     hva: Option<HvaFile>,
 }
 
+struct TurretVariant {
+    number: u8,
+    parts: Result<Vec<Part>>,
+}
+
 pub struct VoxelPreview {
     pub name: String,
-    pub frame_count: u32,
     pub has_body_hva: bool,
     pub has_lighting: bool,
     pub uses_embedded_palette: bool,
-    parts: Vec<Part>,
+    body: Part,
+    turrets: Vec<TurretVariant>,
     palette: Palette,
     vpl: Option<VplFile>,
     colors: Option<(HouseColorRamps, usize)>,
@@ -250,15 +245,32 @@ impl VoxelPreview {
             let hva = part_file(&format!("{name}.hva"))?
                 .map(|data| HvaFile::from_bytes(&data))
                 .transpose()
-                .with_context(|| format!("Read {name}.hva"))?;
+                .with_context(|| format!("Read {name}.hva"))?
+                .filter(|hva| hva.frame_count > 0);
             Ok(Part { vxl, hva })
         };
-        let mut parts = vec![parse_part(stem, &body)?];
-        for suffix in ["TUR", "BARL"] {
-            let name = format!("{stem}{suffix}");
-            if let Some(bytes) = part_file(&format!("{name}.vxl"))? {
-                parts.push(parse_part(&name, &bytes)?);
+        let body_part = parse_part(stem, &body)?;
+        let load_guns = |number| -> Result<Vec<Part>> {
+            let mut parts = Vec::new();
+            for layer in [VxlLayer::Turret, VxlLayer::Barrel] {
+                let name = voxel_gun_basename(stem, layer, i32::from(number));
+                if let Some(bytes) = part_file(&format!("{name}.vxl"))? {
+                    parts.push(parse_part(&name, &bytes)?);
+                }
             }
+            Ok(parts)
+        };
+        let mut turrets = Vec::new();
+        // Native slots are 0..17. In the viewer a missing slot can be
+        // skipped, so loose files can preview an incomplete set.
+        for number in 0..18 {
+            let parts = load_guns(number);
+            if let Ok(parts) = &parts
+                && parts.is_empty()
+            {
+                continue;
+            }
+            turrets.push(TurretVariant { number, parts });
         }
         let data = |name: &str| -> Result<Option<Vec<u8>>> {
             Ok(sidecar(name)?.or_else(|| assets.and_then(|assets| assets.get(name))))
@@ -290,20 +302,12 @@ impl VoxelPreview {
             .map(|rules| parse_color_schemes(&rules))
             .filter(|schemes| !schemes.is_empty())
             .map(|schemes| (HouseColorRamps::from_schemes(&schemes), schemes.len()));
-        let has_body_hva = parts[0].hva.is_some();
-        let frame_count = parts
-            .iter()
-            .filter_map(|part| part.hva.as_ref())
-            .map(|hva| hva.frame_count)
-            .max()
-            .unwrap_or(1)
-            .max(1);
         Ok(Self {
             name: stem.to_owned(),
-            parts,
+            has_body_hva: body_part.hva.is_some(),
+            body: body_part,
+            turrets,
             palette,
-            has_body_hva,
-            frame_count,
             has_lighting: vpl.is_some(),
             uses_embedded_palette,
             vpl,
@@ -315,24 +319,57 @@ impl VoxelPreview {
         self.colors.as_ref().map_or(0, |(_, count)| *count)
     }
 
+    pub fn turret_numbers(&self) -> impl Iterator<Item = u8> + '_ {
+        self.turrets.iter().map(|variant| variant.number)
+    }
+
+    pub fn default_turret(&self) -> Option<u8> {
+        self.turrets
+            .iter()
+            .find(|variant| variant.parts.is_ok())
+            .map(|variant| variant.number)
+    }
+
+    fn parts(&self, turret: Option<u8>) -> Result<impl Iterator<Item = &Part> + Clone> {
+        let guns = match turret {
+            Some(number) => self
+                .turrets
+                .iter()
+                .find(|variant| variant.number == number)
+                .with_context(|| format!("找不到炮塔 {number}"))?
+                .parts
+                .as_ref()
+                .map_err(|error| anyhow::anyhow!("{error:#}"))?
+                .as_slice(),
+            None => &[],
+        };
+        Ok(std::iter::once(&self.body).chain(guns))
+    }
+
+    pub fn frame_count(&self, turret: Option<u8>) -> Result<u32> {
+        Ok(self
+            .parts(turret)?
+            .filter_map(|part| part.hva.as_ref())
+            .map(|hva| hva.frame_count)
+            .max()
+            .unwrap_or(1))
+    }
+
     pub fn render(
         &self,
         frame: u32,
         house: Option<u8>,
         lighting: PreviewLighting,
+        turret: Option<u8>,
     ) -> Result<Vec<FacingImage>> {
-        let layers: Vec<_> = self
-            .parts
-            .iter()
-            .map(|part| (&part.vxl, part.hva.as_ref()))
-            .collect();
+        let parts = self.parts(turret)?;
         let palette = match (house, &self.colors) {
             (Some(index), Some((ramps, _))) => self
                 .palette
                 .with_house_colors(ramps.ramp(HouseColorIndex(index))),
             _ => self.palette.clone(),
         };
-        let preview_light = lighting.source();
+        let preview_light = VxlLightOverride::from_config(lighting.light_config());
         let fallback = if self.vpl.is_none() && preview_light.is_some() {
             Some(approximate_vpl(&palette)?)
         } else {
@@ -343,13 +380,20 @@ impl VoxelPreview {
         let mut has_pixels = false;
         let mut faces = Vec::with_capacity(FACINGS.len());
         for (facing, _) in FACINGS {
-            let params = VxlRenderParams {
-                frame: frame % self.frame_count,
-                facing,
-                preview_light,
-                ..Default::default()
-            };
-            let sprite = composite_parts(&layers, &params, vpl, None, false);
+            let sprites = parts
+                .clone()
+                .map(|part| {
+                    let hva = part.hva.as_ref();
+                    let params = VxlRenderParams {
+                        frame: hva.map_or(0, |hva| frame % hva.frame_count),
+                        facing,
+                        preview_light,
+                        ..Default::default()
+                    };
+                    render_vxl(&part.vxl, hva, &params, vpl, false)
+                })
+                .collect::<Vec<_>>();
+            let sprite = composite_vxl_layers(&sprites);
             let mut image = super::render_vxl::sprite_to_rgba(&sprite, &palette)
                 .context("Voxel renderer returned an invalid sprite")?;
             if lighting.map != MapTime::Day {

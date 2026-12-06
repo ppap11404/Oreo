@@ -207,14 +207,14 @@ pub(crate) fn cells_by_distance_from(cells: &[(u16, u16)], anchor: (u16, u16)) -
 /// TerrainDeformation=`.
 pub(crate) fn build_tile_atlas(
     asset_manager: &AssetManager,
-    lookup: &theater::TilesetLookup,
-    palette: &Palette,
-    _ext: &str,
+    theater: &theater::TheaterData,
     grid: &TerrainGrid,
     terrain_deformation: bool,
     gpu: &GpuContext,
     batch: &BatchRenderer,
 ) -> Option<TileAtlas> {
+    let lookup = &theater.lookup;
+    let palette = &theater.iso_palette;
     let cell_pairs: Vec<(i32, u8)> = grid
         .cells
         .iter()
@@ -289,7 +289,8 @@ pub(crate) fn build_tile_atlas(
         return None;
     }
 
-    let atlas: TileAtlas = tile_atlas::build_atlas(gpu.device(), gpu.queue(), batch, &images);
+    let mut atlas = tile_atlas::build_atlas(gpu.device(), gpu.queue(), batch, &images);
+    atlas.water_surface_tiles = theater.water_surface_tiles();
     log::info!("Atlas built: {} tiles", atlas.tile_count());
     Some(atlas)
 }
@@ -627,7 +628,18 @@ pub(crate) fn prepare_presentation_manifest(
     let palette_set: Option<crate::render::palette_textures::PaletteSet> =
         palette.zip(global_palette.as_ref()).map(|(pal, global)| {
             let active = voxel_palette_demand(house_colors, rules);
-            crate::render::palette_textures::PaletteSet::new(gpu, pal, global, house_ramps, &active)
+            let custom_palettes = rules.into_iter().flat_map(|rules| {
+                let names: std::collections::BTreeSet<_> = rules
+                    .all_objects()
+                    .filter_map(|object| object.custom_palette_name())
+                    .collect();
+                names.into_iter().filter_map(move |name| {
+                    rules.load_extra_building_palette(asset_manager, theater_ext, Some(name))
+                })
+            });
+            crate::render::palette_textures::PaletteSet::new(
+                gpu, pal, global, house_ramps, &active, custom_palettes,
+            )
         });
     PreparedManifest {
         unit_atlas,

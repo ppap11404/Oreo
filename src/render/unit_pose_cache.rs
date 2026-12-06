@@ -26,7 +26,7 @@ use crate::assets::vpl_file::VplFile;
 use crate::render::atlas_growth::{SPRITE_PADDING, ShelfCursor};
 use crate::render::batch::{BatchRenderer, BatchTexture};
 use crate::render::unit_atlas::{PoseTilt, UnitModel, UnitSpriteEntry, UnitSpriteKey};
-use crate::render::voxel_gpu::{GpuImage, PagePass, VoxelGpu};
+use crate::render::voxel_gpu::{GpuImage, PagePass, VoxelGpu, VoxelLighting};
 use crate::render::vxl_raster::{VoxelImage, VxlLighting, VxlSprite};
 use crate::rules::ruleset::RuleSet;
 
@@ -449,11 +449,15 @@ impl VxlPoseFrameCache {
             .or_insert_with(|| UnitModel::load(asset_manager, &key.type_id, rules))
             .as_ref()?;
         let (image, bounds) = model.pose_image(key, vpl, tilt, depth_tested, self.hd.voxels)?;
+        let lighting = model
+            .custom_vpl
+            .as_ref()
+            .map_or(VoxelLighting::Default(vpl), VoxelLighting::Custom);
         let pose = Some((key, tilt));
         let entry = place_image(
             &mut self.pages,
             &mut self.gpu,
-            vpl,
+            lighting,
             image,
             bounds,
             pose,
@@ -633,10 +637,27 @@ impl VxlPoseFrameCache {
         }
         let (body, shadow) =
             UnitModel::tumble_images(model, section, matrix, vpl, use_buffer, hd.voxels)?;
+        let lighting = VoxelLighting::Default(vpl);
         let shadow = shadow.and_then(|shadow| {
-            place_image(&mut self.pages, &mut self.gpu, vpl, shadow, None, None, hd)
+            place_image(
+                &mut self.pages,
+                &mut self.gpu,
+                lighting,
+                shadow,
+                None,
+                None,
+                hd,
+            )
         });
-        let body = place_image(&mut self.pages, &mut self.gpu, vpl, body, None, None, hd)?;
+        let body = place_image(
+            &mut self.pages,
+            &mut self.gpu,
+            lighting,
+            body,
+            None,
+            None,
+            hd,
+        )?;
         Some((body, shadow))
     }
 
@@ -698,7 +719,7 @@ impl VxlPoseFrameCache {
                 place_image(
                     &mut self.pages,
                     &mut self.gpu,
-                    vpl,
+                    VoxelLighting::Default(vpl),
                     picture,
                     bounds,
                     None,
@@ -917,14 +938,14 @@ fn write_hd(
 fn place_image(
     pages: &mut Vec<PosePage>,
     gpu: &mut VoxelGpu,
-    vpl: Option<&VplFile>,
+    lighting: VoxelLighting<'_>,
     image: VoxelImage<'_>,
     bounds: Option<[i32; 4]>,
     pose: Option<(&UnitSpriteKey, PoseTilt)>,
     hd: HdSwitches,
 ) -> Option<UnitSpriteEntry> {
     if !hd.poses
-        && let Some(admitted) = gpu.admit(&image, vpl)
+        && let Some(admitted) = gpu.admit(&image, lighting)
     {
         let (size, offset) = image.frame();
         let pixels = PagePixels::Gpu {
@@ -933,7 +954,12 @@ fn place_image(
         };
         return place_on(pages, pixels, size, offset, bounds, false, None);
     }
-    place_sprite(pages, image.render_cpu(vpl, hd.voxels)?, bounds, false)
+    place_sprite(
+        pages,
+        image.render_cpu(lighting.table(), hd.voxels)?,
+        bounds,
+        false,
+    )
 }
 
 /// Put one rasterized sprite on a frame-local or retained page.
@@ -1121,6 +1147,112 @@ mod tests {
             slope_blend: None,
             turret_offset: 0,
         })
+    }
+
+    #[test]
+    #[ignore = "requires a wgpu adapter and retail assets"]
+    fn unit_types_share_a_vxl_but_use_their_own_vpl_on_cpu_and_gpu() {
+        use crate::assets::asset_manager::MediaArchiveMode;
+        use crate::render::terrain_draw_gpu_tests::Gpu;
+        use crate::render::unit_atlas::VxlLayer;
+        use crate::rules::ini_parser::IniFile;
+
+        let Some((root, retail)) = crate::rules::retail_ini_fixture::retail_assets() else {
+            return;
+        };
+        let stock_bytes = retail.get_ref("VOXELS.VPL").unwrap();
+        let stock = VplFile::from_bytes(stock_bytes).unwrap();
+        let mod_dir = tempfile::tempdir().unwrap();
+        for (file, color) in [("light.vpl", 40), ("dark.vpl", 200)] {
+            let mut bytes = stock_bytes.to_vec();
+            for row in bytes[784..].chunks_exact_mut(256) {
+                row[1..].fill(color);
+            }
+            std::fs::write(mod_dir.path().join(file), bytes).unwrap();
+        }
+        std::fs::write(mod_dir.path().join("invalid.vpl"), b"invalid").unwrap();
+        let assets =
+            AssetManager::with_mod(&root, Some(mod_dir.path()), MediaArchiveMode::STOCK_DIGITAL)
+                .unwrap();
+        let ini = IniFile::from_str(
+            "[VehicleTypes]\n0=VPLLIGHT\n1=VPLDARK\n2=VPLDEFAULT\n3=VPLINVALID\n4=VPLMISSING\n\
+             [VPLLIGHT]\nImage=MTNK\nVoxelVPL=LiGhT.vpl\n\
+             [VPLDARK]\nImage=MTNK\nVoxelVPL=dark.vpl\n\
+             [VPLDEFAULT]\nImage=MTNK\n\
+             [VPLINVALID]\nImage=MTNK\nVoxelVPL=invalid.vpl\n\
+             [VPLMISSING]\nImage=MTNK\nVoxelVPL=missing.vpl\n",
+        );
+        let art = IniFile::from_str("[MTNK]\nVoxel=yes\n");
+        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
+        rules.bind_effect_assets(&assets, "TEM", "TEMPERATE");
+        let mut cache = VxlPoseFrameCache::default();
+        let mut reference = None;
+        let mut entries = Vec::new();
+        let tilt = ground_pose(0.25);
+        for (type_id, color) in [
+            ("VPLDEFAULT", None),
+            ("VPLLIGHT", Some(40)),
+            ("VPLDARK", Some(200)),
+            ("VPLINVALID", None),
+            ("VPLMISSING", None),
+        ] {
+            let key = UnitSpriteKey {
+                type_id: type_id.into(),
+                ..ground_key(VxlLayer::Body)
+            };
+            let model = UnitModel::load(&assets, type_id, Some(&rules)).unwrap();
+            let (stable, _) = model
+                .render(&key, Some(&stock), None, &mut None, false)
+                .unwrap();
+            let (posed, _) = model
+                .render_pose(&key, Some(&stock), tilt, false, None, false)
+                .unwrap();
+            if let Some(color) = color {
+                for pixels in [&stable.palette_indices, &posed.palette_indices] {
+                    assert!(pixels.contains(&color));
+                    assert!(pixels.iter().all(|&index| index == 0 || index == color));
+                }
+            } else {
+                let expected = reference.get_or_insert_with(|| {
+                    (
+                        stable.palette_indices.clone(),
+                        posed.palette_indices.clone(),
+                    )
+                });
+                assert_eq!(stable.palette_indices, expected.0);
+                assert_eq!(posed.palette_indices, expected.1);
+            }
+            let entry = cache
+                .render(&assets, Some(&rules), &key, tilt, false)
+                .unwrap();
+            assert_eq!(cache.texels(entry), posed.palette_indices);
+            entries.push((entry, posed.palette_indices));
+        }
+        let image_page = &cache.pages[entries[0].0.page];
+        assert_eq!(image_page.images.len(), entries.len());
+        assert!(image_page.images.iter().all(|image| matches!(
+            image.pixels,
+            PagePixels::Gpu {
+                image: GpuImage::Paint { .. },
+                ..
+            }
+        )));
+        let gpu = Gpu::new();
+        let batch = BatchRenderer::new_with_device(
+            &gpu.device,
+            &gpu.queue,
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+        );
+        cache.submit(&gpu.device, &gpu.queue, &batch);
+        for (entry, expected) in entries {
+            let texture = cache.page_texture(entry.page).unwrap();
+            let corner = entry
+                .uv_origin
+                .map(|uv| (uv * PAGE_SIZE as f32).round() as u32);
+            let actual =
+                gpu.read_uint_texels(&texture.view, corner, entry.pixel_size.map(|v| v as u32));
+            assert_eq!(actual, expected);
+        }
     }
 
     fn assert_same_entry(actual: UnitSpriteEntry, expected: UnitSpriteEntry) {

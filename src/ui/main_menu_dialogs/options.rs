@@ -77,13 +77,7 @@ pub(crate) const HAS_MODS: bool = !BROWSER;
 /// none.
 pub(crate) const HAS_SET_WINDOW_SIZE: bool = !BROWSER && !cfg!(target_os = "android");
 
-/// The `[VERA] Ares=` list's rows, top to bottom; the first is the default.
-pub(crate) fn ares_choices() -> Vec<crate::util::ares_launch::AresSetting> {
-    use crate::util::ares_launch::AresSetting;
-    vec![AresSetting::Auto, AresSetting::On, AresSetting::Off]
-}
-
-/// The `[VERA] Ares=` list's row text.
+/// Ares policy text for network compatibility diagnostics.
 pub(crate) fn ares_label(setting: crate::util::ares_launch::AresSetting) -> String {
     use crate::util::ares_launch::AresSetting;
     crate::i18n::tr(match setting {
@@ -161,76 +155,6 @@ pub(crate) fn zoom_label(zoom: Zoom, (width, height): (u32, u32), original_shape
         ),
     }
 }
-
-/// `[VERA] GraphicsAPI=` selects the renderer at startup. With `auto`, the
-/// Windows startup record can switch between Vulkan and DirectX 12 after a
-/// failed start (`app::persistence::startup_backend`). `opengl` requests the
-/// desktop OpenGL compatibility renderer. wgpu's `WGPU_BACKEND` environment
-/// variable takes precedence. The Options window's Display page lists it
-/// where it chooses anything ([`HAS_GRAPHICS_API`]); a pick applies at the
-/// next start.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum GraphicsApi {
-    #[default]
-    Auto,
-    Vulkan,
-    DirectX12,
-    OpenGl,
-}
-
-impl GraphicsApi {
-    /// The list's rows, top to bottom; the first is the default. DirectX 12
-    /// stands before Vulkan as the one a Windows player reaches for.
-    const ALL: [Self; 4] = [Self::Auto, Self::DirectX12, Self::Vulkan, Self::OpenGl];
-
-    pub(crate) fn from_ini_value(value: &str) -> Self {
-        match value.trim().to_ascii_lowercase().as_str() {
-            "vulkan" | "vk" => Self::Vulkan,
-            "dx12" | "directx12" | "directx 12" | "d3d12" => Self::DirectX12,
-            "opengl" => Self::OpenGl,
-            _ => Self::Auto,
-        }
-    }
-
-    pub(crate) fn ini_value(self) -> &'static str {
-        match self {
-            Self::Auto => "auto",
-            Self::Vulkan => "vulkan",
-            Self::DirectX12 => "dx12",
-            Self::OpenGl => "opengl",
-        }
-    }
-
-    /// The API asked for alone, when the key names one.
-    pub(crate) fn backend(self) -> Option<wgpu::Backend> {
-        match self {
-            Self::Auto => None,
-            Self::Vulkan => Some(wgpu::Backend::Vulkan),
-            Self::DirectX12 => Some(wgpu::Backend::Dx12),
-            Self::OpenGl => Some(wgpu::Backend::Gl),
-        }
-    }
-
-    /// The list's rows, top to bottom.
-    pub(crate) fn choices() -> Vec<Self> {
-        Self::ALL.to_vec()
-    }
-
-    /// The row's text.
-    pub(crate) fn label(self) -> String {
-        crate::i18n::tr(match self {
-            Self::Auto => "VERA:GraphicsApiAuto",
-            Self::DirectX12 => "VERA:GraphicsApiDirectX12",
-            Self::Vulkan => "VERA:GraphicsApiVulkan",
-            Self::OpenGl => "VERA:GraphicsApiOpenGl",
-        })
-    }
-}
-
-/// The Graphics API list is on the Display page where the key chooses
-/// anything: Windows, with Vulkan and DirectX 12 to choose between and an
-/// OpenGL compatibility mode. Metal and the browser have one renderer each.
-pub(crate) const HAS_GRAPHICS_API: bool = cfg!(target_os = "windows");
 
 /// The Output Device list: the desktop builds pick among the system's playback
 /// devices. The browser build plays through the browser's own output.
@@ -845,9 +769,6 @@ pub(crate) enum LauncherComboId {
     /// VERA's interface language. Its rows are each language's own name for
     /// itself, so they need no translation.
     Language,
-    /// The Ares extension setting, from the next start
-    /// (`util::ares_launch::AresSetting`).
-    Ares,
     /// The Kratos extension setting, from the next start
     /// (`util::kratos_launch::KratosSetting`).
     Kratos,
@@ -857,9 +778,7 @@ pub(crate) enum LauncherComboId {
     /// The Phobos extension setting, from the next start
     /// (`util::phobos_launch::PhobosSetting`).
     Phobos,
-    /// The `[VERA] GraphicsAPI=` list: the renderer, from the next start;
-    /// on the page where it chooses anything ([`HAS_GRAPHICS_API`]).
-    GraphicsApi,
+    VoxelCache,
     /// The `[VERA] AudioOutput=` list: the system default, or one playback
     /// device; applied at once ([`HAS_AUDIO_OUTPUT`]).
     AudioOutput,
@@ -1112,13 +1031,12 @@ impl Setting {
     }
 
     /// Whether this build has it: the browser's has no VSync, High Refresh
-    /// Rate or HD Map Previews, and only Windows has a Graphics API to pick.
+    /// Rate or HD Map Previews.
     const fn available(self) -> bool {
         match self {
             Self::Checkbox(
                 LauncherCheckboxId::VSync | LauncherCheckboxId::HighRefreshRateInBattle,
             ) => HAS_VSYNC,
-            Self::List(LauncherComboId::GraphicsApi) => HAS_GRAPHICS_API,
             Self::List(LauncherComboId::AudioOutput) => HAS_AUDIO_OUTPUT,
             Self::Checkbox(LauncherCheckboxId::HdMapPreviews) => HAS_HD_MAP_PREVIEWS,
             _ => true,
@@ -1171,7 +1089,6 @@ pub(crate) const ROWS: &[Row] = {
     &[
         row!(Display, List(Zoom), "Zoom"),
         row!(Display, List(Display), "Display"),
-        row!(Display, List(GraphicsApi), "GraphicsApi"),
         row!(Display, List(ColorVision), "ColorVision"),
         row!(Display, Slider(HouseColorStrength), "HouseColorStrength"),
         row!(
@@ -1205,7 +1122,6 @@ pub(crate) const ROWS: &[Row] = {
         row!(Gameplay, Checkbox(AutoRepair), "AutoRepair"),
         #[cfg(target_os = "android")]
         row!(Gameplay, Checkbox(Ra2Mode), "Ra2Mode"),
-        row!(Gameplay, List(Ares), "AresSetting"),
         row!(Gameplay, List(Kratos), "KratosSetting"),
         row!(Extensions, List(Npatch), "NPatchSetting"),
         row!(Extensions, List(Phobos), "PhobosSetting"),
@@ -1286,6 +1202,7 @@ pub(crate) const ROWS: &[Row] = {
         row!(General, List(Language), "Language"),
         // VERA's HD art switch; Display is full at 640x480.
         row!(General, List(HdLook), "HdLook"),
+        row!(General, List(VoxelCache), "VoxelCache"),
         row!(General, Checkbox(YrOriginalStyle), "YrOriginalStyle"),
         row!(
             General,
@@ -1420,14 +1337,11 @@ pub(crate) enum LauncherOptionsEvent {
     SidebarColumnsSelected(SidebarColumns),
     HealthBarModeSelected(HealthBarMode),
     /// Played from the next start.
-    AresSelected(crate::util::ares_launch::AresSetting),
-    /// Played from the next start.
     KratosSelected(crate::util::kratos_launch::KratosSetting),
     NpatchSelected(crate::util::npatch_launch::NpatchSetting),
     /// Played from the next start.
     PhobosSelected(crate::util::phobos_launch::PhobosSetting),
-    /// The `[VERA] GraphicsAPI=` list's pick, read at the next start.
-    GraphicsApiSelected(GraphicsApi),
+    VoxelCacheSelected(VoxelCacheMode),
     ColorVisionModeSelected(ColorVisionMode),
     /// The HD art list's pick, applied to the next frame.
     HdLookSelected(HdLook),
@@ -1479,6 +1393,13 @@ pub(crate) struct LauncherOptionsFrameOutput {
     pub(crate) check_for_updates: bool,
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum VoxelCacheMode {
+    Compatibility,
+    #[default]
+    Performance,
+}
+
 /// The dialog's values: a state per box and a position per slider, indexed by
 /// their ids, and the lists' choices. Zoom, Display and Language live on the
 /// dialog, which knows their choices.
@@ -1492,12 +1413,11 @@ pub(crate) struct LauncherOptionsValues {
     pub(crate) sidebar: SidebarSize,
     pub(crate) sidebar_columns: SidebarColumns,
     pub(crate) health_bars: HealthBarMode,
-    pub(crate) ares: crate::util::ares_launch::AresSetting,
     pub(crate) kratos: crate::util::kratos_launch::KratosSetting,
     pub(crate) npatch: crate::util::npatch_launch::NpatchSetting,
     pub(crate) phobos: crate::util::phobos_launch::PhobosSetting,
     /// The Graphics API list's choice; it applies from the next start.
-    pub(crate) graphics_api: GraphicsApi,
+    pub(crate) voxel_cache_mode: VoxelCacheMode,
     pub(crate) color_vision: ColorVisionMode,
     /// Whether HD art is on.
     pub(crate) hd_look: HdLook,
@@ -1528,11 +1448,10 @@ impl Default for LauncherOptionsValues {
             sidebar: SidebarSize::default(),
             sidebar_columns: SidebarColumns::default(),
             health_bars: HealthBarMode::default(),
-            ares: Default::default(),
             kratos: Default::default(),
             npatch: Default::default(),
             phobos: Default::default(),
-            graphics_api: GraphicsApi::default(),
+            voxel_cache_mode: VoxelCacheMode::default(),
             color_vision: ColorVisionMode::default(),
             hd_look: HdLook::default(),
             hd_look_available: false,
@@ -1971,11 +1890,10 @@ impl OptionsDialogState {
             E::SidebarSelected(size) => v.sidebar = *size,
             E::SidebarColumnsSelected(columns) => v.sidebar_columns = *columns,
             E::HealthBarModeSelected(mode) => v.health_bars = *mode,
-            E::AresSelected(setting) => v.ares = *setting,
             E::KratosSelected(setting) => v.kratos = *setting,
             E::NpatchSelected(setting) => v.npatch = *setting,
             E::PhobosSelected(setting) => v.phobos = *setting,
-            E::GraphicsApiSelected(api) => v.graphics_api = *api,
+            E::VoxelCacheSelected(mode) => v.voxel_cache_mode = *mode,
             E::ColorVisionModeSelected(mode) => v.color_vision = *mode,
             E::HdLookSelected(look) => v.hd_look = *look,
             E::DisplaySelected(display) if *display == self.display => return,
@@ -2259,16 +2177,14 @@ mod tests {
         assert_eq!(count(|s| matches!(s, Setting::Checkbox(_))), boxes);
         // Every slider but Game Speed and Sidebar Columns, whose slider only
         // the launcher's Enhancements page shows (`shell::launcher_pages`);
-        // these pages keep its list. All eight lists, and Graphics API and
-        // Output Device where the build has them.
+        // these pages keep its list.
         assert_eq!(
             count(|s| matches!(s, Setting::Slider(_))),
             LauncherTrackbarId::COUNT - 2
         );
         assert_eq!(
             count(|s| matches!(s, Setting::List(_))),
-            // HD art's list included.
-            10 + usize::from(HAS_GRAPHICS_API) + usize::from(HAS_AUDIO_OUTPUT)
+            10 + usize::from(HAS_AUDIO_OUTPUT)
         );
         for (index, setting) in placed.iter().enumerate() {
             assert!(!placed[index + 1..].contains(setting), "{setting:?}");

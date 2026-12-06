@@ -1,7 +1,9 @@
 //! Shared physical voxel slots, resolved from the retained native model plan.
 //! Rules owns reads/generations; this immutable catalog owns parsed libraries.
 use super::voxel_model_plan::{LibraryKind, LibraryRequest, ModelPair, ModelSlots, ResolvedPlan};
-use crate::assets::{asset_manager::AssetManager, hva_file::HvaFile, vxl_file::VxlFile};
+use crate::assets::{
+    asset_manager::AssetManager, hva_file::HvaFile, vpl_file::VplFile, vxl_file::VxlFile,
+};
 use crate::rules::{
     object_type::ObjectCategory,
     ruleset::{RuleSet, TypeHandle},
@@ -59,8 +61,14 @@ pub struct LoadedVoxelModel {
     barrel: Option<VoxelPart>,
     indexed: Vec<(Option<VoxelPart>, Option<VoxelPart>)>,
     declared: Option<Arc<DeclaredModel>>,
+    /// Rendering only. The simulation's voxel identities omit lighting.
+    custom_vpl: Option<Arc<VplFile>>,
 }
 impl LoadedVoxelModel {
+    pub fn custom_vpl(&self) -> Option<&Arc<VplFile>> {
+        self.custom_vpl.as_ref()
+    }
+
     /// VERA-only, experimental (`docs/en/picture-model-art.md`): the model a
     /// type whose art declares `Model=` draws instead of its VXL parts, which
     /// are then all `None`. Present only when the model was admitted.
@@ -200,13 +208,13 @@ fn fnv1a64(bytes: &[u8]) -> u64 {
 /// `5F8110`. The model is admitted when the file decodes, has a `body` node
 /// with a forward length and, for a unit that loads indexed guns
 /// (`5F865F`), a `turretN` node for each of its first `TurretCount=` guns
-/// (at most 18): a missing one fails the whole load, as a missing indexed
-/// TUR VXL clears the main model at `5F8ACB`. Barrels and an ordinary
-/// turret are optional, as their VXL files are. Refusals are logged.
-/// `object` is None for art that is not a type's own voxel body (building
-/// guns, voxel projectiles, debris), which needs no indexed nodes.
+/// (up to 18 in stock or 127 with Ares). A missing indexed turret fails the
+/// whole load, just as a missing indexed TUR VXL clears the main model at
+/// `5F8ACB`. Barrels and an ordinary turret are optional. Refusals are logged.
+/// `object` pairs a voxel type with the Rules reading mode. It is None for
+/// standalone guns, projectiles and debris, which need no indexed nodes.
 fn admit_declared_model(
-    object: Option<&crate::rules::object_type::ObjectType>,
+    object: Option<(&crate::rules::object_type::ObjectType, bool)>,
     section: &str,
     decl: &crate::rules::art_data::ModelDecl,
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
@@ -296,14 +304,15 @@ fn admit_declared_model(
         );
         return None;
     };
-    let indexed = object.filter(|object| {
+    let indexed = object.filter(|(object, _)| {
         object.category == ObjectCategory::Vehicle
             && object.has_turret
             && object.turret_count > 0
             && !object.is_gattling
     });
-    if let Some(object) = indexed {
-        let count = object.turret_count.clamp(0, 18) as u32;
+    if let Some((object, ares)) = indexed {
+        let count =
+            super::voxel_model_plan::indexed_gun_slot_count(object.turret_count, ares) as u32;
         if let Some(missing) = (0..count).find(|&i| model.part(ModelPart::Turret(i)).is_none()) {
             log::warn!(
                 "[{section}] Model={} has no turret{missing} node for TurretCount={}; \
@@ -324,7 +333,9 @@ fn admit_declared_model(
         }
     }
     let no_spawn_alt = object
-        .is_some_and(|object| object.category == ObjectCategory::Vehicle && object.no_spawn_alt())
+        .is_some_and(|(object, _)| {
+            object.category == ObjectCategory::Vehicle && object.no_spawn_alt()
+        })
         .then(|| no_spawn_alt_model(section, decl, half_sizes, assets))
         .flatten()
         .map(Arc::new);
@@ -662,7 +673,21 @@ fn model(
             })
             .collect(),
         declared: None,
+        custom_vpl: None,
     }
+}
+
+fn load_custom_vpl(assets: &AssetManager, name: &str) -> Option<Arc<VplFile>> {
+    let failure = match assets.get_ref(name) {
+        Some(bytes) => match VplFile::from_bytes(bytes) {
+            Ok(vpl) if vpl.num_sections > 0 => return Some(Arc::new(vpl)),
+            Ok(_) => "no lighting pages".to_owned(),
+            Err(error) => error.to_string(),
+        },
+        None => "asset not found".to_owned(),
+    };
+    log::warn!("VoxelVPL={name}: {failure}; using VOXELS.VPL");
+    None
 }
 
 #[derive(Debug, Default, Clone)]
@@ -783,7 +808,13 @@ impl VoxelAssetCatalog {
             else {
                 continue;
             };
-            let admitted = admit_declared_model(Some(object), section, decl, &mut decoded, assets);
+            let admitted = admit_declared_model(
+                Some((object, rules.ares_form())),
+                section,
+                decl,
+                &mut decoded,
+                assets,
+            );
             folder.note_stand_in(
                 &decl.file,
                 admitted
@@ -942,11 +973,12 @@ impl VoxelAssetCatalog {
                 }
             })
         });
+        let mut custom_vpls = BTreeMap::new();
         let models: BTreeMap<_, _> = rules
             .all_objects()
             .map(|object| {
                 let key = (object.category, object.id.to_ascii_uppercase());
-                let loaded = match declared.get(&key) {
+                let mut loaded = match declared.get(&key) {
                     Some(declared) => LoadedVoxelModel {
                         declared: declared.clone(),
                         ..Default::default()
@@ -961,6 +993,17 @@ impl VoxelAssetCatalog {
                     }
                     None => model(&object.voxel_model_slots, &plan, &libraries),
                 };
+                if let Some(name) = object.voxel_vpl.as_ref()
+                    && (loaded.main.is_some()
+                        || loaded.auxiliary.is_some()
+                        || loaded.barrel.is_some()
+                        || !loaded.indexed.is_empty())
+                {
+                    loaded.custom_vpl = custom_vpls
+                        .entry(name.to_ascii_uppercase())
+                        .or_insert_with_key(|name| load_custom_vpl(assets, name))
+                        .clone();
+                }
                 (key, loaded)
             })
             .collect();

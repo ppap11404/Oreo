@@ -26,7 +26,8 @@
 //! `0x00661530`'s encoding, one byte per nonzero pixel and two per run of up
 //! to 255 zeros (`0x006C89E0`). A store that does not fit frees all four
 //! caches of every type and rewinds the pool (`0x005F99E0`, from `0x00706AE0`
-//! and `0x00706E38`), then stores again.
+//! and `0x00706E38`), then stores again. VERA's compatibility mode uses this
+//! budget; performance mode gives the same cache more room.
 //!
 //! Every render, cached or not, runs on the renderer's shared buffers
 //! (`0x00753E00`): its first call (`0x008467E0`) clears the colour buffer
@@ -71,6 +72,7 @@ use super::vxl_raster::DepthMap;
 
 /// `0x0040F270`'s pool size.
 pub const POOL_BYTES: u32 = 4_000_000;
+const PERFORMANCE_POOL_BYTES: u32 = 10 * POOL_BYTES;
 
 /// One of an ObjectType's four voxel image caches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -145,6 +147,7 @@ pub struct VoxelImageCache {
     use_buffer: bool,
     /// Pool bytes the stored images take.
     pool_used: u32,
+    pool_limit: u32,
     images: LookupMap<VoxelImageKey, CachedDraw>,
     /// Pool flushes so far; derived image stores keyed on it drop older fills.
     flushes: u32,
@@ -162,6 +165,7 @@ impl Default for VoxelImageCache {
         Self {
             use_buffer: false,
             pool_used: 0,
+            pool_limit: PERFORMANCE_POOL_BYTES,
             images: Default::default(),
             flushes: 0,
             depth: vec![0; 65536]
@@ -192,6 +196,19 @@ fn rect_addresses([x, y, width, height]: [i32; 4]) -> impl Iterator<Item = std::
 }
 
 impl VoxelImageCache {
+    /// Apply the local cache budget before drawing the next frame. Growing the
+    /// budget keeps existing images; shrinking flushes if they no longer fit.
+    pub(crate) fn set_performance_mode(&mut self, enabled: bool) {
+        self.pool_limit = if enabled {
+            PERFORMANCE_POOL_BYTES
+        } else {
+            POOL_BYTES
+        };
+        if self.pool_used > self.pool_limit {
+            self.flush_images();
+        }
+    }
+
     /// A part draw through `0x00706640` keyed `image`: on a hit, the stored
     /// image. On a miss it renders an image `size` (width, height) pixels
     /// in the current style with the drawn `pitch` and stores what `render`
@@ -311,15 +328,19 @@ impl VoxelImageCache {
     /// `0x006C89E0` fails when the image does not fit; the caller then frees
     /// every cache (`0x005F99E0`) and stores again (`0x00706AD5..0x00706B0A`).
     fn store(&mut self, image: VoxelImageKey, drawn: CachedDraw, bytes: u32) {
-        if self.pool_used.saturating_add(bytes) > POOL_BYTES {
-            self.images.clear();
-            self.pool_used = 0;
-            self.flushes += 1;
+        if self.pool_used.saturating_add(bytes) > self.pool_limit {
+            self.flush_images();
         }
         // An image larger than the whole pool is stored as null and never
         // drawn again natively; a VERA image never approaches that size.
-        self.pool_used = self.pool_used.saturating_add(bytes).min(POOL_BYTES);
+        self.pool_used = self.pool_used.saturating_add(bytes).min(self.pool_limit);
         self.images.insert(image, drawn);
+    }
+
+    fn flush_images(&mut self) {
+        self.images.clear();
+        self.pool_used = 0;
+        self.flushes += 1;
     }
 
     /// A new scenario reads its types again, and `TechnoTypeClass::ReadINI`

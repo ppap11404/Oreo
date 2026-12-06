@@ -580,6 +580,32 @@ fn shaped_sprites_use_original_gradient_seed() {
 
 #[test]
 #[ignore = "requires a wgpu adapter; run explicitly"]
+fn wide_building_depth_admits_foreground_sprites_above_its_footprint_edge() {
+    use super::native_z::Z_GRADIENT_BUILDING_FOUNDATION_FLAG;
+
+    let gpu = Gpu::new();
+    let mut building = Layer::solid(Shader::SpriteWrite, BLUE, 0.0);
+    building.instance.z_gradient = ZGradient::Vertical as u32;
+    building.instance.zshape_origin = [4.0, 4.0];
+
+    let front = Layer::solid(Shader::SpriteRead, RED, -6.0);
+    let shadow = Layer::solid(Shader::SpriteRead, GREEN, -4.0);
+    let control = gpu.render(&[building.clone(), front.clone()]);
+    building.instance.z_gradient |= Z_GRADIENT_BUILDING_FOUNDATION_FLAG;
+    building.instance.draw_state.fx_params[2] = shadow.instance.z_adjust;
+    let foreground = gpu.render(&[building.clone(), front]);
+    let shadowed = gpu.render(&[building, shadow]);
+
+    for x in [0, 4, 7] {
+        let row = SIDE as usize + x;
+        assert_eq!(control[row], BLUE);
+        assert_eq!(foreground[row], RED);
+        assert_eq!(shadowed[row], BLUE);
+    }
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter; run explicitly"]
 fn depth_sprite_preserves_batch_tint_and_opacity() {
     let gpu = Gpu::new();
     let mut ordinary = Layer::solid(Shader::Batch, [120, 160, 200, 255], -8.0);

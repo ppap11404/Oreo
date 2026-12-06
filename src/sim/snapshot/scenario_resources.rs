@@ -120,11 +120,12 @@ impl SavedScenarioResources {
     /// Rules have been projected; the map owner admits its saved values here.
     /// Resident assets and live-cell selector admission follow dynamic restore.
     pub fn into_restored_parts(
-        self,
+        mut self,
         rules: RuleSet,
         dummy: SharedCellDummy,
     ) -> Result<(SimResources, ProcessedRulesLayers, SavedMapMetadata), SavedTerrainError> {
         let terrain = self.terrain.restore_values(dummy)?;
+        self.map.basic.show_fps = self.map.source.show_fps;
         Ok((
             SimResources {
                 rules,
@@ -197,6 +198,7 @@ impl SavedMapMetadata {
             source: SavedMapSource {
                 identity: source.clone(),
                 bundled_ice: false,
+                show_fps: basic.show_fps,
             },
             basic: basic.clone(),
             ranking: ranking.clone(),
@@ -276,6 +278,8 @@ struct SavedMapSource {
     identity: crate::map::source::LoadedMapSource,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     bundled_ice: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    show_fps: Option<bool>,
 }
 
 /// Source identity already has a tagged diagnostic JSON representation. Keep
@@ -303,6 +307,7 @@ mod source_identity {
             return Ok(SavedMapSource {
                 identity: crate::map::source::LoadedMapSource::LegacyFallback { label: json },
                 bundled_ice: false,
+                show_fps: None,
             });
         }
         serde_json::from_str(&json).map_err(serde::de::Error::custom)
@@ -362,7 +367,10 @@ mod tests {
             SavedMapMetadata::capture(
                 123,
                 &source,
-                &Default::default(),
+                &crate::map::basic::BasicSection {
+                    show_fps: Some(true),
+                    ..Default::default()
+                },
                 &Default::default(),
                 &Default::default(),
                 &[],
@@ -393,9 +401,10 @@ mod tests {
             .project_saved_scenario_rules(restored.processed_rules())
             .unwrap();
         assert_eq!(rules.simulation_config_hash(), expected_hash);
-        let (restored, processed, _) = restored
+        let (restored, processed, map) = restored
             .into_restored_parts(rules, SharedCellDummy::fresh())
             .unwrap();
+        assert_eq!(map.basic().show_fps, Some(true));
         assert_eq!(
             restored.terrain_template.unwrap().cells(),
             resources.terrain_template.as_ref().unwrap().cells()

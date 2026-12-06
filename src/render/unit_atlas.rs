@@ -23,6 +23,7 @@ use crate::util::lookup_hash::LookupMap;
 use crate::util::time::Instant;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
 
 #[path = "unit_shadow_cache.rs"]
 mod shadow_cache;
@@ -1356,6 +1357,7 @@ fn part_native_draw_bounds(
 /// it. They are named by [`crate::rules::voxel_frame_catalog::voxel_image_id`].
 pub(crate) struct UnitModel {
     type_id: String,
+    pub(super) custom_vpl: Option<Arc<VplFile>>,
     /// Buildings have an SHP hull and only fill their native gun slots.
     body: Option<VoxelPart>,
     /// One pair per native turret index; the body is parsed and stored once.
@@ -1498,6 +1500,7 @@ impl UnitModel {
         };
         Some(Self {
             type_id: type_id.into(),
+            custom_vpl: model.custom_vpl().cloned(),
             body,
             guns,
             shadow: rules.and_then(|rules| ShadowModel::for_type(rules, type_id)),
@@ -1563,6 +1566,7 @@ impl UnitModel {
             return None;
         }
         let params = key.raster_params(None, true);
+        let vpl = self.custom_vpl.as_deref().or(vpl);
         let raster =
             vxl_raster::BufferedVoxelRaster::prepare(body.vxl(), body.hva(), &params, vpl)?;
         let bounds = self.native_draw_bounds(&params, key.layer, key.turret_index);
@@ -1583,6 +1587,7 @@ impl UnitModel {
         depth: Option<&mut vxl_raster::DepthMap>,
         hd: bool,
     ) -> Option<(VxlSprite, Option<[i32; 4]>)> {
+        let vpl = self.custom_vpl.as_deref().or(vpl);
         let (turret, barrel) = self.gun_parts(key.turret_index);
         if (key.layer == VxlLayer::Turret && turret.is_none())
             || (key.layer == VxlLayer::Barrel && barrel.is_none())
@@ -1743,6 +1748,7 @@ impl UnitModel {
         depth: Option<&mut vxl_raster::DepthMap>,
         hd: bool,
     ) -> Option<(VxlSprite, Option<[i32; 4]>)> {
+        let vpl = self.custom_vpl.as_deref().or(vpl);
         let (layers, params, bounds) = self.pose_draw(key, tilt, depth_tested)?;
         Some((composite_parts(&layers, &params, vpl, depth, hd), bounds))
     }
@@ -1758,6 +1764,7 @@ impl UnitModel {
         depth_tested: bool,
         hd: bool,
     ) -> Option<(vxl_raster::VoxelImage<'_>, Option<[i32; 4]>)> {
+        let vpl = self.custom_vpl.as_deref().or(vpl);
         let (layers, params, bounds) = self.pose_draw(key, tilt, depth_tested)?;
         let image = match layers[..] {
             [(vxl, hva)] => vxl_raster::voxel_image(vxl, hva, &params, vpl, hd),
@@ -2081,7 +2088,7 @@ pub(crate) fn composite_parts(
 /// Each layer's per-pixel depth is compared against the shared depth buffer,
 /// so turret voxels behind the body are correctly occluded (and vice versa).
 /// Pixels are palette indices (1 byte each); byte 0 = transparent.
-fn composite_vxl_layers(layers: &[VxlSprite]) -> VxlSprite {
+pub(crate) fn composite_vxl_layers(layers: &[VxlSprite]) -> VxlSprite {
     if layers.is_empty() {
         return VxlSprite {
             palette_indices: vec![0],

@@ -14,7 +14,7 @@ fn release_note_sits_on_the_bottom_edge_and_the_counter_stacks_on_it() {
     detail.throttle_tail(60 << 4);
     let fps = fps_text(detail.frame_rate(), detail.average_frame_rate());
 
-    let lines = place_lines(Some("Beta 3"), Some(fps), 568, |text| {
+    let lines = place_lines(Some("Beta 3"), Some(fps), None, (800, 568), |text| {
         [text.len() as i32 * 7, 17]
     });
 
@@ -34,5 +34,22 @@ fn release_note_sits_on_the_bottom_edge_and_the_counter_stacks_on_it() {
                 fill: [0, 534, 140, 17],
             },
         ]
+    );
+}
+
+#[test]
+fn render_fps_stacks_above_the_existing_lines_with_a_margin() {
+    let lines = place_lines(Some("Beta 3"), None, Some(73.2), (800, 568), |text| {
+        [text.len() as i32 * 7, 17]
+    });
+
+    assert_eq!(
+        lines[1],
+        PlacedLine {
+            text: "73 FPS".into(),
+            rgb: [255, 255, 255],
+            at: [13, 523],
+            fill: [8, 520, 52, 23],
+        }
     );
 }

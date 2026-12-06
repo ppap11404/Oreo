@@ -100,6 +100,16 @@ pub(crate) struct GenericLoadInput {
     pub no_spawn_alt: bool,
 }
 
+/// Ares replaces the original 18-entry indexed turret and barrel arrays
+/// (hooks 5F865F and 5F887B) and supports TurretCount up to 127.
+fn indexed_gun_slot_limit(ares: bool) -> usize {
+    if ares { 127 } else { 18 }
+}
+
+pub(crate) fn indexed_gun_slot_count(count: i32, ares: bool) -> usize {
+    (count.max(0) as usize).min(indexed_gun_slot_limit(ares))
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct VoxelModelPlan {
     conditions: Vec<Condition>,
@@ -410,9 +420,8 @@ impl VoxelModelPlan {
                 failed = self.or(failed, e);
             }
         } else if indexed {
-            // Original arrays hold18 entries; larger counts address other native
-            // storage. Omit unsafe alias writes under the existing indexed policy.
-            let count = usize::try_from(input.turret_count).unwrap_or(0).min(18);
+            let count =
+                indexed_gun_slot_count(input.turret_count, crate::rules::ares_switch::ares_way());
             slots
                 .indexed
                 .resize_with(slots.indexed.len().max(count), ModelGunSlots::default);
@@ -522,7 +531,7 @@ impl VoxelModelPlan {
         }) && self.allocations.iter().all(|a| a.retired < conditions)
     }
 
-    pub(crate) fn valid_slots(&self, slots: &ModelSlots) -> bool {
+    pub(crate) fn valid_slots(&self, slots: &ModelSlots, ares: bool) -> bool {
         fn valid(plan: &VoxelModelPlan, id: u32, kind: LibraryKind) -> bool {
             match plan.references.get(id as usize) {
                 Some(Reference::Null) => true,
@@ -534,7 +543,7 @@ impl VoxelModelPlan {
                 None => false,
             }
         }
-        slots.indexed.len() <= 18
+        slots.indexed.len() <= indexed_gun_slot_limit(ares)
             && [&slots.main, &slots.auxiliary, &slots.barrel]
                 .into_iter()
                 .chain(

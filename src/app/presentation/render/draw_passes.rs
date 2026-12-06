@@ -76,8 +76,6 @@ pub(super) struct DrawPassData<'a> {
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     pub reshade_lasers: &'a [crate::render::reshade::Quad],
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    pub reshade_terrain_walk: &'a [u32],
-    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     pub reshade_seconds: f32,
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     pub qgr_emitters: &'a [crate::render::reshade_qgr::Emitter],
@@ -479,6 +477,23 @@ pub(super) fn dispatch_draw_passes(
             settings,
         ),
     );
+    let tactical = [tac_x, tac_y, tac_w, tac_h];
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    let water = renderer.reshade.as_ref().and_then(|effects| {
+        let water = effects.water()?;
+        let camera = renderer.batch_renderer.camera_uniform();
+        if camera._pad > 0.5 {
+            return None;
+        }
+        let atlas = match_state.match_presentation.tile_atlas.as_ref()?;
+        let tiles = pool.get("terrain")?;
+        let bounds = crate::render::reshade_water::water_bounds(data.terrain, camera, tactical)?;
+        Some((effects, water, atlas, tiles, bounds))
+    });
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    let ground_only = water.is_some();
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+    let ground_only = false;
     let ground = GroundFrame {
         terrain: data.terrain,
         smudge: data.smudge,
@@ -488,16 +503,25 @@ pub(super) fn dispatch_draw_passes(
         let presentation = &match_state.match_presentation;
         let batch = &renderer.batch_renderer;
         let overlay_atlas = presentation.overlay_atlas.as_ref();
+        let mut streams = TERRAIN_STREAMS.map(|stream| pool.generation(stream));
+        if ground_only {
+            streams[2..].fill(0);
+        }
         let inputs = TerrainInputs {
-            streams: TERRAIN_STREAMS.map(|stream| pool.generation(stream)),
+            streams,
+            ground_only,
             camera: batch.camera_uniform(),
             camera_group: batch.camera_bind_group().clone(),
             a_plane: presentation
                 .shroud_buffer
                 .as_ref()
                 .map_or(0, |shroud| shroud.generation()),
-            tactical: [tac_x, tac_y, tac_w, tac_h],
-            fogged_sources: fogged_sources(presentation, batch, &data.fogged_objects.runs),
+            tactical,
+            fogged_sources: if ground_only {
+                Vec::new()
+            } else {
+                fogged_sources(presentation, batch, &data.fogged_objects.runs)
+            },
             atlases: [
                 presentation
                     .tile_atlas
@@ -519,9 +543,16 @@ pub(super) fn dispatch_draw_passes(
             ],
             targets: [view.texture().clone(), world_depth.texture().clone()],
         };
-        let draws = TerrainDraws {
-            cell_bodies: data.cell_body_draws,
-            fogged_runs: &data.fogged_objects.runs,
+        let draws = if ground_only {
+            TerrainDraws {
+                cell_bodies: &[],
+                fogged_runs: &[],
+            }
+        } else {
+            TerrainDraws {
+                cell_bodies: data.cell_body_draws,
+                fogged_runs: &data.fogged_objects.runs,
+            }
         };
         renderer
             .terrain_picture
@@ -544,7 +575,7 @@ pub(super) fn dispatch_draw_passes(
     };
     pass.set_scissor_rect(tac_x, tac_y, tac_w, tac_h);
 
-    for [x, y, width, height] in terrain_step.ground_areas([tac_x, tac_y, tac_w, tac_h]) {
+    for [x, y, width, height] in terrain_step.ground_areas(tactical) {
         if width == 0 || height == 0 {
             continue;
         }
@@ -572,7 +603,39 @@ pub(super) fn dispatch_draw_passes(
             pass = begin_main_load_pass(encoder, view, &world_depth);
             pass.set_scissor_rect(tac_x, tac_y, tac_w, tac_h);
         }
+    }
 
+    let keep_layer = matches!(
+        terrain_step,
+        TerrainStep::Draw {
+            keep_whole: true, ..
+        }
+    );
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    if let Some((effects, water, atlas, tiles, bounds)) = water {
+        drop(pass);
+        if keep_layer {
+            renderer.terrain_picture.keep(renderer.gpu.device(), encoder);
+        }
+        water.encode(
+            effects,
+            renderer.gpu.device(),
+            encoder,
+            view.texture(),
+            tactical,
+            bounds,
+            &renderer.batch_renderer,
+            atlas,
+            tiles,
+            pool.generation("terrain"),
+            ground.a_plane.map_or(0, |shroud| shroud.generation()),
+            data.reshade_seconds,
+        );
+        pass = begin_main_load_pass(encoder, view, &world_depth);
+        pass.set_scissor_rect(tac_x, tac_y, tac_w, tac_h);
+    }
+
+    if terrain_step != TerrainStep::Restore || ground_only {
         // Native base terrain 0x006D3470 calls FoggedObject::DrawAll
         // (0x004D1890) after the tiles and smudges and before the cell
         // content (0x006D3290) and the live Building sweep (0x006D9920).
@@ -630,48 +693,13 @@ pub(super) fn dispatch_draw_passes(
             data.cell_body_draws,
         );
     }
-    if let TerrainStep::Draw {
-        keep_whole: true, ..
-    } = terrain_step
-    {
+    if keep_layer && !ground_only {
         drop(pass);
         renderer
             .terrain_picture
             .keep(renderer.gpu.device(), encoder);
         pass = begin_main_load_pass(encoder, view, &world_depth);
         pass.set_scissor_rect(tac_x, tac_y, tac_w, tac_h);
-    }
-
-    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    if renderer
-        .reshade
-        .as_ref()
-        .is_some_and(|effects| effects.enabled(crate::render::reshade::Stage::Water))
-        && let Some(terrain) = match_state
-            .sim_runtime
-            .presentation()
-            .and_then(|runtime| runtime.simulation.resolved_terrain())
-    {
-        let camera = renderer.batch_renderer.camera_uniform();
-        let quads = crate::render::reshade::water_quads(
-            terrain,
-            data.terrain,
-            data.reshade_terrain_walk,
-            camera,
-        );
-        if !quads.is_empty() {
-            drop(pass);
-            encode_reshade(
-                renderer,
-                encoder,
-                crate::render::reshade::Stage::Water,
-                [tac_x, tac_y, tac_w, tac_h],
-                data.reshade_seconds,
-                &quads,
-            );
-            pass = begin_main_load_pass(encoder, view, &world_depth);
-            pass.set_scissor_rect(tac_x, tac_y, tac_w, tac_h);
-        }
     }
 
     let bracket_tex = match_state

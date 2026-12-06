@@ -374,9 +374,6 @@ impl App {
         // A `-SPAWN` test run's opt-in invisible window (tools/spawn/README.md).
         hidden_spawn_window: bool,
         mod_switch: Option<&crate::app::mods::ModSwitch>,
-        // A `-SPAWN` launch file's `[Settings] Ares=`, which this launch plays
-        // instead of VERA.INI's.
-        spawn_ares: Option<crate::util::ares_launch::AresSetting>,
     ) -> Result<InitializationStep> {
         // One parsed retail profile snapshot yields two ordered products: the
         // independent frontend size selected after the early Video read, and the later
@@ -410,6 +407,7 @@ impl App {
             });
         let mut game_config = startup_asset_or_error(game_config, &mut main_menu_shell_error);
         if let Some(config) = &game_config {
+            crate::render::vxl_raster::configure_game_vxl_light(config.graphics.voxel_lighting);
             let maps_dir = config.paths.downloaded_maps_dir();
             #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
             if let Err(error) = crate::map::installed::install_desktop_map(&maps_dir) {
@@ -460,11 +458,8 @@ impl App {
         personal_rules.set_building_production_queue(options_profile.building_production_queue());
         personal_rules.set_original_ai(options_profile.original_ai());
         personal_rules.set_wasm_budget(options_profile.wasm_budget());
-        // The Ares setting holds for the whole launch, as the mod does.
-        let ares_setting = spawn_ares.unwrap_or(options_profile.ares());
-        if ares_setting != crate::util::ares_launch::AresSetting::Auto {
-            log::info!("Ares setting for this start: {}", ares_setting.ini_value());
-        }
+        let ares_setting = crate::util::ares_launch::GAME_ARES_SETTING;
+        log::info!("Ares compatibility enabled");
         // The Kratos setting holds for the whole launch too; the rules the
         // manager selects carry it into every game (`RuleSet::kratos`).
         let kratos_setting = options_profile.kratos();
@@ -670,68 +665,29 @@ impl App {
         // An invisible spawn test window renders into the same offscreen
         // target as a hidden capture: it has no presentable swapchain.
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-        let named_api = options_profile.graphics_api().backend();
-        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-        let first_backends = crate::app::persistence::startup_backend::backends(
+        let backends = crate::app::persistence::startup_backend::backends(
             game_config
                 .as_ref()
                 .map(|config| config.paths.settings_dir()),
-            named_api,
+            options_profile.graphics_api(),
         );
-        // An API that has no adapter here or cannot start (the one VERA.INI
-        // names, or the start record's DirectX 12 on a Windows without it)
-        // gives way to the next the start record allows, the default set last.
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-        let (gpu, backends) = {
-            let mut backends = first_backends;
-            loop {
-                let created = match &window {
-                    Some(window) => GpuContext::new(
-                        window.clone(),
-                        host.event_loop()
-                            .expect("a created window came from an event loop")
-                            .owned_display_handle(),
-                        capture || hidden_spawn_window,
-                        backends,
-                        crate::app::persistence::startup_backend::starting,
-                    ),
-                    #[cfg(not(all(
-                        feature = "wasm",
-                        target_arch = "wasm32",
-                        target_os = "unknown"
-                    )))]
-                    None => GpuContext::new_offscreen(
-                        host.headless_size()
-                            .unwrap_or((window_width, window_height)),
-                        backends,
-                    ),
-                    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-                    None => unreachable!("the browser always has a window"),
-                };
-                let error = match created {
-                    Ok(gpu) => break (gpu, backends),
-                    Err(error) => error,
-                };
-                let Some(next) = crate::app::persistence::startup_backend::after_failure(backends)
-                else {
-                    return Err(error);
-                };
-                log::warn!(
-                    "No graphics adapter through {backends:?} ({error:#}); starting on {next:?}"
-                );
-                backends = next;
-            }
-        };
-        // The API VERA.INI names gave way to another: the player is told,
-        // with the line to remove, while the start goes on.
-        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-        if let Some(named) = named_api
-            && backends != first_backends
-            && !capture
-            && !hidden_spawn_window
-        {
-            crate::app::system_dialog::report_graphics_api_refused(named, gpu.graphics_api());
+        let gpu = match &window {
+            Some(window) => GpuContext::new(
+                window.clone(),
+                host.event_loop()
+                    .expect("a created window came from an event loop")
+                    .owned_display_handle(),
+                capture || hidden_spawn_window,
+                backends,
+                crate::app::persistence::startup_backend::starting,
+            ),
+            None => GpuContext::new_offscreen(
+                host.headless_size().unwrap_or((window_width, window_height)),
+                backends,
+            ),
         }
+        .inspect_err(|_| crate::app::persistence::startup_backend::forget_start())?;
         // On the processor, building the renderers and reaching the first
         // picture can take minutes, and the window stays blank until then: a
         // player is told why while the start goes on.

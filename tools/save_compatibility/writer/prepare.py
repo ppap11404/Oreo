@@ -15,10 +15,17 @@ def git(*args):
 
 
 def main():
-    commits = {
-        git("rev-parse", f"{tag}^{{commit}}"): tag
-        for tag in ("v0.3.8", "v0.3.9", "v0.4.0", "v0.4.3")
-    }
+    commits = {}
+    for tag in ("v0.3.8", "v0.3.9", "v0.4.0", "v0.4.3"):
+        result = subprocess.run(
+            ["git", "rev-parse", "--verify", "--quiet", f"{tag}^{{commit}}"],
+            cwd=ROOT,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        if result.returncode == 0:
+            commits[result.stdout.strip()] = tag
     commits["eb05f451e965337534a68d631a2217a242271b36"] = "main-eb05f451e"
     commits["41f140f93db4d28dcc5b8f4f4a839593bf8de787"] = "main-41f140f93"
     commits["6d6caa108e36043ed690d07a12923d15b3cdc3de"] = "main-6d6caa108"
@@ -57,6 +64,7 @@ def main():
     commits["f62cad1ae93fa379b3757ae94d57d1ec329f12e2"] = "derelict-manager-stores"
     commits["4a3b3ab311f85f5cdc54ee5e3cdfa43c3faec370"] = "ra2-ai-4a3b3ab31"
     commits["4ffbf189b55017629b34a8c32742af64d07e556e"] = "main-4ffbf189b5"
+    commits["65de31dbbbd991c16733bea3f5a7062bbcf78911"] = "integrated-65de31dbb"
     tag = commits.get(git("rev-parse", "HEAD"))
     if not tag or git("branch", "--show-current") or git("status", "--porcelain", "-uno"):
         raise SystemExit("Run in a clean, detached checkout of a listed fixture revision.")

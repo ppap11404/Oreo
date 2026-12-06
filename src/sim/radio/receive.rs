@@ -1736,9 +1736,8 @@ fn unit_docking(
         return RadioResponse::Negatory;
     }
     let movement_zone = sender_type.movement_zone;
-    let ares = rules.ares_form();
     if transport.seldom.radio_contacts.slot(0) != Some(from) {
-        if !transport_has_room(transport, transport_type, sender_type, ares) {
+        if !transport_has_room(transport, transport_type, sender_type, rules, None) {
             return RadioResponse::Negatory;
         }
         if transport.seldom.radio_contacts.is_empty() {
@@ -1802,10 +1801,9 @@ fn unit_docking(
             return RadioResponse::Docking;
         }
     }
-    let room =
-        sim.substrate.entities.get(unit).is_some_and(|transport| {
-            transport_has_room(transport, transport_type, sender_type, ares)
-        });
+    let room = sim.substrate.entities.get(unit).is_some_and(|transport| {
+        transport_has_room(transport, transport_type, sender_type, rules, None)
+    });
     if transport_type.passengers <= 0 || !room {
         return foot_receive(
             sim,
@@ -1934,7 +1932,7 @@ pub(crate) fn unit_can_enter_radio(
     {
         return RadioResponse::None;
     }
-    if !transport_has_room(transport, transport_type, passenger_type, ares) {
+    if !transport_has_room(transport, transport_type, passenger_type, rules, None) {
         return RadioResponse::Negatory;
     }
     // Ares 3.0 1004C270 (hook 0x73769E), at the ROGER: a passenger of a type
@@ -1956,24 +1954,25 @@ pub(crate) fn unit_can_enter_radio(
 /// cargo's signed-int total plus the sender's binary64 `Size=` within the
 /// receiver's integer `Passengers=`, and the sender's binary64 `Size=` within
 /// binary64 `SizeLimit=`. The original receiver performs these comparisons
-/// in the x87 owner exposed by PassengerCargo. `ares` is the game's
-/// `RuleSet::ares_form`.
-fn transport_has_room(
+/// in the x87 owner exposed by PassengerCargo. A quick boarding caller can
+/// reserve room for the linked passenger who is already within range.
+pub(crate) fn transport_has_room(
     transport: &crate::sim::game_entity::GameEntity,
     transport_type: &crate::rules::object_type::ObjectType,
     sender_type: &crate::rules::object_type::ObjectType,
-    ares: bool,
+    rules: &RuleSet,
+    reserved: Option<&crate::rules::object_type::ObjectType>,
 ) -> bool {
-    // Ares 3.0 UnitClass_ReceivedRadioCommand_BySize1/3/4 (1004C150,
-    // 1004C1D0, 1004C210; hooks 0x73762B, 0x73782F, 0x737994): a
-    // `Passengers.BySize=no` transport counts heads below `Passengers=` in
-    // place of the Size total; the SizeLimit test after it stays.
-    if ares && !transport_type.ares_passengers_by_size {
+    // Ares UnitClass_ReceivedRadioCommand_BySize1/3/4 and Phobos fast
+    // boarding accept Passengers.BySize=no, with the same individual SizeLimit.
+    if (rules.ares_form() || rules.quick_boarding_distance(transport_type).is_some())
+        && !transport_type.ares_passengers_by_size
+    {
         let heads = transport
             .passenger_role()
             .cargo()
-            .map_or(0, |cargo| cargo.count() as i32);
-        return heads < transport_type.passengers
+            .map_or(0, |cargo| i64::from(cargo.count()));
+        return heads + i64::from(reserved.is_some()) < i64::from(transport_type.passengers)
             && crate::sim::passenger::PassengerCargo::size_within_limit(
                 sender_type.size,
                 transport_type.size_limit,
@@ -1982,7 +1981,8 @@ fn transport_has_room(
     let occupied = transport
         .passenger_role()
         .cargo()
-        .map_or(0, |cargo| cargo.total_size());
+        .map_or(0, |cargo| cargo.total_size())
+        .saturating_add(reserved.map_or(0, |object| object.size as i32));
     crate::sim::passenger::PassengerCargo::size_fits_transport(
         occupied,
         sender_type.size,

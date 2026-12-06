@@ -830,12 +830,6 @@ impl GpuContext {
             .then_some(self.adapter_info.name.as_str())
     }
 
-    /// The graphics API the device draws through.
-    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-    pub(crate) fn graphics_api(&self) -> wgpu::Backend {
-        self.adapter_info.backend
-    }
-
     /// What the driver said once it has lost the graphics device: it crashed,
     /// Windows reset it after it stopped responding (TDR), or the card ran out
     /// of memory. Nothing reaches the screen after that, while the game would
@@ -1139,9 +1133,7 @@ pub(crate) struct DeviceIdentity {
     pub(crate) name: String,
 }
 
-/// The last adapter chosen wins: a start whose first API could not start goes
-/// on with another (`persistence::startup_backend::after_failure`), and the
-/// record must hear of the API the game runs on, not the one it gave up.
+/// The adapter chosen for this process, used by the startup failure log.
 /// Process-wide, behind a lock, because the panic hook reads it from
 /// whichever thread panicked (`persistence::startup_backend::record_loss`).
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
@@ -1477,15 +1469,6 @@ fn dxc_beside_game() -> bool {
 /// The instance, surface and adapter a start draws through, and whether the
 /// adapter came through FXC after DXC had hidden it.
 ///
-/// Where a driver offers Vulkan and DirectX 12, wgpu takes Vulkan, the first
-/// API it lists. An Intel card is the exception: its Vulkan driver has hung
-/// in the device request, old and current, so the start asks DirectX 12 for
-/// the card it found through Vulkan (`prefer_dx12_for`), with DXC and then
-/// with FXC, and keeps Vulkan only when DirectX 12 offers no card. A start
-/// record asks for one API alone (`persistence::startup_backend`). wgpu's
-/// own override (`WGPU_BACKEND`) wins over either, for reproducible shroud
-/// GPU comparisons.
-///
 /// wgpu's DirectX 12 backend compiles shaders with Microsoft's DXC where
 /// `dxcompiler.dll` sits beside the game, and then lists no card whose driver
 /// stops at Shader Model 5.1, since DXC's output needs 6.0 (wgpu-hal
@@ -1504,6 +1487,7 @@ async fn choose_adapter(
     display: OwnedDisplayHandle,
     backends: wgpu::Backends,
 ) -> Result<(wgpu::Instance, wgpu::Surface<'static>, wgpu::Adapter, bool)> {
+    #[cfg(not(target_os = "windows"))]
     let backends = backends.with_env();
     let instance = instance_with(backends, &display, wgpu::Dx12Compiler::Auto);
     let surface = instance
@@ -1511,33 +1495,6 @@ async fn choose_adapter(
         .context("Failed to create wgpu surface from window")?;
     let first = instance.request_adapter(&adapter_options(&surface)).await;
     let found = first.as_ref().ok().map(wgpu::Adapter::get_info);
-    if cfg!(target_os = "windows")
-        && let Some(info) = &found
-        && prefer_dx12_for(info.backend, info.vendor, backends)
-    {
-        for compiler in [wgpu::Dx12Compiler::Auto, wgpu::Dx12Compiler::Fxc] {
-            let fxc = matches!(compiler, wgpu::Dx12Compiler::Fxc);
-            if let Some((dx12, dx12_surface, card)) = dx12_card(window, &display, compiler).await {
-                let card_info = card.get_info();
-                log::warn!(
-                    "Vulkan offered {} (driver {} {}), an Intel driver that has hung in the device request; DirectX 12 offers the card as {} (driver {} {}), so the game draws through DirectX 12{}",
-                    info.name,
-                    info.driver,
-                    info.driver_info,
-                    card_info.name,
-                    card_info.driver,
-                    card_info.driver_info,
-                    if fxc {
-                        " with FXC: its driver has no Shader Model 6 for DXC"
-                    } else {
-                        ""
-                    }
-                );
-                log_adapters(&instance, backends).await;
-                return Ok((dx12, dx12_surface, card, fxc));
-            }
-        }
-    }
     if cfg!(target_os = "windows")
         && retry_dx12_with_fxc(found.as_ref().map(|info| info.device_type), backends)
         && let Some((fxc, fxc_surface, adapter)) =
@@ -1557,6 +1514,7 @@ async fn choose_adapter(
         log_adapters(&fxc, wgpu::Backends::DX12).await;
         return Ok((fxc, fxc_surface, adapter, true));
     }
+    #[cfg(not(target_os = "windows"))]
     if !first.as_ref().is_ok_and(graphics_card)
         && let Some((gl, gl_surface, adapter)) = gl_compatibility(window, &display, backends).await
     {
@@ -1593,22 +1551,6 @@ async fn dx12_card(
     graphics_card(&adapter).then_some((instance, surface, adapter))
 }
 
-/// The PCI vendor of Intel's graphics.
-const INTEL_VENDOR: u32 = 0x8086;
-
-/// Whether a start whose first adapter is an Intel card through Vulkan asks
-/// DirectX 12 for the same card instead (`choose_adapter`). Intel's Vulkan
-/// driver has hung in the device request on an HD 620, on its 2017 package
-/// (21.20.16.4574) and on its 2023 one (31.0.101.2145), where DirectX 12 on
-/// the same card starts; other vendors keep wgpu's preference, Vulkan. A
-/// start that asks for Vulkan alone (`[VERA] GraphicsAPI=`, `WGPU_BACKEND`)
-/// keeps it.
-fn prefer_dx12_for(backend: wgpu::Backend, vendor: u32, backends: wgpu::Backends) -> bool {
-    backend == wgpu::Backend::Vulkan
-        && vendor == INTEL_VENDOR
-        && backends.contains(wgpu::Backends::DX12)
-}
-
 /// OpenGL in compatibility mode, for a start whose APIs (`choose_adapter`)
 /// found no graphics card: wgpu leaves only the software renderer then,
 /// which draws nothing playable. Older integrated graphics end up there:
@@ -1622,7 +1564,10 @@ fn prefer_dx12_for(backend: wgpu::Backend, vendor: u32, backends: wgpu::Backends
 /// have a card (the record or the player chose that API), and where OpenGL
 /// too offers only a software renderer or no sRGB window surface, which the
 /// compatibility presentation needs (`web_present`).
-#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+#[cfg(not(any(
+    target_os = "windows",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+)))]
 async fn gl_compatibility(
     window: &Arc<Window>,
     display: &OwnedDisplayHandle,
@@ -1755,31 +1700,6 @@ mod tests {
         assert!(block_on(super::storage_array_refusal(&native)).is_none());
         let (fallback, _queue) = block_on(super::request_device(&adapter, dim, true)).unwrap();
         assert!(block_on(super::storage_array_refusal(&fallback)).is_some());
-    }
-
-    /// An Intel card found through Vulkan is asked for through DirectX 12
-    /// where the start may ask for DirectX 12 at all; another vendor's card,
-    /// or one found through DirectX 12 already, is kept.
-    #[test]
-    fn an_intel_card_on_vulkan_is_asked_for_through_directx_12() {
-        use super::{INTEL_VENDOR, prefer_dx12_for};
-        use wgpu::Backend::{Dx12, Vulkan};
-        assert!(prefer_dx12_for(
-            Vulkan,
-            INTEL_VENDOR,
-            wgpu::Backends::PRIMARY
-        ));
-        assert!(!prefer_dx12_for(Vulkan, 0x10de, wgpu::Backends::PRIMARY));
-        assert!(!prefer_dx12_for(
-            Dx12,
-            INTEL_VENDOR,
-            wgpu::Backends::PRIMARY
-        ));
-        assert!(!prefer_dx12_for(
-            Vulkan,
-            INTEL_VENDOR,
-            wgpu::Backends::VULKAN
-        ));
     }
 
     /// Run one acquisition over `results`, the acquire answers in call order;

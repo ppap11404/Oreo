@@ -10,39 +10,9 @@ lang: zh-CN
 
 VERA20K 对部分 Ares 扩展提供 Rust 原生的部分支持。它不加载 Ares DLL。加载一个 mod 的数据，并不等于支持它的全部 Ares 功能。
 
-每个构建都包含 VERA20K 拥有的全部 Ares 支持，不需要构建选项。启动时可以从 mod 的声明、其挂载的 `ares.mix` 或玩家的 [Ares 设置](#the-ares-setting)选择 Ares 读取。规则或地图中的 Ares 键也会启用受支持的运行时行为（`src/rules/ares_switch.rs`）。
+## 启动时的 Ares <a id="the-ares-setting"></a>
 
-选择 **不使用模组** 时，安装中的 `ares.mix` 会被忽略（除非 [Ares 设置](#the-ares-setting)处于开启），因此 Ares 安装无需移动文件就能玩原版游戏。选中的 mod 可以使用自己的 `ares.mix`，也可以使用安装中的副本。需要在启动时就读取 Ares 的 mod 可以在 [`mod.ini`](modding.md#modini) 中声明：
-
-```ini
-[Extensions]
-Ares=yes
-```
-
-在自动模式下，这会在档案或 INI 加载之前就选择 Ares 读取，即使没有 `ares.mix` 也一样。开启选择同样的读取；关闭会拒绝带此要求的 mod。该声明不会改变玩家已保存的设置，也不会提供缺失的资产。
-
-以这种方式选中的游戏用 Ares 语法（`+=` 键、`[Child]:[Base]` 段、后面的键获胜）和 `[#include]` 读取其 INI，其规则会读取 VERA20K 支持的每个 Ares 键，加入可用的 Ares 音效包和字符串表；整个模拟、国家加载画面、侧边栏、超级武器瞄准、HUD 标记、飘动的金钱数字、`IvanBomb.Image`、消息和音效、遭遇战外壳的随机国家和旗帜、随机地图生成器，以及生成文件中的国家和阵营限制，都采用 Ares 形式。没有启动时的 Ares 读取时，带 Ares 键的游戏按原版方式读取，只使用原版侧边栏美术，播放世界、单位和战斗部分以及侧边栏的 Ares 行为（无图标限制、Ares 的图标顺序、Shift 单击排队五个、`EnemyUIName`），因此它的表现可能既不同于原版，也不同于 Ares。需要完整启动读取的 mod 应声明 `Ares=yes`，并附上其支持功能所需的任何资产。
-
-## Ares 设置 <a id="the-ares-setting"></a>
-
-Ares 在原版中没有自己的总开关：挂载 `ares.mix` 就会启用它。VERA 沿用 NPatch 的三层：游戏数据总开关、下方的启动设置，以及自动键检测。
-
-```ini
-[General]
-Ares=yes
-```
-
-`[General] Ares=` 是数据总开关。`yes` 即使没有 Ares 键也按默认值启用 Ares；`no` 即使有键也保持关闭；缺省时由键决定。该键只是普通读取，因此它本身的存在从不会开启 Ares；当它作出决定时，日志会点名它。即使 `Ares=no`，已挂载的 `ares.mix` 仍会启用 Ares：它的 INI 已按 Ares 方式读取。
-
-**选项 → 游戏选项 → Ares**（`VERA.INI` 中的 `[VERA] Ares=`）选择一次启动如何对待 Ares。与 mod 一样，它在启动时读取，并保持到下一次启动：
-
-| 设置 | 作用 |
-| --- | --- |
-| **自动**（默认） | 选中的 mod 声明 `[Extensions] Ares=yes`，或挂载 `ares.mix` 时，启动即获得 Ares 读取。否则，规则、模式或地图中的 Ares 键会启用其支持的运行时行为。 |
-| **开启** | 每个游戏都是 Ares 游戏，如同其 mod 自带 `ares.mix`：INI 以 Ares 语法和 `[#include]` 加载，规则按 Ares 方式读取，Ares 也会作用于原版游戏。即使选择 **不使用模组**，安装中的 `ares.mix` 也会挂载，因此仅靠一张地图就能使用这一切。 |
-| **关闭** | `ares.mix` 保持不挂载，Ares 键不会开启 Ares。声明需要 Ares 的 mod 会被拒绝，并提示玩家选择自动或开启后重启。 |
-
-开启时，凡是 Ares 本身会改变的地方，原版游戏的玩法都会不同于 gamemd，例如[游戏性修复](ares-bugfixes.md)。`-SPAWN` 启动文件的 `[Settings] Ares=Auto|On|Off` 会替换该次启动的设置，`vera20k --probe --ares <setting>` 会报告此类启动对照的摘要。生效的启动策略在决定游戏时属于网络协议的一部分（[Networking](Networking.md#room-rules)）：关闭模式的玩家可与自动模式的玩家同玩原版游戏，仅当某个 Ares 键会为其开启 Ares 时才被拒绝。存档保留它启动时的答案。
+此构建固定开启 Ares，包括未选择模组的游戏。INI 使用 Ares 的 `+=`、段继承、重复键以后者为准和 `[#include]`，并在存在相应资源时挂载它们。模组可以继续声明 `[Extensions] Ares=yes`。旧版的 `[VERA] Ares=` 和 `[Settings] Ares=` 已无效。游戏和 `--probe` 使用同一套联机校验规则。
 
 存档不记录 Ares 能力；来自带已退役 `ares` 功能的旧构建的存档无法加载。
 
@@ -74,7 +44,7 @@ Ares 可与每个构建都包含、并由游戏数据开启的 Phobos 和 NPatch
 - [通用生产先决条件](ares-prerequisites.md)，含 `Prerequisite.Lists`、`Prerequisite.Negative`、`Prerequisite.RequiredTheaters` 和 `Prerequisite.StolenTechs`。
 - [工厂来源限制](../../src/sim/production/can_build.rs)（`BuiltAt`、`Factory.ExplicitOnly`）和[国家计划资格](../../tools/rules_oracle/ares_factory_owners.md)（`FactoryOwners`、被禁止的国家和永久计划）。
 - [车辆驾驶员](../../src/sim/vehicle_theft.rs)：`CanDrive`、国家 `CanBeDriven`、车辆盗窃和驾驶员替换，以及乘客和幸存者交接。[KillDriver](../../src/sim/vehicle_theft/driver_kill.rs) 尊重类型/等级保护、健康和概率门；无人驾驶的车体会停止行动，直到新驾驶员进入。`Foot` 的 `Operator` 要求会停用空车体，并在合格乘客进入时通过共享的电力/EMP 准入恢复它。建筑专用的 Operator 更新仍在此路径之外。每种类型的 `Survivor.*`、`Crew.TechnicianChance`、`Crew.EngineerChance` 和可空飞机 `Crashable` 共享现有的机组与安置所有者。这些路径在游戏运行 Ares 时生效。
-- [扩展 IFV 模式](../../src/rules/gunner_turrets.rs)：炮手车辆读取超出原版十八个槽位的 `WeaponCount`，包括普通/精英武器、ART 射击偏移和 `WeaponTurretIndexN` 映射。`WeaponUINameN` 提供当前模式的完整工具提示名称。其他游戏保留原版边界和仅 FV 映射。炮管几何和 `TurretLocked` 保留[开火偏移所有者](../../src/rules/weapon_offsets.rs)中记录的单独支持限制。
+- [扩展 IFV 模式](../../src/rules/gunner_turrets.rs)：炮手车辆读取超出原版十八个槽位的 `WeaponCount`，包括普通/精英武器、ART 射击偏移和 `WeaponTurretIndexN` 映射。`WeaponUINameN` 提供当前模式的完整工具提示名称。以 Ares 模式读取规则时，`TurretCount=127` 可加载 0–126 号炮塔及配套炮管，0 号的 `TUR` 和 `BARL` 文件名省略编号。其他游戏保留原版边界和仅 FV 映射。炮管几何和 `TurretLocked` 保留[开火偏移所有者](../../src/rules/weapon_offsets.rs)中记录的单独支持限制。
 - [类型选择组](https://ares-developers.github.io/Ares-docs/new/typeselect.html)：保留的 `GroupAs` 键在 T 轻按、按住 T 点击/框选和加选移除中共享类型 ID 的不区分大小写命名空间。`General/TypeSelectUseDeploy` 控制自动部署形态的种子。没有 Ares 的游戏中，两个标签都会被忽略，原版选择仍然有效。
 - [NoManualFire](../../src/app/input/context_order.rs) 阻止普通的手动攻击；C4 和渗透仍不完整。
 - [AttachEffect](ares-attach-effect.md)：地面弹头效果和类型自有效果、生命周期、动画、速度/火力/装甲/ROF 乘数、临时隐身和强制解除隐身。时间和空中受害者的收集仍在此链之外；手动游戏验收仍待完成。

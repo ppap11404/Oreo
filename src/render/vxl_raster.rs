@@ -628,11 +628,41 @@ const SPRITE_MARGIN: u32 = 2;
 const FP_SHIFT: i32 = 16;
 const FP_SCALE: f32 = (1 << FP_SHIFT) as f32; // 65536.0
 
-/// Local light override for the standalone voxel preview.
+/// A local light override for VXL shading.
 #[derive(Debug, Clone, Copy)]
-pub struct VxlPreviewLight {
+pub struct VxlLightOverride {
     pub direction: Vec3,
     pub intensity_percent: u16,
+}
+
+impl VxlLightOverride {
+    pub(crate) fn from_config(config: crate::util::config::VoxelLightConfig) -> Option<Self> {
+        if config == Default::default() {
+            return None;
+        }
+        let mut direction = vxl_normals::world_light();
+        if config.azimuth_offset_deg != 0 || config.elevation_offset_deg != 0 {
+            let azimuth =
+                direction.y.atan2(direction.x) + f32::from(config.azimuth_offset_deg).to_radians();
+            let elevation =
+                direction.z.asin() + f32::from(config.elevation_offset_deg).to_radians();
+            let (y, x) = azimuth.sin_cos();
+            let (z, horizontal) = elevation.sin_cos();
+            direction = Vec3::new(x * horizontal, y * horizontal, z);
+        }
+        Some(Self {
+            direction,
+            intensity_percent: config.intensity_percent,
+        })
+    }
+}
+
+// Set once at game startup, before any cached or live VXL draw. The standalone
+// viewer supplies its light per draw instead.
+static GAME_VXL_LIGHT: std::sync::OnceLock<Option<VxlLightOverride>> = std::sync::OnceLock::new();
+
+pub(crate) fn configure_game_vxl_light(config: crate::util::config::VoxelLightConfig) {
+    GAME_VXL_LIGHT.get_or_init(|| VxlLightOverride::from_config(config));
 }
 
 /// Configuration for rendering a single VXL model frame.
@@ -662,7 +692,7 @@ pub struct VxlRenderParams {
     /// Original753D00 for ordinary bodies; Bullet46B0C0 and VoxelAnim749B70
     /// choose diffuse753C80 regardless of their matrix/HVA policy.
     pub lighting: VxlLighting,
-    pub preview_light: Option<VxlPreviewLight>,
+    pub preview_light: Option<VxlLightOverride>,
     /// A barrel part's pitch step, `d32 - 8` of the barrel elevation
     /// (`TechnoClass+0x370`); 0 draws it level. Applies to the slope arm
     /// only: no tilting body carries a barrel in retail data.
@@ -721,7 +751,10 @@ impl Default for VxlRenderParams {
 
 impl VxlRenderParams {
     fn lighting_pages(&self, mode: u8, rotation: Mat3) -> [u8; 256] {
-        let Some(light) = self.preview_light else {
+        let Some(light) = self
+            .preview_light
+            .or_else(|| GAME_VXL_LIGHT.get().copied().flatten())
+        else {
             return self.lighting.pages(mode, rotation);
         };
         let pages = match self.lighting {

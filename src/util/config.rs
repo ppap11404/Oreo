@@ -238,6 +238,8 @@ pub struct GraphicsConfig {
     /// their tile row (`locomotor_visual::building_terrain_correction`). Off
     /// by default: the original game draws them 1-2 px lower.
     pub high_terrain_building_lift: bool,
+    /// Local VXL lighting, read from [voxel_lighting].
+    pub voxel_lighting: VoxelLightConfig,
 }
 
 impl Default for GraphicsConfig {
@@ -246,7 +248,39 @@ impl Default for GraphicsConfig {
             extra_animations: true,
             translucent_fog: false,
             high_terrain_building_lift: false,
+            voxel_lighting: VoxelLightConfig::default(),
         }
+    }
+}
+
+/// VXL shading relative to the original game's light.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VoxelLightConfig {
+    pub intensity_percent: u16,
+    pub azimuth_offset_deg: i16,
+    pub elevation_offset_deg: i16,
+}
+
+impl Default for VoxelLightConfig {
+    fn default() -> Self {
+        Self {
+            intensity_percent: 100,
+            azimuth_offset_deg: 0,
+            elevation_offset_deg: 0,
+        }
+    }
+}
+
+impl VoxelLightConfig {
+    pub const INTENSITY: std::ops::RangeInclusive<i16> = 0..=200;
+    pub const AZIMUTH: std::ops::RangeInclusive<i16> = -180..=180;
+    pub const ELEVATION: std::ops::RangeInclusive<i16> = -30..=60;
+
+    pub fn to_toml(self) -> String {
+        format!(
+            "[voxel_lighting]\nintensity_percent = {}\nazimuth_offset_deg = {}\nelevation_offset_deg = {}\n",
+            self.intensity_percent, self.azimuth_offset_deg, self.elevation_offset_deg
+        )
     }
 }
 
@@ -477,6 +511,18 @@ impl GameConfig {
                 ("graphics", "high_terrain_building_lift") => {
                     parse_bool(value).map(|on| graphics.high_terrain_building_lift = on)
                 }
+                ("voxel_lighting", "intensity_percent") => {
+                    parse_bounded_i16(value, VoxelLightConfig::INTENSITY)
+                        .map(|number| graphics.voxel_lighting.intensity_percent = number as u16)
+                }
+                ("voxel_lighting", "azimuth_offset_deg") => {
+                    parse_bounded_i16(value, VoxelLightConfig::AZIMUTH)
+                        .map(|number| graphics.voxel_lighting.azimuth_offset_deg = number)
+                }
+                ("voxel_lighting", "elevation_offset_deg") => {
+                    parse_bounded_i16(value, VoxelLightConfig::ELEVATION)
+                        .map(|number| graphics.voxel_lighting.elevation_offset_deg = number)
+                }
                 ("gameplay", "input_delay_ticks") => {
                     parse_u32(value).map(|ticks| gameplay.input_delay_ticks = ticks)
                 }
@@ -684,6 +730,21 @@ fn parse_u32(value: &str) -> Result<u32> {
     })
 }
 
+fn parse_bounded_i16(value: &str, range: std::ops::RangeInclusive<i16>) -> Result<i16> {
+    let text = bare_value(value);
+    text.replace('_', "")
+        .parse()
+        .ok()
+        .filter(|number| range.contains(number))
+        .with_context(|| {
+            format!(
+                "expected a whole number from {} to {}, found `{text}`",
+                range.start(),
+                range.end()
+            )
+        })
+}
+
 /// An unquoted value: everything before a `#` comment.
 fn bare_value(value: &str) -> &str {
     value.split('#').next().unwrap_or_default().trim_end()
@@ -759,6 +820,27 @@ fn retail_asset_root_from_executable(executable: &Path) -> Result<PathBuf> {
 #[cfg(all(test, tests_util))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn voxel_light_export_round_trips_through_the_game_config() {
+        const PATHS: &str = "[paths]\nra2_dir = 'retail'\n";
+        let stock = GameConfig::parse(PATHS).unwrap();
+        assert_eq!(stock.graphics.voxel_lighting, VoxelLightConfig::default());
+        let lighting = VoxelLightConfig {
+            intensity_percent: 145,
+            azimuth_offset_deg: -135,
+            elevation_offset_deg: 60,
+        };
+        let config = GameConfig::parse(&format!("{PATHS}\n{}", lighting.to_toml())).unwrap();
+        assert_eq!(config.graphics.voxel_lighting, lighting);
+        for bad in [
+            "intensity_percent = 201",
+            "azimuth_offset_deg = -181",
+            "elevation_offset_deg = 61",
+        ] {
+            assert!(GameConfig::parse(&format!("{PATHS}\n[voxel_lighting]\n{bad}\n")).is_err());
+        }
+    }
 
     struct ConfigFixture(PathBuf);
 

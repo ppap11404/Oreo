@@ -177,8 +177,7 @@ pub fn headless_command(args: Vec<OsString>) -> Option<Result<String>> {
 /// `vera20k --probe [--ra2-dir <dir>] [--map <path>]` (docs/en/spawn.md): print
 /// one JSON object describing what a spawn launch on this installation is
 /// checked against, then exit. Headless: no logger, window or audio. `--mod
-/// <folder>` and `--no-mod` choose the mod as they do for that launch, and
-/// `--ares <Auto|On|Off>` the Ares setting spawn.ini's `[Settings] Ares=` will.
+/// <folder>` and `--no-mod` choose the mod as they do for that launch.
 /// `vera20k --probe --version` prints what `--version` does: a launcher asks
 /// that way because a build from before `--version` refuses the probe
 /// argument instead of starting the game.
@@ -207,25 +206,12 @@ where
         })());
     }
     Some((|| {
-        let (mod_switch, mut args) = crate::app::mods::take_switch(args)?;
-        let ares = match args.iter().position(|arg| arg == OsStr::new("--ares")) {
-            Some(at) => {
-                let setting = args
-                    .get(at + 1)
-                    .and_then(|value| value.to_str())
-                    .and_then(crate::util::ares_launch::AresSetting::parse)
-                    .context("\"--ares\" needs Auto, On or Off")?;
-                args.drain(at..=at + 1);
-                Some(setting)
-            }
-            None => None,
-        };
+        let (mod_switch, args) = crate::app::mods::take_switch(args)?;
         let (ra2_dir, map) = parse_probe_args(args.into_iter())?;
         let report = crate::app::spawn_probe::run_desktop(
             ra2_dir.as_deref(),
             map.as_deref(),
             mod_switch.as_ref(),
-            ares,
         )?;
         Ok(serde_json::to_string(&report)?)
     })())
@@ -693,18 +679,11 @@ pub struct TacticalCaptureRequest {
     profile: CaptureProfile,
     contract: SealedJsonFile<TacticalCaptureContract>,
     output_dir: PathBuf,
-    /// `--ares`: the Ares setting this start uses, as a `-SPAWN` launch's
-    /// `[Settings] Ares=` gives one; a capture reads no VERA.INI.
-    ares: Option<crate::util::ares_launch::AresSetting>,
 }
 
 impl TacticalCaptureRequest {
     pub fn checkpoint(&self) -> TacticalCaptureCheckpoint {
         self.checkpoint
-    }
-
-    pub(crate) fn ares_setting(&self) -> Option<crate::util::ares_launch::AresSetting> {
-        self.ares
     }
 
     pub(crate) fn profile(&self) -> Result<&TacticalCaptureProfile> {
@@ -869,7 +848,6 @@ fn parse_tactical_args(args: Vec<OsString>) -> Result<AppLaunchMode> {
     let mut profile_path = None;
     let mut contract_path = None;
     let mut output_dir = None;
-    let mut ares = None;
 
     while let Some(flag) = args.next() {
         let flag = flag
@@ -899,15 +877,6 @@ fn parse_tactical_args(args: Vec<OsString>) -> Result<AppLaunchMode> {
                         .ok_or_else(|| anyhow::anyhow!("missing value after --output"))?,
                 ),
                 "--output",
-            )?,
-            "--ares" => set_once(
-                &mut ares,
-                crate::util::ares_launch::AresSetting::parse(&next_utf8(
-                    &mut args,
-                    "value after --ares",
-                )?)
-                .context("\"--ares\" needs Auto, On or Off")?,
-                "--ares",
             )?,
             _ => bail!("unknown tactical-capture option {flag:?}"),
         }
@@ -944,7 +913,6 @@ fn parse_tactical_args(args: Vec<OsString>) -> Result<AppLaunchMode> {
         profile,
         contract,
         output_dir,
-        ares,
     }))
 }
 
@@ -1196,19 +1164,9 @@ mod tests {
         );
         assert_eq!(request.map_profile().unwrap().value.ticks, 30);
         assert!(request.profile().is_err());
-        assert_eq!(request.ares_setting(), None);
-        let mut off = args.clone();
-        off.extend(["--ares".into(), "off".into()]);
-        let AppLaunchMode::TacticalCapture(request) = parse_launch_args(off.clone()).unwrap()
-        else {
-            panic!("wrong capture lifecycle");
-        };
-        assert_eq!(
-            request.ares_setting(),
-            Some(crate::util::ares_launch::AresSetting::Off)
-        );
-        off.extend(["--ares".into(), "On".into()]);
-        assert!(parse_launch_args(off).is_err());
+        let mut old_override = args.clone();
+        old_override.extend(["--ares".into(), "Off".into()]);
+        assert!(parse_launch_args(old_override).is_err());
         std::fs::create_dir(&output).unwrap();
         assert!(parse_launch_args(args).is_err());
         std::fs::remove_dir(&output).unwrap();

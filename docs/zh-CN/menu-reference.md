@@ -111,7 +111,7 @@ lang: zh-CN
 
 | 分页 | 设置项【存储】 |
 |---|---|
-| **显示** | 缩放【[VERA] Zoom】、显示器【[VERA] Display】、图形 API【[VERA] GraphicsAPI】*(仅 Windows，下次启动生效)*、色觉辅助【[VERA] ColorVisionMode】、队伍颜色强度 1–10【[VERA] HouseColorStrength】*(对局中锁定)*、视觉细节（低/高）【[Options] DetailLevel】、全屏【[VERA] FullScreen】、垂直同步【[VERA] VSync】*(网页版没有)*、战场高刷新率【[VERA] HighRefreshRateInBattle】*(网页版没有)*、原版 4:3 比例【[VERA] OriginalShape】、性能统计 *(不保存)* |
+| **显示** | 缩放【[VERA] Zoom】、显示器【[VERA] Display】、色觉辅助【[VERA] ColorVisionMode】、队伍颜色强度 1–10【[VERA] HouseColorStrength】*(对局中锁定)*、视觉细节（低/高）【[Options] DetailLevel】、全屏【[VERA] FullScreen】、垂直同步【[VERA] VSync】*(网页版没有)*、战场高刷新率【[VERA] HighRefreshRateInBattle】*(网页版没有)*、原版 4:3 比例【[VERA] OriginalShape】、性能统计 *(不保存)* |
 | **游戏** | 难度【[Options] Difficulty】*(对局中锁定)*、Shift 点击批量排队【[VERA] ShiftQueue】、建筑生产队列【[VERA] BuildingProductionQueue】*(下一局生效)*、原版 AI【[VERA] OriginalAI】*(下一场遭遇战；[VERA AI](vera-ai.md))*、自动维修【[VERA] AutoRepair】、Ares（自动/开/关）【[VERA] Ares】*(下次启动生效)*、自定义结局横幅 / 结算画面 / 结局动画【[VERA] CustomEndGameBanner / Score / Movie】、指挥官片段【[VERA] CommanderFeedback】 |
 | **界面** | 侧边栏大小（标准/大/特大）【[VERA] Sidebar】、建造列表列数 2–5【[VERA] SidebarColumns】、高清雷达【[VERA] HdRadar】、平滑侧边栏【[VERA] SmoothSidebar】、生命条（原版/所有单位/所有未满血单位）【[VERA] HealthBars】、工具提示【[Options] ToolTips】、目标线【[Options] UnitActionLines】、显示隐藏物体【[Options] ShowHidden】、精简超级武器计时器【[VERA] CompactSuperTimers】、按队伍合并超级武器计时器【[VERA] GroupedSuperTimers】、详细 EVA 文字【[VERA] DetailedEvaText】、便利提示【[VERA] ConvenienceHelp】；按钮：编辑布局 *(仅对局中可用)* |
 | **音频** | 音乐音量【[Audio] ScoreVolume】、音效音量【[Audio] SoundVolume】、语音音量【[Audio] VoiceVolume】 |
@@ -120,7 +120,7 @@ lang: zh-CN
 
 “战场高刷新率”默认关闭。可在显示页开启，也可在 `VERA.INI` 的 `[VERA]` 节设 `HighRefreshRateInBattle=yes`。无论垂直同步开还是关，只要绘制速度够快，战场就能按显示器刷新率绘制；单位移动更平滑，也会占用更多 GPU 时间。
 
-在 Windows 上，显示页的“图形 API”列表或 `VERA.INI` 中 `[VERA]` 节的 `GraphicsAPI=` 决定下次启动使用的渲染器：`opengl` 以 OpenGL 兼容模式启动，`vulkan` 或 `dx12` 只请求该 API。指定的 API 启动不了时，游戏会弹窗说明，并改用另一个 API 启动，同时跳过此前启动失败过的 API。默认值 `auto` 由游戏自行选择。Vulkan 或 DirectX 12 在启动时卡住或丢失图形设备，下次自动启动会尝试另一个 API，并把失败记录写到 `VERA.INI` 旁的 `GraphicsLostAtStart.txt`。两个 API 都找不到硬件 GPU 时，游戏尝试 OpenGL。环境变量 `WGPU_BACKEND` 优先于上述设置。上面的语言列表会写入 `[VERA] Language=`，也可以手动编辑。
+Windows 上可在 CnCNet 客户端的“设置 → 显示 → 游戏渲染器”选择 Vulkan 或 DirectX 12。默认使用 Vulkan，选择在下次启动游戏时生效。单独启动游戏时，可以在 `VERA.INI` 的 `[VERA]` 节指定 `GraphicsAPI=vulkan` 或 `GraphicsAPI=dx12`。上面的语言列表会写入 `[VERA] Language=`，也可以手动编辑。
 
 ## 二、对局中
 

@@ -37,6 +37,9 @@ const GROUND_KEEP_INTERVAL: u32 = 4;
 pub(super) struct TerrainInputs {
     /// The generation of each of [`TERRAIN_STREAMS`].
     pub(super) streams: [u64; 4],
+    /// Animated water needs the raw ground restored before it runs. In
+    /// that mode the kept picture ends before fogged buildings and overlays.
+    pub(super) ground_only: bool,
     pub(super) camera: CameraUniform,
     /// Group 0 of the world pipelines, and the generation of the A plane it
     /// samples.
@@ -705,6 +708,7 @@ mod tests {
             entries: &[],
         });
         let inputs = |camera_pos, native_z_pan| TerrainInputs {
+            ground_only: false,
             streams: [0; 4],
             camera: CameraUniform {
                 camera_pos,
@@ -910,6 +914,7 @@ mod tests {
             entries: &[],
         });
         let inputs = |stream| TerrainInputs {
+            ground_only: false,
             streams: [stream, 0, 0, 0],
             camera: CameraUniform::zeroed(),
             camera_group: group.clone(),

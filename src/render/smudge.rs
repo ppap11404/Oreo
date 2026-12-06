@@ -332,6 +332,7 @@ mod tests {
             uv_size: [1.0; 2],
             pixel_size: [300.0, 60.0],
             draw_offset: [-60.0, -45.0],
+            water_surface: false,
         };
         let art = ArtExtent {
             left: -60.0,
@@ -401,6 +402,7 @@ mod tests {
             uv_size: [1.0; 2],
             pixel_size: [120.0, 60.0],
             draw_offset: [-60.0, -30.0],
+            water_surface: false,
         };
         let art = ArtExtent {
             left: -60.0,

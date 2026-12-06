@@ -789,3 +789,54 @@ fn retail_a_refused_move_here_breaks_the_passengers_contact() {
     );
     assert!(!pax.passenger_role().is_inside_transport());
 }
+
+#[test]
+fn phobos_quick_boarding_lets_a_nearer_order_overtake_the_radio_contact() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::sim::combat::TargetKind;
+    use crate::sim::mission::MissionType;
+
+    for enabled in [false, true] {
+        let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[General]\nNoQueueUpToEnter={enabled}\n\
+             [VehicleTypes]\n0=HTK\n[InfantryTypes]\n0=E1\n\
+             [HTK]\nStrength=200\nSpeed=8\nPassengers=1\nSizeLimit=1\n\
+             Locomotor={{4A582741-9839-11d1-B709-00A024DDAFD1}}\n\
+             [E1]\nStrength=100\nSpeed=4\nSize=1\n\
+             Locomotor={{4A582744-9839-11d1-B709-00A024DDAFD1}}\n",
+        )))
+        .unwrap();
+        let (mut sim, grid) = arena(&rules);
+        let carrier = sim.spawn_object("HTK", OWNER, 16, 16, 64, &rules).unwrap();
+        let far = sim.spawn_object("E1", OWNER, 8, 16, 64, &rules).unwrap();
+        let near = sim.spawn_object("E1", OWNER, 17, 16, 64, &rules).unwrap();
+        for passenger in [far, near] {
+            assert!(sim.apply_command(
+                OWNER,
+                &Command::clicked_mission(
+                    passenger,
+                    MissionType::Enter,
+                    TargetKind::Entity(carrier)
+                ),
+                Some(&rules),
+            ));
+        }
+
+        for _ in 0..8 {
+            sim.advance_tick(&[], Some(&rules), Some(&grid), None, 33);
+        }
+
+        let cargo = entity(&sim, carrier).passenger_role().cargo().unwrap();
+        if enabled {
+            assert_eq!(cargo.passengers(), &[near]);
+            assert!(entity(&sim, near).pending_entry().is_none());
+            assert!(entity(&sim, near).lifecycle.in_limbo());
+        } else {
+            assert!(cargo.passengers().is_empty());
+            assert_eq!(
+                entity(&sim, carrier).seldom.radio_contacts.slot(0),
+                Some(far)
+            );
+        }
+    }
+}

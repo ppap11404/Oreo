@@ -203,9 +203,21 @@ impl PreparedExtModules {
     pub fn read_mod_file(
         assets: &crate::assets::asset_manager::AssetManager,
     ) -> Result<Option<std::sync::Arc<[u8]>>, String> {
-        assets
-            .read_mod_file_bounded("rules.wasm", crate::map::ext_module_pack::MAX_MODULE_BYTES)
-            .map_err(|error| format!("the mod's rules.wasm: {error}"))
+        use crate::map::ext_module_pack::{MAX_MODULE_BYTES, lua};
+        let wasm = assets
+            .read_mod_file_bounded("rules.wasm", MAX_MODULE_BYTES)
+            .map_err(|error| format!("the mod's rules.wasm: {error}"))?;
+        let source = assets
+            .read_mod_file_bounded("rules.lua", lua::MAX_SOURCE_BYTES)
+            .map_err(|error| format!("the mod's rules.lua: {error}"))?;
+        match (wasm, source) {
+            (Some(_), Some(_)) => Err(
+                "the mod supplies both rules.lua and rules.wasm; choose one simulation module"
+                    .into(),
+            ),
+            (wasm, None) => Ok(wasm),
+            (None, Some(source)) => lua::package(&source).map(|bytes| Some(bytes.into())),
+        }
     }
 
     /// Loads the selected mod's `rules.wasm` and the map's embedded module,
@@ -241,7 +253,7 @@ impl PreparedExtModules {
             modules.push(PreparedModule {
                 source: ModuleSource::Mod,
                 module: SimModule::load(bytes, ModuleSource::Mod.limits().with_seats(seats))
-                    .map_err(|e| format!("the mod's rules.wasm: {e}"))?,
+                    .map_err(|e| format!("the mod's rules module: {e}"))?,
                 initialized: false,
                 memory_seats: seats,
             });

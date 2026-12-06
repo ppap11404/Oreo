@@ -54,6 +54,9 @@ use crate::sim::world::follow_ups::has_world_follow_ups;
 use crate::sim::world::idle_sleep::sleep_after_turn;
 use crate::sim::world::lifecycle::lose_projectile_targets;
 use crate::sim::world::playfield_membership::promote_balloon_playfield_membership_before_process;
+use crate::sim::world::quick_boarding::{
+    QuickBoardingOrder, quick_boarding_order, quick_boarding_target,
+};
 #[cfg(debug_assertions)]
 use crate::sim::world::quiet_units::check_quiet;
 use crate::sim::world::shroud_refresh::fog_viewers;
@@ -1493,6 +1496,68 @@ impl Simulation {
         let sim = self;
         if quiet {
             return;
+        }
+        if rules.phobos()
+            && let Some(carrier) = quick_boarding_target(&sim.substrate.entities, stable_id)
+            && let Some(order) = quick_boarding_order(
+                &sim.substrate.entities,
+                &sim.interner,
+                sim.map.resolved_terrain.as_ref(),
+                rules,
+                stable_id,
+                carrier,
+            )
+            && sim.can_enter_transport(rules, stable_id, carrier)
+        {
+            match order {
+                QuickBoardingOrder::Board(arm) => {
+                    if crate::sim::passenger::board_passenger(
+                        sim,
+                        rules,
+                        stable_id,
+                        carrier,
+                        arm,
+                        overlay_registry,
+                        effects,
+                    ) {
+                        let has_plan = crate::sim::world::planning::planning_has_remaining_nodes(
+                            &sim.planning,
+                            stable_id,
+                        );
+                        if let Some(passenger) = sim.substrate.entities.get_mut(stable_id) {
+                            passenger.pending_entry.clear();
+                            if !has_plan {
+                                passenger.navigation.stop_moving();
+                            }
+                        }
+                        return;
+                    }
+                }
+                QuickBoardingOrder::Approach => {
+                    if crate::sim::docking::building_dock::park_pending_entry(
+                        sim.playfield_bounds(),
+                        sim.playfield_size_height(),
+                        &sim.substrate.occupancy,
+                        &sim.substrate.raw_cell_occupation,
+                        &mut sim.substrate.entities,
+                        &mut sim.substrate.call_follow_ups,
+                        &sim.substrate.voxel_anims,
+                        &sim.interner,
+                        &sim.terrain_objects,
+                        &sim.session,
+                        &sim.house_alliances,
+                        &sim.houses,
+                        sim.map.zone_grid.as_ref(),
+                        sim.map.path_grid.as_deref(),
+                        sim.map.resolved_terrain.as_ref(),
+                        sim.map.overlay_grid.as_ref(),
+                        rules,
+                        stable_id,
+                    ) {
+                        sim.apply_call_follow_ups(rules, effects);
+                    }
+                }
+            }
         }
         // FootClass::AI 0x004DAED0..0x004DAEDC: with vt+0x1D8 (the warp-in)
         // clear, the pending entry (`Unit+0x500`) asks for its slot.

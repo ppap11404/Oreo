@@ -10,6 +10,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::map::cell_index::square_ring_cells;
 use crate::util::native_x87::{
     NativeF32Bits, NativeF64Bits, X87Chop53, distance_3d_leptons, sqrt_approx_f32,
 };
@@ -60,6 +61,58 @@ impl CandidateFacts {
 pub struct GroupDestinationAssignment {
     pub command_index: usize,
     pub destination: (i16, i16),
+}
+
+/// Translate the air group's cell offsets to the click. Reserve undisturbed
+/// positions first, then spread stacked and off-map members into free cells
+/// around the click in stable command order.
+pub(crate) fn distribute_air_move_destinations(
+    clicked_target: (i16, i16),
+    members: &[GroupDestinationMember],
+    max_radius: i32,
+    mut in_playfield: impl FnMut((i16, i16)) -> bool,
+) -> Vec<GroupDestinationAssignment> {
+    if members.len() < 2 {
+        return Vec::new();
+    }
+    let (sum_x, sum_y) = members.iter().fold((0i64, 0i64), |(x, y), member| {
+        (
+            x + i64::from(member.source_cell.0),
+            y + i64::from(member.source_cell.1),
+        )
+    });
+    let count = members.len() as i64;
+    let center = ((sum_x / count) as i32, (sum_y / count) as i32);
+    let clicked = (i32::from(clicked_target.0), i32::from(clicked_target.1));
+    let mut reserved = BTreeSet::new();
+    let preferred = members
+        .iter()
+        .map(|member| {
+            let x = i16::try_from(clicked.0 + i32::from(member.source_cell.0) - center.0).ok()?;
+            let y = i16::try_from(clicked.1 + i32::from(member.source_cell.1) - center.1).ok()?;
+            let cell = (x, y);
+            (in_playfield(cell) && reserved.insert(cell)).then_some(cell)
+        })
+        .collect::<Vec<_>>();
+    let mut nearby = std::iter::once(clicked)
+        .chain((1..=max_radius).flat_map(|radius| square_ring_cells(clicked, radius)))
+        .filter_map(|(x, y)| Some((i16::try_from(x).ok()?, i16::try_from(y).ok()?)));
+
+    members
+        .iter()
+        .zip(preferred)
+        .map(|(member, preferred)| GroupDestinationAssignment {
+            command_index: member.command_index,
+            destination: preferred.unwrap_or_else(|| {
+                nearby
+                    .find(|cell| !reserved.contains(cell) && in_playfield(*cell))
+                    .inspect(|&cell| {
+                        reserved.insert(cell);
+                    })
+                    .unwrap_or(clicked_target)
+            }),
+        })
+        .collect()
 }
 
 /// Reproduce active retail `0x0064CDA0` for one already-filtered MegaMission run.
@@ -306,6 +359,31 @@ mod tests {
             source_cell: cell,
             navigation_cell: (i32::from(cell.0), i32::from(cell.1)),
         }
+    }
+
+    #[test]
+    fn air_move_keeps_usable_offsets_and_fills_stacks_and_edges() {
+        let members = [
+            member(0, 10, (10, 10)),
+            member(1, 11, (10, 10)),
+            member(2, 12, (16, 14)),
+            member(3, 13, (16, 18)),
+        ];
+        let assignments = distribute_air_move_destinations((20, 20), &members, 30, |_| true);
+        assert_eq!(assignments[0].destination, (17, 17));
+        assert_eq!(assignments[1].destination, (20, 20));
+        assert_eq!(assignments[2].destination, (23, 21));
+        assert_eq!(assignments[3].destination, (23, 25));
+
+        let in_playfield = |(x, y)| (0..=23).contains(&x) && (0..=23).contains(&y);
+        let edge = distribute_air_move_destinations((21, 20), &members, 30, in_playfield);
+        assert_eq!(edge[0].destination, (18, 17));
+        let cells = edge
+            .iter()
+            .map(|assignment| assignment.destination)
+            .collect::<BTreeSet<_>>();
+        assert_eq!(cells.len(), members.len());
+        assert!(cells.into_iter().all(in_playfield));
     }
 
     const CLEAR: CandidateFacts = CandidateFacts {

@@ -593,7 +593,8 @@ impl Simulation {
                 &self.session,
                 &mut self.scenario_rng,
                 &mut self.substrate,
-                &self.houses,
+                &mut self.houses,
+                &mut self.power_states,
                 rules,
                 carrier,
                 head,
@@ -1804,7 +1805,8 @@ fn receive_gunner(
     session: &ScenarioSession,
     scenario_rng: &mut SimRng,
     substrate: &mut ObjectSubstrate,
-    houses: &Houses,
+    houses: &mut Houses,
+    power_states: &mut PowerStates,
     rules: &RuleSet,
     transport_id: u64,
     pax_id: u64,
@@ -1819,6 +1821,11 @@ fn receive_gunner(
     if transport.category() != crate::map::entities::EntityCategory::Unit || !object.gunner {
         return;
     }
+    if rules.ares() && transport.temporal.borrowed_gunner().is_some() {
+        // A failed departure may re-enter this callback with the device
+        // already on the vehicle. Keep that gunner and its current mode.
+        return;
+    }
     let Some(passenger) = substrate.entities.get(pax_id) else {
         return;
     };
@@ -1829,30 +1836,44 @@ fn receive_gunner(
         .rearm_timer
         .remaining(session.binary_frame() as i32)
         != 0;
-    if substrate.temporal_receive_gunner(transport_id, pax_id) {
-        if let Some(transport) = substrate.entities.get_mut(transport_id) {
-            transport.set_gunner_weapon(7, object, rules.ares());
-        }
-        if donor_rearming {
-            rearm_transferred_gunner(
-                interner,
-                session,
-                scenario_rng,
-                substrate,
-                houses,
-                rules,
-                transport_id,
-                7,
-            );
-        }
-    }
-    let mode = substrate
-        .entities
-        .get(pax_id)
-        .and_then(|passenger| interner.object_type(passenger.type_ref(), rules))
+    let mode = interner
+        .object_type(passenger.type_ref(), rules)
         .map_or(0, |passenger| passenger.ifv_mode);
+    let ares = rules.ares();
+    let moved = if ares {
+        Simulation::temporal_receive_ares_gunner(
+            substrate,
+            houses,
+            power_states,
+            transport_id,
+            pax_id,
+        )
+    } else {
+        substrate.temporal_receive_gunner(transport_id, pax_id)
+    };
+    if moved && donor_rearming {
+        let Some(transport) = substrate.entities.get_mut(transport_id) else {
+            return;
+        };
+        transport.set_gunner_weapon(if ares { mode } else { 7 }, object, ares);
+        let rearm_slot = if ares {
+            transport.current_weapon_number()
+        } else {
+            7
+        };
+        rearm_transferred_gunner(
+            interner,
+            session,
+            scenario_rng,
+            substrate,
+            houses,
+            rules,
+            transport_id,
+            rearm_slot,
+        );
+    }
     if let Some(transport) = substrate.entities.get_mut(transport_id) {
-        transport.set_gunner_weapon(mode, object, rules.ares());
+        transport.set_gunner_weapon(mode, object, ares);
     }
 }
 
@@ -1988,17 +2009,50 @@ pub(crate) fn remove_gunner(
         .rearm_timer
         .remaining(session.binary_frame() as i32)
         != 0;
-    if let Some(pax_id) = pax_id
-        && Simulation::temporal_remove_gunner(
-            &mut *substrate,
-            &mut *houses,
-            &mut *power_states,
-            transport_id,
-            pax_id,
-            rules.ares_form(),
-        )
-        && donor_rearming
+    let ares = rules.ares();
+    if ares
+        && let (Some(borrower), Some(departing)) = (transport.temporal.borrowed_gunner(), pax_id)
+        && borrower != departing
     {
+        return;
+    }
+    // Older Ares saves stored the moved link without recording its donor.
+    // That writer could only lend a Temporal device from a rookie slot zero.
+    let legacy_transfer = !ares
+        || pax_id
+            .and_then(|id| substrate.entities.get(id))
+            .is_some_and(|pax| {
+                !pax.temporal.has_link()
+                    && interner
+                        .object_type(pax.type_ref(), rules)
+                        .is_some_and(|kind| {
+                            crate::sim::combat::combat_weapon::weapon_for_index(kind, 0, 0)
+                                .and_then(|record| record.weapon(rules))
+                                .and_then(|weapon| rules.weapon_warhead(weapon))
+                                .is_some_and(|warhead| warhead.temporal)
+                        })
+            });
+    let moved = Simulation::temporal_remove_gunner(
+        &mut *substrate,
+        &mut *houses,
+        &mut *power_states,
+        transport_id,
+        pax_id,
+        rules.ares_form(),
+        legacy_transfer,
+    );
+    if moved
+        && donor_rearming
+        && let Some(pax_id) = pax_id
+    {
+        let slot = if ares {
+            substrate
+                .entities
+                .get(pax_id)
+                .map_or(0, |passenger| passenger.temporal.weapon_slot())
+        } else {
+            0
+        };
         rearm_transferred_gunner(
             interner,
             session,
@@ -2007,7 +2061,7 @@ pub(crate) fn remove_gunner(
             &*houses,
             rules,
             pax_id,
-            0,
+            slot,
         );
     }
     if let Some(transport) = substrate.entities.get_mut(transport_id) {

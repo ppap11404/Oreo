@@ -19,6 +19,7 @@
 //! `AirstrikeLineZAdjust`, and a TechnoType's `LaserTargetColor` and
 //! `AirstrikeLineColor`), and airstrike target eligibility (a TechnoType's
 //! `AllowAirstrike` and a WarheadType's `AirstrikeTargets`).
+//! Vehicle quick boarding also reads `NoQueueUpToEnter` and its distance.
 //! `AllowParallelAIQueues`, which Ares reads too, turns neither switch on.
 //! Retail data holds none of these keys, so a retail game plays as gamemd.
 //!

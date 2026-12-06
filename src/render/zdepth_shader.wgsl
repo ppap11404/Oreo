@@ -35,6 +35,7 @@ struct Instance {
     @location(4) depth: f32,
     @location(5) tint: vec3f,
     @location(6) alpha: f32,
+    @location(8) fx_flags: u32,
     @location(11) z_adjust: f32,
     @location(14) palette_light: vec4u,
 };
@@ -45,6 +46,7 @@ struct VertexOutput {
     @location(1) tint: vec3f,
     @location(2) @interpolate(flat) canvas_top: f32,
     @location(3) @interpolate(flat) z_adjust: f32,
+    @location(4) @interpolate(flat) fx_flags: u32,
     @location(11) @interpolate(flat) palette_light: vec4u,
 };
 
@@ -79,6 +81,7 @@ fn vs_main(
     output.tint = instance.tint;
     output.canvas_top = instance.position.y;
     output.z_adjust = instance.z_adjust;
+    output.fx_flags = instance.fx_flags;
     output.palette_light = instance.palette_light;
     return output;
 }
@@ -101,8 +104,7 @@ struct FragOutput {
 
 // Palette and stored-depth mechanisms are supplied by tactical_shader::source.
 
-@fragment
-fn fs_main(input: VertexOutput) -> FragOutput {
+fn covered_color(input: VertexOutput) -> vec4f {
     // Derivatives first, in uniform control flow.
     let uv_dx = dpdx(input.uv);
     let uv_dy = dpdy(input.uv);
@@ -130,15 +132,24 @@ fn fs_main(input: VertexOutput) -> FragOutput {
         discard;
     }
 
-    // R8 depth atlas: byte 0..255 stored as 0..1, the texel a nearest
-    // sample of `uv` reads.
+    return color;
+}
+
+fn tile_depth(input: VertexOutput) -> f32 {
+    // The R8 depth texel read by a nearest sample of `uv`.
+    let depth_size = textureDimensions(t_zdepth);
     let depth_texel = vec2i(clamp(input.uv * vec2f(depth_size), vec2f(0.0), vec2f(depth_size) - 1.0));
     let z_byte: f32 = round(textureLoad(t_zdepth, depth_texel, 0).r * 255.0);
     let ground_row: f32 = input.canvas_top - (input.z_adjust + z_byte);
-    let frag_depth: f32 = stored_native_depth(32768
+    return stored_native_depth(32768
         + native_z_origin_row(camera.camera_pos.y + camera.native_z_origin_y, camera.native_z_pan)
         - i32(round(ground_row)));
+}
 
+@fragment
+fn fs_main(input: VertexOutput) -> FragOutput {
+    let color = covered_color(input);
+    let frag_depth = tile_depth(input);
     var output: FragOutput;
     output.color = vec4f(resolve_palette(color.rgb, input.tint, opaque_palette(input.palette_light, color.a, 0u), 1u, tactical_a_at(input.position.xy)), color.a);
     output.depth = frag_depth;
@@ -146,4 +157,21 @@ fn fs_main(input: VertexOutput) -> FragOutput {
         output.color = debug_depth_color(frag_depth);
     }
     return output;
+}
+
+struct WaterMaskOutput {
+    @location(0) water: f32,
+    @builtin(frag_depth) depth: f32,
+};
+
+@fragment
+fn fs_water_mask(input: VertexOutput) -> WaterMaskOutput {
+    // Replay TMP coverage and Z in tile walk order. A dry cliff covering
+    // water writes zero after passing exactly the same depth test.
+    let color = covered_color(input);
+    // Keep the stock shroud/fog edge in the terrain composition. A
+    // refracted tap must be fully visible as well as belong to WaterSet.
+    let water = (input.fx_flags & 256u) != 0u // FX_TERRAIN_WATER
+        && color.a >= 0.999 && tactical_a_at(input.position.xy) >= 127u;
+    return WaterMaskOutput(select(0.0, 1.0, water), tile_depth(input));
 }

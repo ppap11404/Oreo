@@ -1,6 +1,6 @@
 use super::*;
 use crate::ui::main_menu_dialogs::options::{
-    HAS_AUDIO_OUTPUT, HAS_GRAPHICS_API, HAS_HD_MAP_PREVIEWS, HAS_VSYNC,
+    HAS_AUDIO_OUTPUT, HAS_HD_MAP_PREVIEWS, HAS_VSYNC,
 };
 use crate::ui::shell::geom::{SDBTNANM_CELL_H, SDBTNANM_CELL_W_NARROW};
 use LauncherCheckboxId as Check;
@@ -60,9 +60,6 @@ pub(super) fn controls(
             if HAS_VSYNC {
                 combo(&mut row, Combo::Display, right, 125);
                 check(&mut row, Check::VSync, x, 152);
-            }
-            if HAS_GRAPHICS_API {
-                combo(&mut row, Combo::GraphicsApi, right, 180);
             }
             check(&mut row, Check::LockCursor, x, 176);
             check(&mut row, Check::OriginalShape, x, 200);
@@ -164,6 +161,7 @@ pub(super) fn controls(
                     255,
                 );
             }
+            combo(&mut row, Combo::VoxelCache, x, top + 152);
             if HAS_CHECK_FOR_UPDATES {
                 row(
                     Control::Button(LauncherButton::CheckForUpdates),
@@ -174,14 +172,10 @@ pub(super) fn controls(
         Category::Extensions => {
             let upper = 50;
             let lower = 204;
-            // NPatch's three-row dropdown ends below `lower`'s label; the next
-            // combo in the column starts under it.
-            let under_npatch = lower + 126;
             for (heading, id, column, y) in [
-                ("VERA:ExtensionsAresHeading", Combo::Ares, x, upper),
                 ("VERA:KratosSetting", Combo::Kratos, right, upper),
-                ("VERA:NPatchSetting", Combo::Npatch, x, lower),
-                ("VERA:PhobosSetting", Combo::Phobos, x, under_npatch),
+                ("VERA:NPatchSetting", Combo::Npatch, x, upper),
+                ("VERA:PhobosSetting", Combo::Phobos, x, lower),
             ] {
                 row(
                     Control::Label(PageLabel::Localized(heading)),
@@ -268,11 +262,7 @@ impl WideColumns {
         let [display, game, audio] = self.0;
         let y = wide_heading(row, Category::Display, display, WIDE_TOP);
         slider(row, Slider::Detail, display, y, 181);
-        let lists = [
-            Some(Combo::Zoom),
-            HAS_VSYNC.then_some(Combo::Display),
-            HAS_GRAPHICS_API.then_some(Combo::GraphicsApi),
-        ];
+        let lists = [Some(Combo::Zoom), HAS_VSYNC.then_some(Combo::Display)];
         let mut y = y + WIDE_ROW_H;
         for id in lists.into_iter().flatten() {
             combo(row, id, display, y);

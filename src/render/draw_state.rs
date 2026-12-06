@@ -70,6 +70,8 @@ pub const FX_SHADOW: u32 = 1 << 6;
 /// Voxel body waterline clip. `sinking_row` carries Techno+3CA's retained
 /// world row; ordinary alpha remains in its own lane.
 pub(crate) const FX_SINKING_CLIP: u32 = 1 << 7;
+/// The TMP instance belongs to the theater's pure-water set (zdepth_shader.wgsl).
+pub(crate) const FX_TERRAIN_WATER: u32 = 1 << 8;
 
 /// Resolved native visual character; the simulation owns the query and clock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -155,7 +157,8 @@ pub struct DrawDecision {
 ///
 /// `remap_row` is the palette-ramp selection. `fx_params.x` is the final alpha
 /// multiplier selected by the native translucency bits; `fx_params.y` preserves
-/// those selector bits for diagnostics; `fx_params.z` is unused (1.0);
+/// those selector bits for diagnostics; `fx_params.z` is the flat shadow Z
+/// adjustment for a wide building body (otherwise unused);
 /// for voxel unit bodies (`Z_GRADIENT_VOXEL_VIEW_CLIP_FLAG`, split or not)
 /// and raw SHP frames (`Z_GRADIENT_RAW_FRAME_FLAG`), `fx_params.w` carries
 /// the tactical scissor height in world pixels (zero means full viewport);

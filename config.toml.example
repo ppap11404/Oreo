@@ -40,6 +40,13 @@ translucent_fog = false   # show terrain through fog; unseen enemy objects remai
 high_terrain_building_lift = false   # true draws buildings on terrain level 15+ at their tile row; the original game draws them 1-2 px lower
 # Full screen, zoom and the original 4:3 shape are on the Options page (saved in VERA.INI).
 
+# Optional VXL light exported by the Windows VXL viewer. Angles are offsets
+# from the original light. These settings affect local VXL shading.
+[voxel_lighting]
+# intensity_percent = 100     # 0 to 200
+# azimuth_offset_deg = 0      # -180 to 180
+# elevation_offset_deg = 0    # -30 to 60
+
 [gameplay]
 input_delay_ticks = 15
 pause_on_focus_loss = false   # true freezes a running match (sim and message clock) while the window is in the background, like the original game. A deactivated window silences audio either way.

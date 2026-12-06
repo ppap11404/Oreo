@@ -754,6 +754,28 @@ impl ExtModules {
         Some(self.vars.get(var, holder))
     }
 
+    /// Certify the actual loaded rules modules before a network match starts.
+    /// Include the Lua guest bytes, so matching source in different guests
+    /// also requires agreeing on the guest that will execute it.
+    pub fn network_rules_digest(&self, base: String) -> String {
+        if self.slots.is_empty() {
+            return base;
+        }
+        let mut digest = crate::util::sha256::Sha256::new();
+        digest.update(b"VERA20k network rules modules\0");
+        digest.update(base.as_bytes());
+        for slot in &self.slots {
+            let bytes = slot.module.bytes();
+            digest.update(&[match slot.source {
+                ModuleSource::Mod => 0,
+                ModuleSource::Map => 1,
+            }]);
+            digest.update(&(bytes.len() as u64).to_le_bytes());
+            digest.update(bytes);
+        }
+        crate::util::sha256::digest_hex(digest.finalize())
+    }
+
     /// One 32-bit FNV-1a digest per module over its globals and its memory
     /// page digests ([`PageDigests`], the 1/15 rotation), for the
     /// multiplayer frame checksum, then one over the modifiers and the

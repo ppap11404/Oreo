@@ -865,7 +865,7 @@ pub struct RuleSet {
     /// array order as side_ids. Rebuilt after every Process/reset/save restore.
     /// A stock three-side game leaves it empty; a stock four-or-more-side game
     /// carries the initialized extra-side defaults for sides 3 and later.
-    side_extensions: Vec<crate::rules::ares_side_extension::AresSideExtension>,
+    side_extensions: Vec<Option<crate::rules::ares_side_extension::AresSideExtension>>,
     /// Uppercase side identity -> source-order index.
     side_indices: HashMap<String, SideIdx>,
     /// Phobos `[SOMESIDE] Sidebar.GDIPositions=`, in `[Sides]` order.

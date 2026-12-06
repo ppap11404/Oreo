@@ -15,7 +15,7 @@ VERA20K 为一部分 Phobos 扩展提供 Rust 原生行为。它不加载 Phobos
 <a id="the-phobos-switch"></a>
 ## Phobos开关
 
-有七项这样的扩展存在于每个构建中，发布构建也不例外；当游戏规则、模式或地图含有它们的某个键时，它们就会参与。这样的键会为该游戏开启 Phobos，如同加载 Phobos.dll；游戏日志会点名它，例如 `Phobos plays in this game: [GlobalControls] ForbidParallelAIQueues.Building is a Phobos key`。`AllowParallelAIQueues`（Ares 也会读取）不会开启这两个扩展中的任何一个。原版数据不含这样的键，因此原版游戏按原版运行。存档、回放和在线对局中的每个玩家都从相同的规则、模式和地图得到同一答案（[Networking](Networking.md)）。这七项是：
+有八项这样的扩展存在于每个构建中，发布构建也不例外；当游戏规则、模式或地图含有它们的某个键时，它们就会参与。这样的键会为该游戏开启 Phobos，如同加载 Phobos.dll；游戏日志会点名它，例如 `Phobos plays in this game: [GlobalControls] ForbidParallelAIQueues.Building is a Phobos key`。`AllowParallelAIQueues`（Ares 也会读取）不会开启这两个扩展中的任何一个。原版数据不含这样的键，因此原版游戏按原版运行。存档、回放和在线对局中的每个玩家都从相同的规则、模式和地图得到同一答案（[Networking](Networking.md)）。这八项是：
 
 - [Parallel AI queue limits](phobos-parallel-ai-queues.md)
 - [Skirmish AI dehardcoding](phobos-ai-dehardcode.md)
@@ -24,6 +24,9 @@ VERA20K 为一部分 Phobos 扩展提供 Rust 原生行为。它不加载 Phobos
 - 图像交换（`[General] ArtImageSwap`）
 - [Airstrike flare](phobos-airstrike-flare.md)
 - [Airstrike 目标资格](phobos-airstrike-targets.md)
+- 运输载具快速登车（`NoQueueUpToEnter=` 默认关闭，
+  `NoQueueUpToEnter.BoardDistance=` 默认 384 leptons）。在 `[General]` 设置默认值，
+  也可在运输载具的类型段覆盖。步兵和车辆到达装车范围后即可上车。
 
 其余部分尚未移植，因此没有构建包含它。它的代码仍位于 `cfg(feature = "phobos")` 之后，而它已不再是 Cargo 特性；每个部分在移植时都会进入所有构建，并位于 Phobos 开关之后。该开关沿用 NPatch 的三层：上面的键、游戏数据总开关，以及启动设置。
 

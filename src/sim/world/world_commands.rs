@@ -2759,6 +2759,15 @@ impl Simulation {
         {
             return MegaMissionExecution::RepeatedEnter;
         }
+        let previous_attack = self.substrate.entities.get(entity_id).and_then(|actor| {
+            (actor.mission.current().known() == Some(MissionType::Attack)
+                && matches!(
+                    actor.mission.queued().known(),
+                    None | Some(MissionType::Attack)
+                ))
+            .then_some(actor.attack_target.target())
+            .flatten()
+        });
         // Assign_Target_Command reads the event tokens only for mission 29.
         // The destination/radio owners handle any existing dock contact.
         queue_megamission(
@@ -2860,12 +2869,55 @@ impl Simulation {
             self.map.resolved_terrain.as_ref(),
             destination,
         );
-        if let Err(cause) = self.assign_destination_represented(
-            entity_id,
-            destination.map(Into::into),
-            rules,
-            frame_effects,
-        ) {
+        // Normally Stop_Moving clears NavCom before the Attack handler runs.
+        // An airborne Jumpjet can retain or update its approach immediately.
+        let kept_flight = if mission == MissionType::Attack
+            && destination.is_none()
+            && let Some(target @ combat::TargetKind::Entity(_)) = target
+            && crate::sim::movement::airborne_attack_approach_ready(
+                &self.substrate.entities,
+                &self.interner,
+                &self.terrain_objects,
+                self.map.zone_grid.as_ref(),
+                &self.map.resolved_terrain,
+                entity_id,
+                target,
+                rules,
+            ) {
+            if previous_attack == Some(target) {
+                true
+            } else {
+                match self.approach_foot_target(
+                    entity_id,
+                    rules,
+                    Some(rules.overlay_registry()),
+                    frame_effects,
+                    true,
+                ) {
+                    Ok(approach) => {
+                        approach.is_some()
+                            || crate::sim::movement::airborne_attack_preserves_destination(
+                                &self.substrate.entities,
+                                entity_id,
+                            )
+                    }
+                    Err(cause) => {
+                        log::debug!("Airborne attack approach for {entity_id}: {cause}");
+                        false
+                    }
+                }
+            }
+        } else {
+            false
+        };
+        if !kept_flight
+            && let Err(cause) = self.assign_destination_represented(
+                entity_id,
+                destination.map(Into::into),
+                rules,
+                frame_effects,
+            )
+        {
             log::warn!("MegaMission destination {entity_id}: {cause}");
         }
         if let Some(target) = target {

@@ -894,6 +894,23 @@ impl RuleSet {
         self.phobos
     }
 
+    /// Phobos' effective vehicle boarding radius, when quick boarding can run.
+    pub(crate) fn quick_boarding_distance(&self, carrier: &ObjectType) -> Option<i32> {
+        if !self.phobos()
+            || carrier.category != ObjectCategory::Vehicle
+            || carrier.passengers <= 0
+            || !carrier
+                .no_queue_up_to_enter
+                .unwrap_or(self.general.no_queue_up_to_enter)
+        {
+            return None;
+        }
+        let radius = carrier
+            .transport_board_distance
+            .unwrap_or(self.general.transport_board_distance);
+        (radius > 0).then_some(radius)
+    }
+
     /// Test-only override for a fixture built from retail rules, where adding a
     /// Phobos key would mean rebuilding every layer. Production reads the
     /// switch from the rules instead.
@@ -1007,11 +1024,25 @@ impl RuleSet {
         theater_ext: &str,
         requested_name: Option<&'a str>,
     ) -> Option<(&'a str, crate::assets::pal_file::Palette)> {
+        let decode = |file: &str| {
+            crate::assets::pal_file::Palette::from_bytes(assets.get_ref(file)?).ok()
+        };
         let load = |name: &'a str| {
-            let data = assets.get_ref(&format!("{name}{theater_ext}.pal"))?;
-            crate::assets::pal_file::Palette::from_bytes(data)
-                .ok()
-                .map(|palette| (name, palette))
+            let palette = if self.ares
+                && name
+                    .rsplit_once('.')
+                    .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("pal"))
+            {
+                if name.contains("~~~") {
+                    decode(&name.replacen("~~~", theater_ext, 1))
+                        .or_else(|| decode(&name.replacen("~~~", "", 1)))
+                } else {
+                    decode(name)
+                }
+            } else {
+                decode(&format!("{name}{theater_ext}.pal"))
+            };
+            palette.map(|palette| (name, palette))
         };
         if self.ares
             && let Some(name) = requested_name

@@ -1499,6 +1499,20 @@ pub(crate) fn unit_visitor<'a>(
                     });
                 }
 
+                if let Some(name) = model_object.and_then(|object| object.custom_palette_name())
+                    && let Some(palettes) = &match_state.match_presentation.palette_set
+                    && let Some(row) = palettes.custom_row(name)
+                {
+                    for piece in &mut *pieces {
+                        if matches!(
+                            piece.target,
+                            ObjectTexture::UnitAtlasPage(_) | ObjectTexture::UnitPosePage(_)
+                        ) {
+                            piece.instance.source_palette = row;
+                        }
+                    }
+                }
+
                 Some(DrawnBody {
                     render_pose,
                     sample: geometry.sample,

@@ -67,6 +67,7 @@ released_saves! {
     derelict_manager_stores: "derelict-manager-stores", 0xE4D8_B70C, Skirmish;
     ra2_ai_4a3b3ab31: "ra2-ai-4a3b3ab31", 0xAF52_7369, Skirmish;
     main_4ffbf189b5: "main-4ffbf189b5", 0xFA6F_5E61, Skirmish;
+    integrated_65de31dbb: "integrated-65de31dbb", 0x8B10_E277, Skirmish;
 }
 
 const TUNNEL_FIXTURE: &str = "v0.3.9-tunnel";
@@ -211,15 +212,23 @@ fn exercise(
     let mut assets = theater_assets(&directory);
     let repository = SaveRepository::at(directory.path().join("saves"));
     let source = repository.write_named("old.sav", &original).unwrap();
+    let mut owner = fixture_owner().with_ares_mix(true);
     resume_player_file(
         &repository,
         &source,
         &mut assets,
-        &mut fixture_owner(),
+        &mut owner,
         &MainRng::new(1),
         advance,
         verify,
     );
+    let next = owner
+        .load_scenario(
+            crate::rules::process_owner::NativeScenarioRulesPrefix::NonCampaign(None),
+            &IniFile::empty(),
+        )
+        .unwrap();
+    assert!(next.into_parts().0.reads_ares_way());
 }
 
 #[test]

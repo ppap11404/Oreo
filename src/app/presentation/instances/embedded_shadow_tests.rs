@@ -380,6 +380,7 @@ fn stock_turreted_shp_pieces(carrier: Option<[f32; 2]>) -> Vec<ObjectPieceInstan
         atlas: Some(&atlas),
         overlay_atlas: None,
         unit_atlas: None,
+        voxel_palettes: None,
         voxel_images: &Default::default(),
         zshape_skips: &Default::default(),
         depth_tested_images: None,

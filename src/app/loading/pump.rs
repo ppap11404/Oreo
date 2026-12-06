@@ -1270,7 +1270,7 @@ fn prepare_country_loading_prefix(
         resident.retire_scenario_started();
         crate::app::process_assets::transfer_outgoing_simulation_rules(owner, resident)?;
     }
-    let preparation = owner.prepare_noncampaign_scenario_prefix();
+    let preparation = owner.prepare_noncampaign_scenario_prefix()?;
     native.late_country_loading = Some(
         owner
             .country_loading(early.country)

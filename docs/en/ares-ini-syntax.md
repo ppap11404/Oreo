@@ -39,12 +39,10 @@ unterminated last line, which this arm loads.
   child's name. They come from the INI being loaded, so the base must already be loaded:
   earlier in the same file, or in the including file or an earlier included one. A
   missing or later base logs a warning and copies nothing, and a map cannot inherit a
-  rules section. In an included file the child's own keys then replace the copied ones.
-  In a fresh load, as in a root `rulesmd.ini`, the copy happens before the child section
-  is linked. A child with keys of its own therefore becomes two sections of one name, and
-  readers see whichever the native CRC index answers. That is Ares's own behaviour (Ares
-  bug 895552: inheritance in the main rules file loses keys). The first header of an
-  included file never inherits: the reader handles it before the hooked loop.
+  rules section. The child's own keys replace the copied ones. For a fresh load such as
+  `rulesmd.ini`, VERA copies into the pending child section before linking it, avoiding
+  the duplicate section from Ares bug 895552. The first header of an included file is
+  read before the inheritance hook.
 - **Repeated keys.** A key whose CRC an earlier entry of the section has deletes that
   entry, so the later value wins and is listed last. Without Ares the first one wins.
   This also applies to retail files that repeat keys.
@@ -60,7 +58,7 @@ not parse them again. The `+` counter is not saved: nothing loads into a saved I
 | `0x5260A2` | `10065280` | INIClass_Parse_IteratorChar1 | `ares_syntax::load_fresh` (`iterator_key`) |
 | `0x525D23` | `100652F0` | INIClass_Parse_IteratorChar2 | `ares_syntax::load_into` (`iterator_key`, value cut to the buffer) |
 | `0x525DDB` | `100655E0` | INIClass_Parse_IniSectionIncludes_PreProcess2 | `load_fresh` → `pre_process` (`10065470`) |
-| `0x525E44` | `10065580` | INIClass_Parse_IniSectionIncludes_CopySection2 | `load_fresh` → `copy_section` (`10065380`) |
+| `0x525E44` | `10065580` | INIClass_Parse_IniSectionIncludes_CopySection2 | `load_fresh` → copy into the pending child via `section_to_copy` |
 | `0x525CA5` | `100655B0` | INIClass_Parse_IniSectionIncludes_PreProcess1 | `load_into` → `pre_process` |
 | `0x525C28` | `10065550` | INIClass_Parse_IniSectionIncludes_CopySection1 | `load_into` → `copy_section` |
 | `0x5260D9` | `10065610` | INIClass_Parse_Override | `load_fresh` → `replace_entry` |

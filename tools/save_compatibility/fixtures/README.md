@@ -56,6 +56,7 @@ and executes the saved command before it accepts the fixture.
 | `derelict-manager-stores.sav` | `f62cad1ae` (derelict power and manager stores) | `skirmish` |
 | `ra2-ai-4a3b3ab31.sav` | `4a3b3ab31` (RA2 Mode base defense values, derelict power and manager stores) | `skirmish` |
 | `main-4ffbf189b5.sav` | `4ffbf189b5` (Phobos airstrike marker owner, PR #5688) | `skirmish` |
+| `integrated-65de31dbb.sav` | `65de31dbb` (Ares weapon managers, layout `0x8B10E277`) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm

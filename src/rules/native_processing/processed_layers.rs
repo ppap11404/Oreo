@@ -508,10 +508,9 @@ impl ProcessedRulesLayers {
                     ));
                 }
                 member.object_image.validate_saved_state()?;
-                if !self
-                    .native_registry_state()
+                if !registry
                     .model_plan
-                    .valid_slots(&member.object_image.model_slots)
+                    .valid_slots(&member.object_image.model_slots, registry.reads_ares_way)
                 {
                     return Err(RulesError::InvalidSavedState("invalid voxel model plan"));
                 }

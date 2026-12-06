@@ -172,6 +172,7 @@ impl Simulation {
             .temporal
             .warp_target()
             .into_iter()
+            .chain(listener.temporal.borrowed_gunner())
             .try_for_each(name)
     }
 
@@ -1808,6 +1809,27 @@ impl Simulation {
                 }
                 // The TemporalClass forward (`0x00707B34` -> `0x0071AB60`)
                 // follows, outside the control test like the SpawnManager's.
+                if control == PointerExpiryControl::Uninit
+                    && self
+                        .substrate
+                        .entities
+                        .get(listener_id)
+                        .is_some_and(|listener| {
+                            listener.temporal.borrowed_gunner() == Some(expired_id)
+                        })
+                {
+                    crate::sim::passenger::remove_gunner(
+                        &mut self.substrate,
+                        &self.interner,
+                        &self.session,
+                        &mut self.scenario_rng,
+                        &mut self.houses,
+                        &mut self.power_states,
+                        context.rules(),
+                        listener_id,
+                        None,
+                    );
+                }
                 temporal_pointer_expired(
                     &mut self.substrate,
                     &mut self.houses,

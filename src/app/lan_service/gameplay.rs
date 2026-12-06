@@ -89,6 +89,9 @@ pub(crate) fn install_gameplay(
         .runtime()
         .ok_or_else(|| anyhow::anyhow!("LAN startup has no constructed world"))?
         .simulation;
+    multiplayer.rules_digest = sim
+        .ext_modules()
+        .network_rules_digest(multiplayer.rules_digest);
     let startup_transport = match_state
         .lan_service
         .as_ref()

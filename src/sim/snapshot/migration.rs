@@ -176,6 +176,11 @@ const RA2_BASE_DEFENSE_AND_MANAGER_STORES: u32 = 0xAF52_7369;
 // pointer: their airstrike markers were the Structure-only Techno+294 link,
 // and a converted non-building target has no marker to colour.
 const PHOBOS_AIRSTRIKE_MARKER: u32 = 0xFA6F_5E61;
+// The actual predecessor on the 0.4.7 development branch.
+const BEFORE_ARES_WEAPON_MANAGERS: u32 = 0xFBA9_413B;
+// The Ares weapon-manager writer retains the initialized special-weapon slots
+// and any IFV gunner loan. Old layouts had no separate parked device.
+const ARES_WEAPON_MANAGERS: u32 = 0x8B10_E277;
 
 /// The rules digest a converted save carries: the loader takes the rules the
 /// game has instead of proving the digest the old writer computed, whose
@@ -215,7 +220,7 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == PHOBOS_AIRSTRIKE_MARKER
+        && snapshot_layout() == ARES_WEAPON_MANAGERS
 }
 
 pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
@@ -253,6 +258,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
     // The NPatch branch writer added the launch setting; earlier saves decode
     // it as Auto.
     const NPATCH_SETTING_FIELD: (&str, &[&str]) = ("NPatchInputs", &["setting"]);
+    // The NPatch superweapon action writer followed the airstrike marker.
+    const NPATCH_ACTIONS: (&str, &[&str]) = ("NPatchInputs", &["action_keys"]);
     // The NPatch fix keeps the exact PrismSupportModifier beside the native
     // scaled value; earlier saves held only the native value.
     const NPATCH_MODIFIER: (&str, &[&str]) = ("PrismSupportRules", &["npatch_modifier"]);
@@ -298,8 +305,18 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
     // Phobos' single marker owner, absent from every world written before this
     // branch. Its field sits between the Techno+294 link and the manager.
     const AIRSTRIKE_MARKER: (&str, &[&str]) = ("AirstrikeState", &["marker_owner"]);
+    const TEMPORAL_GUNNER: (&str, &[&str]) = (
+        "TemporalState",
+        &["weapon_slot", "parked_link", "borrowed_gunner"],
+    );
+    const PARASITE_SLOT: (&str, &[&str]) = ("ParasiteState", &["weapon_slot"]);
+    macro_rules! absent {
+        ($($field:expr),* $(,)?) => {
+            &[$($field,)* NPATCH_ACTIONS, TEMPORAL_GUNNER, PARASITE_SLOT]
+        };
+    }
     let absent_fields: &'static [_] = match source {
-        V0_3_8_AND_0_3_9 | V0_4_0 => &[
+        V0_3_8_AND_0_3_9 | V0_4_0 => absent![
             STORM_MORE,
             WARP_OUT,
             NPATCH_MODIFIER,
@@ -343,7 +360,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
         ],
-        ALPHA_SHAPE_LISTENER => &[
+        ALPHA_SHAPE_LISTENER => absent![
             STORM_MORE,
             WARP_OUT,
             NPATCH_MODIFIER,
@@ -386,7 +403,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
         ],
-        ALTERNATE_THEATER_ART => &[
+        ALTERNATE_THEATER_ART => absent![
             STORM_MORE,
             WARP_OUT,
             NPATCH_MODIFIER,
@@ -428,7 +445,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
         ],
-        BRIDGE_DECK_AND_FLY_SPIN => &[
+        BRIDGE_DECK_AND_FLY_SPIN => absent![
             STORM_MORE,
             WARP_OUT,
             NPATCH_MODIFIER,
@@ -467,7 +484,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
         ],
-        HOUSE_DEGRADES => &[
+        HOUSE_DEGRADES => absent![
             STORM_MORE,
             WARP_OUT,
             NPATCH_MODIFIER,
@@ -505,7 +522,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
         ],
-        TS_ICE => &[
+        TS_ICE => absent![
             STORM_MORE,
             WARP_OUT,
             NPATCH_MODIFIER,
@@ -540,7 +557,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
         ],
-        TERRAIN_DENT => &[
+        TERRAIN_DENT => absent![
             STORM_MORE,
             WARP_OUT,
             NPATCH_MODIFIER,
@@ -574,7 +591,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
         ],
-        TS_LIMPETS => &[
+        TS_LIMPETS => absent![
             STORM_MORE,
             WARP_OUT,
             NPATCH_MODIFIER,
@@ -606,7 +623,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
         ],
-        TS_ANIM_SOUNDS => &[
+        TS_ANIM_SOUNDS => absent![
             STORM_MORE,
             WARP_OUT,
             NPATCH_MODIFIER,
@@ -637,7 +654,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
         ],
-        KRATOS_FLH => &[
+        KRATOS_FLH => absent![
             STORM_MORE,
             WARP_OUT,
             NPATCH_MODIFIER,
@@ -666,7 +683,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
         ],
-        TS_WEBS => &[
+        TS_WEBS => absent![
             STORM_MORE,
             WARP_OUT,
             NPATCH_MODIFIER,
@@ -691,7 +708,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
         ],
-        WASM_MODULES => &[
+        WASM_MODULES => absent![
             STORM_MORE,
             WARP_OUT,
             NPATCH_MODIFIER,
@@ -717,7 +734,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
         ],
-        ART_IMAGE_SWAP => &[
+        ART_IMAGE_SWAP => absent![
             STORM_MORE,
             WARP_OUT,
             NPATCH_MODIFIER,
@@ -741,7 +758,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
         ],
-        MODULES_AND_IMAGE_SWAP => &[
+        MODULES_AND_IMAGE_SWAP => absent![
             STORM_MORE,
             WARP_OUT,
             NPATCH_MODIFIER,
@@ -766,7 +783,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
         ],
-        CONTROL_POINTS => &[
+        CONTROL_POINTS => absent![
             STORM_MORE,
             WARP_OUT,
             NPATCH_MODIFIER,
@@ -790,7 +807,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
         ],
-        NPATCH_INPUTS => &[
+        NPATCH_INPUTS => absent![
             STORM_MORE,
             WARP_OUT,
             NPATCH_MODIFIER,
@@ -815,7 +832,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
         ],
-        MODULES_SWAP_AND_NPATCH => &[
+        MODULES_SWAP_AND_NPATCH => absent![
             STORM_MORE,
             WARP_OUT,
             NPATCH_MODIFIER,
@@ -840,7 +857,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
         ],
-        CONTROL_POINTS_SWAP_AND_NPATCH => &[
+        CONTROL_POINTS_SWAP_AND_NPATCH => absent![
             STORM_MORE,
             WARP_OUT,
             NPATCH_MODIFIER,
@@ -863,7 +880,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
         ],
-        CLIENT_MESSAGES => &[
+        CLIENT_MESSAGES => absent![
             STORM_MORE,
             WARP_OUT,
             POLICY,
@@ -885,7 +902,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
         ],
-        HELD_ANIMS => &[
+        HELD_ANIMS => absent![
             STORM_MORE,
             WARP_OUT,
             POLICY,
@@ -907,7 +924,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
         ],
-        HELD_DOORS => &[
+        HELD_DOORS => absent![
             STORM_MORE,
             WARP_OUT,
             POLICY,
@@ -929,7 +946,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
         ],
-        HELD_IMAGES => &[
+        HELD_IMAGES => absent![
             STORM_MORE,
             WARP_OUT,
             POLICY,
@@ -950,7 +967,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
         ],
-        DRIVER_POLICY => &[
+        DRIVER_POLICY => absent![
             STORM_MORE,
             WARP_OUT,
             NPATCH_SETTING_FIELD,
@@ -970,7 +987,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
         ],
-        SHARED_WARP_OUT => &[
+        SHARED_WARP_OUT => absent![
             STORM_MORE,
             NPATCH_SETTING_FIELD,
             NPATCH_MODIFIER,
@@ -989,7 +1006,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
         ],
-        NPATCH_SETTING => &[
+        NPATCH_SETTING => absent![
             STORM_MORE,
             WARP_OUT,
             POLICY,
@@ -1012,7 +1029,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
         ],
-        NPATCH_SETTING_AND_SHARED_WARP_OUT => &[
+        NPATCH_SETTING_AND_SHARED_WARP_OUT => absent![
             STORM_MORE,
             HOUSE_CONTROLS,
             LIVE_RULES,
@@ -1029,7 +1046,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
         ],
-        HOUSE_PRODUCTION_AND_SENSOR_CENTERS => &[
+        HOUSE_PRODUCTION_AND_SENSOR_CENTERS => absent![
             STORM_MORE,
             HARVESTER_OPTION,
             NPATCH_DEPOSIT,
@@ -1042,7 +1059,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
         ],
-        NO_HARVESTER_AUTO_ATTACK | SPARSE_BUILDING_FACTS | WORLD_MAP => &[
+        NO_HARVESTER_AUTO_ATTACK | SPARSE_BUILDING_FACTS | WORLD_MAP => absent![
             STORM_MORE,
             NPATCH_DEPOSIT,
             HOUSE_AI,
@@ -1054,7 +1071,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
         ],
-        STORM_INSTANCES => &[
+        STORM_INSTANCES => absent![
             NPATCH_DEPOSIT,
             HOUSE_AI,
             HOUSE_COMMANDER,
@@ -1065,7 +1082,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
         ],
-        NPATCH_SENSOR_DEPOSIT => &[
+        NPATCH_SENSOR_DEPOSIT => absent![
             HOUSE_AI,
             HOUSE_COMMANDER,
             PHOBOS_KEYS,
@@ -1075,7 +1092,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
         ],
-        VERA_AI_PROFILE | BUNKER_AIR => &[
+        VERA_AI_PROFILE | BUNKER_AIR => absent![
             HOUSE_COMMANDER,
             PHOBOS_KEYS,
             BUILDING_DROP,
@@ -1084,7 +1101,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
         ],
-        VERA_AI_COMMANDER => &[
+        VERA_AI_COMMANDER => absent![
             PHOBOS_KEYS,
             BUILDING_DROP,
             NPATCH_SIDE_FIELDS,
@@ -1092,7 +1109,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
         ],
-        RA2_BUILDING_DROP => &[
+        RA2_BUILDING_DROP => absent![
             HOUSE_COMMANDER,
             PHOBOS_KEYS,
             NPATCH_SIDE_FIELDS,
@@ -1100,14 +1117,14 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
         ],
-        COMMANDER_AND_BUILDING_DROP => &[
+        COMMANDER_AND_BUILDING_DROP => absent![
             PHOBOS_KEYS,
             NPATCH_SIDE_FIELDS,
             NPATCH_SIDE_EXTENSION_FLAG,
             RA2_DEFENSE,
             AIRSTRIKE_MARKER,
         ],
-        PHOBOS_INPUTS | COMMANDER_FACTORY_ORDERS => &[
+        PHOBOS_INPUTS | COMMANDER_FACTORY_ORDERS => absent![
             NPATCH_SIDE_FIELDS,
             NPATCH_SIDE_EXTENSION_FLAG,
             RA2_DEFENSE,
@@ -1117,9 +1134,11 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         | COMMANDER_ORDERS_AND_NPATCH_SIDES
         | DERELICT_POWER_LATCH
         | NPATCH_MANAGER_STORES
-        | DERELICT_MANAGER_STORES => &[RA2_DEFENSE, AIRSTRIKE_MARKER],
-        RA2_BASE_DEFENSE_AND_MANAGER_STORES => &[AIRSTRIKE_MARKER],
-        RA2_BASE_DEFENSE => &[AIRSTRIKE_MARKER],
+        | DERELICT_MANAGER_STORES => absent![RA2_DEFENSE, AIRSTRIKE_MARKER],
+        RA2_BASE_DEFENSE_AND_MANAGER_STORES => absent![AIRSTRIKE_MARKER],
+        RA2_BASE_DEFENSE => absent![AIRSTRIKE_MARKER],
+        PHOBOS_AIRSTRIKE_MARKER => absent![],
+        BEFORE_ARES_WEAPON_MANAGERS => &[TEMPORAL_GUNNER, PARASITE_SLOT],
         _ => return None,
     };
     Some(save_codec::PreviousLayout {
@@ -1129,7 +1148,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         removed_fields: match source {
             NPATCH_MANAGER_STORES
             | DERELICT_MANAGER_STORES
-            | RA2_BASE_DEFENSE_AND_MANAGER_STORES => &[],
+            | RA2_BASE_DEFENSE_AND_MANAGER_STORES
+            | PHOBOS_AIRSTRIKE_MARKER
+            | BEFORE_ARES_WEAPON_MANAGERS => &[],
             _ => &[(
                 "GameEntity",
                 &[
@@ -1157,7 +1178,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | NPATCH_MANAGER_STORES
             | DERELICT_MANAGER_STORES
             | RA2_BASE_DEFENSE_AND_MANAGER_STORES
-            | NPATCH_SIDE_FEATURES => &[],
+            | NPATCH_SIDE_FEATURES
+            | PHOBOS_AIRSTRIKE_MARKER
+            | BEFORE_ARES_WEAPON_MANAGERS => &[],
             _ => &[("WeaponSlot", "BunkerAir")],
         },
     })
@@ -1186,8 +1209,7 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     // from its own bytes, so drop that state before this decode can add to it.
     crate::sim::game_entity::clear_legacy_bomb_decode();
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != PHOBOS_AIRSTRIKE_MARKER
-    {
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != ARES_WEAPON_MANAGERS {
         return Err(MigrationError::UnsupportedTarget(target));
     }
 
@@ -1216,7 +1238,11 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
         }
         if !matches!(
             preamble.layout,
-            DERELICT_POWER_LATCH | DERELICT_MANAGER_STORES | RA2_BASE_DEFENSE_AND_MANAGER_STORES
+            DERELICT_POWER_LATCH
+                | DERELICT_MANAGER_STORES
+                | RA2_BASE_DEFENSE_AND_MANAGER_STORES
+                | PHOBOS_AIRSTRIKE_MARKER
+                | BEFORE_ARES_WEAPON_MANAGERS
         ) {
             validate_old_power_latches(&decoded)?;
         }
@@ -1229,6 +1255,8 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
                 | NPATCH_MANAGER_STORES
                 | DERELICT_MANAGER_STORES
                 | RA2_BASE_DEFENSE_AND_MANAGER_STORES
+                | PHOBOS_AIRSTRIKE_MARKER
+                | BEFORE_ARES_WEAPON_MANAGERS
         ) && decoded
             .sim
             .production
@@ -1384,15 +1412,46 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), PHOBOS_AIRSTRIKE_MARKER);
+        assert_eq!(snapshot_layout(), ARES_WEAPON_MANAGERS);
     }
 
     #[test]
-    fn the_previous_ra2_manager_writer_needs_only_the_marker() {
+    fn the_predecessor_reads_its_weapon_managers_without_gunner_state() {
+        let (mut sim, id) = super::super::tests::manager_state_fixture();
+        let entity = sim.substrate.entities.get_mut(id).unwrap();
+        entity.parasite.allocate_class(0);
+        super::super::adopt_manager_caches_for_test(&mut sim);
+        let bytes = GameSnapshot::save(&sim, 0, 0, "previous weapon managers", 0);
+        let mut snapshot: GameSnapshot = save_codec::deserialize(&bytes).unwrap();
+        snapshot.layout = BEFORE_ARES_WEAPON_MANAGERS;
+        let previous = previous_layout(snapshot.layout).unwrap();
+        let bytes = save_codec::serialize_previous(&snapshot, &previous).unwrap();
+        let mut missing = Vec::new();
+        let (saved, rest) =
+            save_codec::deserialize_previous::<GameSnapshot>(&bytes, previous, &mut missing)
+                .unwrap();
+        assert!(rest.is_empty());
+        assert!(supports(&GameSnapshot::read_metadata(&bytes).unwrap()));
+        assert_eq!(missing.len(), 4);
+        let entity = saved.sim.substrate.entities.get(id).unwrap();
+        assert!(entity.parasite.class().is_some());
+        assert_eq!(entity.temporal.borrowed_gunner(), None);
+    }
+
+    #[test]
+    fn the_previous_ra2_manager_writer_needs_the_marker_and_new_weapon_inputs() {
         let previous = previous_layout(RA2_BASE_DEFENSE_AND_MANAGER_STORES).unwrap();
         assert_eq!(
             previous.absent_fields,
-            &[("AirstrikeState", &["marker_owner"][..])]
+            &[
+                ("AirstrikeState", &["marker_owner"][..]),
+                ("NPatchInputs", &["action_keys"][..]),
+                (
+                    "TemporalState",
+                    &["weapon_slot", "parked_link", "borrowed_gunner"][..]
+                ),
+                ("ParasiteState", &["weapon_slot"][..]),
+            ]
         );
         assert!(previous.removed_fields.is_empty());
     }
@@ -1406,15 +1465,19 @@ mod tests {
             let original = super::super::storage::decode(&stored).unwrap();
             let preamble = GameSnapshot::read_preamble(&original).unwrap();
             assert_eq!(preamble.layout, NPATCH_MANAGER_STORES);
-            // Only RA2 Mode's base defense values and the airstrike marker are
-            // back-filled; every other byte, including the envelope manager
-            // stores, stays unchanged.
+            // The envelope manager stores and other existing bytes stay unchanged.
             let previous = previous_layout(NPATCH_MANAGER_STORES).unwrap();
             assert_eq!(
                 previous.absent_fields,
                 &[
                     ("ProcessedType", &["ra2_base_defense"][..]),
                     ("AirstrikeState", &["marker_owner"][..]),
+                    ("NPatchInputs", &["action_keys"][..]),
+                    (
+                        "TemporalState",
+                        &["weapon_slot", "parked_link", "borrowed_gunner"][..]
+                    ),
+                    ("ParasiteState", &["weapon_slot"][..]),
                 ]
             );
             assert!(previous.removed_fields.is_empty());
@@ -1454,7 +1517,7 @@ mod tests {
             let mut updated = original.to_vec();
             migrate(&mut updated).unwrap();
             let migrated = GameSnapshot::read_preamble(&updated).unwrap();
-            assert_eq!(migrated.layout, PHOBOS_AIRSTRIKE_MARKER);
+            assert_eq!(migrated.layout, ARES_WEAPON_MANAGERS);
             GameSnapshot::load_with_resources(&updated).unwrap();
         });
     }
@@ -1468,8 +1531,9 @@ mod tests {
             previous_layout(NO_HARVESTER_AUTO_ATTACK).expect("the last inline-facts writer");
         // Later saves added the storm, sensor deposit, AI profile, commander,
         // Phobos key reads, deployment cue, NPatch's side rules fields, its
-        // extra-Side reader flag, RA2 Mode's base defense values and the single
-        // airstrike marker. The building facts keep their original bytes.
+        // extra-Side reader flag, RA2 Mode's base defense values, airstrike
+        // marker, NPatch action inputs and special-weapon state. Building
+        // facts keep their bytes.
         let owners: Vec<_> = previous
             .absent_fields
             .iter()
@@ -1487,7 +1551,10 @@ mod tests {
                 "GeneralBuildingTypes",
                 "NativeRulesRegistryState",
                 "ProcessedType",
-                "AirstrikeState"
+                "AirstrikeState",
+                "NPatchInputs",
+                "TemporalState",
+                "ParasiteState",
             ]
         );
         // A Building stamps all six facts; nesting them one struct deeper
@@ -1520,7 +1587,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_AIRSTRIKE_MARKER
+            || snapshot_layout() != ARES_WEAPON_MANAGERS
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;

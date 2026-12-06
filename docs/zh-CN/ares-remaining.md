@@ -43,8 +43,6 @@ lang: zh-CN
 | 残留 | 钩子 | 位置 |
 |---|---|---|
 | 飞行航母：生成的飞机保持发射时的 Z 值，生成管理器把它们对准所在单元格 | `0x414338`, `0x6B783B` | [ares-techno-hooks.md](ares-techno-hooks.md) |
-| 任意武器槽上的捕获管理器与寄生虫（TechnoClass Init_1），以及寄生虫槽的钩子 | `0x6F407D`, `0x629804`, `0x62A020`, `0x62A7B1` | [ares-techno-hooks.md](ares-techno-hooks.md) |
-| 炮手的时间交换 | `0x74642C`, `0x74653C` | [ares-techno-hooks.md](ares-techno-hooks.md) |
 | 悬停单位 `DeployToLand` 的着陆 | `0x513EAA`, `0x514A21`, `0x514DFE` | [ares-techno-hooks.md](ares-techno-hooks.md) |
 | 占用者 + VehicleThief 的目的地到期 | `0x4D9A83` | [ares-techno-hooks.md](ares-techno-hooks.md) |
 | `InfantryClass::ClearDisguise` 的 PermaDisguise 分支没有 Rust 调用者 | `0x5227A3` | [ares-combat-sim-hooks.md](ares-combat-sim-hooks.md) |
@@ -73,7 +71,6 @@ lang: zh-CN
 - 单位美术仍需要上面的混合索引炮绘制。`Turret=yes` 的 NoSpawnAlt 单位把炮塔画在它的 WO 车体上（`0x73B6E3`），这是 [ares-techno-hooks.md](ares-techno-hooks.md) 中的一处残留。
 - 科技对象（Technos）：伤害火花与烟雾的粒子系统列表（`DamageSparksParticleSystems`、`DamageSmokeParticleSystems`；`0x6FAD49`、`0x702894`）。见 [ares-techno-hooks.md](ares-techno-hooks.md)。
 - 侧边栏与界面：观战者条的美术（`0x6AA0CA`、`0x6AA164`；[ares-country-presentation.md](ares-country-presentation.md)）、Money 超级武器的工具提示（`0x6A932B`）。
-- 调色板：ParticleType 的 `Palette`（`0x62D015`）。见 [ares-anim-particles.md](ares-anim-particles.md) 与 [ares-bugfixes.md](ares-bugfixes.md)。
 - 音频：磁控管下的移动音效（`0x4DAA68`、`0x7101CF`）、两栖单位的水声（`0x51D799`），以及散装的 WAV 采样与额外的音频包（`0x4016F0`）。
 - Ares 的战役菜单（uimd.ini `[UISettings]` 的 `CampaignList`、`Campaign1`..`Campaign4`，以及战役键 `DebugOnly`/`HoverSound`/`Summary`）与不限数量的玩家颜色（`[Colors] Count` 大于 8）。Ares 的默认值与引擎一致。见 [ares-sidebar-ui-hooks.md](ares-sidebar-ui-hooks.md)。
 - Ares 的 MapSnapshot 键盘命令（钩子 `0x533058`）；FPSCounter、TogglePower 与调试命令在 [ares-commands.md](ares-commands.md) 中。

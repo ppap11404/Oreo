@@ -5,6 +5,8 @@
 //! `world_commands` implements each individual command payload. Queue state
 //! remains on Simulation for persistence and replay.
 
+use std::collections::BTreeSet;
+
 use super::Simulation;
 use super::queued_command::QueuedCommand;
 use crate::sim::command_queue::{
@@ -18,10 +20,10 @@ use crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL;
 use crate::map::cell_index::NativeCellIdentity;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
-use crate::rules::locomotor_type::MovementZone;
+use crate::rules::locomotor_type::{LocomotorKind, MovementZone};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::ares_firestorm::FirestormHouses;
-use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::cell_rect::{PlayfieldBounds, cell_is_in_playfield_height_aware};
 use crate::sim::command::{
     ABSTRACT_OBJECT_TARGET_KIND, CELL_TARGET_KIND, Command, CommandEnvelope, CommandSender,
     MEGAMISSION_ACTION_OFFSET, MEGAMISSION_DESTINATION_KIND_OFFSET,
@@ -1924,7 +1926,9 @@ pub(super) fn adjust_staged_megamission_destinations(
                 run_start = run_end;
                 continue;
             }
+            let plain_move = playfield_bounds.is_some() && matches!(key.0, (2, 0, 0, _));
             let mut members = Vec::new();
+            let mut air_members = Vec::new();
             for (command_index, command) in commands[run_start..run_end].iter().enumerate() {
                 let Some(entity_id) = crate::sim::world::Simulation::formation_entity_id(command)
                 else {
@@ -1981,7 +1985,7 @@ pub(super) fn adjust_staged_megamission_destinations(
                 // locomotor), where the Location is the Head_To fallback.
                 let navigation = foot_navigation_coordinate(entities, resolved_terrain, entity_id)
                     .unwrap_or(location);
-                members.push(group_destination::GroupDestinationMember {
+                let member = group_destination::GroupDestinationMember {
                     command_index,
                     entity_id,
                     coord: [location.x, location.y, location.z],
@@ -1990,16 +1994,56 @@ pub(super) fn adjust_staged_megamission_destinations(
                         crate::util::lepton::lepton_to_cell(navigation.x),
                         crate::util::lepton::lepton_to_cell(navigation.y),
                     ),
-                });
+                };
+                members.push(member);
+                if plain_move
+                    && entity.locomotor.as_ref().is_some_and(|locomotor| {
+                        matches!(
+                            locomotor.active_kind(),
+                            LocomotorKind::Fly | LocomotorKind::Jumpjet
+                        ) && locomotor.piggyback().is_none()
+                    })
+                {
+                    air_members.push(member);
+                }
             }
             if orders < 2 {
                 run_start = run_end;
                 continue;
             }
+            let air_assignments = group_destination::distribute_air_move_destinations(
+                clicked_target,
+                &air_members,
+                i32::from(terrain.width().max(terrain.height())),
+                |(x, y)| {
+                    x >= 0
+                        && y >= 0
+                        && terrain.cell(x as u16, y as u16).is_some()
+                        && cell_is_in_playfield_height_aware(
+                            (i32::from(x), i32::from(y)),
+                            playfield_bounds,
+                            Some(terrain),
+                        )
+                },
+            );
+            let reserved_air_cells = if rules.general.jumpjet_land_nearby > 0 {
+                air_assignments
+                    .iter()
+                    .map(|entry| entry.destination)
+                    .collect()
+            } else {
+                BTreeSet::new()
+            };
+            // Keep the retail assignments for everyone else in a mixed group.
+            let native_members = if air_assignments.len() == members.len() {
+                &[][..]
+            } else {
+                &members[..]
+            };
             let mut member_target: Option<GroupMemberTarget> = None;
             let mut assignments = group_destination::distribute_group_destinations(
                 clicked_target,
-                &members,
+                native_members,
                 |member, candidate| {
                     if member_target
                         .as_ref()
@@ -2041,6 +2085,17 @@ pub(super) fn adjust_staged_megamission_destinations(
                     )
                 },
             );
+            if assignments.is_empty() {
+                assignments = air_assignments;
+            } else {
+                for air in air_assignments {
+                    if let Ok(index) = assignments
+                        .binary_search_by_key(&air.command_index, |entry| entry.command_index)
+                    {
+                        assignments[index] = air;
+                    }
+                }
+            }
             keep_jumpjets_off_promised_cells(
                 playfield_bounds,
                 object_placement_scope_depth,
@@ -2060,6 +2115,7 @@ pub(super) fn adjust_staged_megamission_destinations(
                 ares_firestorm,
                 &members,
                 &mut assignments,
+                &reserved_air_cells,
                 rules,
             );
             for assignment in assignments {
@@ -2098,13 +2154,14 @@ fn keep_jumpjets_off_promised_cells(
     ares_firestorm: &FirestormHouses,
     members: &[group_destination::GroupDestinationMember],
     assignments: &mut [group_destination::GroupDestinationAssignment],
+    reserved_air_cells: &BTreeSet<(i16, i16)>,
     rules: &RuleSet,
 ) {
     let range = rules.general.jumpjet_land_nearby;
     if range <= 0 {
         return;
     }
-    let mut given = std::collections::BTreeSet::new();
+    let mut given = BTreeSet::new();
     for assignment in assignments {
         let Some(id) = members
             .iter()
@@ -2115,13 +2172,13 @@ fn keep_jumpjets_off_promised_cells(
         };
         let jumpjet = entities.get(id).is_some_and(|entity| {
             entity.locomotor.as_ref().is_some_and(|locomotor| {
-                locomotor.active_kind() == crate::rules::locomotor_type::LocomotorKind::Jumpjet
+                locomotor.active_kind() == LocomotorKind::Jumpjet
             })
         });
         if !jumpjet {
             continue;
         }
-        let promised = |cell: (i16, i16), given: &std::collections::BTreeSet<(i16, i16)>| {
+        let promised = |cell: (i16, i16), given: &BTreeSet<(i16, i16)>| {
             given.contains(&cell) || airborne_jumpjet_bound_for(entities, cell, id).is_some()
         };
         let from = assignment.destination;
@@ -2143,6 +2200,9 @@ fn keep_jumpjets_off_promised_cells(
                 let y = i16::try_from(i32::from(from.1) + dy)
                     .ok()
                     .filter(|y| *y >= 0)?;
+                if reserved_air_cells.contains(&(x, y)) {
+                    return None;
+                }
                 let clear = mover_can_enter(
                     playfield_bounds,
                     object_placement_scope_depth,

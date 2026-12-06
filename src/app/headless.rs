@@ -100,7 +100,6 @@ impl App {
             None,
             false,
             app.mod_switch.as_ref(),
-            None,
         )?;
         match step.finish_synchronously()? {
             InitializationStep::Ready(state, _events) => app.state = Some(*state),

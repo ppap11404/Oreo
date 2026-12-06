@@ -303,6 +303,14 @@ impl RuleSet {
         }
         if self.phobos {
             self.parallel_ai_queues.hash_into(&mut hasher);
+            let quick_boarding = Self::by_upper_id(self.object_list.iter().filter_map(|object| {
+                self.quick_boarding_distance(object)
+                    .map(|radius| (&object.id, (radius, object.ares_passengers_by_size())))
+            }));
+            if !quick_boarding.is_empty() {
+                b"phobos-quick-boarding-v1".hash(&mut hasher);
+                quick_boarding.hash(&mut hasher);
+            }
         }
         if self.ares {
             b"ares-side-defaults-v1".hash(&mut hasher);
@@ -321,7 +329,13 @@ impl RuleSet {
                 .collect::<Vec<_>>()
                 .hash(&mut hasher);
             self.side_ids.hash(&mut hasher);
-            self.side_extensions.hash(&mut hasher);
+            // Uninitialized slots previously held the constructor defaults.
+            let uninitialized = crate::rules::ares_side_extension::AresSideExtension::default();
+            self.side_extensions
+                .iter()
+                .map(|side| side.as_ref().unwrap_or(&uninitialized))
+                .collect::<Vec<_>>()
+                .hash(&mut hasher);
         }
         #[cfg(feature = "phobos")]
         {

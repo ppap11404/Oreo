@@ -10,39 +10,13 @@ lang: de
 
 VERA20K bietet teilweise Rust-native Unterstützung für einige Ares-Erweiterungen. Die Ares-DLL wird nicht geladen. Das Laden der Daten eines Mods stellt nicht sicher, dass alle seine Ares-Funktionen unterstützt werden.
 
-Jeder Build enthält die gesamte Ares-Unterstützung, die VERA20K bietet. Es ist keine Build-Option erforderlich. Beim Start kann Ares aus der Deklaration eines Mods, seinem gemounteten `ares.mix` oder dem [Ares setting](#the-ares-setting) des Spielers ausgewählt werden. Ares-Schlüssel in den Regeln oder der Karte aktivieren auch das unterstützte Laufzeitverhalten (`src/rules/ares_switch.rs`).
+## Ares beim Start <a id="the-ares-setting"></a>
 
-Wenn **Kein Mod** ausgewählt ist, wird `ares.mix` in der Installation ignoriert (es sei denn, [Ares setting](#the-ares-setting) ist aktiviert), sodass eine Ares-Installation das Originalspiel spielen kann, ohne Dateien zu verschieben. Ein ausgewählter Mod kann seinen eigenen `ares.mix` oder die Kopie der Installation verwenden. Ein Mod, der Ares beim Start lesen muss, kann es in [`mod.ini`](modding.md#modini) deklarieren:
-
-```ini
-[Extensions]
-Ares=yes
-```
-
-Bei „Auto“ wird das Lesen von Ares vor dem Laden von Archiven oder INIs ausgewählt, auch ohne `ares.mix`. Ein wählt den gleichen Messwert; Off lehnt einen Mod mit dieser Anforderung ab. Die Erklärung ändert nicht die gespeicherte Einstellung des Spielers und liefert keine fehlenden Vermögenswerte.
-
-Ein so ausgewähltes Spiel liest seine INIs in Ares-Syntax (`+=`-Schlüssel, `[Child]:[Base]`-Abschnitte, der spätere Schlüssel gewinnt) und verarbeitet `[#include]`. Seine Rules werden mit jedem Ares-Schlüssel gelesen, den VERA20K kennt; verfügbare Ares-Soundpakete und String-Tabellen kommen hinzu. Die gesamte Simulation nimmt ebenso Ares-Form an wie der Länderladebildschirm, die Seitenleiste, die Zielauswahl für Superwaffen, die HUD-Markierungen, die fliegenden Credits, `IvanBomb.Image`, Meldungen und Töne, die Zufallsländer und -flaggen der Scharmützel-Shell, der Zufallskartengenerator sowie die Länder- und Seiten-Grenzen der Spawn-Datei. Ohne Start-Ares-Lesung wird ein Spiel mit Ares-Tasten auf die übliche Weise gelesen und spielt nur die Welt, Einheiten- und Kampfteile und das Ares-Verhalten der Seitenleiste (keine Cameo-Beschränkung, Ares' Cameo-Befehl, Umschalt-Klick in der Warteschlange fünf, `EnemyUIName`) mit der ursprünglichen Seitenleistengrafik, sodass es anders als das Original und Ares gespielt werden kann. Ein Mod, der ein vollständiges Lesen beim Start erfordert, sollte `Ares=yes` deklarieren und alle Assets enthalten, die seine unterstützten Funktionen benötigen.
-
-## Die Ares-Einstellung <a id="the-ares-setting"></a>
-
-Ares hat im Original keinen eigenen Hauptschalter: Das Einbinden von `ares.mix` spielt es. VERA folgt den drei Ebenen von NPatch: dem Datenhauptschalter des Spiels, der Starteinstellung unten und der automatischen Schlüsselerkennung.
-
-```ini
-[General]
-Ares=yes
-```
-
-`[General] Ares=` ist der Datenhauptschalter. `yes` spielt Ares mit seinen Standardwerten, auch wenn kein Ares-Schlüssel vorhanden ist; `no` hält sie ausgeschaltet, auch wenn einer vorhanden ist; fehlt er, entscheiden die Schlüssel. Der Schlüssel wird nur gelesen; sein bloßes Vorhandensein schaltet Ares nie ein, und das Protokoll benennt ihn, wenn er entscheidet. Ein eingebundenes `ares.mix` spielt Ares auch unter `Ares=no`: Seine INIs werden bereits auf Ares-Art gelesen.
-
-**Optionen → Spieloptionen → Ares** (`[VERA] Ares=` in VERA.INI) wählt aus, wie ein Start Ares behandelt. Wie der Mod wird er beim Start gelesen und bleibt bis zum nächsten bestehen:
-
-| Einstellung | Was es tut |
-| --- | --- |
-| **Auto** (Standard) | Ein ausgewählter Mod, der `[Extensions] Ares=yes` deklariert oder `ares.mix` mountet, erhält beim Start den Ares-Wert. Andernfalls aktivieren Ares-Tasten in den Regeln, im Modus oder in der Karte ihr unterstütztes Laufzeitverhalten. |
-| **Ein** | Jedes Spiel ist ein Ares-Spiel, als ob seine Mod `ares.mix` ausgeliefert hätte: Seine INIs werden mit der Syntax von Ares und `[#include]` geladen, seine Regeln werden auf die Ares-Art gelesen und Ares spielt auch das Originalspiel. Das `ares.mix` der Installation wird auch mit **Kein Mod** gemountet, sodass eine Karte allein all dies nutzen kann. |
-| **Aus** | `ares.mix` bleibt unmontiert und Ares-Tasten schalten Ares nicht ein. Ein Mod, der angibt, dass er Ares benötigt, wird abgelehnt, mit einer Meldung, die den Spieler auffordert, „Auto“ oder „Ein“ zu wählen und neu zu starten. |
-
-Mit On wird das Originalspiel im Gegensatz zu gamemd überall dort abgespielt, wo Ares selbst spielt, wie zum Beispiel [gameplay bugfixes](ares-bugfixes.md). Der `[Settings] Ares=Auto|On|Off` einer `-SPAWN`-Startdatei ersetzt die Einstellung für diesen Start, und `vera20k --probe --ares <setting>` meldet den Digest, anhand dessen ein solcher Start überprüft wird. Die effektive Startrichtlinie ist Teil der Netzwerkvereinbarung und entscheidet über das Spiel ([Networking](Networking.md#room-rules)): Ein Spieler, der auf „Aus“ eingestellt ist, spielt das ursprüngliche Spiel mit Spielern, die auf „Auto“ eingestellt sind, und wird nur dann abgelehnt, wenn eine Ares-Taste Ares für sie einschalten würde. Beim Speichern bleibt die Antwort erhalten, mit der begonnen wurde.
+Dieser Build verwendet Ares in jedem Spiel, auch ohne Mod. Er liest INIs
+mit Ares-Syntax und bindet vorhandene Ares-Ressourcen ein. Mods können weiterhin
+`[Extensions] Ares=yes` deklarieren. Alte Einträge `[VERA] Ares=` und
+`[Settings] Ares=` haben keine Wirkung. Das Spiel und `--probe` verwenden
+dieselbe Richtlinie für den Netzwerkabgleich.
 
 Eine Speicherung zeichnet keine Ares-Fähigkeit auf; ein Speicherstand von einem älteren Build mit der eingestellten `ares`-Funktion wird nicht geladen.
 

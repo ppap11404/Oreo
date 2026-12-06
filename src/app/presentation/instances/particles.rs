@@ -18,7 +18,7 @@ use crate::render::sprite_atlas::{ShpPaletteContext, ShpSpriteKey};
 use crate::render::surface_line::SurfaceDraw;
 use crate::render::tactical_draw_plan::{BlitPolicy, RenderZPolicy, SpriteEncoding};
 use crate::rules::house_colors::HouseColorIndex;
-use crate::rules::particle_type::ParticleBehavesLike;
+use crate::rules::particle_type::{ParticleBehavesLike, ParticleType, ParticleTypeId};
 use crate::util::lepton::absolute_leptons_to_screen;
 
 use super::helpers::{TacticalAdmission, compute_sprite_depth_params_lifted, projection_admitted};
@@ -214,7 +214,8 @@ pub(super) fn build_particle_instance(
     if !projection_admitted([point.0, point.1], context.admission) {
         return;
     }
-    let kind = rules.particle_type(particle.type_id());
+    let type_id = particle.type_id();
+    let kind = rules.particle_type(type_id);
     // ParticleDraw62CEC0 reads the shared unsigned FPS/minimum owner.
     // Damaging particles alone can pass a below-minimum frame rate.
     let enough_fps = {
@@ -276,14 +277,14 @@ pub(super) fn build_particle_instance(
     let Some(atlas) = input.atlas else {
         return;
     };
-    let image = kind.image.as_str();
     let native_frame = particle.draw_frame(kind);
     let Ok(frame) = u16::try_from(native_frame) else {
         return;
     };
     let flags = particle_draw_flags(detail_level, particle.translucency());
+    let key = particle_sprite_key(kind, type_id, frame, rules.ares());
     let Some((piece, page)) =
-        particle_shp_piece(atlas, image, frame, coord, point, flags, &mut parent, axis)
+        particle_shp_piece(atlas, key, coord, point, flags, &mut parent, axis)
     else {
         return;
     };
@@ -298,7 +299,7 @@ pub(super) fn build_particle_instance(
             particle_native_id: particle.native_unique_id(),
             display_layer: parent.layer.0,
             display_order: parent.display_order,
-            image: image.to_owned(),
+            image: kind.image.clone(),
             frame,
             atlas_page: page,
             source_palette: piece.instance.source_palette,
@@ -319,6 +320,25 @@ pub(super) fn build_particle_instance(
     objects.object(parent, [piece]);
 }
 
+fn particle_sprite_key(
+    kind: &ParticleType,
+    id: ParticleTypeId,
+    frame: u16,
+    ares: bool,
+) -> ShpSpriteKey {
+    ShpSpriteKey {
+        palette_context: if ares && kind.ares_palette.is_some() {
+            ShpPaletteContext::ParticlePalette(id)
+        } else {
+            ShpPaletteContext::Particle
+        },
+        type_id: kind.image.as_str().into(),
+        facing: 0,
+        frame,
+        house_color: HouseColorIndex(0),
+    }
+}
+
 /// Particle62CFF9's DrawSHP of one frame at `coord` (screen `point`): global
 /// ANIM87F6C0 at brightness 1000 (PUSH0x3E8), independently of cell lighting,
 /// depth `-15 - AdjustForZ` and the vertical Z gradient, with the `flags`
@@ -326,22 +346,20 @@ pub(super) fn build_particle_instance(
 /// its smoke records. Returns the piece and its atlas page.
 fn particle_shp_piece(
     atlas: &crate::render::sprite_atlas::SpriteAtlas,
-    image: &str,
-    frame: u16,
+    mut key: ShpSpriteKey,
     coord: glam::IVec3,
     point: (f32, f32),
     flags: u32,
     parent: &mut crate::render::tactical_draw_plan::ObjectDraw,
     axis: crate::render::batch::DepthAxis,
 ) -> Option<(ObjectPieceInstance, usize)> {
-    let key = ShpSpriteKey {
-        palette_context: ShpPaletteContext::Particle,
-        type_id: image.into(),
-        facing: 0,
-        frame,
-        house_color: HouseColorIndex(0),
-    };
-    let entry = atlas.get(&key)?;
+    let entry = atlas.get(&key).or_else(|| {
+        if matches!(key.palette_context, ShpPaletteContext::ParticlePalette(_)) {
+            key.palette_context = ShpPaletteContext::Particle;
+            return atlas.get(&key);
+        }
+        None
+    })?;
     if flags & 6 != 0 {
         parent.policy = BlitPolicy::translucent(SpriteEncoding::Plain, RenderZPolicy::ReadOnly);
     }
@@ -501,7 +519,8 @@ pub(super) fn build_ares_particle_draws(
             continue;
         };
         for smoke in ext.smoke() {
-            let kind = input.rules.particle_type(smoke.type_id());
+            let type_id = smoke.type_id();
+            let kind = input.rules.particle_type(type_id);
             let Ok(frame) = u16::try_from(smoke.state()) else {
                 continue;
             };
@@ -522,8 +541,7 @@ pub(super) fn build_ares_particle_draws(
             let mut parent = next_parent(BlitPolicy::z_read(SpriteEncoding::Plain));
             if let Some((piece, _)) = particle_shp_piece(
                 atlas,
-                kind.image.as_str(),
-                frame,
+                particle_sprite_key(kind, type_id, frame, true),
                 coord,
                 point,
                 0x2E00 | selector,

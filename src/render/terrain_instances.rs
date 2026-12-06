@@ -9,7 +9,7 @@ use crate::map::terrain::{
     HEIGHT_STEP, TILE_HEIGHT, TILE_WIDTH, TerrainCell, TerrainGrid, TilePlacement, UvLookupFn,
 };
 use crate::render::batch::SpriteInstance;
-use crate::render::draw_state::DrawState;
+use crate::render::draw_state::{DrawState, FX_TERRAIN_WATER};
 use crate::render::native_z;
 
 /// Cull margin in screen pixels beyond the viewport on every side.
@@ -110,6 +110,7 @@ pub fn build_visible_instances(
                 uv_size: [1.0, 1.0],
                 pixel_size: [TILE_WIDTH, TILE_HEIGHT],
                 draw_offset: [0.0, 0.0],
+                water_surface: false,
             }),
         };
         let live = live_terrain.and_then(|terrain| {
@@ -144,7 +145,10 @@ pub fn build_visible_instances(
         let tint = lighting_grid
             .map(|lights| lights.terrain_tile_tint_at((cell.rx, cell.ry)))
             .unwrap_or(cell.tint);
-        let draw_state = DrawState::default();
+        let draw_state = DrawState {
+            fx_flags: if p.water_surface { FX_TERRAIN_WATER } else { 0 },
+            ..Default::default()
+        };
         let inst = SpriteInstance {
             position: [
                 cell.screen_x + p.draw_offset[0],

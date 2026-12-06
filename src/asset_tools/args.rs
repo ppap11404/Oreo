@@ -97,8 +97,8 @@ asset — headless browser for retail RA2/YR assets. Output is JSON on stdout.
 
 USAGE
   asset <verb> [target] [options]
-  asset wasm-check <module.wasm|map>          Wasm module load checks (no retail needed)
-  asset wasm-embed <map> <rules.wasm> <out>   embed rules.wasm in a copy of the map
+  asset wasm-check <module.wasm|rules.lua|map>   rules module load checks (no retail needed)
+  asset wasm-embed <map> <rules.wasm|rules.lua> <out>   embed a rules module in a map copy
   asset wasm-extract <map> <out.wasm>         write a map's embedded rules.wasm
 
 VERBS

@@ -702,6 +702,7 @@ fn retail_fv_approach_matches_native_candidates_admission_and_queue() {
                     rules,
                     Some(runtime.resources.rules.overlay_registry()),
                     &mut crate::sim::world::FrameEffects::default(),
+                    false,
                 )
                 .unwrap();
             let actor = sim.substrate.entities.get(id).unwrap();

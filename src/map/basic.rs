@@ -113,6 +113,10 @@ pub struct BasicSection {
     pub post_score: Option<String>,
     /// Scenario+0x144C movie (`ReadMovie` at `0x0068A0C0`), before MapSelect.
     pub pre_map_select: Option<String>,
+    /// Show the local battlefield render FPS. Saves retain this in the
+    /// map source's presentation metadata rather than the positional record.
+    #[serde(skip)]
+    pub show_fps: Option<bool>,
 }
 
 impl BasicSection {
@@ -286,6 +290,7 @@ pub fn parse_basic_section(ini: &IniFile) -> BasicSection {
         pre_map_select: section
             .is_present("PreMapSelect")
             .then(|| section.read_string("PreMapSelect", "", 128)),
+        show_fps: section.read_bool_value("ShowFPS"),
     }
 }
 

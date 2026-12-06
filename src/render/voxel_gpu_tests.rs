@@ -190,7 +190,7 @@ fn retail_paints_match_the_cpu_raster_in_every_orientation() {
                 let image =
                     vxl_raster::voxel_image(part.vxl(), part.hva(), &params, Some(&vpl), false);
                 let admitted = raster
-                    .admit(&image, Some(&vpl))
+                    .admit(&image, VoxelLighting::Default(Some(&vpl)))
                     .unwrap_or_else(|| panic!("{name} {facing} {tilt:?} draws on the GPU"));
                 let GpuImage::Paint { sections, .. } = &admitted else {
                     unreachable!("a paint");
@@ -243,7 +243,7 @@ fn retail_stencils_match_the_cpu_raster() {
             .unwrap();
             let image = vxl_raster::shadow::matrix_image(part.vxl(), matrix, 0, false).unwrap();
             let admitted = raster
-                .admit(&image, None)
+                .admit(&image, VoxelLighting::Default(None))
                 .unwrap_or_else(|| panic!("{name} {velocity:?} marks on the GPU"));
             let sprite = vxl_raster::shadow::render_matrix(part.vxl(), matrix, 0, false).unwrap();
             images.push((admitted, crop(&sprite)));
@@ -305,7 +305,7 @@ fn retail_stencils_match_the_cpu_raster() {
     {
         images.push((
             raster
-                .admit(&image, Some(&vpl))
+                .admit(&image, VoxelLighting::Default(Some(&vpl)))
                 .expect("selected section GPU draw"),
             crop(&sprite),
         ));
@@ -325,7 +325,9 @@ fn retail_stencils_match_the_cpu_raster() {
     )
     .unwrap();
     assert!(
-        raster.admit(&buffered, Some(&vpl)).is_none(),
+        raster
+            .admit(&buffered, VoxelLighting::Default(Some(&vpl)))
+            .is_none(),
         "UseBuffer stays on the shared CPU depth path"
     );
     let buffered = buffered.render_cpu(Some(&vpl), false).unwrap();

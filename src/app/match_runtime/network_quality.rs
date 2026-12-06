@@ -204,6 +204,7 @@ pub(crate) struct NetworkQualityStats {
     tick_ms: MsHistogram,
     frame_ms: MsHistogram,
     last_present: Option<Instant>,
+    presented_frames: crate::app::diagnostics::state::FrameTimer,
     closed: Option<NetworkQualityReport>,
 }
 
@@ -236,6 +237,7 @@ impl NetworkQualityStats {
 
     /// One presented battlefield picture.
     pub(crate) fn record_present(&mut self, now: Instant) {
+        self.presented_frames.sample(now);
         if !self.active {
             return;
         }
@@ -243,6 +245,11 @@ impl NetworkQualityStats {
             self.frame_ms
                 .record(now.saturating_duration_since(last).as_secs_f32() * 1000.0);
         }
+    }
+
+    /// Rolling render FPS including time between all battlefield presents.
+    pub(crate) fn battlefield_fps(&self) -> f32 {
+        self.presented_frames.fps()
     }
 
     pub(crate) fn record_slowdown(&mut self, house: i8) {

@@ -78,7 +78,8 @@ pub struct SpriteInstance {
     /// shapes also pack their channel/stride; see `pack_overlay_z_gradient`.
     pub z_gradient: u32,
     /// World-pixel origin of the z-shape canvas (`native_z::zshape_origin`),
-    /// or raw overlay origin adjusted for the frame's encoded file offset.
+    /// a wide building's projected front corner, or the raw overlay origin
+    /// adjusted for the frame's encoded file offset.
     pub zshape_origin: [f32; 2],
     /// Selected native palette conversion; default preserves precomposed RGBA.
     pub palette_light: crate::render::palette_light::PaletteLight,
@@ -799,6 +800,8 @@ pub struct BatchRenderer {
     /// compare like `TMP_TileBlitter`'s `base + zdata <= zbuf`).
     /// Used for terrain tiles with TMP Z-data.
     zdepth_pipeline: wgpu::RenderPipeline,
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    water_mask_pipeline: Option<wgpu::RenderPipeline>,
     /// Render pipeline for non-wall overlays (ore, trees): depth compare Always,
     /// depth write OFF. Overlays draw unconditionally over terrain because
     /// tiles without Z-data skip Z-testing entirely.
@@ -1371,45 +1374,64 @@ impl BatchRenderer {
                 ],
                 immediate_size: 0,
             });
-        let zdepth_pipeline: wgpu::RenderPipeline =
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("ZDepth Pipeline (Terrain)"),
-                layout: Some(&zdepth_pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module: &zdepth_shader,
-                    entry_point: Some("vs_main"),
-                    buffers: &[Some(wgpu::VertexBufferLayout {
-                        array_stride: INSTANCE_STRIDE,
-                        step_mode: wgpu::VertexStepMode::Instance,
-                        attributes: &instance_attrs,
-                    })],
-                    compilation_options: Default::default(),
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &zdepth_shader,
-                    entry_point: Some("fs_main"),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: surface_format,
-                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                    compilation_options: Default::default(),
-                }),
-                primitive: wgpu::PrimitiveState {
-                    topology: wgpu::PrimitiveTopology::TriangleList,
-                    ..Default::default()
-                },
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: wgpu::TextureFormat::Depth32Float,
-                    depth_write_enabled: Some(true),
-                    // `TMP_TileBlitter @ 0x00547CF0`: `base + zdata <= zbuf`.
-                    depth_compare: Some(wgpu::CompareFunction::LessEqual),
-                    stencil: wgpu::StencilState::default(),
-                    bias: wgpu::DepthBiasState::default(),
-                }),
-                multisample: wgpu::MultisampleState::default(),
-                multiview_mask: None,
-                cache: None,
+        let terrain_pipeline = wgpu::RenderPipelineDescriptor {
+            label: Some("ZDepth Pipeline (Terrain)"),
+            layout: Some(&zdepth_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &zdepth_shader,
+                entry_point: Some("vs_main"),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: INSTANCE_STRIDE,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &instance_attrs,
+                })],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &zdepth_shader,
+                entry_point: Some("fs_main"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: surface_format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(true),
+                // `TMP_TileBlitter @ 0x00547CF0`: `base + zdata <= zbuf`.
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        };
+
+        let zdepth_pipeline = device.create_render_pipeline(&terrain_pipeline);
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        let water_mask_pipeline =
+            (std::env::var_os("VERA20K_RESHADE").is_some_and(|value| value == "1")).then(|| {
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some("Pure-water TMP coverage"),
+                    fragment: Some(wgpu::FragmentState {
+                        module: &zdepth_shader,
+                        entry_point: Some("fs_water_mask"),
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format: wgpu::TextureFormat::R8Unorm,
+                            blend: None,
+                            write_mask: wgpu::ColorWrites::ALL,
+                        })],
+                        compilation_options: Default::default(),
+                    }),
+                    ..terrain_pipeline
+                })
             });
 
         // Z-shape bind group layout (group 2 of the zsprite pipelines): the
@@ -1717,6 +1739,8 @@ impl BatchRenderer {
             zshape_skips,
             zshape_skips_view,
             zdepth_pipeline,
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+            water_mask_pipeline,
             overlay_passthrough_pipeline,
             frame_passthrough_pipeline,
             smooth_chrome_pipeline,
@@ -2819,6 +2843,22 @@ impl BatchRenderer {
         render_pass.set_bind_group(1, bind_group, &[]);
         render_pass.set_vertex_buffer(0, buffer.slice(..));
         render_pass.draw(0..6, range);
+    }
+
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    pub(super) fn draw_water_mask<'a>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        atlas: &'a wgpu::BindGroup,
+        buffer: &'a wgpu::Buffer,
+        count: u32,
+    ) {
+        let Some(pipeline) = &self.water_mask_pipeline else { return };
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(0, &self.camera_bind_group, &[]);
+        pass.set_bind_group(1, atlas, &[]);
+        pass.set_vertex_buffer(0, buffer.slice(..));
+        pass.draw(0..6, 0..count);
     }
 
     /// Direct surface/UI stores with neither A nor Z interaction. Native

@@ -238,11 +238,24 @@ pub(super) fn build_world_instances(
     bracket_palette: Option<[u16; 2]>,
     cursor: &crate::app::input::cursor::CursorTargets,
 ) -> WorldInstances {
+    use crate::ui::main_menu_dialogs::options::VoxelCacheMode;
+    match_state
+        .match_presentation
+        .voxel_images
+        .get_mut()
+        .set_performance_mode(settings.voxel_cache_mode() == VoxelCacheMode::Performance);
     let hover = cursor.hover;
     let terrain_started = Instant::now();
     // The draw before hands its tile list back (`render_game`).
     let terrain_buffer =
         std::mem::take(&mut match_state.match_presentation.cached_terrain_instances);
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    let mark_water = renderer
+        .reshade
+        .as_ref()
+        .is_some_and(|effects| effects.water().is_some());
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+    let mark_water = false;
     // Terrain tiles use the selected TMP owner exactly. A sparse/null cell in
     // a positive suffix remains absent instead of borrowing pristine UVs.
     let uv_fn_closure;
@@ -257,6 +270,7 @@ pub(super) fn build_world_instances(
                 uv_size: uv.uv_size,
                 pixel_size: uv.pixel_size,
                 draw_offset: uv.draw_offset,
+                water_surface: mark_water && atlas.is_water_surface(tile_id),
             })
         };
         Some(&uv_fn_closure)
@@ -1199,6 +1213,7 @@ fn build_smudge_instances(
                     uv_size: entry.uv_size,
                     pixel_size: entry.pixel_size,
                     draw_offset: [entry.offset_x, entry.offset_y],
+                    water_surface: false,
                 })
             })
     };

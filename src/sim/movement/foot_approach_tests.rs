@@ -298,7 +298,7 @@ fn approach_takes_the_first_queued_destination_of_any_kind() {
     actor.navigation.set_nav_queue_for_test(queued.to_vec());
 
     let answer = sim
-        .approach_foot_target(tank, &rules, None, &mut FrameEffects::default())
+        .approach_foot_target(tank, &rules, None, &mut FrameEffects::default(), false)
         .unwrap();
 
     let actor = sim.substrate.entities.get(tank).unwrap();

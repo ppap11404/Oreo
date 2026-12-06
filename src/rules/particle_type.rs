@@ -75,6 +75,8 @@ pub struct ParticleType {
     /// @ 0x00644F50` reaches `ObjectTypeClass::ReadINI @ 0x005F92D0`, which
     /// retains the current 25-byte string when Image is missing or empty.
     pub image: String,
+    /// Ares per-type Palette= for indexed sprites, defaulting to ANIM.PAL.
+    pub ares_palette: Option<String>,
     /// Inherited `ObjectTypeClass::ReadINI @ 0x005F92D0` AlphaImage buffer
     /// (`+0x213`, `char[25]`), separate from the particle's main Image.
     pub(crate) alpha_image: String,
@@ -228,6 +230,9 @@ impl ParticleType {
             name: name.to_string(),
             behaves_like: read.behaves_like,
             image: section.read_name("Image", 0x19).unwrap_or(name).to_owned(),
+            ares_palette: crate::rules::ares_switch::ares_read(|| {
+                section.read_name("Palette", 2048).map(str::to_owned)
+            }),
             alpha_image: section.read_object_alpha_image(""),
             start_frame: section.read_int("StartFrame", 0),
 

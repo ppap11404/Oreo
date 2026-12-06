@@ -984,7 +984,7 @@ impl OptionsDialogState {
         combo: LauncherComboId,
         layout: &LauncherOptionsLayout,
     ) -> LauncherList {
-        use super::{ColorVisionMode, DisplayTarget, HealthBarMode, SidebarColumns};
+        use super::{ColorVisionMode, DisplayTarget, HealthBarMode, SidebarColumns, VoxelCacheMode};
         use LauncherOptionsEvent as E;
         let v = &self.values;
         match combo {
@@ -1036,12 +1036,6 @@ impl OptionsDialogState {
                 |look| look.label(),
                 E::HdLookSelected,
             ),
-            LauncherComboId::Ares => LauncherList::new(
-                super::ares_choices(),
-                &v.ares,
-                |s| super::ares_label(*s),
-                E::AresSelected,
-            ),
             LauncherComboId::Kratos => LauncherList::new(
                 super::kratos_choices(),
                 &v.kratos,
@@ -1060,11 +1054,16 @@ impl OptionsDialogState {
                 |s| super::phobos_label(*s),
                 E::PhobosSelected,
             ),
-            LauncherComboId::GraphicsApi => LauncherList::new(
-                super::GraphicsApi::choices(),
-                &v.graphics_api,
-                |api| api.label(),
-                E::GraphicsApiSelected,
+            LauncherComboId::VoxelCache => LauncherList::new(
+                vec![VoxelCacheMode::Compatibility, VoxelCacheMode::Performance],
+                &v.voxel_cache_mode,
+                |mode| {
+                    tr(match mode {
+                        VoxelCacheMode::Compatibility => "VERA:VoxelCacheCompatibility",
+                        VoxelCacheMode::Performance => "VERA:VoxelCachePerformance",
+                    })
+                },
+                E::VoxelCacheSelected,
             ),
             LauncherComboId::Display => {
                 let label = |target: &DisplayTarget| match target {
@@ -1628,15 +1627,13 @@ mod tests {
                 .unwrap()
                 .0;
             let zoom = layout.combo_rect(Combo::Zoom).unwrap();
-            let mut previous = zoom;
-            for id in [Combo::Display, Combo::GraphicsApi] {
-                if let Some(rect) = layout.combo_rect(id) {
-                    assert_eq!((rect.x, rect.w), (zoom.x, zoom.w));
-                    assert!(previous.y + previous.h <= rect.y);
-                    previous = rect;
-                }
+            let mut last_combo = zoom;
+            if let Some(rect) = layout.combo_rect(Combo::Display) {
+                assert_eq!((rect.x, rect.w), (zoom.x, zoom.w));
+                assert!(zoom.y + zoom.h <= rect.y);
+                last_combo = rect;
             }
-            assert!(previous.y + previous.h < gameplay.y);
+            assert!(last_combo.y + last_combo.h < gameplay.y);
             for id in [Slider::Difficulty, Slider::Scroll] {
                 assert_eq!(layout.trackbar_rect(id).unwrap().x, zoom.x);
             }
@@ -1668,17 +1665,16 @@ mod tests {
 
     #[test]
     fn launcher_extensions_align_each_group_and_keep_dropdowns_clear() {
-        use LauncherComboId::{Ares, HdLook, Kratos, Npatch, Phobos};
+        use LauncherComboId::{HdLook, Kratos, Npatch, Phobos};
 
         for (w, h) in [(800, 600), (1920, 1080)] {
             let layout = LauncherOptionsLayout::responsive(w, h, Category::Extensions);
-            let [ares, kratos, npatch, phobos, hd] = [Ares, Kratos, Npatch, Phobos, HdLook]
-                .map(|id| layout.combo_rect(id).unwrap());
-            assert_eq!((ares.x, ares.w), (npatch.x, npatch.w));
+            let [kratos, npatch, phobos, hd] =
+                [Kratos, Npatch, Phobos, HdLook].map(|id| layout.combo_rect(id).unwrap());
             assert_eq!((npatch.x, npatch.w), (phobos.x, phobos.w));
             assert_eq!((kratos.x, kratos.w), (hd.x, hd.w));
-            assert_eq!((ares.y, ares.w), (kratos.y, kratos.w));
-            assert!(ares.x + ares.w < kratos.x && ares.y + ares.h < npatch.y);
+            assert_eq!((npatch.y, npatch.w), (kratos.y, kratos.w));
+            assert!(npatch.x + npatch.w < kratos.x);
             assert!(npatch.y + npatch.h < phobos.y);
             let checks: Vec<_> = layout
                 .settings()
@@ -1693,7 +1689,6 @@ mod tests {
             }
 
             for (id, face) in [
-                (Ares, ares),
                 (Kratos, kratos),
                 (Npatch, npatch),
                 (Phobos, phobos),
@@ -1723,33 +1718,29 @@ mod tests {
     }
 
     #[test]
-    fn launcher_graphics_api_keeps_its_saved_choice_and_opens_from_its_new_face() {
-        use super::super::GraphicsApi;
+    fn voxel_cache_menu_publishes_the_selected_mode() {
+        use super::super::VoxelCacheMode;
 
-        for (w, h) in [(800, 600), (1600, 1200)] {
-            let layout = LauncherOptionsLayout::responsive(w, h, Category::LauncherMain);
-            let combo = LauncherComboId::GraphicsApi;
-            let face = layout.combo_rect(combo);
-            assert_eq!(face.is_some(), super::super::HAS_GRAPHICS_API);
-            let Some(face) = face else { continue };
-            let saved = GraphicsApi::choices()[1];
+        for (width, height) in [(800, 600), (1600, 1200)] {
+            let layout = LauncherOptionsLayout::responsive(width, height, Category::Experimental);
             let mut dialog = state();
-            dialog.select_category(Category::LauncherMain);
-            dialog.values.graphics_api = saved;
-            let list = dialog.shell_list(combo, &layout);
-            assert_eq!(list.face, saved.label());
-            assert_eq!(list.rows.len(), GraphicsApi::choices().len());
-
+            dialog.select_category(Category::Experimental);
+            let combo = LauncherComboId::VoxelCache;
+            let face = layout.combo_rect(combo).unwrap();
             dialog.shell_mouse_down(face.x + 4, face.y + face.h / 2, &layout);
             let popup = dialog.shell_popup(&layout).unwrap();
             assert_eq!((popup.combo, popup.selected), (combo, 1));
             dialog.drain_output();
-            let auto = popup.row_rect(0);
-            dialog.shell_mouse_down(auto.x + 4, auto.y + auto.h / 2, &layout);
-            assert_eq!(dialog.values.graphics_api, GraphicsApi::Auto);
+            let compatibility = popup.row_rect(0);
+            dialog.shell_mouse_down(
+                compatibility.x + 4,
+                compatibility.y + compatibility.h / 2,
+                &layout,
+            );
+            assert_eq!(dialog.values.voxel_cache_mode, VoxelCacheMode::Compatibility);
             assert_eq!(
                 dialog.drain_output().events,
-                [LauncherOptionsEvent::GraphicsApiSelected(GraphicsApi::Auto)]
+                [LauncherOptionsEvent::VoxelCacheSelected(VoxelCacheMode::Compatibility)]
             );
         }
     }

@@ -1,8 +1,8 @@
 //! `asset wasm-check|wasm-embed|wasm-extract`: Wasm extension modules for
 //! maps (RFC 0001 section 13). They need no retail install.
 //!
-//! - `asset wasm-check <module.wasm | map>` runs the load checks.
-//! - `asset wasm-embed <map> <rules.wasm> <out-map>` writes `[VeraWasm]` and
+//! - `asset wasm-check <module.wasm | rules.lua | map>` runs the load checks.
+//! - `asset wasm-embed <map> <rules.wasm | rules.lua> <out-map>` writes `[VeraWasm]` and
 //!   `[VeraWasmRulesPack]`.
 //! - `asset wasm-extract <map> <out.wasm>` writes the map's `rules.wasm`.
 //!
@@ -50,7 +50,9 @@ fn check_module(module: &[u8]) -> Result<(), String> {
 
 fn check(input: &Path) -> Result<serde_json::Value, String> {
     let bytes = read(input)?;
-    let module = if bytes.starts_with(b"\0asm") {
+    let module = if is_lua(input) {
+        pack::lua::package(&bytes)?
+    } else if bytes.starts_with(b"\0asm") {
         bytes
     } else {
         pack::rules_module(&map_ini(&bytes)?)?.ok_or("the map embeds no rules module")?
@@ -59,8 +61,18 @@ fn check(input: &Path) -> Result<serde_json::Value, String> {
     Ok(serde_json::json!({ "ok": true, "bytes": module.len() }))
 }
 
+fn is_lua(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("lua"))
+}
+
 fn embed(map: &Path, module: &Path, out: &Path) -> Result<serde_json::Value, String> {
-    let module = read(module)?;
+    let bytes = read(module)?;
+    let module = if is_lua(module) {
+        pack::lua::package(&bytes)?
+    } else {
+        bytes
+    };
     check_module(&module)?;
     let lines = pack::pack_lines(&module);
     let pairs: Vec<(&str, &str)> = lines

@@ -61,6 +61,7 @@ pub(crate) struct ShpInputs<'a> {
     pub atlas: Option<&'a crate::render::sprite_atlas::SpriteAtlas>,
     pub overlay_atlas: Option<&'a crate::render::overlay_atlas::OverlayAtlas>,
     pub unit_atlas: Option<&'a crate::render::unit_atlas::UnitAtlas>,
+    pub voxel_palettes: Option<&'a crate::render::palette_textures::PaletteSet>,
     /// The owner's cell (`MatchPresentationState::voxel_images`), shared with
     /// the other Display-order visitors.
     pub voxel_images: &'a std::cell::RefCell<crate::render::voxel_image_cache::VoxelImageCache>,
@@ -147,6 +148,7 @@ pub(crate) fn shp_inputs<'a>(
         atlas: presentation.sprite_atlas.as_ref(),
         overlay_atlas: presentation.overlay_atlas.as_ref(),
         unit_atlas: presentation.unit_atlas.as_ref(),
+        voxel_palettes: presentation.palette_set.as_ref(),
         voxel_images: &presentation.voxel_images,
         zshape_skips: &presentation.zshape_skips,
         depth_tested_images: super::units::DepthTestedImages::of(
@@ -1052,20 +1054,36 @@ pub(crate) fn shp_visitor<'a>(
             let zshape = input.building_zshape.is_some()
                 && foundation.0 <= ZSHAPE_MAX_FOUNDATION_WIDTH
                 && gate_open_frame.is_none();
-            let origin = native_z::zshape_origin(
-                native_z::ZSHAPE_ANCHOR,
-                (sx.round() as i32, sy.round() as i32),
-                foundation,
-                point_move,
-                input.building_zshape.unwrap_or_default(),
+            let front_corner = if gate_open_frame.is_none() {
+                object_type.and_then(|object| {
+                    native_z::wide_building_front_corner(&object.foundation, [sx, sy])
+                })
+            } else {
+                None
+            };
+            let gradient = native_z::pack_building_z_gradient(
+                zshape,
+                entry.is_some_and(|entry| entry.extended),
             );
+            let (gradient, origin) = if let Some(corner) = front_corner {
+                (
+                    gradient | native_z::Z_GRADIENT_BUILDING_FOUNDATION_FLAG,
+                    corner,
+                )
+            } else {
+                let (x, y) = native_z::zshape_origin(
+                    native_z::ZSHAPE_ANCHOR,
+                    (sx.round() as i32, sy.round() as i32),
+                    foundation,
+                    point_move,
+                    input.building_zshape.unwrap_or_default(),
+                );
+                (gradient, [x as f32, y as f32])
+            };
             (
                 lifted_z_adjust(lift_px, normal_z_adjust + SHP_DRAW_Z_ADJUST_PX),
-                native_z::pack_building_z_gradient(
-                    zshape,
-                    entry.is_some_and(|entry| entry.extended),
-                ),
-                [origin.0 as f32, origin.1 as f32],
+                gradient,
+                origin,
             )
         } else {
             // Unit no-turret SHP branch 0x73CE0D..0x73CE7F, active for SQD:
@@ -1128,6 +1146,10 @@ pub(crate) fn shp_visitor<'a>(
                 z_gradient: z_gradient | native_z::shp_frame_flag(entry.extended),
                 zshape_origin,
             };
+            if z_gradient & native_z::Z_GRADIENT_BUILDING_FOUNDATION_FLAG != 0 {
+                instance.draw_state.fx_params[2] =
+                    lifted_z_adjust(lift_px, EMBEDDED_SHADOW_Z_ADJUST_PX);
+            }
             if z_gradient & native_z::Z_GRADIENT_ZSHAPE_FLAG != 0 {
                 let skip = native_z::zshape_lead_skip(
                     input.building_viewport.camera[0],
@@ -1514,6 +1536,7 @@ pub(crate) fn shp_visitor<'a>(
                         rules,
                         crate::app::presentation::lighting::TechnoDraw::Voxel,
                     );
+                let gun_start = building_pieces.len();
                 emit_building_turret_vxl(
                     unit_atlas,
                     &mut input.voxel_images.borrow_mut(),
@@ -1540,6 +1563,14 @@ pub(crate) fn shp_visitor<'a>(
                     rules_obj.turret_anim_z_adjust,
                     &mut building_pieces,
                 );
+                if let Some(name) = rules_obj.custom_palette_name()
+                    && let Some(palettes) = input.voxel_palettes
+                    && let Some(row) = palettes.custom_row(name)
+                {
+                    for piece in &mut building_pieces[gun_start..] {
+                        piece.instance.source_palette = row;
+                    }
+                }
             }
         }
 
@@ -1623,12 +1654,14 @@ pub(crate) fn embedded_shp_shadow_piece(
         frame_count,
         body_instance,
         anchor,
-        // Techno70647A/70649E (and70654F/706576 for visual state1) combine
-        // both -2 terms before CC_Draw_Shape: -4 - AdjustForZ(Location.Z).
-        lifted_z_adjust(lift_px, -4),
+        // The same flat shadow depth bounds the wide building's body cap.
+        lifted_z_adjust(lift_px, EMBEDDED_SHADOW_Z_ADJUST_PX),
         policy,
     )
 }
+
+/// Techno70647A/70649E combines the two -2 terms before CC_Draw_Shape.
+const EMBEDDED_SHADOW_Z_ADJUST_PX: i32 = -4;
 
 /// The second-half frame `body + frames / 2` of the body's SHP, drawn
 /// centred at `anchor` through the darkening blitter (flags `0x2E01` for a
