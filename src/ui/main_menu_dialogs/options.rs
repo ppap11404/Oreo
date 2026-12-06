@@ -860,6 +860,7 @@ pub(crate) enum LauncherComboId {
     /// The `[VERA] GraphicsAPI=` list: the renderer, from the next start;
     /// on the page where it chooses anything ([`HAS_GRAPHICS_API`]).
     GraphicsApi,
+    VoxelCache,
     /// The `[VERA] AudioOutput=` list: the system default, or one playback
     /// device; applied at once ([`HAS_AUDIO_OUTPUT`]).
     AudioOutput,
@@ -1286,6 +1287,7 @@ pub(crate) const ROWS: &[Row] = {
         row!(General, List(Language), "Language"),
         // VERA's HD art switch; Display is full at 640x480.
         row!(General, List(HdLook), "HdLook"),
+        row!(General, List(VoxelCache), "VoxelCache"),
         row!(General, Checkbox(YrOriginalStyle), "YrOriginalStyle"),
         row!(
             General,
@@ -1428,6 +1430,7 @@ pub(crate) enum LauncherOptionsEvent {
     PhobosSelected(crate::util::phobos_launch::PhobosSetting),
     /// The `[VERA] GraphicsAPI=` list's pick, read at the next start.
     GraphicsApiSelected(GraphicsApi),
+    VoxelCacheSelected(VoxelCacheMode),
     ColorVisionModeSelected(ColorVisionMode),
     /// The HD art list's pick, applied to the next frame.
     HdLookSelected(HdLook),
@@ -1479,6 +1482,13 @@ pub(crate) struct LauncherOptionsFrameOutput {
     pub(crate) check_for_updates: bool,
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum VoxelCacheMode {
+    #[default]
+    Compatibility,
+    Performance,
+}
+
 /// The dialog's values: a state per box and a position per slider, indexed by
 /// their ids, and the lists' choices. Zoom, Display and Language live on the
 /// dialog, which knows their choices.
@@ -1498,6 +1508,7 @@ pub(crate) struct LauncherOptionsValues {
     pub(crate) phobos: crate::util::phobos_launch::PhobosSetting,
     /// The Graphics API list's choice; it applies from the next start.
     pub(crate) graphics_api: GraphicsApi,
+    pub(crate) voxel_cache_mode: VoxelCacheMode,
     pub(crate) color_vision: ColorVisionMode,
     /// Whether HD art is on.
     pub(crate) hd_look: HdLook,
@@ -1533,6 +1544,7 @@ impl Default for LauncherOptionsValues {
             npatch: Default::default(),
             phobos: Default::default(),
             graphics_api: GraphicsApi::default(),
+            voxel_cache_mode: VoxelCacheMode::default(),
             color_vision: ColorVisionMode::default(),
             hd_look: HdLook::default(),
             hd_look_available: false,
@@ -1976,6 +1988,7 @@ impl OptionsDialogState {
             E::NpatchSelected(setting) => v.npatch = *setting,
             E::PhobosSelected(setting) => v.phobos = *setting,
             E::GraphicsApiSelected(api) => v.graphics_api = *api,
+            E::VoxelCacheSelected(mode) => v.voxel_cache_mode = *mode,
             E::ColorVisionModeSelected(mode) => v.color_vision = *mode,
             E::HdLookSelected(look) => v.hd_look = *look,
             E::DisplaySelected(display) if *display == self.display => return,
@@ -2259,16 +2272,15 @@ mod tests {
         assert_eq!(count(|s| matches!(s, Setting::Checkbox(_))), boxes);
         // Every slider but Game Speed and Sidebar Columns, whose slider only
         // the launcher's Enhancements page shows (`shell::launcher_pages`);
-        // these pages keep its list. All eight lists, and Graphics API and
-        // Output Device where the build has them.
+        // these pages keep its list.
         assert_eq!(
             count(|s| matches!(s, Setting::Slider(_))),
             LauncherTrackbarId::COUNT - 2
         );
         assert_eq!(
             count(|s| matches!(s, Setting::List(_))),
-            // HD art's list included.
-            10 + usize::from(HAS_GRAPHICS_API) + usize::from(HAS_AUDIO_OUTPUT)
+            // Graphics API and Output Device only appear on supported builds.
+            11 + usize::from(HAS_GRAPHICS_API) + usize::from(HAS_AUDIO_OUTPUT)
         );
         for (index, setting) in placed.iter().enumerate() {
             assert!(!placed[index + 1..].contains(setting), "{setting:?}");

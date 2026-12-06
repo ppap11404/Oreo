@@ -984,7 +984,7 @@ impl OptionsDialogState {
         combo: LauncherComboId,
         layout: &LauncherOptionsLayout,
     ) -> LauncherList {
-        use super::{ColorVisionMode, DisplayTarget, HealthBarMode, SidebarColumns};
+        use super::{ColorVisionMode, DisplayTarget, HealthBarMode, SidebarColumns, VoxelCacheMode};
         use LauncherOptionsEvent as E;
         let v = &self.values;
         match combo {
@@ -1065,6 +1065,17 @@ impl OptionsDialogState {
                 &v.graphics_api,
                 |api| api.label(),
                 E::GraphicsApiSelected,
+            ),
+            LauncherComboId::VoxelCache => LauncherList::new(
+                vec![VoxelCacheMode::Compatibility, VoxelCacheMode::Performance],
+                &v.voxel_cache_mode,
+                |mode| {
+                    tr(match mode {
+                        VoxelCacheMode::Compatibility => "VERA:VoxelCacheCompatibility",
+                        VoxelCacheMode::Performance => "VERA:VoxelCachePerformance",
+                    })
+                },
+                E::VoxelCacheSelected,
             ),
             LauncherComboId::Display => {
                 let label = |target: &DisplayTarget| match target {
@@ -1750,6 +1761,30 @@ mod tests {
             assert_eq!(
                 dialog.drain_output().events,
                 [LauncherOptionsEvent::GraphicsApiSelected(GraphicsApi::Auto)]
+            );
+        }
+    }
+
+    #[test]
+    fn voxel_cache_menu_publishes_the_selected_mode() {
+        use super::super::VoxelCacheMode;
+
+        for (width, height) in [(800, 600), (1600, 1200)] {
+            let layout = LauncherOptionsLayout::responsive(width, height, Category::Experimental);
+            let mut dialog = state();
+            dialog.select_category(Category::Experimental);
+            let combo = LauncherComboId::VoxelCache;
+            let face = layout.combo_rect(combo).unwrap();
+            dialog.shell_mouse_down(face.x + 4, face.y + face.h / 2, &layout);
+            let popup = dialog.shell_popup(&layout).unwrap();
+            assert_eq!((popup.combo, popup.selected), (combo, 0));
+            dialog.drain_output();
+            let performance = popup.row_rect(1);
+            dialog.shell_mouse_down(performance.x + 4, performance.y + performance.h / 2, &layout);
+            assert_eq!(dialog.values.voxel_cache_mode, VoxelCacheMode::Performance);
+            assert_eq!(
+                dialog.drain_output().events,
+                [LauncherOptionsEvent::VoxelCacheSelected(VoxelCacheMode::Performance)]
             );
         }
     }

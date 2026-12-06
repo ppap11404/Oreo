@@ -83,6 +83,30 @@ fn a_store_that_does_not_fit_flushes_every_cache() {
     );
 }
 
+#[test]
+fn voxel_cache_modes_preserve_hits_until_the_selected_budget_is_exceeded() {
+    let mut cache = VoxelImageCache::default();
+    let first = body("MTNK", 0);
+    cache.draw(first.clone(), false, 0, [40, 40], |_, _| (None, POOL_BYTES));
+    cache.set_performance_mode(true);
+    cache.draw(body("MTNK", 8), false, 0, [40, 40], |_, _| {
+        (None, 40_000_000 - POOL_BYTES)
+    });
+    assert_eq!(cache.flushes(), 0);
+    assert!(cache.hit(&first).is_some());
+
+    cache.draw(body("MTNK", 16), false, 0, [40, 40], |_, _| (None, 1));
+    assert_eq!(cache.flushes(), 1);
+    assert!(cache.hit(&first).is_none());
+
+    cache.draw(first.clone(), false, 0, [40, 40], |_, _| (None, POOL_BYTES));
+    cache.set_performance_mode(false);
+    assert_eq!(cache.flushes(), 2);
+    assert!(cache.hit(&first).is_none());
+    cache.set_performance_mode(false);
+    assert_eq!(cache.flushes(), 2);
+}
+
 /// 6C89E0 stores a 12-byte header and each row as 661590's 2-byte length
 /// plus 661530's runs: a byte per nonzero pixel, two per 255 zeros.
 #[test]

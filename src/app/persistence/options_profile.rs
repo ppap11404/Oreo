@@ -15,7 +15,7 @@ use crate::rules::ini_parser::{IniFile, IniSection};
 use crate::ui::chat_translation::ChatTranslation;
 use crate::ui::main_menu_dialogs::options::{
     ColorVisionMode, DisplayTarget, HealthBarMode, LauncherCheckboxId, SidebarColumns, SidebarSize,
-    Zoom,
+    VoxelCacheMode, Zoom,
 };
 use crate::ui::main_menu_shell::MainMenuTypedCode;
 use crate::ui::movies_credits_shell::{MovieCatalog, MovieEntry, MovieProgress};
@@ -206,6 +206,8 @@ pub(crate) struct RetailOptionsProfile {
     vera_icon: bool,
     /// `[VERA] GraphicsAPI=`: see [`GraphicsApi`]. `auto` by default.
     graphics_api: GraphicsApi,
+    /// `[VERA] VoxelCache=`, a local rendering preference.
+    voxel_cache_mode: VoxelCacheMode,
     /// `[VERA] HdRadar=`: when the sidebar draws at a whole multiple of its
     /// pixels, the radar draws at that multiple too (`render::radar::hd`).
     /// Off by default; presentation only.
@@ -519,6 +521,7 @@ impl Default for RetailOptionsProfile {
             lock_cursor: false,
             vera_icon: cfg!(target_os = "android"),
             graphics_api: GraphicsApi::Auto,
+            voxel_cache_mode: VoxelCacheMode::Compatibility,
             hd_radar: false,
             smooth_sidebar: false,
             smooth_online_menus: false,
@@ -583,7 +586,7 @@ pub(crate) struct FormattedProfileSections {
     pub(crate) audio: [(&'static str, String); 7],
     pub(crate) network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
-    pub(crate) vera: [(&'static str, String); 59],
+    pub(crate) vera: [(&'static str, String); 60],
 }
 
 impl RetailOptionsLoad {
@@ -822,6 +825,13 @@ impl RetailOptionsProfile {
             self.vera_icon = vera.read_bool("VeraIcon", self.vera_icon);
             if let Some(value) = vera.read_name("GraphicsAPI", 32) {
                 self.graphics_api = GraphicsApi::from_ini_value(value);
+            }
+            if let Some(value) = vera.read_name("VoxelCache", 32) {
+                self.voxel_cache_mode = if value.eq_ignore_ascii_case("performance") {
+                    VoxelCacheMode::Performance
+                } else {
+                    VoxelCacheMode::Compatibility
+                };
             }
             self.hd_radar = vera.read_bool("HdRadar", self.hd_radar);
             self.smooth_sidebar = vera.read_bool("SmoothSidebar", self.smooth_sidebar);
@@ -1085,6 +1095,14 @@ impl RetailOptionsProfile {
                 ("LockCursor", format_bool(self.lock_cursor).to_string()),
                 ("VeraIcon", format_bool(self.vera_icon).to_string()),
                 ("GraphicsAPI", self.graphics_api.ini_value().to_owned()),
+                (
+                    "VoxelCache",
+                    match self.voxel_cache_mode {
+                        VoxelCacheMode::Compatibility => "compatibility",
+                        VoxelCacheMode::Performance => "performance",
+                    }
+                    .to_owned(),
+                ),
                 ("HealthBars", self.health_bars.ini_value().to_string()),
                 ("Ares", self.ares.ini_value().to_string()),
                 ("Kratos", self.kratos.ini_value().to_string()),
@@ -1442,6 +1460,10 @@ impl RetailOptionsProfile {
     pub(crate) fn graphics_api(&self) -> GraphicsApi {
         self.graphics_api
     }
+
+    pub(crate) fn voxel_cache_mode(&self) -> VoxelCacheMode {
+        self.voxel_cache_mode
+    }
     pub(crate) fn wide_main_menu(&self) -> bool {
         self.wide_main_menu
     }
@@ -1743,6 +1765,10 @@ impl RetailOptionsProfile {
     /// The Options page's Graphics API list, read at the next start.
     pub(crate) fn choose_graphics_api(&mut self, api: GraphicsApi) {
         self.graphics_api = api;
+    }
+
+    pub(crate) fn choose_voxel_cache_mode(&mut self, mode: VoxelCacheMode) {
+        self.voxel_cache_mode = mode;
     }
 
     /// The Options page's Colour Vision list.
@@ -2467,6 +2493,29 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         let saved = profile.transform_settings(b"");
         let reloaded = load_snapshot(&startup, &saved).retained_profile;
         assert_eq!(reloaded.graphics_api.backend(), Some(wgpu::Backend::Gl));
+    }
+
+    #[test]
+    fn voxel_cache_profile_defaults_to_compatibility_and_round_trips() {
+        let startup = RetailStartupOptions::default();
+        let mut profile = load_snapshot(&startup, b"").retained_profile;
+        assert_eq!(profile.voxel_cache_mode(), VoxelCacheMode::Compatibility);
+        let invalid = b"[VERA]\nVoxelCache=unknown\n";
+        assert_eq!(
+            load_snapshot(&startup, invalid).retained_profile.voxel_cache_mode(),
+            VoxelCacheMode::Compatibility
+        );
+
+        for mode in [VoxelCacheMode::Performance, VoxelCacheMode::Compatibility] {
+            profile.choose_voxel_cache_mode(mode);
+            let saved = profile.transform_settings(b"[VERA]\nUnowned=keep\n");
+            assert_eq!(
+                load_snapshot(&startup, &saved)
+                    .retained_profile
+                    .voxel_cache_mode(),
+                mode
+            );
+        }
     }
 
     #[test]

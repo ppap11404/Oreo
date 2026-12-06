@@ -164,6 +164,7 @@ pub(super) fn controls(
                     255,
                 );
             }
+            combo(&mut row, Combo::VoxelCache, x, top + 152);
             if HAS_CHECK_FOR_UPDATES {
                 row(
                     Control::Button(LauncherButton::CheckForUpdates),
