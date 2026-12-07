@@ -129,6 +129,8 @@ pub mod terrain_instances;
 pub(crate) mod text_audit;
 pub mod text_engine;
 pub mod tile_atlas;
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+mod water_material;
 pub(crate) mod uniform_windows;
 pub mod unit_atlas;
 pub mod unit_pose_cache;

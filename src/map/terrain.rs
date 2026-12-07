@@ -220,6 +220,8 @@ pub struct TilePlacement {
     pub draw_offset: [f32; 2],
     /// This exact atlas tile belongs to the theater's pure-water set.
     pub water_surface: bool,
+    /// Atlas coverage can be joined to neighboring open-water cells.
+    pub water_transition: bool,
 }
 
 /// UV lookup function type: maps (tile_id, sub_tile) → optional placement data.

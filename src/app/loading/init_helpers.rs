@@ -291,6 +291,14 @@ pub(crate) fn build_tile_atlas(
 
     let mut atlas = tile_atlas::build_atlas(gpu.device(), gpu.queue(), batch, &images);
     atlas.water_surface_tiles = theater.water_surface_tiles();
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    atlas.prepare_water_mask(
+        gpu.device(),
+        gpu.queue(),
+        batch,
+        &images,
+        theater.water_transition_sets(),
+    );
     log::info!("Atlas built: {} tiles", atlas.tile_count());
     Some(atlas)
 }

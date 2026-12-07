@@ -9,7 +9,7 @@ use crate::map::terrain::{
     HEIGHT_STEP, TILE_HEIGHT, TILE_WIDTH, TerrainCell, TerrainGrid, TilePlacement, UvLookupFn,
 };
 use crate::render::batch::SpriteInstance;
-use crate::render::draw_state::{DrawState, FX_TERRAIN_WATER};
+use crate::render::draw_state::{DrawState, FX_TERRAIN_WATER, FX_TERRAIN_WATER_EDGES_SHIFT};
 use crate::render::native_z;
 
 /// Cull margin in screen pixels beyond the viewport on every side.
@@ -111,6 +111,7 @@ pub fn build_visible_instances(
                 pixel_size: [TILE_WIDTH, TILE_HEIGHT],
                 draw_offset: [0.0, 0.0],
                 water_surface: false,
+                water_transition: false,
             }),
         };
         let live = live_terrain.and_then(|terrain| {
@@ -125,6 +126,38 @@ pub fn build_visible_instances(
             live.or_else(|| Some((place(cell.tile_id, cell.sub_tile, cell.variant)?, cell.z)))
         else {
             continue;
+        };
+        let water_flags = if p.water_surface {
+            FX_TERRAIN_WATER
+        } else if p.water_transition
+            && let Some(terrain) = live_terrain
+        {
+            // Seed only through an actual, same-height open-water tile.
+            let edges = [
+                (cell.rx.checked_sub(1), Some(cell.ry)),
+                (Some(cell.rx), cell.ry.checked_sub(1)),
+                (Some(cell.rx), cell.ry.checked_add(1)),
+                (cell.rx.checked_add(1), Some(cell.ry)),
+            ];
+            edges
+                .into_iter()
+                .enumerate()
+                .fold(0, |flags, (edge, (x, y))| {
+                    let open = x.zip(y).is_some_and(|(x, y)| {
+                        let Some(neighbor) = terrain.cell(x, y) else {
+                            return false;
+                        };
+                        let (tile, sub) = terrain.presentation_tile(neighbor);
+                        let variant = terrain
+                            .tactical_draw_variant(x, y)
+                            .unwrap_or(neighbor.variant);
+                        neighbor.level == level
+                            && place(tile, sub, variant).is_some_and(|art| art.water_surface)
+                    });
+                    flags | (u32::from(open) << (FX_TERRAIN_WATER_EDGES_SHIFT + edge as u32))
+                })
+        } else {
+            0
         };
         let level = i32::from(level as i8);
 
@@ -146,7 +179,7 @@ pub fn build_visible_instances(
             .map(|lights| lights.terrain_tile_tint_at((cell.rx, cell.ry)))
             .unwrap_or(cell.tint);
         let draw_state = DrawState {
-            fx_flags: if p.water_surface { FX_TERRAIN_WATER } else { 0 },
+            fx_flags: water_flags,
             ..Default::default()
         };
         let inst = SpriteInstance {

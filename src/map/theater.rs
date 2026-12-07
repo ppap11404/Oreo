@@ -715,6 +715,7 @@ pub struct TheaterData {
     pub rmg_tiles: RmgTileKeys,
     /// The pure-water TileSet declared by this theater, for rendering.
     pub(crate) water_surface_tiles: Option<TilesetBounds>,
+    pub(crate) water_transition_sets: [Option<TilesetBounds>; 4],
     /// First tiles of `[General] Ice1Set`/`Ice2Set`/`Ice3Set`, the Firestorm
     /// ice chain's three families (docs/en/ts-ice.md). `None` keeps ice off.
     pub ice_sets: Option<[u16; 3]>,
@@ -725,6 +726,11 @@ impl TheaterData {
     /// The declared WaterSet's actual tile-index span, for the battlefield mask.
     pub fn water_surface_tiles(&self) -> Option<TilesetBounds> {
         self.water_surface_tiles
+    }
+
+    /// Candidate families that can contain adjacent water and solid terrain.
+    pub fn water_transition_sets(&self) -> [Option<TilesetBounds>; 4] {
+        self.water_transition_sets
     }
 
     /// The map selected VERA's built-in snow tiles. A mod can supply its own ice separately.
@@ -1144,6 +1150,13 @@ pub fn load_theater_with(
         let ordinal = read_general_u16(general, "WaterSet")?;
         lookup.bounds().get(usize::from(ordinal)).copied()
     });
+    let water_transition_sets = [
+        read_general_u16(general, "ShorePieces"),
+        read_general_u16(general, "WaterCliffs"),
+        bridge_set,
+        wood_bridge_set,
+    ]
+    .map(|ordinal| ordinal.and_then(|n| lookup.bounds().get(usize::from(n)).copied()));
     let ice_sets = resolve_ice_sets(theater_name, &lookup, general);
     // The published map format assigns fixed numbers to these tiles. Never
     // silently play an ice map on a different layout of the base snow theater.
@@ -1181,6 +1194,7 @@ pub fn load_theater_with(
         cliff_ranges,
         rmg_tiles,
         water_surface_tiles,
+        water_transition_sets,
         ice_sets,
         terrain_files: files,
     };

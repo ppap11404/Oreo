@@ -265,6 +265,11 @@ pub(super) fn build_world_instances(
                 pixel_size: uv.pixel_size,
                 draw_offset: uv.draw_offset,
                 water_surface: mark_water && atlas.is_water_surface(tile_id),
+                water_transition: mark_water && atlas.is_water_transition(TileKey {
+                    tile_id,
+                    sub_tile,
+                    variant,
+                }),
             })
         };
         Some(&uv_fn_closure)
@@ -1208,6 +1213,7 @@ fn build_smudge_instances(
                     pixel_size: entry.pixel_size,
                     draw_offset: [entry.offset_x, entry.offset_y],
                     water_surface: false,
+                    water_transition: false,
                 })
             })
     };

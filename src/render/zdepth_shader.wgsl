@@ -159,6 +159,8 @@ fn fs_main(input: VertexOutput) -> FragOutput {
     return output;
 }
 
+@group(2) @binding(0) var water_material: texture_2d<f32>;
+
 struct WaterMaskOutput {
     @location(0) water: f32,
     @builtin(frag_depth) depth: f32,
@@ -171,7 +173,13 @@ fn fs_water_mask(input: VertexOutput) -> WaterMaskOutput {
     let color = covered_color(input);
     // Keep the stock shroud/fog edge in the terrain composition. A
     // refracted tap must be fully visible as well as belong to WaterSet.
-    let water = (input.fx_flags & 256u) != 0u // FX_TERRAIN_WATER
-        && color.a >= 0.999 && tactical_a_at(input.position.xy) >= 127u;
+    let edges = (input.fx_flags >> 9u) & 15u; // FX_TERRAIN_WATER_EDGES
+    var wet = (input.fx_flags & 256u) != 0u; // FX_TERRAIN_WATER
+    if edges != 0u {
+        let texel = vec2i(input.uv * vec2f(textureDimensions(water_material)));
+        let material_edges = u32(round(textureLoad(water_material, texel, 0).r * 255.0));
+        wet = wet || (material_edges & edges) != 0u;
+    }
+    let water = wet && color.a >= 0.999 && tactical_a_at(input.position.xy) >= 127u;
     return WaterMaskOutput(select(0.0, 1.0, water), tile_depth(input));
 }

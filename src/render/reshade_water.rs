@@ -4,7 +4,7 @@ use std::path::Path;
 use anyhow::Result;
 
 use super::batch::{BatchRenderer, CameraUniform, SpriteInstance};
-use super::draw_state::FX_TERRAIN_WATER;
+use super::draw_state::{FX_TERRAIN_WATER, FX_TERRAIN_WATER_EDGES};
 use super::reshade::{Effects, compile, create_pipeline, custom_quad, pixel_corner, quad_buffer};
 use super::tile_atlas::TileAtlas;
 
@@ -93,6 +93,9 @@ impl WaterRipples {
         shroud_generation: u64,
         seconds: f32,
     ) {
+        let Some(material) = &atlas.water_mask_group else {
+            return;
+        };
         let mut slot = self.targets.borrow_mut();
         if slot.as_ref().is_none_or(|targets| {
             targets.horizontal.size() != target.size()
@@ -114,7 +117,7 @@ impl WaterRipples {
         let [x, y, width, height] = bounds;
         if targets.mask_inputs.as_ref() != Some(&mask_inputs) {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("Pure-water TMP mask"),
+                label: Some("Terrain water mask"),
                 color_attachments: &[Some(color_attachment(
                     &targets.mask,
                     wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
@@ -130,7 +133,13 @@ impl WaterRipples {
                 ..Default::default()
             });
             pass.set_scissor_rect(x, y, width, height);
-            batch.draw_water_mask(&mut pass, &atlas.zdepth_bind_group, terrain.0, terrain.1);
+            batch.draw_water_mask(
+                &mut pass,
+                &atlas.zdepth_bind_group,
+                material,
+                terrain.0,
+                terrain.1,
+            );
             targets.mask_inputs = Some(mask_inputs);
         }
 
@@ -249,7 +258,7 @@ pub(crate) fn water_bounds(
     let mut hi = [x, y];
     for tile in tiles
         .iter()
-        .filter(|tile| tile.draw_state.fx_flags & FX_TERRAIN_WATER != 0)
+        .filter(|tile| tile.draw_state.fx_flags & (FX_TERRAIN_WATER | FX_TERRAIN_WATER_EDGES) != 0)
     {
         for axis in 0..2 {
             let pixel = |position| pixel_corner(position, camera.camera_pos[axis], camera.zoom);

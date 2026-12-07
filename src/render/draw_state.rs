@@ -72,6 +72,9 @@ pub const FX_SHADOW: u32 = 1 << 6;
 pub(crate) const FX_SINKING_CLIP: u32 = 1 << 7;
 /// The TMP instance belongs to the theater's pure-water set (zdepth_shader.wgsl).
 pub(crate) const FX_TERRAIN_WATER: u32 = 1 << 8;
+/// Four adjacent open-water edges in NW, NE, SW, SE order.
+pub(crate) const FX_TERRAIN_WATER_EDGES_SHIFT: u32 = 9;
+pub(crate) const FX_TERRAIN_WATER_EDGES: u32 = 15 << FX_TERRAIN_WATER_EDGES_SHIFT;
 
 /// Resolved native visual character; the simulation owns the query and clock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
