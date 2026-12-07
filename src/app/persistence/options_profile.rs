@@ -21,8 +21,6 @@ use crate::ui::main_menu_shell::MainMenuTypedCode;
 use crate::ui::movies_credits_shell::{MovieCatalog, MovieEntry, MovieProgress};
 use crate::ui::wol_options::WolPreferences;
 use crate::util::ini_writer::set_ini_values;
-use crate::util::kratos_launch::KratosSetting;
-use crate::util::npatch_launch::NpatchSetting;
 
 use super::options::audio::AudioVolume;
 use super::profile_file;
@@ -372,23 +370,6 @@ pub(crate) struct RetailOptionsProfile {
     /// value. Defaults to the native rule. Client presentation only: the
     /// simulation never reads it, and the profile writer round-trips the value.
     health_bars: crate::ui::main_menu_dialogs::options::HealthBarMode,
-    /// `[VERA] Kratos=Auto|On|Off`: the Kratos extension setting
-    /// (`util::kratos_launch::KratosSetting`). Read at start, like the mod: a
-    /// change applies from the next start. Auto keeps the game's data in
-    /// charge; an unknown value reads as Auto.
-    kratos: crate::util::kratos_launch::KratosSetting,
-    /// `[VERA] NPatch=Auto|On|Off`: the NPatch extension setting
-    /// (`util::npatch_launch::NpatchSetting`). Read at start, like the other
-    /// extension settings: a change applies from the next start. Auto keeps
-    /// the game's data in charge, including `[General] NPatch=`; an unknown
-    /// value reads as Auto.
-    npatch: crate::util::npatch_launch::NpatchSetting,
-    /// `[VERA] Phobos=Auto|On|Off`: the Phobos extension setting
-    /// (`util::phobos_launch::PhobosSetting`). Read at start, like the other
-    /// extension settings: a change applies from the next start. Auto keeps
-    /// the game's data in charge, including `[General] Phobos=`; an unknown
-    /// value reads as Auto.
-    phobos: crate::util::phobos_launch::PhobosSetting,
     /// `[VERA] ColorVisionMode=`: the whole-viewport colour-vision filter, as
     /// a [`ColorVisionMode`](crate::ui::main_menu_dialogs::options::ColorVisionMode)
     /// value. `Off` keeps the retail image. Client presentation only: the
@@ -569,9 +550,6 @@ impl Default for RetailOptionsProfile {
             custom_end_game_score: false,
             custom_end_game_movie: false,
             health_bars: crate::ui::main_menu_dialogs::options::HealthBarMode::Vanilla,
-            kratos: crate::util::kratos_launch::KratosSetting::Auto,
-            npatch: crate::util::npatch_launch::NpatchSetting::Auto,
-            phobos: crate::util::phobos_launch::PhobosSetting::Auto,
             color_vision: crate::ui::main_menu_dialogs::options::ColorVisionMode::Off,
             hd_art_on: false,
             chat_translation: Default::default(),
@@ -604,7 +582,7 @@ pub(crate) struct FormattedProfileSections {
     pub(crate) audio: [(&'static str, String); 7],
     pub(crate) network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
-    pub(crate) vera: [(&'static str, String); 58],
+    pub(crate) vera: [(&'static str, String); 55],
 }
 
 impl RetailOptionsLoad {
@@ -913,18 +891,6 @@ impl RetailOptionsProfile {
             self.health_bars = crate::ui::main_menu_dialogs::options::HealthBarMode::from_ini_value(
                 vera.read_int("HealthBars", self.health_bars.ini_value()),
             );
-            // Absent keeps the current value; an unknown one reads as Auto.
-            self.kratos = crate::util::kratos_launch::KratosSetting::from_ini_text(
-                &vera.read_string("Kratos", self.kratos.ini_value(), 16),
-            );
-            // Absent keeps the current value; an unknown one reads as Auto.
-            self.npatch = crate::util::npatch_launch::NpatchSetting::from_ini_text(
-                &vera.read_string("NPatch", self.npatch.ini_value(), 16),
-            );
-            // Absent keeps the current value; an unknown one reads as Auto.
-            self.phobos = crate::util::phobos_launch::PhobosSetting::from_ini_text(
-                &vera.read_string("Phobos", self.phobos.ini_value(), 16),
-            );
             // Absent keeps the current value; a value this build does not know
             // reads as Off instead of enabling a filter with no matrix.
             self.color_vision =
@@ -1112,9 +1078,6 @@ impl RetailOptionsProfile {
                     .to_owned(),
                 ),
                 ("HealthBars", self.health_bars.ini_value().to_string()),
-                ("Kratos", self.kratos.ini_value().to_string()),
-                ("NPatch", self.npatch.ini_value().to_string()),
-                ("Phobos", self.phobos.ini_value().to_string()),
                 ("HdRadar", format_bool(self.hd_radar).to_string()),
                 (
                     "SmoothSidebar",
@@ -1234,6 +1197,9 @@ impl RetailOptionsProfile {
             &[
                 "RA2Look",
                 "RA2Mode",
+                "Kratos",
+                "NPatch",
+                "Phobos",
                 "SoundDefaultsApplied",
                 "SkipStartupLogo",
                 "WindowX",
@@ -1540,15 +1506,6 @@ impl RetailOptionsProfile {
     pub(crate) fn health_bars(&self) -> HealthBarMode {
         self.health_bars
     }
-    pub(crate) fn kratos(&self) -> KratosSetting {
-        self.kratos
-    }
-    pub(crate) fn npatch(&self) -> NpatchSetting {
-        self.npatch
-    }
-    pub(crate) fn phobos(&self) -> crate::util::phobos_launch::PhobosSetting {
-        self.phobos
-    }
     pub(crate) fn color_vision(&self) -> ColorVisionMode {
         self.color_vision
     }
@@ -1739,21 +1696,6 @@ impl RetailOptionsProfile {
     /// The Options page's Health Bars list.
     pub(crate) fn choose_health_bars(&mut self, mode: HealthBarMode) {
         self.health_bars = mode;
-    }
-
-    /// The Options page's Kratos list, read at the next start.
-    pub(crate) fn choose_kratos(&mut self, setting: KratosSetting) {
-        self.kratos = setting;
-    }
-
-    /// The Options page's NPatch list, read at the next start.
-    pub(crate) fn choose_npatch(&mut self, setting: NpatchSetting) {
-        self.npatch = setting;
-    }
-
-    /// The Options page's Phobos list, read at the next start.
-    pub(crate) fn choose_phobos(&mut self, setting: crate::util::phobos_launch::PhobosSetting) {
-        self.phobos = setting;
     }
 
     pub(crate) fn choose_voxel_cache_mode(&mut self, mode: VoxelCacheMode) {
@@ -2941,6 +2883,22 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
             assert_eq!(reloaded.yr_original_style, style);
             assert_eq!(reloaded.render_interpolation, !style);
         }
+    }
+
+    #[test]
+    fn saved_profiles_drop_the_retired_extension_switches() {
+        let old = b"[VERA]
+Phobos=Off
+Kratos=Auto
+NPatch=Off
+YROriginalStyle=yes
+";
+        let profile = load_snapshot(&RetailStartupOptions::default(), old).retained_profile;
+        let output = String::from_utf8(profile.transform_settings(old)).unwrap();
+        for key in ["Phobos=", "Kratos=", "NPatch="] {
+            assert!(!output.contains(key), "{output}");
+        }
+        assert!(output.contains("YROriginalStyle=yes"), "{output}");
     }
 
     #[test]

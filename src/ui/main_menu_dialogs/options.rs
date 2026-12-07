@@ -87,54 +87,6 @@ pub(crate) fn ares_label(setting: crate::util::ares_launch::AresSetting) -> Stri
     })
 }
 
-/// The `[VERA] Kratos=` list's rows, top to bottom; the first is the default.
-pub(crate) fn kratos_choices() -> Vec<crate::util::kratos_launch::KratosSetting> {
-    use crate::util::kratos_launch::KratosSetting;
-    vec![KratosSetting::Auto, KratosSetting::On, KratosSetting::Off]
-}
-
-/// The `[VERA] Kratos=` list's row text.
-pub(crate) fn kratos_label(setting: crate::util::kratos_launch::KratosSetting) -> String {
-    use crate::util::kratos_launch::KratosSetting;
-    crate::i18n::tr(match setting {
-        KratosSetting::Auto => "VERA:KratosSettingAuto",
-        KratosSetting::On => "VERA:KratosSettingOn",
-        KratosSetting::Off => "VERA:KratosSettingOff",
-    })
-}
-
-/// The `[VERA] NPatch=` list's rows, top to bottom; the first is the default.
-pub(crate) fn npatch_choices() -> Vec<crate::util::npatch_launch::NpatchSetting> {
-    use crate::util::npatch_launch::NpatchSetting;
-    vec![NpatchSetting::Auto, NpatchSetting::On, NpatchSetting::Off]
-}
-
-/// The `[VERA] NPatch=` list's row text.
-pub(crate) fn npatch_label(setting: crate::util::npatch_launch::NpatchSetting) -> String {
-    use crate::util::npatch_launch::NpatchSetting;
-    crate::i18n::tr(match setting {
-        NpatchSetting::Auto => "VERA:NPatchSettingAuto",
-        NpatchSetting::On => "VERA:NPatchSettingOn",
-        NpatchSetting::Off => "VERA:NPatchSettingOff",
-    })
-}
-
-/// The `[VERA] Phobos=` list's rows, top to bottom; the first is the default.
-pub(crate) fn phobos_choices() -> Vec<crate::util::phobos_launch::PhobosSetting> {
-    use crate::util::phobos_launch::PhobosSetting;
-    vec![PhobosSetting::Auto, PhobosSetting::On, PhobosSetting::Off]
-}
-
-/// The `[VERA] Phobos=` list's row text.
-pub(crate) fn phobos_label(setting: crate::util::phobos_launch::PhobosSetting) -> String {
-    use crate::util::phobos_launch::PhobosSetting;
-    crate::i18n::tr(match setting {
-        PhobosSetting::Auto => "VERA:PhobosSettingAuto",
-        PhobosSetting::On => "VERA:PhobosSettingOn",
-        PhobosSetting::Off => "VERA:PhobosSettingOff",
-    })
-}
-
 /// A Zoom row: the zoom and the battle's size in game pixels in this window,
 /// what `App::sync_zoom_pass` will give the match.
 pub(crate) fn zoom_label(zoom: Zoom, (width, height): (u32, u32), original_shape: bool) -> String {
@@ -769,15 +721,6 @@ pub(crate) enum LauncherComboId {
     /// VERA's interface language. Its rows are each language's own name for
     /// itself, so they need no translation.
     Language,
-    /// The Kratos extension setting, from the next start
-    /// (`util::kratos_launch::KratosSetting`).
-    Kratos,
-    /// The NPatch extension setting, from the next start
-    /// (`util::npatch_launch::NpatchSetting`).
-    Npatch,
-    /// The Phobos extension setting, from the next start
-    /// (`util::phobos_launch::PhobosSetting`).
-    Phobos,
     VoxelCache,
     /// The `[VERA] AudioOutput=` list: the system default, or one playback
     /// device; applied at once ([`HAS_AUDIO_OUTPUT`]).
@@ -1117,9 +1060,6 @@ pub(crate) const ROWS: &[Row] = {
         ),
         row!(Gameplay, Checkbox(OriginalAi), "OriginalAI"),
         row!(Gameplay, Checkbox(AutoRepair), "AutoRepair"),
-        row!(Gameplay, List(Kratos), "KratosSetting"),
-        row!(Extensions, List(Npatch), "NPatchSetting"),
-        row!(Extensions, List(Phobos), "PhobosSetting"),
         row!(
             Gameplay,
             Checkbox(CustomEndGameBanner),
@@ -1331,11 +1271,6 @@ pub(crate) enum LauncherOptionsEvent {
     SidebarSelected(SidebarSize),
     SidebarColumnsSelected(SidebarColumns),
     HealthBarModeSelected(HealthBarMode),
-    /// Played from the next start.
-    KratosSelected(crate::util::kratos_launch::KratosSetting),
-    NpatchSelected(crate::util::npatch_launch::NpatchSetting),
-    /// Played from the next start.
-    PhobosSelected(crate::util::phobos_launch::PhobosSetting),
     VoxelCacheSelected(VoxelCacheMode),
     ColorVisionModeSelected(ColorVisionMode),
     /// The HD art list's pick, applied to the next frame.
@@ -1408,9 +1343,6 @@ pub(crate) struct LauncherOptionsValues {
     pub(crate) sidebar: SidebarSize,
     pub(crate) sidebar_columns: SidebarColumns,
     pub(crate) health_bars: HealthBarMode,
-    pub(crate) kratos: crate::util::kratos_launch::KratosSetting,
-    pub(crate) npatch: crate::util::npatch_launch::NpatchSetting,
-    pub(crate) phobos: crate::util::phobos_launch::PhobosSetting,
     /// The Graphics API list's choice; it applies from the next start.
     pub(crate) voxel_cache_mode: VoxelCacheMode,
     pub(crate) color_vision: ColorVisionMode,
@@ -1443,9 +1375,6 @@ impl Default for LauncherOptionsValues {
             sidebar: SidebarSize::default(),
             sidebar_columns: SidebarColumns::default(),
             health_bars: HealthBarMode::default(),
-            kratos: Default::default(),
-            npatch: Default::default(),
-            phobos: Default::default(),
             voxel_cache_mode: VoxelCacheMode::default(),
             color_vision: ColorVisionMode::default(),
             hd_look: HdLook::default(),
@@ -1885,9 +1814,6 @@ impl OptionsDialogState {
             E::SidebarSelected(size) => v.sidebar = *size,
             E::SidebarColumnsSelected(columns) => v.sidebar_columns = *columns,
             E::HealthBarModeSelected(mode) => v.health_bars = *mode,
-            E::KratosSelected(setting) => v.kratos = *setting,
-            E::NpatchSelected(setting) => v.npatch = *setting,
-            E::PhobosSelected(setting) => v.phobos = *setting,
             E::VoxelCacheSelected(mode) => v.voxel_cache_mode = *mode,
             E::ColorVisionModeSelected(mode) => v.color_vision = *mode,
             E::HdLookSelected(look) => v.hd_look = *look,

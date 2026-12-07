@@ -215,7 +215,6 @@ pub(crate) fn generate_from_game(
         crate::app::frontend::startup_options::RetailStartupOptions::default().media_archive_mode,
         active_mod,
         crate::util::ares_launch::GAME_ARES_SETTING,
-        crate::util::kratos_launch::KratosSetting::Auto,
         false,
     )?;
     let (assets, rules, _) = process.manager_and_rules_with_tile_cache();
@@ -308,7 +307,6 @@ mod tests {
                 .media_archive_mode,
             None,
             crate::util::ares_launch::AresSetting::Auto,
-            crate::util::kratos_launch::KratosSetting::Auto,
             false,
         )
         .unwrap();
@@ -406,7 +404,6 @@ mod tests {
                 crate::assets::asset_manager::MediaArchiveMode::STOCK_DIGITAL,
                 crate::app::mods::launch_mod(&config.paths, None).unwrap(),
                 crate::util::ares_launch::AresSetting::Auto,
-                crate::util::kratos_launch::KratosSetting::Auto,
                 false,
             )
             .unwrap()

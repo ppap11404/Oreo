@@ -1,21 +1,7 @@
-//! The player's launch setting for one engine extension: `[VERA] Ares=`,
-//! `Kratos=`, `NPatch=` or `Phobos=` in VERA.INI and the Options screen's
-//! Extensions page.
+//! Policy saved with processed rules for Kratos, NPatch and Phobos.
 //!
-//! NPatch's three layers are the model every extension switch follows
-//! (issue #5361): this launch setting, the game's data master switch
-//! (`[General] Ares=`, `Kratos=`, `NPatch=`, `Phobos=`), and the automatic
-//! detection that reads the game's own keys. The launch setting is the outer
-//! one: On plays the extension in every game, its default values included, and
-//! Off plays none of it, so an extension's mod plays as the original game reads
-//! it. Auto, the default, leaves the answer to the game's data.
-//!
-//! The setting is read before the game's files open and holds until the next
-//! start (`AssetManager::<extension>_setting`); the processed rules carry it, so
-//! a save, a replay and every peer reach the same answer. Ares keeps its own
-//! setting type ([`AresSetting`](crate::util::ares_launch::AresSetting)): it
-//! also answers whether a mounted `ares.mix` plays Ares under Off, which this
-//! one does not say.
+//! Fresh matches enable these extensions and their defaults. Historical
+//! rules retain their stored settings and key reads when restored.
 
 use serde::{Deserialize, Serialize};
 
@@ -33,6 +19,9 @@ pub enum ExtensionSetting {
     /// ships it plays as the original game reads it.
     Off,
 }
+
+/// The extension policy shared by player launches and their launcher probes.
+pub const GAME_EXTENSION_SETTING: ExtensionSetting = ExtensionSetting::On;
 
 impl ExtensionSetting {
     /// The value as written: `Auto`, `On` or `Off`.

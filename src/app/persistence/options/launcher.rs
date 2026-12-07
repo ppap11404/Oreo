@@ -41,9 +41,6 @@ pub(crate) fn launcher_values_from_profile(
         sidebar: profile.sidebar(),
         sidebar_columns: profile.sidebar_columns(),
         health_bars: profile.health_bars(),
-        kratos: profile.kratos(),
-        npatch: profile.npatch(),
-        phobos: profile.phobos(),
         voxel_cache_mode: profile.voxel_cache_mode(),
         color_vision: profile.color_vision(),
         // Without an HD art pack the list shows Off whatever was saved.
@@ -136,9 +133,6 @@ pub(crate) fn dispatch_launcher_preview_event(
         E::HealthBarModeSelected(mode) => settings.choose_health_bars(mode),
         // Read at start, as the mod is: this launch keeps the setting it
         // opened its files with.
-        E::KratosSelected(setting) => settings.choose_kratos(setting),
-        E::PhobosSelected(setting) => settings.choose_phobos(setting),
-        E::NpatchSelected(setting) => settings.choose_npatch(setting),
         E::VoxelCacheSelected(mode) => settings.choose_voxel_cache_mode(mode),
         // The final-frame pass reads the profile every frame; no atlas or
         // ramp has to be rebuilt.
@@ -509,25 +503,6 @@ mod tests {
             let mut profile = RetailOptionsProfile::default();
             profile.choose_health_bars(mode);
             assert_eq!(launcher_values_from_profile(&profile).health_bars, mode);
-        }
-    }
-
-    /// The Extensions page starts on the retained profile's Phobos value, so
-    /// opening Options never shows Auto for a game whose next start reads On
-    /// or Off.
-    #[test]
-    fn phobos_setting_reaches_the_dialog_from_the_profile() {
-        use crate::util::extension_setting::ExtensionSetting;
-
-        let mut profile = RetailOptionsProfile::default();
-        for setting in [ExtensionSetting::On, ExtensionSetting::Off] {
-            profile.choose_phobos(setting);
-            assert_eq!(
-                launcher_values_from_profile(&profile).phobos,
-                setting,
-                "Phobos={}",
-                setting.ini_value()
-            );
         }
     }
 

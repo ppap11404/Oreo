@@ -714,7 +714,6 @@ pub fn probe(map_name: Option<String>) -> Result<String, JsValue> {
         // The mod `set_mod` chose, as config.toml names it on the desktop.
         crate::app::mods::launch_mod(&config.paths, None)
             .map_err(|message| JsValue::from_str(&message))?,
-        profile.kratos(),
     )
     .map_err(error)?;
     serde_json::to_string(&report).map_err(|error| JsValue::from_str(&error.to_string()))

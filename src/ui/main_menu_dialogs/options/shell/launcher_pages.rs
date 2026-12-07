@@ -168,25 +168,10 @@ pub(super) fn controls(
             }
         }
         Category::Extensions => {
-            let upper = 50;
-            let lower = 204;
-            for (heading, id, column, y) in [
-                ("VERA:KratosSetting", Combo::Kratos, right, upper),
-                ("VERA:NPatchSetting", Combo::Npatch, x, upper),
-                ("VERA:PhobosSetting", Combo::Phobos, x, lower),
-            ] {
-                row(
-                    Control::Label(PageLabel::Localized(heading)),
-                    RectPx::new(column, y, OPTIONS_COMBO_W, 17),
-                );
-                row(
-                    Control::Setting(Setting::List(id)),
-                    RectPx::new(column, y + 28, OPTIONS_COMBO_W, COMBO_FACE_H),
-                );
-            }
+            let top = 50;
             row(
                 Control::Label(PageLabel::Localized("VERA:ExtensionsVeraHeading")),
-                RectPx::new(right, lower, OPTIONS_COMBO_W, 17),
+                RectPx::new(x, top, OPTIONS_COMBO_W, 17),
             );
             let vera_checks = [
                 Check::CommanderFeedback,
@@ -201,8 +186,8 @@ pub(super) fn controls(
                 check_with_width(
                     &mut row,
                     id,
-                    right - 7,
-                    lower + 28 + i as i32 * 24,
+                    x - 7,
+                    top + 28 + i as i32 * 24,
                     OPTIONS_COMBO_W,
                 );
             }
@@ -210,8 +195,8 @@ pub(super) fn controls(
             combo(
                 &mut row,
                 Combo::HdLook,
-                right,
-                lower + 34 + vera_checks.len() as i32 * 24,
+                x,
+                top + 34 + vera_checks.len() as i32 * 24,
             );
         }
         _ => unreachable!(),

@@ -256,7 +256,22 @@ pub(crate) fn load_replay_start(
         descriptor = startup.launch_descriptor(map)?;
         HeadlessLaunch::Slots(&descriptor)
     };
-    let mut assets = AssetManager::new(retail_dir, MediaArchiveMode::STOCK_DIGITAL)?;
+    let mut assets = if startup.game_extensions_on {
+        let mut assets = AssetManager::with_mod_and_ares(
+            retail_dir,
+            None,
+            MediaArchiveMode::STOCK_DIGITAL,
+            crate::util::ares_launch::GAME_ARES_SETTING,
+            &Default::default(),
+        )?;
+        let setting = crate::util::extension_setting::GAME_EXTENSION_SETTING;
+        assets.set_kratos_setting(setting);
+        assets.set_npatch_setting(setting);
+        assets.set_phobos_setting(setting);
+        assets
+    } else {
+        AssetManager::new(retail_dir, MediaArchiveMode::STOCK_DIGITAL)?
+    };
     if matches!(launch, HeadlessLaunch::Slots(_)) {
         assets = assets.with_ini_roots(&Default::default())?;
     }

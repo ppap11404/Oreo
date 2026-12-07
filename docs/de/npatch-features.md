@@ -66,7 +66,7 @@ Sidebar.MixFileIndex=5
 
 Das sind keine NPatch-Aliase: Ein Spiel mit Ares liest sie genauso, ein Spiel ohne beide Erweiterungen liest keine und behält die Stock-Pfade. `Sidebar.MixFileIndex=4` lädt `sidec04.mix`, `5` lädt `sidec05.mix` und so weiter; ohne den Schlüssel gilt der initialisierte Wert der Seite. Es gibt keine NPatch-Vorgaben für `Fourth*`, `FourthLoad`, `[Maximums] _StillUseYuriUI`, EVAMD `Fourth=`, S04/MP04 oder `sidec04`. Für eine andere Datei oder Farbe wird der Ares-Schlüssel direkt in den Abschnitt dieser Seite geschrieben.
 
-`NPatch=yes`, die Starteinstellung **On** oder ein NPatch-eigener Schlüssel aktiviert den Leser für zusätzliche Seiten. Die Ares-SideExt-Schlüssel allein schalten NPatch nicht ein; eine Ares-Mod wird also nicht als NPatch missverstanden.
+Der Leser für zusätzliche Seiten ist in neuen Partien aktiv.
 
 NPatch ergänzt nur die Optionen, die Ares nicht hat:
 

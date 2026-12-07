@@ -19,8 +19,7 @@ A SuperWeaponType's `Action=` naming `NewIronCurtain`, `NewChronoSphere` or
 `ReadAction474EE0` at `0x474F2E` with a jump to its own table at `0xB93E00` and
 accepts these names; the release lookup matches the same string, so the stock
 `None` fallback would make the cameo fire at cell (0,0) with its charge spent.
-The name is also an NPatch feature key, so `NPatch=Off` and `[General] NPatch=no`
-drop it and a stock game keeps `None`. The cursor uses the stock
+The cursor uses the stock
 IronCurtain/Chronosphere frames; NPatch's animated cursor frames remain a
 residual outside YR's mouse-shape atlas.
 
@@ -120,9 +119,7 @@ value. There are no NPatch `Fourth*`, `FourthLoad`, `[Maximums] _StillUseYuriUI`
 remains (the Yuri row for sides 3 and later). Set the Ares key on that Side when a
 non-stock file or color is wanted.
 
-`NPatch=yes`, the launch setting **On**, or one of NPatch's own keys enables the extra-Side
-reader. The Ares SideExt keys alone do not turn NPatch on, so an Ares mod is not mistaken
-for NPatch.
+The extra-side reader is active in new games.
 
 NPatch supplies the options Ares does not:
 
