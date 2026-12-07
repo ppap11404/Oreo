@@ -368,7 +368,7 @@ fn start(
     let executable = std::env::current_exe().context("find VERA20k's executable")?;
     let mut command = std::process::Command::new(executable);
     command
-        .args(request.run_args(mod_args, crate::util::ra2_launch::enabled()))
+        .args(request.run_args(mod_args))
         // The developer sandbox would start a different map at start-up.
         .env_remove("RA2_QUICKPLAY")
         .stdin(std::process::Stdio::null())

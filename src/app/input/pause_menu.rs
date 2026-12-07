@@ -201,13 +201,11 @@ pub(crate) fn current_layout(
         }
         Some(_) => layout.show_options_column(),
     }
-    // FF's group heads the Game Options page and has no place on the others.
-    // VERA: under the relay's clock Game Controls' Game Speed sets the
-    // match's speed, and the relay never reads LatencyFudge, so the group
-    // has no place at all.
+    // Keep legacy online speed and latency on Game Controls. The relay
+    // uses the page's own speed slider and does not read LatencyFudge.
     match category {
         _ if relay_match_speed(match_state) => layout.internet = None,
-        Some(Category::Gameplay) => layout.raise_internet_group(),
+        Some(Category::GameControls) => layout.raise_internet_group(),
         Some(_) => layout.internet = None,
         None => {}
     }
@@ -239,7 +237,6 @@ pub(crate) fn options_page_layout(
             (shell.width, shell.height),
             menu.page_column(),
             page.dialog.category(),
-            current_template(&match_state.match_presentation) == PauseMenuTemplate::Internet,
             menu.internet.is_some(),
             page.game_speed_shown,
             menu.button(PauseMenuButton::Keyboard).is_none(),
@@ -274,33 +271,18 @@ fn run_options_page(
         return;
     };
     let output = page.dialog.drain_output();
-    let edit_layout = output
-        .events
-        .contains(&LauncherOptionsEvent::EditLayoutRequested);
     // The Options column's Keyboard is the main menu's own button, whose
     // parent result opens the in-game key page here.
-    let child = output
+    let open_keyboard = output
         .events
-        .iter()
-        .find_map(|event| match event {
-            LauncherOptionsEvent::InGameKeyboardRequested => Some(InGameMenuState::Keyboard),
-            LauncherOptionsEvent::InGameSoundRequested => Some(InGameMenuState::Sound),
-            _ => None,
-        })
-        .or((output.result == Some(LauncherParentResult::Keyboard))
-            .then_some(InGameMenuState::Keyboard));
+        .contains(&LauncherOptionsEvent::InGameKeyboardRequested)
+        || output.result == Some(LauncherParentResult::Keyboard);
     let refit = output.events.iter().any(|event| {
         matches!(
             event,
             LauncherOptionsEvent::ZoomSelected(_)
                 | LauncherOptionsEvent::SidebarSelected(_)
-                | LauncherOptionsEvent::SidebarColumnsSelected(_)
-                | LauncherOptionsEvent::Toggled(
-                    LauncherCheckboxId::OriginalShape
-                        | LauncherCheckboxId::HdRadar
-                        | LauncherCheckboxId::SmoothSidebar,
-                    _
-                )
+                | LauncherOptionsEvent::Toggled(LauncherCheckboxId::OriginalShape, _)
         )
     });
     let language = App::run_launcher_options_events(
@@ -341,10 +323,8 @@ fn run_options_page(
             page.dialog.set_labels(labels);
         }
     }
-    // BBB's 0x52C and 0x52D: the dialogs open over the menu, which closes
-    // and commits its page on the way, and come back to it.
-    match child {
-        Some(InGameMenuState::Keyboard) => crate::app::input::keyboard::open(
+    if open_keyboard {
+        crate::app::input::keyboard::open(
             platform,
             config,
             renderer,
@@ -361,70 +341,6 @@ fn run_options_page(
             persistence,
             settings,
             crate::ui::shell::keyboard::KeyboardParent::GameControls,
-        ),
-        Some(InGameMenuState::Sound) => crate::app::input::sound::open(
-            platform,
-            config,
-            renderer,
-            shell_art,
-            frontend,
-            dialogs,
-            shell_layout,
-            match_state,
-            rules_source,
-            shell_rules,
-            process_assets,
-            strings,
-            audio,
-            persistence,
-            settings,
-        ),
-        _ => {}
-    }
-    // The match ignores the mouse while the menu is open, so Edit Layout
-    // closes it as Resume does before the mode takes the mouse.
-    if edit_layout {
-        activate(
-            platform,
-            config,
-            renderer,
-            diag,
-            shell_art,
-            frontend,
-            dialogs,
-            shell_layout,
-            match_state,
-            rules_source,
-            shell_rules,
-            process_assets,
-            strings,
-            audio,
-            persistence,
-            settings,
-            PauseMenuButton::Resume,
-        );
-        let mut sounds = UiSounds::default();
-        crate::app::input::layout_edit::start(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            strings,
-            &mut sounds,
-            settings,
-        );
-        play_ui_sounds(
-            crate::app::shell_rules::active_rules(
-                rules_source,
-                shell_rules,
-                &match_state.sim_runtime,
-            ),
-            process_assets.audio_catalog(),
-            &mut audio.sfx_player,
-            sounds,
         );
     }
 }
@@ -740,7 +656,6 @@ pub(crate) fn on_open(
         .map(|position| label(context.label_key(context.stored_speed(position)), ""))
         .collect();
     let speed_caption = label("GUI:GameSpeed", "Game Speed");
-    let sound_label = label("GUI:Sound", "Sound");
     let mut dialog = App::launcher_options_from_state(
         platform,
         performance_overlay,
@@ -749,7 +664,7 @@ pub(crate) fn on_open(
         launcher_audio_available,
         options_profile,
     );
-    dialog.set_in_game_controls(speed_caption, speed_names, speed_position, sound_label);
+    dialog.set_in_game_controls(speed_caption, speed_names, speed_position);
     dialog.select_category(category);
     let opened = dialog.pack();
     let opened_profile = options_profile.clone();
@@ -1578,37 +1493,36 @@ mod tests {
 
         // A moved Game Speed applies on close, unless BBB's init hid the row.
         page.dialog
-            .set_in_game_controls(String::new(), Vec::new(), 6, String::new());
+            .set_in_game_controls(String::new(), Vec::new(), 6);
         assert_eq!(page.moved_speed_position(), Some(6));
         page.game_speed_shown = false;
         assert_eq!(page.moved_speed_position(), None);
         page.game_speed_shown = true;
         page.dialog
-            .set_in_game_controls(String::new(), Vec::new(), 0, String::new());
+            .set_in_game_controls(String::new(), Vec::new(), 0);
 
-        page.dialog.select_category(Category::Display);
+        page.dialog.select_category(Category::GameControls);
         assert!(page.untouched(&profile), "a page only shows other controls");
 
         let mut live = profile.clone();
-        live.tick_box(LauncherCheckboxId::ShiftQueue, !profile.shift_queue());
+        live.tick_box(LauncherCheckboxId::LockCursor, !profile.lock_cursor());
         assert!(!page.untouched(&live), "a list or box that applies at once");
 
         let row = |row| crate::ui::shell::geom::RectPx::new(653, 227 + row * 25, 125, 25);
-        let column: Vec<_> = (0..8).map(row).collect();
+        let column = [row(0)];
         let layout = LauncherOptionsLayout::in_game(
             (800, 600),
             &column,
-            Category::Display,
-            false,
+            Category::GameControls,
             false,
             true,
             false,
             (800, 600),
         );
-        let detail = layout
-            .trackbar_rect(LauncherTrackbarId::Detail)
-            .expect("Visual Details is on this page");
-        let (x, y) = (detail.x + 5, detail.y + detail.h - 3);
+        let scroll = layout
+            .trackbar_rect(LauncherTrackbarId::Scroll)
+            .expect("Scroll speed is on this page");
+        let (x, y) = (scroll.x + scroll.w - 6, scroll.y + scroll.h - 3);
         page.dialog.shell_mouse_down(x, y, &layout);
         page.dialog.shell_mouse_up(x, y, &layout);
         assert!(!page.untouched(&profile), "a control the close commits");

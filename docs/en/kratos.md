@@ -1,59 +1,17 @@
 # Kratos compatibility
 
 VERA20K is starting a Rust-native port of [Kratos PP](https://github.com/ChrisLv-CN/KratosPP),
-the C++ extension for Yuri's Revenge. Like Ares it is in every build, the release build too,
-and the default Auto setting enables it when a game's data calls for it.
+the C++ extension for Yuri's Revenge.
 
-## The Kratos switch
+<a id="the-kratos-switch"></a>
+<a id="the-kratos-setting"></a>
 
-Kratos plays in a game whose rules, art, mode or map hold a key that only a Kratos reader reads
-(`src/rules/kratos_switch.rs`). The prone firing reader uses the final infantry Image after rules, mode and map overrides. Its ART reads
-travel with the processed rules; the answer is decided once, when the Rules are projected, and
-stored with them, so a save, a replay and every player in an online match reach it again from
-the same files. The log names the deciding key, e.g.
-`Kratos plays in this game: [GI] PrimaryCrawlingFLH is a Kratos key`, so a modder can see why.
-
-A key that a stock, Ares or Phobos reader also reads in that section does not turn Kratos on:
-Kratos readers parse with those readers, as Phobos' do, and a key two extensions read turns
-neither on. Retail data holds no Kratos key, so a retail game plays as the original.
-
-`RuleSet::kratos()` is the one answer sim and presentation read. A Kratos key that no ported
-piece reads yet does not turn the switch on, so adding a key alone never changes a game.
-
-## The Kratos setting
-
-Kratos PP has no master switch: installing `Kratos.dll` plays it, its default values included.
-VERA has no DLL, so the switch follows NPatch's three layers: the game's data master switch
-`[General] Kratos=`, the launch setting below, and the automatic key detection above.
-
-```ini
-[General]
-Kratos=yes
-```
-
-`[General] Kratos=` is the data master switch. `yes` plays Kratos with its default values even
-when no Kratos key is present; `no` keeps them off even when one is; absent leaves the answer
-to the keys. The key is a plain read, so its own presence never turns Kratos on, and the log
-names it when it decides.
-
-The Options screen's Extensions page carries the launch setting,
-`[VERA] Kratos=Auto|On|Off` in VERA.INI:
-
-- **Auto**, the default, lets the game's data decide (the keys above).
-- **On** plays Kratos in every game, so a mod that only relies on Kratos' default values, such
-  as the prone `Z=20`, gets them without writing a key.
-- **Off** plays none: a Kratos key turns nothing on, so a Kratos mod reads as the original game.
-
-A mod can also declare `[Extensions] Kratos=yes` in its `mod.ini`. That makes this launch play
-Kratos, as if it shipped the extension; with the player's setting Off VERA refuses the mod and
-says how to turn Kratos back on. The setting is read at start, like the Ares one, and the rules
-a game loads carry it, so a save, a replay and every peer reach the same answer.
+Every new game enables the implemented Kratos features. Legacy `[VERA] Kratos=` launch and `[General] Kratos=` rules values are ignored for new games. Loaded saves use their recorded rules.
 
 ## Prone firing offset
 
 Kratos PP v0.2.4 changes the muzzle of infantry whose final rules leave `Fearless=no`.
 Use these three keys in the ART section named by the infantry type's final `Image=`.
-Each can enable Auto.
 
 ```ini
 [GI]
@@ -97,8 +55,7 @@ Kratos runs it from its `MapClass::DamageArea` hook (`0x489280`, the payout at `
 reads the key into `WarheadType::show_me_the_money` and pays at the start of
 `world_receiver::collect_area_at`, the shared `0x489280` entry, so direct callers, damage
 transactions and a bullet's detonation all pay. The floating `+$` text is not ported: VERA
-has no damage-text owner, so `ShowMeTheMoneyDisplay` is not read and does not turn the
-switch on.
+has no damage-text owner for `ShowMeTheMoneyDisplay`.
 
 ## Anti-air-only projectile
 
@@ -215,7 +172,7 @@ requests that carried each chain:
 ## Adding a piece
 
 A ported piece reads its keys inside `kratos_read`, which marks those reads as a Kratos
-reader's; the switch then counts a key that no other reader found. The keys, their defaults
+reader's. The keys, their defaults
 and their clamps come from Kratos PP and from `gamemd.exe` where Kratos hooks it, not from a
 list; the address of the native site goes next to the Rust. A game without the key keeps the
 native path.

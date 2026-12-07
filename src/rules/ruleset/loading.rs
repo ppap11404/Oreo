@@ -76,6 +76,7 @@ impl RuleSet {
         rules.npatch_fixes = npatch_inputs.fixes(npatch_global);
         rules.clear_npatch_superweapon_actions();
         rules.reads_ares_way = processed.native_registry_state().reads_ares_way();
+        #[cfg(any(test, feature = "test-support"))]
         rules.apply_ra2(crate::util::ra2_launch::enabled());
         Ok(rules)
     }
@@ -99,8 +100,8 @@ impl RuleSet {
         }
     }
 
-    /// Record whether this game plays RA2 Mode, with what each type keeps of
-    /// that answer ([`ObjectType::occupants_fire`]). The answer's one writer.
+    /// Reproduce an old rules projection for historical fixtures.
+    #[cfg(any(test, feature = "test-support"))]
     fn apply_ra2(&mut self, ra2: bool) {
         self.ra2 = ra2;
         for object in &mut self.object_list {
@@ -2083,6 +2084,7 @@ impl RuleSet {
             kratos: false,
             npatch: false,
             npatch_fixes: false,
+            #[cfg(any(test, feature = "test-support"))]
             ra2: false,
             reads_ares_way: false,
             ares_global_controls: processed.ares_global_controls().clone(),

@@ -38,14 +38,14 @@ pub struct InGameOptionsState {
 impl Default for InGameOptionsState {
     fn default() -> Self {
         // gamemd OptionsClass::SetDefaults: GameSpeed 3, ScrollRate 3,
-        // DetailLevel 2, UnitActionLines 1, ShowHidden 0, ToolTips 1.
+        // DetailLevel 2, UnitActionLines 1 and ToolTips 1. VERA defaults ShowHidden on.
         Self {
             game_speed: 3,
             speed_context: SpeedContext::Offline,
             scroll_rate: 3,
             detail_level: 2,
             unit_action_lines: true,
-            show_hidden: false,
+            show_hidden: true,
             tooltips: true,
             game_speed_hidden: false,
             game_speed_fastest: super::game_speed::MAX_POSITION as u32,
@@ -67,10 +67,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn defaults_match_gamemd_setdefaults() {
+    fn defaults_keep_the_three_interface_toggles_on() {
         let s = InGameOptionsState::default();
         assert_eq!((s.game_speed, s.scroll_rate, s.detail_level), (3, 3, 2));
-        assert!(s.unit_action_lines && !s.show_hidden && s.tooltips);
+        assert!(s.unit_action_lines && s.show_hidden && s.tooltips);
         assert_eq!(s.game_speed_position(), 3);
     }
 }

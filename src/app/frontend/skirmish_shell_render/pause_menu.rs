@@ -118,7 +118,16 @@ pub(crate) fn render_pause_menu_shell<R>(
                 return Some(caption(pause.value_caption(slider)));
             }
             match id {
-                TITLE => Some(caption(template.title().caption())),
+                TITLE => {
+                    let interface = match_state.match_presentation.options_page.as_ref().is_some_and(
+                        |page| page.dialog.category() == crate::ui::main_menu_dialogs::options::Category::Interface,
+                    );
+                    Some(caption(if interface {
+                        ("GUI:UIOptions", "UI Options")
+                    } else {
+                        template.title().caption()
+                    }))
+                }
                 // The common handler shows the hovered control's 6040B0 help
                 // in 0x695.
                 FOOTER => Some(

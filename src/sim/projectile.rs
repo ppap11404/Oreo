@@ -1290,6 +1290,9 @@ pub struct Projectile {
     /// 10036930); read by NukeMaker (46B371) and the impact hook (467E59).
     #[serde(default)]
     ares_nuke_sw: Option<InternedId>,
+    /// Launching house retained across both stages of a nuclear missile.
+    #[serde(default)]
+    nuke_owner: Option<InternedId>,
     /// Bullet `+0x158`: set at a `NUKE` impact (`0x00467F3C`), cleared when
     /// the wait ends (`0x0046676A`).
     #[serde(default)]
@@ -1514,6 +1517,10 @@ impl Projectile {
     }
 
     /// Ares BulletExt NukeSW.
+    pub(crate) fn nuke_owner(&self) -> Option<InternedId> {
+        self.nuke_owner
+    }
+
     pub(crate) fn ares_nuke_sw(&self) -> Option<InternedId> {
         self.ares_nuke_sw
     }
@@ -1625,6 +1632,8 @@ pub enum ProjectileDetonationReason {
     /// `WarheadTypeExt::DetonateAt` builds a bullet with no weapon type and
     /// explodes it at the target (`Ext/WarheadType/Body.cpp:102..110`).
     CritWarhead,
+    /// An instantaneous weapon detonation whose source is a house.
+    WeaponAtLocation(InternedId),
 }
 
 /// One deferred `BulletClass::Detonate` handoff for combat to apply.
@@ -2132,6 +2141,7 @@ impl ProjectileStore {
                 #[cfg(feature = "phobos")]
                 phobos_firer_house: None,
                 ares_nuke_sw: None,
+                nuke_owner: None,
                 awaiting_anim: false,
                 awaited_anim: None,
             },
@@ -2211,6 +2221,12 @@ impl ProjectileStore {
         {
             projectile.position = at;
             projectile.target = target;
+        }
+    }
+
+    pub(crate) fn set_nuke_owner(&mut self, id: u64, owner: InternedId) {
+        if let Some(projectile) = self.get_mut(id) {
+            projectile.nuke_owner = Some(owner);
         }
     }
 

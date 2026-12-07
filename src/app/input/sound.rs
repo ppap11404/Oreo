@@ -72,8 +72,7 @@ pub(crate) fn open(
         return;
     }
     // 4E2370 -> accepted4E1D9A: parent apply/write precede state6/B8. The
-    // in-game menu, whose page the Sound button is on, does both as it closes
-    // for this state.
+    // in-game menu does both as it closes for this state.
     App::enter_in_game_menu_state(
         platform,
         config,

@@ -36,7 +36,9 @@ struct Instance {
     @location(5) tint: vec3f,
     @location(6) alpha: f32,
     @location(8) fx_flags: u32,
+    @location(9) shore_corners: vec4f,
     @location(11) z_adjust: f32,
+    @location(13) diamond_offset: vec2f,
     @location(14) palette_light: vec4u,
 };
 
@@ -47,6 +49,8 @@ struct VertexOutput {
     @location(2) @interpolate(flat) canvas_top: f32,
     @location(3) @interpolate(flat) z_adjust: f32,
     @location(4) @interpolate(flat) fx_flags: u32,
+    @location(5) diamond: vec2f,
+    @location(6) @interpolate(flat) shore_corners: vec4f,
     @location(11) @interpolate(flat) palette_light: vec4u,
 };
 
@@ -82,6 +86,8 @@ fn vs_main(
     output.canvas_top = instance.position.y;
     output.z_adjust = instance.z_adjust;
     output.fx_flags = instance.fx_flags;
+    output.diamond = local * instance.size + instance.diamond_offset;
+    output.shore_corners = instance.shore_corners;
     output.palette_light = instance.palette_light;
     return output;
 }
@@ -159,19 +165,39 @@ fn fs_main(input: VertexOutput) -> FragOutput {
     return output;
 }
 
+@group(2) @binding(0) var water_material: texture_2d<f32>;
+
 struct WaterMaskOutput {
-    @location(0) water: f32,
+    @location(0) water: vec2f,
     @builtin(frag_depth) depth: f32,
 };
 
 @fragment
 fn fs_water_mask(input: VertexOutput) -> WaterMaskOutput {
-    // Replay TMP coverage and Z in tile walk order. A dry cliff covering
-    // water writes zero after passing exactly the same depth test.
+    // Replay TMP coverage and Z in tile walk order. A dry cliff can
+    // replace the water below it after passing the same depth test.
     let color = covered_color(input);
     // Keep the stock shroud/fog edge in the terrain composition. A
     // refracted tap must be fully visible as well as belong to WaterSet.
-    let water = (input.fx_flags & 256u) != 0u // FX_TERRAIN_WATER
-        && color.a >= 0.999 && tactical_a_at(input.position.xy) >= 127u;
-    return WaterMaskOutput(select(0.0, 1.0, water), tile_depth(input));
+    let edges = (input.fx_flags >> 9u) & 15u; // FX_TERRAIN_WATER_EDGES
+    var wet = (input.fx_flags & 256u) != 0u; // FX_TERRAIN_WATER
+    if edges != 0u {
+        let texel = vec2i(input.uv * vec2f(textureDimensions(water_material)));
+        let material_edges = u32(round(textureLoad(water_material, texel, 0).r * 255.0));
+        wet = wet || (material_edges & edges) != 0u;
+    }
+    let visible = color.a >= 0.999 && tactical_a_at(input.position.xy) >= 127u;
+    if !wet || !visible {
+        // Mark visible dry art below the QGR water threshold.
+        // Hidden and undrawn pixels are zero, and water remains above 0.5.
+        return WaterMaskOutput(vec2f(select(0.0, 0.25, visible), 0.0), tile_depth(input));
+    }
+    // Project the source pixel from the TMP canvas onto the isometric cell.
+    // Shared corner values interpolate continuously across neighboring tiles.
+    let dx = (input.diamond.x - 30.0) / 30.0;
+    let dy = input.diamond.y / 15.0;
+    let st = saturate(vec2f(dy + dx, dy - dx) * 0.5);
+    let near = mix(input.shore_corners.x, input.shore_corners.y, st.x);
+    let far = mix(input.shore_corners.z, input.shore_corners.w, st.x);
+    return WaterMaskOutput(vec2f(1.0, mix(near, far, st.y)), tile_depth(input));
 }

@@ -1313,7 +1313,7 @@ pub struct Simulation {
     pub(crate) super_weapons: Forked<crate::sim::superweapon::SuperWeapons>,
     /// The Lightning Storm's globals (one at a time).
     pub(crate) lightning_storm: Forked<crate::sim::superweapon::lightning_storm::LightningStorm>,
-    /// The Psychic Dominator's globals (one at a time).
+    /// The Psychic Dominator instances in launch order.
     pub(crate) psychic_dominator:
         Forked<crate::sim::superweapon::psychic_dominator::PsychicDominatorState>,
     /// Pending UnitDelivery effects; simulation-owned, saved and hashed.

@@ -34,6 +34,7 @@ pub mod building_zshape;
 pub mod cell_window;
 pub mod chrome_atlas;
 pub(crate) mod chrono_screen;
+pub(crate) mod antialiasing;
 pub(crate) mod color_vision;
 pub mod combat_light;
 pub mod cursor_atlas;
@@ -80,12 +81,16 @@ pub(crate) mod reshade;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub(crate) mod reshade_qgr;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+mod reshade_qgr_water;
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub(crate) mod reshade_water;
 pub(crate) mod retained_hud;
 pub(crate) mod scaled_copy;
 pub(crate) mod screen_presentation;
 pub mod screenshot;
 pub mod selection_overlay;
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+mod shore_depth;
 pub mod shell_paint;
 pub mod shell_surface_present;
 pub mod shell_text;
@@ -128,6 +133,8 @@ pub mod terrain_instances;
 pub(crate) mod text_audit;
 pub mod text_engine;
 pub mod tile_atlas;
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+mod water_material;
 pub(crate) mod uniform_windows;
 pub mod unit_atlas;
 pub mod unit_pose_cache;

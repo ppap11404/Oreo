@@ -141,8 +141,7 @@ pub(crate) fn start_helper(request: &MapPictureRequest, mod_args: &[OsString]) -
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))?;
     }
-    let ra2 = crate::util::ra2_launch::enabled();
-    write_request_file(path, &request.run_args(mod_args, ra2))?;
+    write_request_file(path, &request.run_args(mod_args))?;
     ensure!(
         crate::util::mappic::start(),
         "the map-picture helper could not be started"
@@ -260,8 +259,7 @@ pub(crate) fn parse_args(args: Vec<OsString>) -> Result<MapPictureRequest> {
     let (mut sha256, mut output, mut area, mut max_size, mut markers, mut prepared_mod, mut ticks) =
         (None, None, None, None, None, None, None);
     while let Some(flag) = args.next() {
-        // The parent's RA2 mode (`pictures::start`), which
-        // `util::ra2_launch::configure` has already read.
+        // Accept the retired switch in requests from older launchers.
         if flag.eq_ignore_ascii_case("-ra2") {
             continue;
         }
@@ -361,15 +359,10 @@ impl MapPictureRequest {
 
     /// The whole run the menus start: its own arguments, by which it is known
     /// ([`is_invocation`]), then the switch that gives it the game's mod
-    /// (`Mods::child_args`), which start-up takes out first, and with `ra2`
-    /// the game's edition (`util::ra2_launch::enabled`): RA2 Mode reads other
-    /// rules and theaters.
-    pub(crate) fn run_args(&self, mod_args: &[OsString], ra2: bool) -> Vec<OsString> {
+    /// (`Mods::child_args`), which start-up takes out first.
+    pub(crate) fn run_args(&self, mod_args: &[OsString]) -> Vec<OsString> {
         let mut args = self.args();
         args.extend_from_slice(mod_args);
-        if ra2 {
-            args.push("-ra2".into());
-        }
         args
     }
 }
@@ -461,7 +454,7 @@ mod tests {
         assert_eq!(args.len(), 6, "the menus ask for nothing more");
         assert!(is_invocation(args.clone()));
         assert_eq!(parse_args(args.clone()).unwrap(), menus);
-        // A parent in RA2 Mode adds its switch (`MapPictureRequest::run_args`).
+        // An old request may still carry the retired switch.
         let mut ra2 = args.clone();
         ra2.push("-ra2".into());
         assert_eq!(parse_args(ra2).unwrap(), menus);
@@ -486,9 +479,9 @@ mod tests {
     }
 
     /// The Android helper reads the run the menus asked for with their mod's
-    /// prepared files and in their edition, as a desktop run gets them.
+    /// prepared files, as a desktop run gets them.
     #[test]
-    fn a_helper_request_keeps_the_menus_mod_and_edition() {
+    fn a_helper_request_keeps_the_menus_mod() {
         use crate::app::mods::ModSwitch;
         let folder =
             std::env::temp_dir().join(format!("vera20k-mappic-request-{}", std::process::id()));
@@ -504,11 +497,10 @@ mod tests {
             prepared_mod: Some(prepared.clone()),
             ..menus.clone()
         };
-        let args = asked.run_args(&["--mod".into(), "Big Mod".into()], true);
+        let args = asked.run_args(&["--mod".into(), "Big Mod".into()]);
         write_request_file(&path, &args).unwrap();
 
         let read = take_request_file(&path).unwrap();
-        assert!(read.iter().any(|arg| arg == "-ra2"), "RA2 Mode was lost");
         let (switch, rest) = crate::app::mods::take_switch(read).unwrap();
         let mut request = parse_args(rest).unwrap();
         assert_eq!(

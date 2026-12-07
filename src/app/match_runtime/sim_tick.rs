@@ -4036,7 +4036,7 @@ fn finish_simulation_frame(
         }
     }
 
-    if frame_committed && state.settings.render_interpolation() {
+    if frame_committed {
         let (speed, network_fps) = local_pacing_inputs(&state.match_state);
         let sequenced = state
             .match_state

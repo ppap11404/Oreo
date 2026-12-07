@@ -151,7 +151,7 @@ impl Effects {
             };
         let water = preset
             .then(|| {
-                WaterRipples::load(device, gpu.surface_format(), compiler, dir, &layout, &vertex)
+                WaterRipples::load(gpu, compiler, dir, &layout, &vertex)
                     .map_err(|error| log::warn!("ReShade water ripples disabled: {error:#}"))
                     .ok()
             })

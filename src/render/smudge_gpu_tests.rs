@@ -300,6 +300,7 @@ fn retail_crater11_matches_original_cell_raster() {
                     pixel_size: entry.pixel_size,
                     draw_offset: [entry.offset_x, entry.offset_y],
                     water_surface: false,
+                    water_contacts: Default::default(),
                 })
             };
             let camera = view(row, size);
@@ -394,6 +395,7 @@ fn retail_crater11_matches_original_cell_raster() {
                     pixel_size: entry.pixel_size,
                     draw_offset: [entry.offset_x, entry.offset_y],
                     water_surface: false,
+                    water_contacts: Default::default(),
                 })
             };
             let build =
@@ -699,6 +701,7 @@ fn retail_paid_destruction_and_replacement_reach_smudge_rendering() {
                 pixel_size: entry.pixel_size,
                 draw_offset: [entry.offset_x, entry.offset_y],
                 water_surface: false,
+                water_contacts: Default::default(),
             })
         };
         build_visible_instances(

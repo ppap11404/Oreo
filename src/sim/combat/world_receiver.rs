@@ -3133,7 +3133,10 @@ fn nuke_maker(
     ) {
         // Hook 46B423 (10036930): the falling nuke keeps the superweapon
         // type, from before its Fire. The Fire is left for the world caller.
-        let bullet = bullet.with_ares_nuke_sw(nuke_sw.flatten());
+        let (_, owner) = detonation_attribution(&substrate.entities, projectiles, detonation);
+        let bullet = bullet
+            .with_ares_nuke_sw(nuke_sw.flatten())
+            .with_nuke_owner(owner);
         substrate
             .call_follow_ups
             .admit_bullet(&mut *interner, weapon, bullet_id, bullet);
@@ -3669,12 +3672,14 @@ fn ares_damage_occupants(
         // `static_cast<int>(std::ceil(Health * multiplier))`; Health is the
         // bullet's undivided damage.
         let damage = (f64::from(current.payload.base_damage) * multiplier).ceil() as i32;
+        let (attacker, house) =
+            detonation_attribution(&world.substrate.entities, &world.projectiles, &current);
         let event = EntityDamageEvent::direct_receiver(
             victim,
             damage,
             0,
-            current.source_id,
-            detonation_source_house(&world.substrate.entities, &world.projectiles, &current),
+            attacker,
+            house,
             current.payload.warhead,
             ReceiverCallFlags {
                 ignore_defenses: false,
@@ -3970,10 +3975,8 @@ fn emit_detonation_receivers<'r>(
                 return (None, false);
             }
 
-            // `0x00469A69..0x00469A75`: the bullet's live Owner's house;
-            // Phobos keeps `BulletExt::FirerHouse` once the owner is gone.
-            let source_house =
-                detonation_source_house(&world.substrate.entities, &world.projectiles, detonation);
+            let (attacker, source_house) =
+                detonation_attribution(&world.substrate.entities, &world.projectiles, detonation);
             let area = collect_area_at(
                 world,
                 rules,
@@ -3982,11 +3985,7 @@ fn emit_detonation_receivers<'r>(
                 detonation.payload.area_damage(),
                 warhead,
                 true,
-                (
-                    detonation.source_id,
-                    source_house,
-                    detonation.payload.warhead,
-                ),
+                (attacker, source_house, detonation.payload.warhead),
                 run.effects(),
             );
             #[cfg(test)]
@@ -4013,7 +4012,7 @@ fn emit_detonation_receivers<'r>(
                 overlay_registry,
                 warhead,
                 detonation.payload.warhead,
-                detonation.source_id,
+                attacker,
                 source_house,
                 detonation.impact,
                 match detonation.target {
@@ -4445,8 +4444,8 @@ fn emit_detonation_anim(
                 );
             }
         } else if let Some(selection) = selection {
-            let invoker_house =
-                detonation_source_house(&substrate.entities, &*projectiles, detonation);
+            let (invoker, invoker_house) =
+                detonation_attribution(&substrate.entities, &*projectiles, detonation);
             for effect in detonation_anim::bullet_effects(
                 playfield_bounds,
                 playfield_size_height,
@@ -4463,7 +4462,7 @@ fn emit_detonation_anim(
                 selection,
                 inviso,
                 placement,
-                detonation.source_id,
+                invoker,
                 crit_active,
                 invoker_house,
             ) {
@@ -4580,6 +4579,7 @@ pub(crate) fn commit_projectile_detonations_inline(
             detonation.reason,
             crate::sim::projectile::ProjectileDetonationReason::DeathWeapon
                 | crate::sim::projectile::ProjectileDetonationReason::AttachEffectShot
+                | crate::sim::projectile::ProjectileDetonationReason::WeaponAtLocation(_)
         );
         // Phobos `BulletClass_Explodes_AirburstCheck1/2` and Ares
         // BulletClass_Fire_SplitsB (1001A810, hook 0x468FFA) make `Splits`
@@ -4935,36 +4935,41 @@ pub(super) fn radiation_enabled(receiver_fixture: &ReceiverFixture) -> bool {
     true
 }
 
-/// Phobos `BulletExt::FirerHouse` fallback: the House a bullet retained at
-/// construction stands in for an Owner Techno that expired before this round
-/// detonated (`WarheadType/Hooks.cpp:17`). A simulated detonation never has a
-/// projectile, so `BulletExt::Detonate`'s `pFiringHouse` travels on its
-/// payload instead.
-fn detonation_source_house(
+/// Supply the firing Techno and house to damage and animation receivers.
+/// A nuclear strike keeps its launching house even if the silo is captured.
+/// Receivers that prefer a live Techno's house must not see the captured silo.
+fn detonation_attribution(
     entities: &EntityStore,
     projectiles: &ProjectileStore,
     detonation: &ProjectileDetonation,
-) -> Option<InternedId> {
-    #[cfg(not(feature = "phobos"))]
-    let _ = projectiles;
-    entities
-        .get(detonation.source_id)
-        .map(|source| source.owner())
-        .or_else(|| {
-            #[cfg(feature = "phobos")]
-            {
-                detonation.payload.source_house().or_else(|| {
-                    projectiles
-                        .get(detonation.projectile_id)
-                        .filter(|projectile| projectile.source_id() == detonation.source_id)
-                        .and_then(|projectile| projectile.phobos_firer_house())
-                })
-            }
-            #[cfg(not(feature = "phobos"))]
-            {
-                None
-            }
+) -> (u64, Option<InternedId>) {
+    if let crate::sim::projectile::ProjectileDetonationReason::WeaponAtLocation(owner) =
+        detonation.reason
+    {
+        return (RAD_NO_ATTACKER, Some(owner));
+    }
+
+    let attacker = detonation.source_id;
+    let live_house = entities.get(attacker).map(|source| source.owner());
+    let projectile = projectiles.get(detonation.projectile_id);
+    if let Some(owner) = projectile.and_then(crate::sim::projectile::Projectile::nuke_owner) {
+        let attacker = if live_house == Some(owner) {
+            attacker
+        } else {
+            RAD_NO_ATTACKER
+        };
+        return (attacker, Some(owner));
+    }
+
+    #[cfg(feature = "phobos")]
+    let live_house = live_house.or_else(|| {
+        detonation.payload.source_house().or_else(|| {
+            projectile
+                .filter(|projectile| projectile.source_id() == attacker)
+                .and_then(|projectile| projectile.phobos_firer_house())
         })
+    });
+    (attacker, live_house)
 }
 
 #[cfg(test)]

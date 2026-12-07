@@ -238,12 +238,6 @@ pub(super) fn build_world_instances(
     bracket_palette: Option<[u16; 2]>,
     cursor: &crate::app::input::cursor::CursorTargets,
 ) -> WorldInstances {
-    use crate::ui::main_menu_dialogs::options::VoxelCacheMode;
-    match_state
-        .match_presentation
-        .voxel_images
-        .get_mut()
-        .set_performance_mode(settings.voxel_cache_mode() == VoxelCacheMode::Performance);
     let hover = cursor.hover;
     let terrain_started = Instant::now();
     // The draw before hands its tile list back (`render_game`).
@@ -271,13 +265,23 @@ pub(super) fn build_world_instances(
                 pixel_size: uv.pixel_size,
                 draw_offset: uv.draw_offset,
                 water_surface: mark_water && atlas.is_water_surface(tile_id),
+                water_contacts: if mark_water {
+                    atlas.water_contacts(TileKey {
+                        tile_id,
+                        sub_tile,
+                        variant,
+                    })
+                } else {
+                    Default::default()
+                },
             })
         };
         Some(&uv_fn_closure)
     } else {
         None
     };
-    let terrain = if let Some(grid) = &match_state.match_presentation.terrain_grid {
+    #[allow(unused_mut)]
+    let mut terrain = if let Some(grid) = &match_state.match_presentation.terrain_grid {
         // Terrain draws regardless of shroud — the native tile walk has no
         // explored gate (`CellOverlay_TileDraw @ 0x00480350`); the flat shroud
         // curtain blacks out unexplored ground in the multiply pass.
@@ -301,6 +305,16 @@ pub(super) fn build_world_instances(
             walk: Vec::new(),
         }
     };
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    if mark_water
+        && let Some(depth) = match_state
+            .match_presentation
+            .tile_atlas
+            .as_ref()
+            .and_then(|atlas| atlas.shore_depth.as_ref())
+    {
+        depth.write_instances(&mut terrain);
+    }
     let terrain_span = terrain_started.elapsed();
 
     // Map overlays and walls remain in the fixed per-cell draw plan. Terrain
@@ -1214,6 +1228,7 @@ fn build_smudge_instances(
                     pixel_size: entry.pixel_size,
                     draw_offset: [entry.offset_x, entry.offset_y],
                     water_surface: false,
+                    water_contacts: Default::default(),
                 })
             })
     };

@@ -180,17 +180,13 @@ impl ShellSlideKind {
             },
             |page| page.stacked.len() as u32,
         );
-        let mut column = crate::ui::shell::slide::SlideDialogSpec {
+        crate::ui::shell::slide::SlideDialogSpec {
             top_buttons,
             // The online lobby keeps the warning monitor for its top panel.
             top_panel: spec.top_panel && page.is_none_or(crate::ui::wol_lobby::keeps_top_panel),
             ..spec
         }
-        .column(rows);
-        if self == Self::MainMenu {
-            column.button_above_back = crate::ui::main_menu_shell::HAS_EDITION_SWITCH;
-        }
-        column
+        .column(rows)
     }
 }
 
@@ -993,10 +989,7 @@ mod tests {
                 false
             )
         );
-        assert_eq!(
-            ShellSlideKind::MainMenu.column(9, None).button_above_back,
-            crate::ui::main_menu_shell::HAS_EDITION_SWITCH
-        );
+        assert!(!ShellSlideKind::MainMenu.column(9, None).button_above_back);
         assert_eq!(
             top_and_bottom(ShellSlideKind::Mods),
             (

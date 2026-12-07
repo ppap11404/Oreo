@@ -278,6 +278,15 @@ impl App {
             all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
         )))]
         let original_shape = profile.original_shape();
+        if !platform.capture.running()
+            && let Some(size) = profile.game_resolution()
+        {
+            return if platform.window.fullscreen().is_some() {
+                ZoomGeometry::for_fullscreen_resolution(width, height, size)
+            } else {
+                ZoomGeometry::new(width, height, 100, FrameShape::Window)
+            };
+        }
         let (percent, shape) = if let Some(capture) = platform.capture.choices() {
             let zoom = capture.zoom;
             (zoom.percent(width, height), FrameShape::Window)
@@ -348,7 +357,12 @@ impl App {
         if !full_screen {
             show_menu_bar_and_dock_after_full_screen();
         }
-        platform.follow_window_placement(full_screen, settings.full_screen(), settings.display());
+        platform.follow_window_placement(
+            full_screen,
+            settings.full_screen(),
+            settings.display(),
+            settings.game_resolution().is_some(),
+        );
         let changed = settings.follow_full_screen(full_screen);
         if let Some(dialog) = frontend.options_dialog.as_mut() {
             dialog.sync_full_screen(full_screen);
@@ -2667,7 +2681,7 @@ impl ApplicationHandler for App {
             super::initialize::WindowHost::Loop(event_loop),
             capture_dimensions,
             self.startup_options,
-            self.spawn_request.is_some() || self.replay_request.is_some(),
+            self.spawn_request.is_some(),
             self.replay_request
                 .as_ref()
                 .map(|request| request.retail_dir.as_path()),

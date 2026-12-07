@@ -28,15 +28,13 @@ const VK_DELETE: u16 = 0x2e;
 /// Alt+T.
 /// Retail `KEYBOARDMD.INI` binds none of these keys but F, which is its
 /// Follow; [`HotkeyBindings::move_follow_off_formation_key`] moves that.
-const VERA_DEFAULT_KEYS: [(HotkeyCommand, u16); 17] = [
+const VERA_DEFAULT_KEYS: [(HotkeyCommand, u16); 15] = [
     (HotkeyCommand::PerformanceStats, CTRL_BIT | ALT_BIT | 0x46),
     (HotkeyCommand::ThreadStats, CTRL_BIT | ALT_BIT | 0x47),
     (HotkeyCommand::LockCursor, CTRL_BIT | ALT_BIT | 0x4c),
     (HotkeyCommand::FullScreen, ALT_BIT | 0x0d),
     (HotkeyCommand::StringKeys, CTRL_BIT | ALT_BIT | 0x4b),
-    (HotkeyCommand::LayoutEdit, CTRL_BIT | ALT_BIT | 0x45),
     (HotkeyCommand::SuperweaponTimers, CTRL_BIT | ALT_BIT | 0x54),
-    (HotkeyCommand::ConvenienceHelp, CTRL_BIT | ALT_BIT | 0x48),
     (HotkeyCommand::FormationLine, FORMATION_LINE_KEY),
     (HotkeyCommand::FormationLock, 0x4f),
     (HotkeyCommand::Ferry, 0x4a),
@@ -120,10 +118,6 @@ pub(crate) enum HotkeyCommand {
     /// Swap the interface between each label's text and its string-table key
     /// while the Developer page's String Keys box is ticked.
     StringKeys,
-    /// In a match: turn the layout edit mode on or off, in which the mouse
-    /// drags the interface's parts (`input::layout_edit`). It comes with a
-    /// default key like the four above but works in a match only.
-    LayoutEdit,
     /// In a match: show or hide the Super Weapon Building Timers, every
     /// provider building's own Super countdown above it
     /// (`presentation::ui_overlays`). In the `vera20k` keyboard category with
@@ -148,10 +142,6 @@ pub(crate) enum HotkeyCommand {
     /// In a match: the selected factories of one kind take turns being the
     /// primary (`input::primary_rotation`). It comes with a default key.
     RotatePrimary,
-    /// VERA: toggle the convenience help rows (repair/reload countdowns and
-    /// more) above friendly buildings and units. Ctrl+Alt+H by default. Saved
-    /// in `[VERA] ConvenienceHelp=`. Pure presentation; match only.
-    ConvenienceHelp,
     /// VERA: toggle "relation colours" — recolour every house by its diplomatic
     /// relation to the local observer (self = blue, ally = green, enemy = red,
     /// neutral unchanged) to tell players apart in large melee matches. Pure

@@ -649,6 +649,51 @@ fn raw_shp(frames: &[([u32; 2], u8)]) -> Vec<u8> {
     data
 }
 
+#[test]
+fn required_cell_drawer_keeps_valid_blank_frames_out_of_the_atlas() {
+    let source = ShpSource::decode(
+        SharedBytes::from(std::sync::Arc::<[u8]>::from(raw_shp(&[
+            ([2, 2], 1),
+            ([0, 0], 0),
+        ]))),
+        "CELLTEST.TEM".into(),
+        (0, 0),
+    )
+    .unwrap();
+    let mut key = make_shp_key("CELLTEST", 0);
+    key.palette_context = ShpPaletteContext::AnimCell;
+    let work = ShpRasterWork {
+        keys: (0..=1)
+            .map(|frame| ShpRasterKey {
+                key: ShpSpriteKey {
+                    frame,
+                    ..key.clone()
+                },
+                source: 0,
+                palette: 0,
+                infantry: false,
+                required: true,
+            })
+            .collect(),
+        sources: vec![Some(ShpRasterSource::Decoded(source))],
+        render_palettes: vec![Palette::from_rgb(|i| [i, i, i])],
+        rows: ShpPalettes::default(),
+        harvest_overlay: None,
+        max_rows: 256,
+    };
+    let ShpRaster::Drawn {
+        rendered,
+        unrenderable,
+        ..
+    } = work.render().0
+    else {
+        panic!("a blank animation frame must not abandon the atlas");
+    };
+    assert_eq!(rendered.len(), 1);
+    assert_eq!(rendered[0].key.frame, 0);
+    assert_eq!(unrenderable, [ShpSpriteKey { frame: 1, ..key }]);
+}
+
 /// A real loose SHP frame (indices 0..=255) laid out at (3, 1) on a 262x3
 /// atlas page.
 pub(crate) struct NativePaletteProbe {

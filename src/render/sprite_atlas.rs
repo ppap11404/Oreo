@@ -3247,8 +3247,8 @@ struct ShpRasterKey {
     /// [`ShpRasterWork::render_palettes`].
     palette: usize,
     infantry: bool,
-    /// A bound cell-drawer animation: the refresh is abandoned when its frame
-    /// cannot be drawn.
+    /// A bound cell-drawer animation: an invalid source fails the refresh,
+    /// but a valid blank frame draws nothing.
     required: bool,
 }
 
@@ -3333,7 +3333,7 @@ impl ShpRasterWork {
             let sprite = decoded
                 .as_ref()
                 .and_then(|(_, source)| source.as_ref())
-                .and_then(|source| {
+                .map_or(Err(()), |source| {
                     render_shp_frame(
                         source,
                         &render_palettes[raster.palette],
@@ -3343,14 +3343,14 @@ impl ShpRasterWork {
                     )
                 });
             match sprite {
-                Some(sprite) => rendered.push(sprite),
-                None if raster.required => {
+                Ok(Some(sprite)) => rendered.push(sprite),
+                Err(()) if raster.required => {
                     return ShpRasterOutput(ShpRaster::Abandoned(format!(
                         "bound cell-drawer animation [{}] frame {} failed SHP rendering",
                         raster.key.type_id, raster.key.frame
                     )));
                 }
-                None => unrenderable.push(raster.key),
+                Ok(None) | Err(()) => unrenderable.push(raster.key),
             }
         }
 
@@ -3846,6 +3846,8 @@ fn render_shp_key(
         shp_key_is_infantry(key, rules),
         palettes,
     )
+    .ok()
+    .flatten()
 }
 
 /// Whether `key` draws an Infantry type's own image.
@@ -3890,21 +3892,20 @@ fn shp_render_palette<'p>(
 /// holding the palette they resolve through.
 ///
 /// Selects the appropriate frame based on facing (8-direction for infantry).
-/// An empty (0x0) frame has nothing to draw and returns None, as does a frame
-/// whose palette the full rows cannot take, and an out-of-asset frame of a
-/// projectile or of an Infantry type ([`shp_key_is_infantry`]).
+/// A valid blank frame returns `Ok(None)` and keeps its place in the animation.
+/// An invalid frame index or a palette row that cannot be stored returns an error.
 fn render_shp_frame(
     source: &ShpSource,
     render_pal: &Palette,
     key: &ShpSpriteKey,
     infantry: bool,
     palettes: &mut ShpPalettes,
-) -> Option<RenderedShpSprite> {
+) -> Result<Option<RenderedShpSprite>, ()> {
     let shp = &source.shp;
     let found_name = source.found_name.as_str();
 
-    let frame_idx = shp_frame_index(key, shp.frames.len(), infantry)?;
-    let frame = shp.frames.get(frame_idx)?;
+    let frame_idx = shp_frame_index(key, shp.frames.len(), infantry).ok_or(())?;
+    let frame = shp.frames.get(frame_idx).ok_or(())?;
     if frame.frame_width == 0 || frame.frame_height == 0 {
         log::debug!(
             "{} frame {} is empty ({}x{})",
@@ -3913,7 +3914,7 @@ fn render_shp_frame(
             frame.frame_width,
             frame.frame_height
         );
-        return None;
+        return Ok(None);
     }
 
     let Some(palette_row) = palettes.row(render_pal) else {
@@ -3922,7 +3923,7 @@ fn render_shp_frame(
             found_name,
             frame_idx
         );
-        return None;
+        return Err(());
     };
 
     // CC_Draw_Shape @ 0x004AED70 centers the SHP canvas, then adds the
@@ -3963,7 +3964,7 @@ fn render_shp_frame(
     let offset_x: f32 = -((full_w / 2) as f32) + xdo as f32;
     let offset_y: f32 = -((full_h / 2) as f32) + ydo as f32;
 
-    Some(RenderedShpSprite {
+    Ok(Some(RenderedShpSprite {
         key: key.clone(),
         palette: palette_row,
         shp: source.data.clone(),
@@ -3975,7 +3976,7 @@ fn render_shp_frame(
         offset_y: offset_y + fy as f32,
         canvas_rect: [offset_x, offset_y, full_w as f32, full_h as f32],
         extended: frame.format & 2 != 0,
-    })
+    }))
 }
 
 /// The frame `key` draws of an image of `frame_count` frames: its own frame,

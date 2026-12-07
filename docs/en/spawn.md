@@ -54,9 +54,7 @@ houses, with starts and teams 0 to 29. A build that lacks the field seats 30 in 
 `"shared_starts": true` says the build reads [shared starts](#shared-starts); a build without it
 lacks the field and refuses a shared start.
 The game folder comes from `config.toml` unless `--ra2-dir` names one, the mod from `config.toml`
-unless `--mod` or `--no-mod` chooses, [RA2 Mode](ra2-mode.md) from VERA.INI or `-ra2`, as
-the game takes it; `--generate-map` takes RA2 Mode the same way. In the browser, `probe(map_name)` returns the same JSON
-text.
+unless `--mod` or `--no-mod` chooses. In the browser, `probe(map_name)` returns the same JSON text.
 
 The mode catalog is the selected mod's `[Files] Modes`, or `MPModesMD.ini` by default. The
 probe's default is loaded mode 1 when its class supports Skirmish, otherwise the first loaded
@@ -82,17 +80,16 @@ agree.
  "files":[{"id":"rules","name":"rulesmd.ini","digest":"<16 hex>","source":"retail","changed":false},
           {"id":"art","name":"artmd.ini","digest":"<16 hex>","source":"loose","changed":true,
            "sections":["General","NUKE"],"sections_more":0}],
- "settings":{"terrain_deformation":false,"superweapon_limit":0,"ares":"auto","ares_mix":false,
+ "settings":{"terrain_deformation":false,"superweapon_limit":0,"ares":"on","ares_mix":false,
+             "kratos":true,"npatch":true,"npatch_fixes":true,"phobos":true,
              "ini_roots_stock":true,"mod":null,
-             "ini":{"VERA":{"Ares":"Auto","Kratos":"Auto","NPatch":"Auto","Phobos":"Auto",
+             "ini":{"VERA":{"Ares":"On",
                             "RA2Mode":"no","SuperweaponLimit":"0",
                             "TerrainDeformation":"no","WasmBudget":"0"}}},
  "mod_check":null}
 ```
 
-`v` is 2: the agreed INI always names `VERA.Phobos`, including when Phobos is off.
-A launcher that reads the fields needs no change; this is a later form, not a new
-decision.
+In version 2, the effective extension flags are reported in `settings` and included in the rules agreement.
 
 - `digest`: the first 16 hex digits of the SHA-256 of the object as compact JSON without `digest`,
   keys in the order shown. The same parts give the same digest on every platform.
@@ -141,7 +138,7 @@ decision.
   `settings.automation_allowed: true`. The player-facing label is “Allow automation”.
   While the switch is off, the field is omitted.
   `settings.ini` lists the effective launch settings in VERA.INI form, including defaults.
-  The `[VERA]` keys are `Ares`, `Kratos`, `NPatch`, `Phobos`, `RA2Mode`,
+  The `[VERA]` keys are `Ares`, `RA2Mode`,
   `TerrainDeformation`, `SuperweaponLimit` and `WasmBudget`. A launcher can show
   a difference by section and key.
   To apply the host's settings, use the player's own probe to determine which section and key

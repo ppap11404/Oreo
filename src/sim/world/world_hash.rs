@@ -897,6 +897,10 @@ fn hash_projectiles(
         if projectile.collision().subject_to_solid {
             b"ares-bullet-subject-to-solid-v1".hash(hasher);
         }
+        if let Some(owner) = projectile.nuke_owner() {
+            b"nuke-owner".hash(hasher);
+            owner.index().hash(hasher);
+        }
         if let Some(house) = projectile.firer_house() {
             b"bullet-firer-scheme-v1".hash(hasher);
             house.index().hash(hasher);

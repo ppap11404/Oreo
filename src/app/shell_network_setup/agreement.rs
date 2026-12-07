@@ -194,7 +194,8 @@ pub(crate) enum OriginalGameChange<'a> {
 /// changed game files, then the original game's own files where they are not
 /// the original game's (a missing patch 1.001, edited archives;
 /// `ProcessAssets::original_files`), in that order. The rules-differ text
-/// names them all, Quick Match refuses on the first. Ares comes before the
+/// names them all. Quick Match skips the fixed launch extensions and
+/// refuses on the first remaining change. Ares comes before the
 /// files: On can mount the installation's `ares.mix`, which counts as a
 /// changed file, and a box naming the files would send the player to delete
 /// it. Empty when it plays the original.

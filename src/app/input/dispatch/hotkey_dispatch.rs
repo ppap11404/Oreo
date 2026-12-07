@@ -1116,22 +1116,6 @@ fn dispatch_retail_hotkey(
             settings,
             command,
         ),
-        // VERA: the mouse drags the interface's parts until Save, or until
-        // the key comes again and puts them back.
-        HotkeyCommand::LayoutEdit => crate::app::input::layout_edit::toggle(
-            platform,
-            config,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            process_assets,
-            strings,
-            audio,
-            settings,
-        ),
         // VERA: show or hide the countdown above every provider building.
         // Presentation only, and saved under the same `[VERA]` key the old
         // Options box wrote, so a match's choice seeds the next scenario.
@@ -1145,19 +1129,6 @@ fn dispatch_retail_hotkey(
                 "Super weapon building timers: {}",
                 if on { "shown" } else { "hidden" }
             );
-        }
-        // VERA: show or hide the convenience help rows (repair/reload and
-        // future lines) above friendly buildings and units. Presentation only,
-        // and saved under the same `[VERA]` key the Options box writes, so a
-        // match's choice seeds the next scenario.
-        HotkeyCommand::ConvenienceHelp => {
-            let help = &mut match_state.match_presentation.convenience_help;
-            *help = !*help;
-            let on = *help;
-            settings.show_convenience_help(on);
-            match_state.sim_runtime.show_status_rows(on);
-            crate::app::persistence::options::persist_options_profile(config, settings);
-            log::info!("Convenience help: {}", if on { "shown" } else { "hidden" });
         }
         // A held key: `input::keyboard::in_game_key_edge` tracks it.
         HotkeyCommand::FormationLine => {}

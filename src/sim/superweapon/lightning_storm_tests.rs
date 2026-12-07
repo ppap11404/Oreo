@@ -832,3 +832,133 @@ fn lightning_storm_max_concurrent_reads_and_clamps() {
         );
     }
 }
+
+const DOMINATOR: &str = "DominatorSpecial";
+
+fn concurrent_effects_rules() -> RuleSet {
+    fixture_rules_with_general(
+        "LightningStormMaxConcurrent=2\nPsychicDominatorMaxConcurrent=2\n",
+        "[Animations]\n0=WCCLOUD1\n1=WCLBOLT1\n\
+         [VehicleTypes]\n0=TESTTANK\n[TESTTANK]\nStrength=100\nArmor=light\nSpeed=4\n\
+         [WeaponTypes]\n0=BoltWeapon\n[BoltWeapon]\nDamage=500\nProjectile=Invisible\nWarhead=IonWH\n\
+         [Invisible]\nInviso=yes\n\
+         [SuperWeaponTypes]\n0=LightningStormSpecial\n1=DominatorSpecial\n\
+         [LightningStormSpecial]\nType=LightningStorm\nSW.Deferment=0\nSW.Damage=0\n\
+         Lightning.Duration=90\nLightning.HitDelay=1\nLightning.ScatterDelay=1000\n\
+         Lightning.Clouds=WCCLOUD1\nLightning.Bolts=WCLBOLT1\nLightning.Weapon=BoltWeapon\n\
+         [DominatorSpecial]\nType=PsychicDominator\nSW.Deferment=5\nSW.Damage=0\nSW.Range=1\
+         \nSW.AffectsHouse=enemies\nDominator.FirstAnim=none\nDominator.SecondAnim=none\n",
+    )
+}
+
+fn assert_concurrent_effects(types: [&str; 2]) {
+    use super::chronosphere_tests::{step, world_with};
+    use super::psychic_dominator;
+    use crate::sim::snapshot::GameSnapshot;
+
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let (rules, mut sim, first_house) = world_with(concurrent_effects_rules(), 64, &[]);
+    *sim.map.overlay_grid = Some(OverlayGrid::new(64, 64));
+    sim.set_playfield_bounds_for_test(Some(crate::sim::arena_fixture::OPEN_PLAYFIELD));
+    sim.set_playfield_size_height_for_test(Some(20));
+    sim.resolve_rule_animation_lists(&rules);
+    assert!(rules.ares_form());
+    let second_house = sim.interner.intern("Russians");
+    let owners = [first_house, second_house];
+    let cells = [(20, 20), (40, 40)];
+    let victims = [
+        sim.spawn_object_at_height("TESTTANK", "Russians", 20, 20, 0, 0, &rules)
+            .unwrap(),
+        sim.spawn_object_at_height("TESTTANK", "Americans", 40, 40, 0, 0, &rules)
+            .unwrap(),
+    ];
+    for ((kind, owner), cell) in types.into_iter().zip(owners).zip(cells) {
+        let sw_type = charge_super(&mut sim, owner, kind);
+        assert!(
+            sim.fire_super_weapon(
+                &rules,
+                owner,
+                sw_type,
+                cell,
+                None,
+                &mut crate::sim::world::FrameEffects::default(),
+                false,
+            ),
+            "{kind} at {cell:?}"
+        );
+        step(&mut sim, &rules);
+    }
+
+    let storms = types.iter().filter(|&&kind| kind == STORM).count() as i32;
+    assert_eq!(sim.lightning_storm.count_occupied(), storms);
+    assert_eq!(sim.psychic_dominator.occupied(), 2 - storms);
+    if storms == 0 {
+        let sw_type = charge_super(&mut sim, first_house, DOMINATOR);
+        assert!(!sim.fire_super_weapon(
+            &rules,
+            first_house,
+            sw_type,
+            (30, 30),
+            None,
+            &mut crate::sim::world::FrameEffects::default(),
+            false,
+        ));
+    }
+
+    let bytes = GameSnapshot::save(&sim, 0, 0, "overlapping superweapons", 0);
+    let mut restored = GameSnapshot::load(&bytes)
+        .unwrap()
+        .restore_checkpoint_map_for_test(
+            &rules,
+            rules.overlay_registry(),
+            sim.map.resolved_terrain.as_ref().unwrap().clone(),
+            Default::default(),
+        )
+        .unwrap();
+    restored.resolve_type_handles(&rules);
+    restored.resolve_rule_animation_lists(&rules);
+    assert_eq!(*restored.lightning_storm, *sim.lightning_storm);
+    assert_eq!(*restored.psychic_dominator, *sim.psychic_dominator);
+
+    for (run, world) in [("original", &mut sim), ("restored", &mut restored)] {
+        for _ in 0..70 {
+            step(world, &rules);
+        }
+        for ((kind, id), owner) in types.into_iter().zip(victims).zip(owners) {
+            if kind == STORM {
+                assert!(
+                    !world.substrate.entities.contains(id),
+                    "bolt weapon must kill {id}"
+                );
+                assert_eq!(world.houses[&owner].stats().units_killed(), 1);
+            } else {
+                assert_eq!(
+                    world.substrate.entities.get(id).unwrap().owner(),
+                    owner,
+                    "{run}: wrong owner after psychic capture at {id}",
+                );
+            }
+        }
+        assert!(!psychic_dominator::active(&world.psychic_dominator));
+    }
+}
+
+#[test]
+fn ares_concurrent_two_lightning_storms_detonate_each_owners_weapon() {
+    assert_concurrent_effects([STORM, STORM]);
+}
+
+#[test]
+fn ares_concurrent_two_dominators_capture_for_each_owner() {
+    assert_concurrent_effects([DOMINATOR, DOMINATOR]);
+}
+
+#[test]
+fn ares_concurrent_storm_then_dominator() {
+    assert_concurrent_effects([STORM, DOMINATOR]);
+}
+
+#[test]
+fn ares_concurrent_dominator_then_storm() {
+    assert_concurrent_effects([DOMINATOR, STORM]);
+}

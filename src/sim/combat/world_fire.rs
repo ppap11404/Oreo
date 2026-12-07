@@ -2639,6 +2639,7 @@ pub(super) fn emit_admitted_fire(
                     ),
                 ),
                 ares_nuke_sw: None,
+                nuke_owner: None,
             };
             let shot = super::fire_plan::NativeShot {
                 shooter: snap.stable_id,

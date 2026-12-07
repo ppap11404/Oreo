@@ -116,7 +116,7 @@ pub enum InGameMenuTarget {
     /// B5's Options button: the Options column with its first category's
     /// page.
     Options,
-    /// The Game Controls page's Sound button: B8.
+    /// Open the Sound dialog directly for capture: B8.
     Sound,
     /// B5's Keyboard button (the Game Controls page's on a sidebar with no row
     /// for it): A3.
@@ -2582,29 +2582,29 @@ impl SkirmishCapture {
                 );
             }
             InGameMenuTarget::Sound => {
-                let rules = crate::app::shell_rules::active_rules(
-                    crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
-                    ),
-                    &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
                 );
-                let rect = crate::app::input::pause_menu::options_page_layout(
-                    &state.platform,
+                crate::app::input::sound::open(
+                    &mut state.platform,
+                    &state.config,
                     &state.renderer,
-                    &state.frontend,
-                    &state.match_state,
-                    rules,
-                    &state.settings,
-                )
-                .context("Game Controls has no loaded page geometry")?
-                .button_rect(LauncherButton::InGameSound)
-                .context("Game Controls shows no Sound button")?;
-                let point = super::movies::click_in_game(state, rect);
-                self.route.push(
-                    json!({"frame": frame, "action": "Sound", "dialog": 0xb5, "point": point}),
+                    &mut state.shell_art,
+                    &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
+                    &state.process_assets,
+                    &state.strings,
+                    &mut state.audio,
+                    &state.persistence,
+                    &mut state.settings,
                 );
+                self.route
+                    .push(json!({"frame": frame, "action": "Sound", "dialog": 0xb8}));
             }
             InGameMenuTarget::Keyboard => {
                 // The sidebar row under Options, or the page's own button
@@ -2647,7 +2647,7 @@ impl SkirmishCapture {
         }
         ensure!(
             state.match_state.match_presentation.in_game_menu == target.state(),
-            "{target:?} did not open through its button (Sound needs launcher audio)"
+            "{target:?} did not open (Sound needs launcher audio)"
         );
         super::movies::MoviesCapture::restore_neutral_pointer(
             &state.renderer.gpu,

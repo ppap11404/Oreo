@@ -16,7 +16,7 @@
 //! Presentation-only: nothing here is serialized into a replay, hashed, or read
 //! by the deterministic simulation.
 
-use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
+use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::monitor::MonitorHandle;
 use winit::window::{Fullscreen, Window};
 
@@ -170,7 +170,7 @@ pub(crate) fn restore_launch_placement(
     window: &crate::app::state::PlatformWindow,
     displays: &[MonitorChoice],
     target: &DisplayTarget,
-    size: LogicalSize<u32>,
+    size: winit::dpi::Size,
 ) {
     window.set_maximized(false);
     let (inner, outer) = (window.inner_size(), window.outer_size());

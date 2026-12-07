@@ -247,7 +247,7 @@ const APP_STATE_TAKERS: &[(&str, usize)] = &[
     ("app/presentation/render/mod.rs", 2),
     ("app/shell_campaign.rs", 6),
     ("app/shell_lan.rs", 8),
-    ("app/shell_main_menu.rs", 24),
+    ("app/shell_main_menu.rs", 23),
     ("app/shell_menu.rs", 2),
     ("app/shell_mods.rs", 4),
     ("app/shell_movies_credits.rs", 3),

@@ -965,7 +965,9 @@ fn drop_payload(
     };
     // The bullet carries its superweapon type (BulletExt NukeSW) into its
     // Fire, which stores it.
-    let bullet = bullet.with_ares_nuke_sw(Some(sw_type_id));
+    let bullet = bullet
+        .with_ares_nuke_sw(Some(sw_type_id))
+        .with_nuke_owner(Some(owner));
     substrate
         .call_follow_ups
         .admit_bullet(&mut *interner, weapon, bullet_id, bullet);

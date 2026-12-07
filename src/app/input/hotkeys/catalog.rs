@@ -109,7 +109,7 @@ const CAMERA_COMMANDS: [CommandMetadata; 4] = [
 /// (`hotkeys::VERA_DEFAULT_KEYS`). Each name is the Options page's label for
 /// the same setting, but Thread Stats', Ferry's, Relation Colours' and the two
 /// Formation commands', which have none; each category literal is [`VERA_CATEGORY_KEY`].
-const SHORTCUT_COMMANDS: [CommandMetadata; 16] = [
+const SHORTCUT_COMMANDS: [CommandMetadata; 14] = [
     command!(
         HotkeyCommand::PerformanceStats,
         "PerformanceStats",
@@ -148,14 +148,6 @@ const SHORTCUT_COMMANDS: [CommandMetadata; 16] = [
         "VERA:ShowStringKeys",
         "VERA:HotkeyCategory",
         "VERA:ShowStringKeysDesc",
-        None
-    ),
-    command!(
-        HotkeyCommand::LayoutEdit,
-        "LayoutEdit",
-        "VERA:LayoutEdit",
-        "VERA:HotkeyCategory",
-        "VERA:LayoutEditDesc",
         None
     ),
     command!(
@@ -220,14 +212,6 @@ const SHORTCUT_COMMANDS: [CommandMetadata; 16] = [
         "VERA:TeamColours",
         "VERA:HotkeyCategory",
         "VERA:TeamColoursDesc",
-        None
-    ),
-    command!(
-        HotkeyCommand::ConvenienceHelp,
-        "ConvenienceHelp",
-        "VERA:ConvenienceHelp",
-        "VERA:HotkeyCategory",
-        "VERA:ConvenienceHelpHelp",
         None
     ),
     command!(

@@ -496,22 +496,24 @@ fn original_game_refusal(
     mod_title: Option<&str>,
     assets: &crate::app::process_assets::ProcessAssets,
 ) -> Option<&'static str> {
-    Some(
-        match online_original_game_changes(mod_title, assets).first()? {
-            OriginalGameChange::Mod(_) => "VERA:QuickMatchNoMod",
+    online_original_game_changes(mod_title, assets)
+        .into_iter()
+        .find_map(|change| match change {
+            OriginalGameChange::Mod(_) => Some("VERA:QuickMatchNoMod"),
             #[cfg(target_os = "android")]
-            OriginalGameChange::Ra2 => "VERA:QuickMatchRa2ModeAndroid",
+            OriginalGameChange::Ra2 => Some("VERA:QuickMatchRa2ModeAndroid"),
             #[cfg(not(target_os = "android"))]
-            OriginalGameChange::Ra2 => "VERA:QuickMatchRa2Mode",
-            OriginalGameChange::IniRoots => "VERA:QuickMatchIniProfile",
-            OriginalGameChange::Ares(_) => "VERA:QuickMatchAresSetting",
-            OriginalGameChange::Kratos => "VERA:QuickMatchKratos",
-            OriginalGameChange::Phobos => "VERA:QuickMatchPhobos",
-            OriginalGameChange::ChangedFiles(_) => CHANGED_FILES,
-            OriginalGameChange::Unpatched => "VERA:QuickMatchUnpatched",
-            OriginalGameChange::EditedOriginalFiles(_) => EDITED_FILES,
-        },
-    )
+            OriginalGameChange::Ra2 => Some("VERA:QuickMatchRa2Mode"),
+            OriginalGameChange::IniRoots => Some("VERA:QuickMatchIniProfile"),
+            OriginalGameChange::Ares(setting) =>
+                (setting != crate::util::ares_launch::GAME_ARES_SETTING)
+                    .then_some("VERA:QuickMatchAresSetting"),
+            OriginalGameChange::ChangedFiles(_) => Some(CHANGED_FILES),
+            OriginalGameChange::Unpatched => Some("VERA:QuickMatchUnpatched"),
+            OriginalGameChange::EditedOriginalFiles(_) => Some(EDITED_FILES),
+            // These extensions are part of the game build and its rules digest.
+            OriginalGameChange::Kratos | OriginalGameChange::Phobos => None,
+        })
 }
 
 /// The lobby list arrived (`0x0079FD37..0x0079FE44`): the first lobby whose
@@ -2520,17 +2522,32 @@ mod tests {
         ] {
             std::fs::write(dir.path().join(name), data).unwrap();
         }
-        let assets = AssetManager::with_mod(dir.path(), None, MediaArchiveMode::STOCK_DIGITAL)
-            .unwrap()
-            .with_ini_roots(&IniRootConfig {
-                profile: IniProfile::Custom,
-                rules: Some("my-rules.ini".into()),
-                art: Some("my-art.ini".into()),
-                ai: Some("my-ai.ini".into()),
-                ..Default::default()
-            })
-            .unwrap();
-        let mut process = ProcessAssets::new(MediaArchiveMode::STOCK_DIGITAL, false);
+        let ares_setting = crate::util::ares_launch::GAME_ARES_SETTING;
+        let mut assets = AssetManager::with_mod_and_ares(
+            dir.path(),
+            None,
+            MediaArchiveMode::STOCK_DIGITAL,
+            ares_setting,
+            &Default::default(),
+        )
+        .unwrap()
+        .with_ini_roots(&IniRootConfig {
+            profile: IniProfile::Custom,
+            rules: Some("my-rules.ini".into()),
+            art: Some("my-art.ini".into()),
+            ai: Some("my-ai.ini".into()),
+            ..Default::default()
+        })
+        .unwrap();
+        let extension_setting = crate::util::extension_setting::GAME_EXTENSION_SETTING;
+        assets.set_kratos_setting(extension_setting);
+        assets.set_npatch_setting(extension_setting);
+        assets.set_phobos_setting(extension_setting);
+        let mut process = ProcessAssets::new(MediaArchiveMode::STOCK_DIGITAL, false)
+            .with_ares_setting(ares_setting)
+            .with_kratos_setting(extension_setting)
+            .with_npatch_setting(extension_setting)
+            .with_phobos_setting(extension_setting);
         process.initialize_sources_if_needed(&assets).unwrap();
         process.install_native_ini_hashes(&assets, &crate::skirmish_modes::stock_skirmish_modes());
         assert!(
@@ -2541,7 +2558,13 @@ mod tests {
         );
         assert!(!process.official_online_replaces_loose_file("expandmd09.mix"));
         assert!(!process.official_online_replaces_loose_file("MPModesMD.ini"));
+        assert_eq!(process.agreed_ares_setting(), ares_setting);
+        assert!(process.startup_kratos() && process.startup_phobos());
         assert_eq!(original_game_refusal(None, &process), None);
+        assert_eq!(
+            original_game_refusal(Some("test mod"), &process),
+            Some("VERA:QuickMatchNoMod")
+        );
     }
 
     #[test]

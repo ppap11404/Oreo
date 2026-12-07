@@ -5,11 +5,13 @@
 //! parsing and static projection; the app render pass is the only caller.
 
 use crate::map::lighting::CellLightGrid;
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::terrain::{
     HEIGHT_STEP, TILE_HEIGHT, TILE_WIDTH, TerrainCell, TerrainGrid, TilePlacement, UvLookupFn,
+    WaterContacts,
 };
 use crate::render::batch::SpriteInstance;
-use crate::render::draw_state::{DrawState, FX_TERRAIN_WATER};
+use crate::render::draw_state::{DrawState, FX_TERRAIN_WATER, FX_TERRAIN_WATER_EDGES_SHIFT};
 use crate::render::native_z;
 
 /// Cull margin in screen pixels beyond the viewport on every side.
@@ -60,7 +62,7 @@ pub fn build_visible_instances(
     screen_width: f32,
     screen_height: f32,
     uv_fn: UvLookupFn<'_>,
-    live_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    live_terrain: Option<&ResolvedTerrainGrid>,
     mut buffer: Vec<SpriteInstance>,
 ) -> TerrainInstances {
     let view_left: f32 = camera_x - CULL_MARGIN;
@@ -111,6 +113,7 @@ pub fn build_visible_instances(
                 pixel_size: [TILE_WIDTH, TILE_HEIGHT],
                 draw_offset: [0.0, 0.0],
                 water_surface: false,
+                water_contacts: Default::default(),
             }),
         };
         let live = live_terrain.and_then(|terrain| {
@@ -125,6 +128,15 @@ pub fn build_visible_instances(
             live.or_else(|| Some((place(cell.tile_id, cell.sub_tile, cell.variant)?, cell.z)))
         else {
             continue;
+        };
+        let water_flags = if p.water_surface {
+            FX_TERRAIN_WATER
+        } else if p.water_contacts.rows != [[0; 4]; 4]
+            && let Some(terrain) = live_terrain
+        {
+            mixed_water_flags((cell.rx, cell.ry), level, p.water_contacts, terrain, &place)
+        } else {
+            0
         };
         let level = i32::from(level as i8);
 
@@ -146,7 +158,7 @@ pub fn build_visible_instances(
             .map(|lights| lights.terrain_tile_tint_at((cell.rx, cell.ry)))
             .unwrap_or(cell.tint);
         let draw_state = DrawState {
-            fx_flags: if p.water_surface { FX_TERRAIN_WATER } else { 0 },
+            fx_flags: water_flags,
             ..Default::default()
         };
         let inst = SpriteInstance {
@@ -171,6 +183,8 @@ pub fn build_visible_instances(
             alpha: 1.0,
             draw_state,
             z_adjust,
+            // The water mask reuses this unused TMP lane for diamond coordinates.
+            zshape_origin: p.draw_offset,
             ..Default::default()
         };
         instances.normal.push(inst);
@@ -192,6 +206,51 @@ pub fn build_visible_instances(
     }
 
     instances
+}
+
+/// NW, NE, SW, SE. Subtracting each edge from three gives its opposite.
+const WATER_NEIGHBORS: [(i16, i16); 4] = [(-1, 0), (0, -1), (0, 1), (1, 0)];
+
+fn mixed_water_flags(
+    cell: (u16, u16),
+    level: u8,
+    contacts: WaterContacts,
+    terrain: &ResolvedTerrainGrid,
+    place: &dyn Fn(u16, u8, u8) -> Option<TilePlacement>,
+) -> u32 {
+    let same_level_neighbor = |(rx, ry): (u16, u16), edge: usize| {
+        let (dx, dy) = WATER_NEIGHBORS[edge];
+        let (x, y) = (rx.checked_add_signed(dx)?, ry.checked_add_signed(dy)?);
+        let neighbor = terrain.cell(x, y)?;
+        if neighbor.level != level {
+            return None;
+        }
+        let (tile, sub) = terrain.presentation_tile(neighbor);
+        let variant = terrain.tactical_draw_variant(x, y).unwrap_or(neighbor.variant);
+        Some(((x, y), place(tile, sub, variant)?))
+    };
+    let mut flags = 0;
+    for edge in 0..4 {
+        let rows = contacts.rows[edge][edge];
+        if rows == 0 {
+            continue;
+        }
+        let Some((neighbor, art)) = same_level_neighbor(cell, edge) else {
+            continue;
+        };
+        // A bridge foot can meet open water through a second mixed TMP.
+        // Require overlapping edge rows and a connected patch on that TMP.
+        let entry = 3 - edge;
+        let joined = art.water_surface
+            || (contacts.bridge_foot
+                && (0..4).any(|exit| {
+                    (rows & art.water_contacts.rows[entry][exit]).count_ones() >= 2
+                        && same_level_neighbor(neighbor, exit)
+                            .is_some_and(|(_, art)| art.water_surface)
+                }));
+        flags |= u32::from(joined) << (FX_TERRAIN_WATER_EDGES_SHIFT + edge as u32);
+    }
+    flags
 }
 
 #[cfg(all(test, tests_render_s_z))]

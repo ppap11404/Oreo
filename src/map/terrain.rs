@@ -220,6 +220,17 @@ pub struct TilePlacement {
     pub draw_offset: [f32; 2],
     /// This exact atlas tile belongs to the theater's pure-water set.
     pub water_surface: bool,
+    /// Connections of the wet pixels in the tile's terrain artwork.
+    pub water_contacts: WaterContacts,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct WaterContacts {
+    /// Contact rows on one edge belonging to a water patch that also
+    /// touches the other edge. The diagonal describes direct contacts.
+    pub rows: [[u16; 4]; 4],
+    /// Bridge feet can reach open water through a neighboring mixed tile.
+    pub bridge_foot: bool,
 }
 
 /// UV lookup function type: maps (tile_id, sub_tile) → optional placement data.

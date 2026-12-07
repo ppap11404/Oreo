@@ -635,6 +635,11 @@ impl RulesPassProcessor {
                         // and NullableVector<AnimTypeClass*> reads use Find
                         // (1002B4D0, 10072F30), the sounds VocClass::FindIndex
                         // (10072E70); none allocates.
+                        reads.lightning.weapon = self.resolve_existing_type_from(
+                            &raw,
+                            "Lightning.Weapon",
+                            RulesTypeFamily::Weapon,
+                        );
                         reads.lightning.bolt_explosion = self.resolve_existing_type_from(
                             &raw,
                             "Lightning.BoltExplosion",

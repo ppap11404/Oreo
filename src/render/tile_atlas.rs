@@ -15,6 +15,7 @@
 
 use std::collections::HashMap;
 
+use crate::map::terrain::WaterContacts;
 use crate::map::theater::{TileImage, TileKey, TilesetBounds};
 use crate::render::atlas_growth;
 use crate::render::batch::BatchRenderer;
@@ -58,6 +59,11 @@ pub struct TileAtlas {
     /// terrain instance build reads it for every visible cell each draw.
     uv_map: LookupMap<TileKey, TileUV>,
     pub(crate) water_surface_tiles: Option<TilesetBounds>,
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    pub(crate) water_mask_group: Option<wgpu::BindGroup>,
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    pub(crate) shore_depth: Option<super::shore_depth::ShoreDepth>,
+    mixed_water: LookupMap<TileKey, WaterContacts>,
     /// VERA's HD art terrain (`render::hd_terrain::RgbaTwin`), when this
     /// start has a pack with tiles.
     hd: Option<crate::render::hd_terrain::RgbaTwin>,
@@ -106,6 +112,81 @@ impl TileAtlas {
         })
     }
 
+    pub(crate) fn water_contacts(&self, key: TileKey) -> WaterContacts {
+        self.mixed_water.get(&key).copied().unwrap_or_default()
+    }
+
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    pub(crate) fn prepare_water_mask(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        batch: &BatchRenderer,
+        images: &HashMap<TileKey, TileImage>,
+        mixed: [Option<TilesetBounds>; 4],
+        grid: &crate::map::terrain::TerrainGrid,
+    ) {
+        let Some(layout) = batch.water_material_layout() else {
+            return;
+        };
+        let is_bridge = |tile_id: u16| {
+            mixed[2..].iter().flatten().any(|bounds| {
+                tile_id
+                    .checked_sub(bounds.start)
+                    .is_some_and(|offset| offset < bounds.count)
+            })
+        };
+        let masks = if std::env::var_os("VERA20K_RESHADE_MIXED_WATER").is_some_and(|v| v == "1") {
+            super::water_material::build(images, self.water_surface_tiles, mixed)
+        } else {
+            HashMap::new()
+        };
+        let size = self.depth_texture_view.texture().size();
+        let view = if masks.is_empty() {
+            create_r8_texture(device, queue, &[0], 1, 1)
+        } else {
+            let mut data = vec![0; (size.width * size.height) as usize];
+            for (key, material) in masks {
+                let Some(uv) = self.get_uv(key) else { continue };
+                let tile = &images[&key];
+                let x = (uv.uv_origin[0] * size.width as f32).round() as usize;
+                let y = (uv.uv_origin[1] * size.height as f32).round() as usize;
+                for (row, source) in material.pixels.chunks_exact(tile.width as usize).enumerate() {
+                    let start = (y + row) * size.width as usize + x;
+                    data[start..start + source.len()].copy_from_slice(source);
+                }
+                self.mixed_water.insert(
+                    key,
+                    WaterContacts {
+                        rows: material.contacts,
+                        bridge_foot: is_bridge(key.tile_id),
+                    },
+                );
+            }
+            log::info!(
+                "ReShade: inferred water in {} mixed tile images",
+                self.mixed_water.len()
+            );
+            create_r8_texture(device, queue, &data, size.width, size.height)
+        };
+        if super::shore_depth::enabled() && self.water_surface_tiles.is_some() {
+            self.shore_depth = super::shore_depth::ShoreDepth::build(
+                grid,
+                |cell| self.is_water_surface(cell.tile_id),
+                |cell| is_bridge(cell.tile_id),
+            );
+            log::info!("QGR water: map shoreline distance field");
+        }
+        self.water_mask_group = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Terrain water material atlas"),
+            layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&view),
+            }],
+        }));
+    }
+
     /// Number of tiles in the atlas.
     pub fn tile_count(&self) -> usize {
         self.uv_map.len()
@@ -136,6 +217,11 @@ pub fn build_atlas(
             zdepth_bind_group,
             uv_map: LookupMap::default(),
             water_surface_tiles: None,
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+            water_mask_group: None,
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+            shore_depth: None,
+            mixed_water: Default::default(),
             hd: None,
         };
     }
@@ -251,6 +337,11 @@ pub fn build_atlas(
         zdepth_bind_group,
         uv_map,
         water_surface_tiles: None,
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        water_mask_group: None,
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        shore_depth: None,
+        mixed_water: Default::default(),
         hd,
     }
 }

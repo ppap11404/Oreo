@@ -369,7 +369,7 @@ impl App {
         host: WindowHost<'_>,
         capture_dimensions: Option<(u32, u32)>,
         startup_options: RetailStartupOptions,
-        external_launch: bool,
+        client_spawn: bool,
         replay_retail_directory: Option<&Path>,
         // A `-SPAWN` test run's opt-in invisible window (tools/spawn/README.md).
         hidden_spawn_window: bool,
@@ -380,6 +380,7 @@ impl App {
         // full-read profile `AppState::settings` keeps. Capture is a sealed
         // automation lane, so it uses exact defaults and its explicit
         // dimensions instead of ingesting operator argv/profile screen state.
+        let external_launch = client_spawn || replay_retail_directory.is_some();
         let mut main_menu_shell_error = None;
         let mut personal_rules = crate::rules::personal_rules::PersonalRules::default();
         let mut startup_problem = None;
@@ -405,7 +406,7 @@ impl App {
                 }
                 Ok(config)
             });
-        let mut game_config = startup_asset_or_error(game_config, &mut main_menu_shell_error);
+        let game_config = startup_asset_or_error(game_config, &mut main_menu_shell_error);
         if let Some(config) = &game_config {
             crate::render::vxl_raster::configure_game_vxl_light(config.graphics.voxel_lighting);
             let maps_dir = config.paths.downloaded_maps_dir();
@@ -438,21 +439,17 @@ impl App {
                 .map(|config| config.paths.settings_dir()),
             RetailOptionsLoad::from_settings,
         );
-        let profile_screen = crate::app::persistence::options_profile::player_launch_window_size(
-            options_load.startup_shell_screen,
-        );
-        let options_profile = options_load.retained_profile;
-        // RA2 mode holds for the whole launch, as the mod does: the `-ra2`
-        // switch or the saved edition, before any archive or CSF opens.
-        if let Some(config) = game_config.as_mut() {
-            config.use_ra2_mode(
-                options_profile.ra2_mode()
-                    && !cfg!(all(target_arch = "wasm32", target_os = "unknown")),
-            );
+        let mut options_profile = options_load.retained_profile;
+        if client_spawn {
+            options_profile.leave_launch_preferences_to_client();
         }
-        if crate::util::ra2_launch::enabled() {
-            log::info!("RA2 mode for this start");
-        }
+        options_profile.apply_display_defaults();
+        options_profile.apply_interface_defaults();
+        let profile_screen = options_profile.game_resolution().unwrap_or_else(|| {
+            crate::app::persistence::options_profile::player_launch_window_size(
+                options_load.startup_shell_screen,
+            )
+        });
         personal_rules.set_terrain_deformation(options_profile.terrain_deformation());
         personal_rules.set_superweapon_limit(i32::from(options_profile.superweapon_limit()));
         personal_rules.set_building_production_queue(options_profile.building_production_queue());
@@ -460,33 +457,8 @@ impl App {
         personal_rules.set_wasm_budget(options_profile.wasm_budget());
         let ares_setting = crate::util::ares_launch::GAME_ARES_SETTING;
         log::info!("Ares compatibility enabled");
-        // The Kratos setting holds for the whole launch too; the rules the
-        // manager selects carry it into every game (`RuleSet::kratos`).
-        let kratos_setting = options_profile.kratos();
-        if kratos_setting != crate::util::kratos_launch::KratosSetting::Auto {
-            log::info!(
-                "Kratos setting for this start: {}",
-                kratos_setting.ini_value()
-            );
-        }
-        // The NPatch setting holds for the whole launch too; the rules the
-        // manager selects carry it into every game (`RuleSet::npatch`).
-        let npatch_setting = options_profile.npatch();
-        if npatch_setting != crate::util::npatch_launch::NpatchSetting::Auto {
-            log::info!(
-                "NPatch setting for this start: {}",
-                npatch_setting.ini_value()
-            );
-        }
-        // The Phobos setting holds for the whole launch too; the rules the
-        // manager selects carry it into every game (`RuleSet::phobos`).
-        let phobos_setting = options_profile.phobos();
-        if phobos_setting != crate::util::phobos_launch::PhobosSetting::Auto {
-            log::info!(
-                "Phobos setting for this start: {}",
-                phobos_setting.ini_value()
-            );
-        }
+        let extension_setting = crate::util::extension_setting::GAME_EXTENSION_SETTING;
+        log::info!("Phobos, Kratos and NPatch compatibility enabled");
         // Before the first CSF load below, which layers this language over it.
         crate::i18n::init(
             game_config
@@ -510,11 +482,11 @@ impl App {
             .as_ref()
             .map(|config| config.ini.clone())
             .unwrap_or_default();
-        let (resources, ares_setting, kratos_setting) = mods.select_resources(
+        let (resources, ares_setting, _) = mods.select_resources(
             &base_ini,
             startup_options.media_archive_mode,
             ares_setting,
-            kratos_setting,
+            extension_setting,
         );
         // VERARULES.INI is no longer read: a file that still holds settings
         // is named once the main menu is up, in the language just chosen.
@@ -543,7 +515,7 @@ impl App {
         // was left, as gamemd's shell does (`WinMain` 006BD9B5,
         // `RetailOptionsLoad`); VERA opens it at 1024x768 where gamemd's shell
         // is 800x600 (`player_launch_window_size`).
-        let inner_size: winit::dpi::Size = if capture {
+        let inner_size: winit::dpi::Size = if capture || options_profile.game_resolution().is_some() {
             PhysicalSize::new(window_width, window_height).into()
         } else {
             winit::dpi::LogicalSize::new(window_width, window_height).into()
@@ -582,7 +554,12 @@ impl App {
         // A player window shrinks no further than gamemd's smallest mode,
         // 640x480, the view every zoom step keeps.
         if !capture {
-            window_attrs = window_attrs.with_min_inner_size(winit::dpi::LogicalSize::new(640, 480));
+            let min_size: winit::dpi::Size = if options_profile.game_resolution().is_some() {
+                PhysicalSize::new(640, 480).into()
+            } else {
+                winit::dpi::LogicalSize::new(640, 480).into()
+            };
+            window_attrs = window_attrs.with_min_inner_size(min_size);
         }
         // The Wayland app ID and X11 class, which the AppImage's desktop entry
         // names (StartupWMClass), so docks show its icon for the window.
@@ -736,9 +713,6 @@ impl App {
                 quickplay_allowed,
                 resources,
                 ares_setting,
-                kratos_setting,
-                npatch_setting,
-                phobos_setting,
             )
         };
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
@@ -768,9 +742,6 @@ impl App {
         quickplay_allowed: bool,
         resources: crate::util::mod_definition::ResourceConfig,
         ares_setting: crate::util::ares_launch::AresSetting,
-        kratos_setting: crate::util::kratos_launch::KratosSetting,
-        npatch_setting: crate::util::npatch_launch::NpatchSetting,
-        phobos_setting: crate::util::phobos_launch::PhobosSetting,
     ) -> Result<InitializationStep> {
         let crate::app::renderer_state::RendererParts {
             batch_renderer,
@@ -778,11 +749,12 @@ impl App {
             status_card_glow,
             terrain_draw_renderer,
             combat_light_renderer,
-            performance_overlay,
+            mut performance_overlay,
             window_ui,
             depth_view,
             shell_surface_presenter,
         } = crate::app::renderer_state::RendererParts::new(&gpu)?;
+        performance_overlay.set_visible(options_profile.performance_stats());
         let input_delay_ticks: u64 = game_config
             .as_ref()
             .map(|cfg| u64::from(cfg.gameplay.input_delay_ticks))
@@ -803,10 +775,11 @@ impl App {
             )
         });
         // This is the game the launch plays (`util::ares_launch`).
+        let extension_setting = crate::util::extension_setting::GAME_EXTENSION_SETTING;
         if let Some(assets) = &mut startup_asset_manager {
-            assets.set_kratos_setting(kratos_setting);
-            assets.set_npatch_setting(npatch_setting);
-            assets.set_phobos_setting(phobos_setting);
+            assets.set_kratos_setting(extension_setting);
+            assets.set_npatch_setting(extension_setting);
+            assets.set_phobos_setting(extension_setting);
             assets.open_for_play();
         }
         // Native process startup seeds Scenario before the MPModes loader. The
@@ -929,9 +902,9 @@ impl App {
             .with_mod_name(mods.active.as_ref().map(|active| active.folder.clone()))
             .with_personal_rules(personal_rules)
             .with_ares_setting(ares_setting)
-            .with_kratos_setting(kratos_setting)
-            .with_npatch_setting(npatch_setting)
-            .with_phobos_setting(phobos_setting);
+            .with_kratos_setting(extension_setting)
+            .with_npatch_setting(extension_setting)
+            .with_phobos_setting(extension_setting);
             let strings = crate::app::strings::Strings::new(startup_csf);
             let (startup_rules, startup_rules_projection) = startup_asset_manager
                 .as_ref()

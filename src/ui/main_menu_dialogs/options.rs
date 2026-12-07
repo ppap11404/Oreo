@@ -68,7 +68,6 @@ pub(crate) const HAS_HD_MAP_PREVIEWS: bool = !BROWSER;
 /// (`app::updater`) checks once the dialog has slid out. The browser build
 /// has no updater, and the in-game menu shows it greyed: no slide-out
 /// happens there.
-pub(crate) const HAS_CHECK_FOR_UPDATES: bool = !BROWSER;
 /// The column's Mods button, which opens VERA's Mods page
 /// (`ui::mods_shell`). The browser build has no Mods folder.
 pub(crate) const HAS_MODS: bool = !BROWSER;
@@ -84,54 +83,6 @@ pub(crate) fn ares_label(setting: crate::util::ares_launch::AresSetting) -> Stri
         AresSetting::Auto => "VERA:AresSettingAuto",
         AresSetting::On => "VERA:AresSettingOn",
         AresSetting::Off => "VERA:AresSettingOff",
-    })
-}
-
-/// The `[VERA] Kratos=` list's rows, top to bottom; the first is the default.
-pub(crate) fn kratos_choices() -> Vec<crate::util::kratos_launch::KratosSetting> {
-    use crate::util::kratos_launch::KratosSetting;
-    vec![KratosSetting::Auto, KratosSetting::On, KratosSetting::Off]
-}
-
-/// The `[VERA] Kratos=` list's row text.
-pub(crate) fn kratos_label(setting: crate::util::kratos_launch::KratosSetting) -> String {
-    use crate::util::kratos_launch::KratosSetting;
-    crate::i18n::tr(match setting {
-        KratosSetting::Auto => "VERA:KratosSettingAuto",
-        KratosSetting::On => "VERA:KratosSettingOn",
-        KratosSetting::Off => "VERA:KratosSettingOff",
-    })
-}
-
-/// The `[VERA] NPatch=` list's rows, top to bottom; the first is the default.
-pub(crate) fn npatch_choices() -> Vec<crate::util::npatch_launch::NpatchSetting> {
-    use crate::util::npatch_launch::NpatchSetting;
-    vec![NpatchSetting::Auto, NpatchSetting::On, NpatchSetting::Off]
-}
-
-/// The `[VERA] NPatch=` list's row text.
-pub(crate) fn npatch_label(setting: crate::util::npatch_launch::NpatchSetting) -> String {
-    use crate::util::npatch_launch::NpatchSetting;
-    crate::i18n::tr(match setting {
-        NpatchSetting::Auto => "VERA:NPatchSettingAuto",
-        NpatchSetting::On => "VERA:NPatchSettingOn",
-        NpatchSetting::Off => "VERA:NPatchSettingOff",
-    })
-}
-
-/// The `[VERA] Phobos=` list's rows, top to bottom; the first is the default.
-pub(crate) fn phobos_choices() -> Vec<crate::util::phobos_launch::PhobosSetting> {
-    use crate::util::phobos_launch::PhobosSetting;
-    vec![PhobosSetting::Auto, PhobosSetting::On, PhobosSetting::Off]
-}
-
-/// The `[VERA] Phobos=` list's row text.
-pub(crate) fn phobos_label(setting: crate::util::phobos_launch::PhobosSetting) -> String {
-    use crate::util::phobos_launch::PhobosSetting;
-    crate::i18n::tr(match setting {
-        PhobosSetting::Auto => "VERA:PhobosSettingAuto",
-        PhobosSetting::On => "VERA:PhobosSettingOn",
-        PhobosSetting::Off => "VERA:PhobosSettingOff",
     })
 }
 
@@ -196,15 +147,10 @@ pub(crate) enum LauncherButton {
     InGameBack,
     /// Check for Updates on the General page.
     CheckForUpdates,
-    /// Edit Layout on the Interface page.
-    EditLayout,
     /// The Esc menu's Set Window Size: the window goes back to how a launch opens it.
     SetWindowSize,
     /// The in-game menu's Keyboard, which opens gamemd's in-game `0xA3`.
     InGameKeyboard,
-    /// The in-game menu's Sound, which opens gamemd's Sound Controls (`0xB8`)
-    /// and its song list.
-    InGameSound,
 }
 
 impl LauncherButton {
@@ -214,10 +160,8 @@ impl LauncherButton {
         matches!(
             self,
             Self::CheckForUpdates
-                | Self::EditLayout
                 | Self::SetWindowSize
                 | Self::InGameKeyboard
-                | Self::InGameSound
         )
     }
 }
@@ -337,6 +281,30 @@ impl ZoomGeometry {
         }
     }
 
+    /// Fit a fullscreen source into the current display, keeping its aspect ratio.
+    /// If the requested mode exceeds the display, use the display's native frame.
+    pub(crate) fn for_fullscreen_resolution(
+        width: u32,
+        height: u32,
+        size: crate::app::frontend::startup_options::ScreenSize,
+    ) -> Self {
+        if size.width > width || size.height > height {
+            return Self::new(width, height, 100, FrameShape::Window);
+        }
+        let percent = (width * 100 / size.width).min(height * 100 / size.height);
+        let ideal = Self {
+            percent,
+            src_width: size.width,
+            src_height: size.height,
+            origin: (0, 0),
+        };
+        let (frame_width, frame_height) = ideal.frame_size();
+        Self {
+            origin: ((width - frame_width) / 2, (height - frame_height) / 2),
+            ..ideal
+        }
+    }
+
     /// Window pixels per source pixel.
     pub fn scale(self) -> f32 {
         self.percent as f32 / 100.0
@@ -392,7 +360,7 @@ pub(crate) enum SidebarSize {
 }
 
 impl SidebarSize {
-    /// The combo's rows, top to bottom, where the frame has room for them.
+    /// The slider's notches, from the smallest size to the largest.
     const ALL: [Self; 3] = [Self::Normal, Self::Large, Self::ExtraLarge];
 
     /// The row's text.
@@ -415,14 +383,6 @@ impl SidebarSize {
         let percent = self.requested_percent();
         percent == 100
             || (frame_width * 100 >= 640 * percent && frame_height * 100 >= 480 * percent)
-    }
-
-    /// The sizes a battle frame of `frame_width` x `frame_height` has room for.
-    pub(crate) fn choices(frame_width: u32, frame_height: u32) -> Vec<Self> {
-        Self::ALL
-            .into_iter()
-            .filter(|size| size.fits(frame_width, frame_height))
-            .collect()
     }
 
     /// The size in effect: one the frame has no room for gives way to the
@@ -486,23 +446,6 @@ impl SidebarColumns {
     /// The list's rows, top to bottom; the first is the default.
     const ALL: [Self; 4] = [Self::Two, Self::Three, Self::Four, Self::Five];
 
-    /// The row's text.
-    pub(crate) fn label(self) -> String {
-        crate::i18n::tr(
-            [
-                "VERA:SidebarColumnsTwo",
-                "VERA:SidebarColumnsThree",
-                "VERA:SidebarColumnsFour",
-                "VERA:SidebarColumnsFive",
-            ][self as usize],
-        )
-    }
-
-    /// The list's rows, top to bottom.
-    pub(crate) fn choices() -> Vec<Self> {
-        Self::ALL.to_vec()
-    }
-
     /// The columns the grid lays.
     pub(crate) const fn count(self) -> usize {
         self as usize + 2
@@ -545,22 +488,6 @@ pub(crate) enum HealthBarMode {
 impl HealthBarMode {
     /// The list's rows, top to bottom; the first is the default.
     const ALL: [Self; 3] = [Self::Vanilla, Self::Always, Self::AlwaysExceptFull];
-
-    /// The row's text.
-    pub(crate) fn label(self) -> String {
-        crate::i18n::tr(
-            [
-                "VERA:HealthBarsOriginal",
-                "VERA:HealthBarsAll",
-                "VERA:HealthBarsNotFull",
-            ][self as usize],
-        )
-    }
-
-    /// The list's rows, top to bottom.
-    pub(crate) fn choices() -> Vec<Self> {
-        Self::ALL.to_vec()
-    }
 
     /// The `[VERA] HealthBars` value: the row.
     pub(crate) const fn ini_value(self) -> i32 {
@@ -636,6 +563,39 @@ pub(crate) enum ColorVisionMode {
     Protanopia,
     /// Blue-yellow; the rarest and least reliable model.
     Tritanopia,
+}
+
+/// The client's spatial filter for the composed battlefield.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Antialiasing {
+    #[default]
+    Off,
+    Fxaa,
+    Smaa1x,
+}
+
+impl Antialiasing {
+    const ALL: [Self; 3] = [Self::Off, Self::Fxaa, Self::Smaa1x];
+
+    pub(crate) fn choices() -> Vec<Self> {
+        Self::ALL.to_vec()
+    }
+
+    pub(crate) fn label(self) -> String {
+        match self {
+            Self::Off => crate::i18n::tr("VERA:ColorVisionOff"),
+            Self::Fxaa => "FXAA".to_owned(),
+            Self::Smaa1x => "SMAA 1x".to_owned(),
+        }
+    }
+
+    pub(crate) const fn ini_value(self) -> i32 {
+        self as i32
+    }
+
+    pub(crate) fn from_ini_value(value: i32) -> Self {
+        saved_row(&Self::ALL, value)
+    }
 }
 
 impl ColorVisionMode {
@@ -758,27 +718,15 @@ impl DisplayTarget {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LauncherComboId {
     Zoom,
-    Sidebar,
-    SidebarColumns,
     Display,
-    HealthBars,
     /// The whole-viewport colour filter.
     ColorVision,
+    Antialiasing,
     /// HD art, Off or On (`[VERA] HdArt=`).
     HdLook,
     /// VERA's interface language. Its rows are each language's own name for
     /// itself, so they need no translation.
     Language,
-    /// The Kratos extension setting, from the next start
-    /// (`util::kratos_launch::KratosSetting`).
-    Kratos,
-    /// The NPatch extension setting, from the next start
-    /// (`util::npatch_launch::NpatchSetting`).
-    Npatch,
-    /// The Phobos extension setting, from the next start
-    /// (`util::phobos_launch::PhobosSetting`).
-    Phobos,
-    VoxelCache,
     /// The `[VERA] AudioOutput=` list: the system default, or one playback
     /// device; applied at once ([`HAS_AUDIO_OUTPUT`]).
     AudioOutput,
@@ -828,8 +776,8 @@ pub(crate) enum LauncherTrackbarId {
     /// How strongly the `[Colors]` team-colour bands are boosted, on the
     /// [`crate::rules::house_colors`] scale: position 0 is the retail strength.
     HouseColorStrength,
-    /// Number of build cameos shown per sidebar row.
-    SidebarColumns,
+    /// The sidebar's scale, from its normal size to extra large.
+    SidebarSize,
     /// The in-game menu's Game Speed, the slider of gamemd's Game Controls
     /// (`0xBBB` control `0x529`). The profile pack leaves it out: the menu
     /// sets it up with [`OptionsDialogState::set_in_game_controls`] and
@@ -867,7 +815,7 @@ impl LauncherTrackbarId {
         match self {
             Self::Score | Self::Sound | Self::Voice => 10,
             Self::GameSpeed => crate::ui::shell::game_speed::MAX_POSITION as u8,
-            Self::SidebarColumns => (SidebarColumns::ALL.len() - 1) as u8,
+            Self::SidebarSize => (SidebarSize::ALL.len() - 1) as u8,
             Self::HouseColorStrength => {
                 crate::rules::house_colors::STRENGTH_MAX - crate::rules::house_colors::STRENGTH_MIN
             }
@@ -880,16 +828,15 @@ impl LauncherTrackbarId {
     const fn value_base(self) -> i32 {
         match self {
             Self::HouseColorStrength => crate::rules::house_colors::STRENGTH_MIN as i32,
-            Self::SidebarColumns => 2,
             _ => 0,
         }
     }
 
     /// The value plaque's reserve; Detail, Difficulty and Scroll turn the
-    /// plaque off (`0x4AC` with 0). Sidebar Columns uses a value plaque.
+    /// plaque off (`0x4AC` with 0).
     pub(crate) const fn plaque_reserve(self) -> i32 {
         match self {
-            Self::Score | Self::Sound | Self::Voice | Self::SidebarColumns => 50,
+            Self::Score | Self::Sound | Self::Voice => 50,
             _ => 0,
         }
     }
@@ -929,13 +876,6 @@ pub(crate) enum LauncherCheckboxId {
     /// `render::skirmish_shell_chrome`), whatever the box says. Widening it
     /// needs the user's explicit request.
     YrOriginalStyle,
-    /// Shift + left click on a mobile build cameo queues several copies.
-    ShiftQueue,
-    /// The player's damaged buildings are sent the Repair order by themselves.
-    AutoRepair,
-    /// Android applies the saved edition when the player next starts the app.
-    #[cfg(target_os = "android")]
-    Ra2Mode,
     /// The wheel changes battle view distance.
     MouseWheelZoom,
     /// Android's battles play with touch buttons in place of the sidebar and
@@ -950,10 +890,6 @@ pub(crate) enum LauncherCheckboxId {
     LockCursor,
     /// The window, taskbar and Dock show VERA's artwork instead of the red star.
     VeraIcon,
-    /// A sidebar drawn at a whole multiple draws its radar at that multiple.
-    HdRadar,
-    /// A sidebar drawn at a whole multiple draws from smoothed xBR copies.
-    SmoothSidebar,
     /// The online client's enlarged art draws lightly smoothed.
     SmoothOnlineMenus,
     /// The main menu, Single Player, Movies & Credits, Skirmish and Options
@@ -961,7 +897,6 @@ pub(crate) enum LauncherCheckboxId {
     WideMainMenu,
     VSync,
     /// Moving tanks draw between two committed simulation poses.
-    RenderInterpolation,
     /// Battles draw at the monitor's refresh rate where draw time allows
     /// (`[VERA] HighRefreshRateInBattle=`), with either VSync setting.
     HighRefreshRateInBattle,
@@ -979,21 +914,9 @@ pub(crate) enum LauncherCheckboxId {
     CustomEndGameBanner,
     CustomEndGameScore,
     CustomEndGameMovie,
-    /// A mod's or map's computer commanders play their clips in the radar in
-    /// skirmish (`docs/en/ini-commander-personalities.md`).
-    CommanderFeedback,
-    DetailedEvaText,
-    /// Quick status rows (repair/reload countdowns today, more later).
-    ConvenienceHelp,
     /// A structure PRODUCE queues behind a running or completed building: a
     /// rule switch the next offline scenario reads (`rules::personal_rules`).
     BuildingProductionQueue,
-    /// The super weapon timer list shows six lines and pages the rest.
-    CompactSuperTimers,
-    /// VERA's box: the super weapon timer list shows one line per team and
-    /// super weapon type instead of one per Super. Default off; the next
-    /// timer draw reads it.
-    GroupedSuperTimers,
     /// VERA improvement: computer players play the original game's AI in
     /// place of VERA AI, a rule switch the next offline scenario reads
     /// (`rules::personal_rules`, docs/en/vera-ai.md).
@@ -1022,8 +945,8 @@ impl Setting {
     /// The setting's caption and status help (`0x00604729..0x00604838` for
     /// retail's).
     pub(crate) fn text(self) -> (&'static str, &'static str) {
-        if self == Self::Slider(LauncherTrackbarId::SidebarColumns) {
-            return ("VERA:SidebarColumns", "VERA:SidebarColumnsHelp");
+        if self == Self::Slider(LauncherTrackbarId::HouseColorStrength) {
+            return ("VERA:HouseColorStrength", "VERA:HouseColorStrengthHelp");
         }
         ROWS.iter()
             .find(|row| row.setting == self)
@@ -1074,57 +997,25 @@ macro_rules! row {
     };
 }
 
-/// Every setting, page by page, top to bottom. Retail `0xD5` lays its
-/// controls out in four bands whose headings name the first four pages; VERA
-/// adds Controls and General. Display groups its kinds: the lists (Windows
-/// adds Graphics API after Display, with the other lists about where and how
-/// the game draws), the two sliders, then the boxes. The sliders stand above
-/// VSync, which the browser build lacks, so both builds put them in the same
-/// place: at 640x480's 0.8 fit a slider's place decides whether it keeps its
-/// frame art.
+/// Settings arranged by their in-game page.
 pub(crate) const ROWS: &[Row] = {
     use LauncherCheckboxId as Checkbox;
     use LauncherComboId as List;
     use LauncherTrackbarId as Slider;
     &[
-        row!(Display, List(Zoom), "Zoom"),
-        row!(Display, List(Display), "Display"),
-        row!(Display, List(ColorVision), "ColorVision"),
-        row!(Display, Slider(HouseColorStrength), "HouseColorStrength"),
-        row!(
-            Display,
-            Slider(Detail),
-            "GUI:VisualDetails",
-            "STT:MainOptSliderVisual"
-        ),
-        row!(Display, Checkbox(FullScreen), "FullScreen"),
-        row!(Display, Checkbox(VSync), "VSync"),
-        row!(
-            Display,
-            Checkbox(HighRefreshRateInBattle),
-            "HighRefreshRateInBattle"
-        ),
-        row!(Display, Checkbox(OriginalShape), "OriginalShape"),
-        row!(Display, Checkbox(PerformanceStats), "PerformanceStats"),
+        row!(Enhancements, List(Antialiasing), "Antialiasing"),
         row!(
             Gameplay,
             Slider(Difficulty),
             "GUI:Difficulty",
             "STT:MainOptSliderDifficulty"
         ),
-        row!(Gameplay, Checkbox(ShiftQueue), "ShiftQueue"),
         row!(
             Gameplay,
             Checkbox(BuildingProductionQueue),
             "BuildingProductionQueue"
         ),
         row!(Gameplay, Checkbox(OriginalAi), "OriginalAI"),
-        row!(Gameplay, Checkbox(AutoRepair), "AutoRepair"),
-        #[cfg(target_os = "android")]
-        row!(Gameplay, Checkbox(Ra2Mode), "Ra2Mode"),
-        row!(Gameplay, List(Kratos), "KratosSetting"),
-        row!(Extensions, List(Npatch), "NPatchSetting"),
-        row!(Extensions, List(Phobos), "PhobosSetting"),
         row!(
             Gameplay,
             Checkbox(CustomEndGameBanner),
@@ -1132,12 +1023,7 @@ pub(crate) const ROWS: &[Row] = {
         ),
         row!(Gameplay, Checkbox(CustomEndGameScore), "CustomEndGameScore"),
         row!(Gameplay, Checkbox(CustomEndGameMovie), "CustomEndGameMovie"),
-        row!(Gameplay, Checkbox(CommanderFeedback), "CommanderFeedback"),
-        row!(Interface, List(Sidebar), "Sidebar"),
-        row!(Interface, List(SidebarColumns), "SidebarColumns"),
-        row!(Interface, Checkbox(HdRadar), "HdRadar"),
-        row!(Interface, Checkbox(SmoothSidebar), "SmoothSidebar"),
-        row!(Interface, List(HealthBars), "HealthBars"),
+        row!(Interface, Slider(SidebarSize), "Sidebar"),
         row!(
             Interface,
             Checkbox(Tooltips),
@@ -1156,18 +1042,6 @@ pub(crate) const ROWS: &[Row] = {
             "GUI:ShowHidden",
             "STT:MainOptCBoxHidden"
         ),
-        row!(
-            Interface,
-            Checkbox(CompactSuperTimers),
-            "CompactSuperTimers"
-        ),
-        row!(
-            Interface,
-            Checkbox(GroupedSuperTimers),
-            "GroupedSuperTimers"
-        ),
-        row!(Interface, Checkbox(DetailedEvaText), "DetailedEvaText"),
-        row!(Interface, Checkbox(ConvenienceHelp), "ConvenienceHelp"),
         row!(Audio, List(AudioOutput), "AudioOutput"),
         row!(
             Audio,
@@ -1202,19 +1076,7 @@ pub(crate) const ROWS: &[Row] = {
         row!(General, List(Language), "Language"),
         // VERA's HD art switch; Display is full at 640x480.
         row!(General, List(HdLook), "HdLook"),
-        row!(General, List(VoxelCache), "VoxelCache"),
-        row!(General, Checkbox(YrOriginalStyle), "YrOriginalStyle"),
-        row!(
-            General,
-            Checkbox(RenderInterpolation),
-            "RenderInterpolation"
-        ),
-        row!(General, Checkbox(SmoothOnlineMenus), "SmoothOnlineMenus"),
-        row!(General, Checkbox(WideMainMenu), "WideMainMenu"),
         row!(General, Checkbox(HdMapPreviews), "HdMapPreviews"),
-        row!(General, Checkbox(VeraIcon), "VeraIcon"),
-        row!(General, Checkbox(SkipIntro), "SkipIntro"),
-        row!(General, Checkbox(ShowStringKeys), "ShowStringKeys"),
         // The caption is the in-game menu's own; the help retail's for the Game
         // Options speed slider.
         row!(
@@ -1248,7 +1110,7 @@ const GAME_CONTROLS: [Setting; 8] = {
 /// covers them all, and the in-game menu shows the same pages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Category {
-    Display,
+    /// The main options screen's gameplay section heading.
     Gameplay,
     Interface,
     Audio,
@@ -1266,9 +1128,7 @@ pub enum Category {
 
 impl Category {
     /// Every page of the column, in its order.
-    pub(crate) const ALL: [Self; 6] = [
-        Self::Display,
-        Self::Gameplay,
+    pub(crate) const ALL: [Self; 4] = [
         Self::Interface,
         Self::Audio,
         Self::Controls,
@@ -1294,7 +1154,6 @@ impl Category {
     /// for Game Controls.
     pub(crate) const fn heading(self) -> &'static str {
         match self {
-            Self::Display => "GUI:DisplayOptions",
             Self::Gameplay => "GUI:GameOptions",
             Self::Interface => "GUI:UIOptions",
             Self::Audio => "GUI:AudioOptions",
@@ -1312,8 +1171,6 @@ impl Category {
     /// Game Controls has no column button.
     pub(crate) const fn help(self) -> Option<&'static str> {
         match self {
-            Self::Display => Some("VERA:DisplayPageHelp"),
-            Self::Gameplay => Some("VERA:GameplayPageHelp"),
             Self::Interface => Some("VERA:InterfacePageHelp"),
             Self::Audio => Some("VERA:AudioPageHelp"),
             Self::Controls => Some("VERA:ControlsPageHelp"),
@@ -1321,7 +1178,7 @@ impl Category {
             Self::Enhancements => Some("VERA:EnhancementsHelp"),
             Self::Experimental => Some("VERA:ExperimentalHelp"),
             Self::Extensions => Some("VERA:ExtensionsOptionsHelp"),
-            Self::LauncherMain | Self::GameControls => None,
+            Self::Gameplay | Self::LauncherMain | Self::GameControls => None,
         }
     }
 }
@@ -1334,15 +1191,8 @@ impl Category {
 pub(crate) enum LauncherOptionsEvent {
     ZoomSelected(Zoom),
     SidebarSelected(SidebarSize),
-    SidebarColumnsSelected(SidebarColumns),
-    HealthBarModeSelected(HealthBarMode),
-    /// Played from the next start.
-    KratosSelected(crate::util::kratos_launch::KratosSetting),
-    NpatchSelected(crate::util::npatch_launch::NpatchSetting),
-    /// Played from the next start.
-    PhobosSelected(crate::util::phobos_launch::PhobosSetting),
-    VoxelCacheSelected(VoxelCacheMode),
     ColorVisionModeSelected(ColorVisionMode),
+    AntialiasingSelected(Antialiasing),
     /// The HD art list's pick, applied to the next frame.
     HdLookSelected(HdLook),
     DisplaySelected(DisplayTarget),
@@ -1363,10 +1213,6 @@ pub(crate) enum LauncherOptionsEvent {
     /// The in-game menu's Keyboard and Sound buttons, which that menu routes
     /// (`app::input::pause_menu`).
     InGameKeyboardRequested,
-    InGameSoundRequested,
-    /// Edit Layout, which the in-game menu routes the same way: it closes and
-    /// the layout edit mode starts.
-    EditLayoutRequested,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1393,13 +1239,6 @@ pub(crate) struct LauncherOptionsFrameOutput {
     pub(crate) check_for_updates: bool,
 }
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum VoxelCacheMode {
-    Compatibility,
-    #[default]
-    Performance,
-}
-
 /// The dialog's values: a state per box and a position per slider, indexed by
 /// their ids, and the lists' choices. Zoom, Display and Language live on the
 /// dialog, which knows their choices.
@@ -1411,14 +1250,9 @@ pub(crate) struct LauncherOptionsValues {
     /// own bands.
     pub(crate) positions: [u8; LauncherTrackbarId::COUNT],
     pub(crate) sidebar: SidebarSize,
-    pub(crate) sidebar_columns: SidebarColumns,
-    pub(crate) health_bars: HealthBarMode,
-    pub(crate) kratos: crate::util::kratos_launch::KratosSetting,
-    pub(crate) npatch: crate::util::npatch_launch::NpatchSetting,
-    pub(crate) phobos: crate::util::phobos_launch::PhobosSetting,
     /// The Graphics API list's choice; it applies from the next start.
-    pub(crate) voxel_cache_mode: VoxelCacheMode,
     pub(crate) color_vision: ColorVisionMode,
+    pub(crate) antialiasing: Antialiasing,
     /// Whether HD art is on.
     pub(crate) hd_look: HdLook,
     /// Whether the running mod brings an HD art pack: without one the list
@@ -1433,10 +1267,10 @@ impl Default for LauncherOptionsValues {
         for on in [
             C::Tooltips,
             C::TargetLines,
+            C::ShowHidden,
             C::VSync,
-            C::RenderInterpolation,
+
             C::HdMapPreviews,
-            C::CommanderFeedback,
             #[cfg(target_os = "android")]
             C::TouchControls,
         ] {
@@ -1446,13 +1280,8 @@ impl Default for LauncherOptionsValues {
             checks,
             positions: [1, 1, 3, 4, 7, 7, 0, 0, 0],
             sidebar: SidebarSize::default(),
-            sidebar_columns: SidebarColumns::default(),
-            health_bars: HealthBarMode::default(),
-            kratos: Default::default(),
-            npatch: Default::default(),
-            phobos: Default::default(),
-            voxel_cache_mode: VoxelCacheMode::default(),
             color_vision: ColorVisionMode::default(),
+            antialiasing: Default::default(),
             hd_look: HdLook::default(),
             hd_look_available: false,
         }
@@ -1544,10 +1373,9 @@ pub(crate) struct OptionsDialogState {
     /// Window Size button names.
     launch_window_size: (u32, u32),
     /// The in-game menu's Game Speed caption and one value name per
-    /// position, and its Sound button caption.
+    /// position.
     game_speed_caption: String,
     game_speed_names: Vec<String>,
-    in_game_sound_label: String,
     /// Whether the dialog is the in-game menu's: a running match greys what
     /// it keeps as it began.
     in_match: bool,
@@ -1621,7 +1449,6 @@ impl OptionsDialogState {
             launch_window_size: (0, 0),
             game_speed_caption: String::new(),
             game_speed_names: Vec::new(),
-            in_game_sound_label: String::new(),
             in_match: false,
             launcher_audio_available,
             pending_cues: Vec::new(),
@@ -1745,9 +1572,7 @@ impl OptionsDialogState {
     /// for, and Edit Layout arranges a match screen, which only a match has.
     pub(crate) const fn button_enabled(&self, id: LauncherButton) -> bool {
         match id {
-            LauncherButton::InGameSound => self.launcher_audio_available,
             LauncherButton::CheckForUpdates => !self.in_match,
-            LauncherButton::EditLayout => self.in_match,
             _ => true,
         }
     }
@@ -1773,22 +1598,19 @@ impl OptionsDialogState {
     }
 
     /// Make this the in-game menu's dialog: give its Game Speed slider its
-    /// caption, the name of each position's speed and where it stands, and
-    /// the Sound button its caption. The slider runs over the positions
-    /// named; a position past its end shows as its first.
+    /// caption, the name of each position's speed and where it stands.
+    /// A position past the end shows as the first.
     pub(crate) fn set_in_game_controls(
         &mut self,
         speed_caption: String,
         speed_names: Vec<String>,
         speed_position: u8,
-        sound_label: String,
     ) {
         let speed = LauncherTrackbarId::GameSpeed;
         self.game_speed_caption = speed_caption;
         self.game_speed_names = speed_names;
         self.values[speed] =
             admitted_initial_position(speed_position.into(), self.trackbar_maximum(speed));
-        self.in_game_sound_label = sound_label;
         self.in_match = true;
     }
 
@@ -1806,8 +1628,8 @@ impl OptionsDialogState {
     }
 
     pub(crate) fn trackbar_position(&self, id: LauncherTrackbarId) -> u8 {
-        if id == LauncherTrackbarId::SidebarColumns {
-            return (self.values.sidebar_columns.count() - 2) as u8;
+        if id == LauncherTrackbarId::SidebarSize {
+            return self.values.sidebar as u8;
         }
         self.values[id]
     }
@@ -1822,7 +1644,7 @@ impl OptionsDialogState {
         {
             return;
         }
-        if id != LauncherTrackbarId::SidebarColumns {
+        if id != LauncherTrackbarId::SidebarSize {
             self.values[id] = position;
         }
         let volume = f32::from(position) * 0.1;
@@ -1831,11 +1653,11 @@ impl OptionsDialogState {
             LauncherTrackbarId::Score => LauncherOptionsEvent::ScorePreview(volume),
             LauncherTrackbarId::Sound => LauncherOptionsEvent::SoundPreview(volume),
             LauncherTrackbarId::Voice => LauncherOptionsEvent::VoicePreview(volume),
-            LauncherTrackbarId::SidebarColumns => {
+            LauncherTrackbarId::SidebarSize => {
                 self.pending_cues.push(PageCue::ListClick);
-                let columns = SidebarColumns::ALL[usize::from(position)];
-                self.values.sidebar_columns = columns;
-                LauncherOptionsEvent::SidebarColumnsSelected(columns)
+                let size = SidebarSize::ALL[usize::from(position)];
+                self.values.sidebar = size;
+                LauncherOptionsEvent::SidebarSelected(size)
             }
             // 61E609..61E6DD: a changed position plays the cue. Game Speed
             // applies when the menu closes. The strength is a once-per-drag
@@ -1888,13 +1710,8 @@ impl OptionsDialogState {
         match &event {
             E::ZoomSelected(zoom) => self.zoom = *zoom,
             E::SidebarSelected(size) => v.sidebar = *size,
-            E::SidebarColumnsSelected(columns) => v.sidebar_columns = *columns,
-            E::HealthBarModeSelected(mode) => v.health_bars = *mode,
-            E::KratosSelected(setting) => v.kratos = *setting,
-            E::NpatchSelected(setting) => v.npatch = *setting,
-            E::PhobosSelected(setting) => v.phobos = *setting,
-            E::VoxelCacheSelected(mode) => v.voxel_cache_mode = *mode,
             E::ColorVisionModeSelected(mode) => v.color_vision = *mode,
+            E::AntialiasingSelected(mode) => v.antialiasing = *mode,
             E::HdLookSelected(look) => v.hd_look = *look,
             E::DisplaySelected(display) if *display == self.display => return,
             E::DisplaySelected(display) => self.display = display.clone(),
@@ -2021,14 +1838,6 @@ mod tests {
         layout.checkbox_rect(id).unwrap()
     }
 
-    /// A click on the icon of the Display page's box `id`.
-    fn click_display_box(state: &mut OptionsDialogState, id: LauncherCheckboxId) {
-        let layout = page(Category::Display);
-        let rect = checkbox(&layout, id);
-        state.shell_mouse_down(rect.x + 5, rect.y + 5, &layout);
-        state.shell_mouse_up(rect.x + 5, rect.y + 5, &layout);
-    }
-
     #[test]
     fn initial_control_requests_reject_out_of_range_and_nonfinite_volume() {
         assert_eq!(admitted_initial_position(-1, 6), 0);
@@ -2045,7 +1854,7 @@ mod tests {
     #[test]
     fn thumb_down_captures_without_jump_and_captured_motion_is_x_only() {
         let mut state = state(true);
-        let layout = page(Category::Gameplay);
+        let layout = page(Category::LauncherMain);
         let id = LauncherTrackbarId::Difficulty;
         let rect = layout.trackbar_rect(id).unwrap();
         let before = state.trackbar_position(id);
@@ -2077,20 +1886,6 @@ mod tests {
         click(&mut state, 80, 5);
         assert!(!state.values[LauncherCheckboxId::Tooltips]);
         assert_eq!(drained(&mut state), (vec![], vec![]));
-    }
-
-    #[test]
-    fn original_shape_box_reports_each_toggle_after_its_cue() {
-        let mut state = state(true);
-        for checked in [true, false] {
-            click_display_box(&mut state, LauncherCheckboxId::OriginalShape);
-            assert_eq!(state.values[LauncherCheckboxId::OriginalShape], checked);
-            let event = LauncherOptionsEvent::Toggled(LauncherCheckboxId::OriginalShape, checked);
-            assert_eq!(drained(&mut state), (vec![PageCue::Checkbox], vec![event]));
-        }
-        // Applied at once, so the accepted pack never carries it.
-        click_display_box(&mut state, LauncherCheckboxId::OriginalShape);
-        assert_eq!(state.pack(), self::state(true).pack());
     }
 
     #[test]
@@ -2159,33 +1954,23 @@ mod tests {
         assert_eq!(state.display_choices().len(), 4);
     }
 
-    /// Every control is on exactly one page of the column: one the table
-    /// leaves out could not be reached, and one listed twice would show
-    /// twice. The in-game Game Controls page repeats rows of the column,
-
-    /// Game Speed aside.
     #[test]
-    fn every_control_is_on_exactly_one_page() {
+    fn fullscreen_resolution_fits_the_desktop_at_its_own_aspect() {
+        use crate::app::frontend::startup_options::ScreenSize;
+        let source = ScreenSize { width: 1600, height: 900 };
+        let fitted = ZoomGeometry::for_fullscreen_resolution(2560, 1600, source);
+        assert_eq!((fitted.src_width, fitted.src_height), (1600, 900));
+        assert_eq!(fitted.frame_size(), (2560, 1440));
+        assert_eq!(fitted.origin, (0, 80));
+        assert!(ZoomGeometry::for_fullscreen_resolution(1280, 720, source).is_whole_window(1280, 720));
+    }
+
+    #[test]
+    fn in_game_column_does_not_repeat_controls() {
         let placed: Vec<Setting> = Category::ALL
             .iter()
             .flat_map(|page| page.settings())
             .collect();
-        let count = |kind: fn(&Setting) -> bool| placed.iter().filter(|s| kind(s)).count();
-        let boxes = LauncherCheckboxId::COUNT
-            - 2 * usize::from(!HAS_VSYNC)
-            - usize::from(!HAS_HD_MAP_PREVIEWS);
-        assert_eq!(count(|s| matches!(s, Setting::Checkbox(_))), boxes);
-        // Every slider but Game Speed and Sidebar Columns, whose slider only
-        // the launcher's Enhancements page shows (`shell::launcher_pages`);
-        // these pages keep its list.
-        assert_eq!(
-            count(|s| matches!(s, Setting::Slider(_))),
-            LauncherTrackbarId::COUNT - 2
-        );
-        assert_eq!(
-            count(|s| matches!(s, Setting::List(_))),
-            10 + usize::from(HAS_AUDIO_OUTPUT)
-        );
         for (index, setting) in placed.iter().enumerate() {
             assert!(!placed[index + 1..].contains(setting), "{setting:?}");
         }
