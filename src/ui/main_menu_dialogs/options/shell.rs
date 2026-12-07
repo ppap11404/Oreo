@@ -1018,6 +1018,12 @@ impl OptionsDialogState {
                 |m| m.label(),
                 E::HealthBarModeSelected,
             ),
+            LauncherComboId::Antialiasing => LauncherList::new(
+                crate::ui::main_menu_dialogs::options::Antialiasing::choices(),
+                &v.antialiasing,
+                |mode| mode.label(),
+                E::AntialiasingSelected,
+            ),
             LauncherComboId::ColorVision => LauncherList::new(
                 ColorVisionMode::choices(),
                 &v.color_vision,
@@ -1708,6 +1714,31 @@ mod tests {
                 dialog.drain_output().events,
                 [LauncherOptionsEvent::VoxelCacheSelected(VoxelCacheMode::Compatibility)]
             );
+        }
+    }
+
+    #[test]
+    fn enhancements_antialiasing_menu_selects_smaa_and_fxaa() {
+        use crate::ui::main_menu_dialogs::options::Antialiasing;
+
+        for (width, height) in [(640, 480), (1920, 1080)] {
+            let layout = LauncherOptionsLayout::responsive(width, height, Category::Enhancements);
+            let face = layout.combo_rect(LauncherComboId::Antialiasing).unwrap();
+            assert!(face.y + face.h <= layout.status_help.y);
+            let mut dialog = state();
+            dialog.select_category(Category::Enhancements);
+            for (row, mode) in [(2, Antialiasing::Smaa1x), (1, Antialiasing::Fxaa)] {
+                dialog.shell_mouse_down(face.x + face.w / 2, face.y + face.h / 2, &layout);
+                let popup = dialog.shell_popup(&layout).unwrap();
+                assert_eq!(popup.combo, LauncherComboId::Antialiasing);
+                let row = popup.row_rect(row);
+                dialog.shell_mouse_down(row.x + 2, row.y + row.h / 2, &layout);
+                assert_eq!(dialog.values.antialiasing, mode);
+                assert_eq!(
+                    dialog.drain_output().events,
+                    [LauncherOptionsEvent::AntialiasingSelected(mode)]
+                );
+            }
         }
     }
 

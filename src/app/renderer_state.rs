@@ -17,6 +17,7 @@ pub(crate) struct RendererState {
     pub(crate) batch_renderer: BatchRenderer,
     pub(crate) performance_overlay:
         crate::app::diagnostics::performance_overlay::PerformanceOverlay,
+    pub(crate) battlefield_aa: crate::render::antialiasing::BattlefieldAa,
     pub(crate) terrain_draw_renderer: crate::render::terrain_draw::TerrainDrawRenderer,
     /// Logs each frame's render pass and submission counts while they are
     /// new or growing, for a player's log of a GPU that cannot keep up.
@@ -339,6 +340,7 @@ impl RendererState {
             gpu,
             batch_renderer,
             performance_overlay,
+            battlefield_aa: Default::default(),
             combat_light_renderer,
             #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             reshade,

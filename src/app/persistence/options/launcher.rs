@@ -43,6 +43,7 @@ pub(crate) fn launcher_values_from_profile(
         health_bars: profile.health_bars(),
         voxel_cache_mode: profile.voxel_cache_mode(),
         color_vision: profile.color_vision(),
+        antialiasing: profile.antialiasing(),
         // Without an HD art pack the list shows Off whatever was saved.
         hd_look: crate::ui::main_menu_dialogs::options::HdLook::from_on(
             profile.hd_art_on() && crate::render::hd_art::pack_available(),
@@ -137,6 +138,7 @@ pub(crate) fn dispatch_launcher_preview_event(
         // The final-frame pass reads the profile every frame; no atlas or
         // ramp has to be rebuilt.
         E::ColorVisionModeSelected(mode) => settings.choose_color_vision(mode),
+        E::AntialiasingSelected(mode) => settings.choose_antialiasing(mode),
         // The frame reads the switch every frame.
         E::HdLookSelected(look) => settings.show_hd_art(look.is_on()),
         // Applied at once, like Full Screen: the window moves to the picked

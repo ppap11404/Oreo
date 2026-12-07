@@ -1078,6 +1078,16 @@ pub(super) fn dispatch_draw_passes(
         );
     }
 
+    // Filter the composed battlefield before the late tactical overlays and UI.
+    renderer.battlefield_aa.encode(
+        &renderer.gpu,
+        encoder,
+        renderer.combat_light_renderer.composition_texture(),
+        view,
+        tactical,
+        settings.antialiasing(),
+    );
+
     // A is consumed by each world blitter, before storing its source color.
     // Native surface stores and destination shadows must not be multiplied
     // again after object drawing (493DF0/4990E0 versus4C0750/497390).

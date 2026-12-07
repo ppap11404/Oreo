@@ -128,6 +128,7 @@ pub(super) fn controls(
                 check(&mut row, left, x, y);
                 check(&mut row, right_id, right, y);
             }
+            combo(&mut row, Combo::Antialiasing, x, 376);
         }
         Category::Experimental => {
             // Enhancements' heading place, with its rows 28 pixels under it.

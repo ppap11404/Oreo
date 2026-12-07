@@ -590,6 +590,39 @@ pub(crate) enum ColorVisionMode {
     Tritanopia,
 }
 
+/// The client's spatial filter for the composed battlefield.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Antialiasing {
+    #[default]
+    Off,
+    Fxaa,
+    Smaa1x,
+}
+
+impl Antialiasing {
+    const ALL: [Self; 3] = [Self::Off, Self::Fxaa, Self::Smaa1x];
+
+    pub(crate) fn choices() -> Vec<Self> {
+        Self::ALL.to_vec()
+    }
+
+    pub(crate) fn label(self) -> String {
+        match self {
+            Self::Off => crate::i18n::tr("VERA:ColorVisionOff"),
+            Self::Fxaa => "FXAA".to_owned(),
+            Self::Smaa1x => "SMAA 1x".to_owned(),
+        }
+    }
+
+    pub(crate) const fn ini_value(self) -> i32 {
+        self as i32
+    }
+
+    pub(crate) fn from_ini_value(value: i32) -> Self {
+        saved_row(&Self::ALL, value)
+    }
+}
+
 impl ColorVisionMode {
     /// The list's rows, top to bottom; the first is the default.
     const ALL: [Self; 5] = [
@@ -716,6 +749,7 @@ pub(crate) enum LauncherComboId {
     HealthBars,
     /// The whole-viewport colour filter.
     ColorVision,
+    Antialiasing,
     /// HD art, Off or On (`[VERA] HdArt=`).
     HdLook,
     /// VERA's interface language. Its rows are each language's own name for
@@ -1030,6 +1064,7 @@ pub(crate) const ROWS: &[Row] = {
         row!(Display, List(Zoom), "Zoom"),
         row!(Display, List(Display), "Display"),
         row!(Display, List(ColorVision), "ColorVision"),
+        row!(Display, List(Antialiasing), "Antialiasing"),
         row!(Display, Slider(HouseColorStrength), "HouseColorStrength"),
         row!(
             Display,
@@ -1273,6 +1308,7 @@ pub(crate) enum LauncherOptionsEvent {
     HealthBarModeSelected(HealthBarMode),
     VoxelCacheSelected(VoxelCacheMode),
     ColorVisionModeSelected(ColorVisionMode),
+    AntialiasingSelected(Antialiasing),
     /// The HD art list's pick, applied to the next frame.
     HdLookSelected(HdLook),
     DisplaySelected(DisplayTarget),
@@ -1346,6 +1382,7 @@ pub(crate) struct LauncherOptionsValues {
     /// The Graphics API list's choice; it applies from the next start.
     pub(crate) voxel_cache_mode: VoxelCacheMode,
     pub(crate) color_vision: ColorVisionMode,
+    pub(crate) antialiasing: Antialiasing,
     /// Whether HD art is on.
     pub(crate) hd_look: HdLook,
     /// Whether the running mod brings an HD art pack: without one the list
@@ -1377,6 +1414,7 @@ impl Default for LauncherOptionsValues {
             health_bars: HealthBarMode::default(),
             voxel_cache_mode: VoxelCacheMode::default(),
             color_vision: ColorVisionMode::default(),
+            antialiasing: Default::default(),
             hd_look: HdLook::default(),
             hd_look_available: false,
         }
@@ -1816,6 +1854,7 @@ impl OptionsDialogState {
             E::HealthBarModeSelected(mode) => v.health_bars = *mode,
             E::VoxelCacheSelected(mode) => v.voxel_cache_mode = *mode,
             E::ColorVisionModeSelected(mode) => v.color_vision = *mode,
+            E::AntialiasingSelected(mode) => v.antialiasing = *mode,
             E::HdLookSelected(look) => v.hd_look = *look,
             E::DisplaySelected(display) if *display == self.display => return,
             E::DisplaySelected(display) => self.display = display.clone(),

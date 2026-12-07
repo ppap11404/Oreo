@@ -375,6 +375,7 @@ pub(crate) struct RetailOptionsProfile {
     /// value. `Off` keeps the retail image. Client presentation only: the
     /// final frame pass reads it live, and the simulation never sees it.
     color_vision: crate::ui::main_menu_dialogs::options::ColorVisionMode,
+    antialiasing: crate::ui::main_menu_dialogs::options::Antialiasing,
     /// `[VERA] HdArt=`: HD art (`render::hd_switch`), the HD art over the
     /// wheel-zoomed world, off by default; the Options list and the HD art key
     /// (Page Up) set it. Client presentation only: the frame reads it live,
@@ -551,6 +552,7 @@ impl Default for RetailOptionsProfile {
             custom_end_game_movie: false,
             health_bars: crate::ui::main_menu_dialogs::options::HealthBarMode::Vanilla,
             color_vision: crate::ui::main_menu_dialogs::options::ColorVisionMode::Off,
+            antialiasing: Default::default(),
             hd_art_on: false,
             chat_translation: Default::default(),
             language: None,
@@ -582,7 +584,7 @@ pub(crate) struct FormattedProfileSections {
     pub(crate) audio: [(&'static str, String); 7],
     pub(crate) network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
-    pub(crate) vera: [(&'static str, String); 55],
+    pub(crate) vera: [(&'static str, String); 56],
 }
 
 impl RetailOptionsLoad {
@@ -897,6 +899,9 @@ impl RetailOptionsProfile {
                 crate::ui::main_menu_dialogs::options::ColorVisionMode::from_ini_value(
                     vera.read_int("ColorVisionMode", self.color_vision.ini_value()),
                 );
+            self.antialiasing = crate::ui::main_menu_dialogs::options::Antialiasing::from_ini_value(
+                vera.read_int("Antialiasing", self.antialiasing.ini_value()),
+            );
             // Absent keeps the current value.
             self.hd_art_on = vera.read_bool("HdArt", self.hd_art_on);
             // `off`, or a tag this build does not offer, is off.
@@ -1155,6 +1160,7 @@ impl RetailOptionsProfile {
                     format_bool(self.show_string_keys).to_string(),
                 ),
                 ("ColorVisionMode", self.color_vision.ini_value().to_string()),
+                ("Antialiasing", self.antialiasing.ini_value().to_string()),
                 ("HdArt", format_bool(self.hd_art_on).to_string()),
             ],
         }
@@ -1506,6 +1512,10 @@ impl RetailOptionsProfile {
     pub(crate) fn health_bars(&self) -> HealthBarMode {
         self.health_bars
     }
+    pub(crate) fn antialiasing(&self) -> crate::ui::main_menu_dialogs::options::Antialiasing {
+        self.antialiasing
+    }
+
     pub(crate) fn color_vision(&self) -> ColorVisionMode {
         self.color_vision
     }
@@ -1703,6 +1713,10 @@ impl RetailOptionsProfile {
     }
 
     /// The Options page's Colour Vision list.
+    pub(crate) fn choose_antialiasing(&mut self, mode: crate::ui::main_menu_dialogs::options::Antialiasing) {
+        self.antialiasing = mode;
+    }
+
     pub(crate) fn choose_color_vision(&mut self, mode: ColorVisionMode) {
         self.color_vision = mode;
     }
@@ -2738,6 +2752,32 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
                     .health_bars,
                 expected,
                 "HealthBars={value} survives the profile writer"
+            );
+        }
+    }
+
+    #[test]
+    fn antialiasing_modes_read_and_round_trip() {
+        use crate::ui::main_menu_dialogs::options::Antialiasing;
+
+        let startup = RetailStartupOptions::default();
+        assert_eq!(
+            load_snapshot(&startup, b"").retained_profile.antialiasing(),
+            Antialiasing::Off
+        );
+        for (stored, expected) in [
+            (0, Antialiasing::Off),
+            (1, Antialiasing::Fxaa),
+            (2, Antialiasing::Smaa1x),
+            (3, Antialiasing::Off),
+        ] {
+            let input = format!("[VERA]\nAntialiasing={stored}\n");
+            let profile = load_snapshot(&startup, input.as_bytes()).retained_profile;
+            assert_eq!(profile.antialiasing(), expected);
+            let saved = profile.transform_settings(input.as_bytes());
+            assert_eq!(
+                load_snapshot(&startup, &saved).retained_profile.antialiasing(),
+                expected
             );
         }
     }
