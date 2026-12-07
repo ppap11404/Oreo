@@ -312,7 +312,7 @@ fn assert_paid_deso_light_lifecycle(packet_path: &'static str, profile_path: &'s
                         pixel_size: uv.pixel_size,
                         draw_offset: uv.draw_offset,
                         water_surface: false,
-                        water_transition: false,
+                        water_contacts: Default::default(),
                     })
             };
             let instances = crate::render::terrain_instances::build_visible_instances(
@@ -725,7 +725,7 @@ fn assert_retail_amcv_sight_raster(moving: bool) {
                         pixel_size: uv.pixel_size,
                         draw_offset: uv.draw_offset,
                         water_surface: false,
-                        water_transition: false,
+                        water_contacts: Default::default(),
                     })
             };
             let instances = crate::render::terrain_instances::build_visible_instances(
@@ -1192,7 +1192,7 @@ fn assert_retail_tmp_rasters(packet: &Value, filename: &str, sub_tile: u8) {
                         pixel_size: uv.pixel_size,
                         draw_offset: uv.draw_offset,
                         water_surface: false,
-                        water_transition: false,
+                        water_contacts: Default::default(),
                     })
             };
             let instances = crate::render::terrain_instances::build_visible_instances(
@@ -1391,7 +1391,7 @@ fn retail_partial_redraw_continuation_matches_full_reconstruction() {
                     pixel_size: uv.pixel_size,
                     draw_offset: uv.draw_offset,
                     water_surface: false,
-                    water_transition: false,
+                    water_contacts: Default::default(),
                 })
         };
         let instances = crate::render::terrain_instances::build_visible_instances(

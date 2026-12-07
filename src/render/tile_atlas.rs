@@ -15,6 +15,7 @@
 
 use std::collections::HashMap;
 
+use crate::map::terrain::WaterContacts;
 use crate::map::theater::{TileImage, TileKey, TilesetBounds};
 use crate::render::atlas_growth;
 use crate::render::batch::BatchRenderer;
@@ -62,7 +63,7 @@ pub struct TileAtlas {
     pub(crate) water_mask_group: Option<wgpu::BindGroup>,
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     pub(crate) shore_depth: Option<super::shore_depth::ShoreDepth>,
-    mixed_water: std::collections::HashSet<TileKey>,
+    mixed_water: LookupMap<TileKey, WaterContacts>,
     /// VERA's HD art terrain (`render::hd_terrain::RgbaTwin`), when this
     /// start has a pack with tiles.
     hd: Option<crate::render::hd_terrain::RgbaTwin>,
@@ -111,8 +112,8 @@ impl TileAtlas {
         })
     }
 
-    pub(crate) fn is_water_transition(&self, key: TileKey) -> bool {
-        self.mixed_water.contains(&key)
+    pub(crate) fn water_contacts(&self, key: TileKey) -> WaterContacts {
+        self.mixed_water.get(&key).copied().unwrap_or_default()
     }
 
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
@@ -128,6 +129,13 @@ impl TileAtlas {
         let Some(layout) = batch.water_material_layout() else {
             return;
         };
+        let is_bridge = |tile_id: u16| {
+            mixed[2..].iter().flatten().any(|bounds| {
+                tile_id
+                    .checked_sub(bounds.start)
+                    .is_some_and(|offset| offset < bounds.count)
+            })
+        };
         let masks = if std::env::var_os("VERA20K_RESHADE_MIXED_WATER").is_some_and(|v| v == "1") {
             super::water_material::build(images, self.water_surface_tiles, mixed)
         } else {
@@ -138,16 +146,22 @@ impl TileAtlas {
             create_r8_texture(device, queue, &[0], 1, 1)
         } else {
             let mut data = vec![0; (size.width * size.height) as usize];
-            for (key, mask) in masks {
+            for (key, material) in masks {
                 let Some(uv) = self.get_uv(key) else { continue };
                 let tile = &images[&key];
                 let x = (uv.uv_origin[0] * size.width as f32).round() as usize;
                 let y = (uv.uv_origin[1] * size.height as f32).round() as usize;
-                for (row, source) in mask.chunks_exact(tile.width as usize).enumerate() {
+                for (row, source) in material.pixels.chunks_exact(tile.width as usize).enumerate() {
                     let start = (y + row) * size.width as usize + x;
                     data[start..start + source.len()].copy_from_slice(source);
                 }
-                self.mixed_water.insert(key);
+                self.mixed_water.insert(
+                    key,
+                    WaterContacts {
+                        rows: material.contacts,
+                        bridge_foot: is_bridge(key.tile_id),
+                    },
+                );
             }
             log::info!(
                 "ReShade: inferred water in {} mixed tile images",
@@ -159,13 +173,7 @@ impl TileAtlas {
             self.shore_depth = super::shore_depth::ShoreDepth::build(
                 grid,
                 |cell| self.is_water_surface(cell.tile_id),
-                |cell| {
-                    mixed[2..].iter().flatten().any(|bounds| {
-                        cell.tile_id
-                            .checked_sub(bounds.start)
-                            .is_some_and(|offset| offset < bounds.count)
-                    })
-                },
+                |cell| is_bridge(cell.tile_id),
             );
             log::info!("QGR water: map shoreline distance field");
         }

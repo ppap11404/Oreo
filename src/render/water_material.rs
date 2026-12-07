@@ -6,6 +6,11 @@ use std::collections::{HashMap, HashSet};
 
 use crate::map::theater::{TileImage, TileKey, TilesetBounds};
 
+pub(super) struct WaterMaterial {
+    pub pixels: Vec<u8>,
+    pub contacts: [[u16; 4]; 4],
+}
+
 fn contains(bounds: Option<TilesetBounds>, tile: u16) -> bool {
     bounds.is_some_and(|range| {
         tile.checked_sub(range.start)
@@ -17,7 +22,7 @@ pub(super) fn build(
     tiles: &HashMap<TileKey, TileImage>,
     water: Option<TilesetBounds>,
     mixed: [Option<TilesetBounds>; 4],
-) -> HashMap<TileKey, Vec<u8>> {
+) -> HashMap<TileKey, WaterMaterial> {
     let mut wet_colors = HashMap::<[u8; 3], u64>::new();
     let mut dry_colors = HashMap::<[u8; 3], u64>::new();
     let mut dry_images = HashSet::new();
@@ -78,8 +83,7 @@ pub(super) fn build(
                 && !dry_images.contains(&(tile.width, tile.height, tile.rgba.as_slice()))
         })
         .filter_map(|(&key, tile)| {
-            let mask = connected_edges(tile, &wet_colors, &strong, flat);
-            mask.iter().any(|&bits| bits != 0).then_some((key, mask))
+            connected_edges(tile, &wet_colors, &strong, flat).map(|material| (key, material))
         })
         .collect()
 }
@@ -94,9 +98,10 @@ fn connected_edges(
     wet: &HashMap<[u8; 3], u64>,
     strong: &HashSet<[u8; 3]>,
     flat: [Option<u8>; 30],
-) -> Vec<u8> {
+) -> Option<WaterMaterial> {
     let width = tile.width as usize;
     let mut mask = vec![0; tile.rgba.len() / 4];
+    let mut water_contacts = [[0; 4]; 4];
     let mut confidence = vec![0; mask.len()];
     let mut edges = vec![0; mask.len()];
     for (i, &[r, g, b, a]) in tile.rgba.as_chunks::<4>().0.iter().enumerate() {
@@ -156,10 +161,17 @@ fn connected_edges(
         component.push(start);
         let mut cursor = 0;
         let mut contacts = [0; 4];
+        let mut contact_rows = [0; 4];
         while let Some(&i) = component.get(cursor) {
             cursor += 1;
-            for (edge, n) in contacts.iter_mut().enumerate() {
-                *n += u32::from(edges[i] & (1 << edge) != 0);
+            if edges[i] != 0 {
+                let diamond_row = (i / width) as i32 + tile.offset_y;
+                for (edge, n) in contacts.iter_mut().enumerate() {
+                    if edges[i] & (1 << edge) != 0 {
+                        *n += 1;
+                        contact_rows[edge] |= 1u16 << (diamond_row % 15);
+                    }
+                }
             }
             let neighbors = [
                 (i % width > 0).then(|| i - 1),
@@ -182,7 +194,19 @@ fn connected_edges(
             for &i in &component {
                 mask[i] = edge_bits;
             }
+            for (entry, connected_edges) in water_contacts.iter_mut().enumerate() {
+                if edge_bits & (1 << entry) != 0 {
+                    for (exit, rows) in connected_edges.iter_mut().enumerate() {
+                        if edge_bits & (1 << exit) != 0 {
+                            *rows |= contact_rows[entry];
+                        }
+                    }
+                }
+            }
         }
     }
-    mask
+    (water_contacts != [[0; 4]; 4]).then_some(WaterMaterial {
+        pixels: mask,
+        contacts: water_contacts,
+    })
 }

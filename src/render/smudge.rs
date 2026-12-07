@@ -333,7 +333,7 @@ mod tests {
             pixel_size: [300.0, 60.0],
             draw_offset: [-60.0, -45.0],
             water_surface: false,
-            water_transition: false,
+            water_contacts: Default::default(),
         };
         let art = ArtExtent {
             left: -60.0,
@@ -404,7 +404,7 @@ mod tests {
             pixel_size: [120.0, 60.0],
             draw_offset: [-60.0, -30.0],
             water_surface: false,
-            water_transition: false,
+            water_contacts: Default::default(),
         };
         let art = ArtExtent {
             left: -60.0,
