@@ -250,25 +250,21 @@ pub(crate) fn load_process_sources(
     media_archive_mode: MediaArchiveMode,
     active_mod: Option<crate::app::mods::ActiveMod>,
     ares_setting: crate::util::ares_launch::AresSetting,
-    kratos_setting: crate::util::kratos_launch::KratosSetting,
     load_audio_index: bool,
 ) -> Result<(
     ProcessAssets,
     Option<crate::rules::ruleset::RuleSet>,
     Option<crate::rules::ini_parser::IniFile>,
 )> {
-    let (resources, ares_setting, kratos_setting) = crate::app::mods::resources_for(
+    let extension_setting = crate::util::extension_setting::GAME_EXTENSION_SETTING;
+    let (resources, ares_setting, _) = crate::app::mods::resources_for(
         active_mod.as_ref(),
         &config.ini,
         media_archive_mode,
         ares_setting,
-        kratos_setting,
+        extension_setting,
     )
     .map_err(anyhow::Error::msg)?;
-    // The probe loads what the same start would: VERA.INI's NPatch setting
-    // decides the features and fixes in the sources it reports.
-    let npatch_setting = existing_profile(config.paths.settings_dir()).npatch();
-    let phobos_setting = existing_profile(config.paths.settings_dir()).phobos();
     let mut assets = AssetManager::with_mod_and_ares(
         &config.paths.ra2_dir,
         resources.mod_folder.as_deref(),
@@ -278,17 +274,17 @@ pub(crate) fn load_process_sources(
     )
     .and_then(|assets| assets.with_resource_config(&resources))
     .context("could not load the game archives")?;
-    assets.set_kratos_setting(kratos_setting);
-    assets.set_npatch_setting(npatch_setting);
-    assets.set_phobos_setting(phobos_setting);
+    assets.set_kratos_setting(extension_setting);
+    assets.set_npatch_setting(extension_setting);
+    assets.set_phobos_setting(extension_setting);
     let mut process = ProcessAssets::new(media_archive_mode, load_audio_index)
         .with_resources(resources)
         .with_mod_name(active_mod.map(|active| active.folder))
         .with_personal_rules(personal_rules)
         .with_ares_setting(ares_setting)
-        .with_kratos_setting(kratos_setting)
-        .with_npatch_setting(npatch_setting)
-        .with_phobos_setting(phobos_setting);
+        .with_kratos_setting(extension_setting)
+        .with_npatch_setting(extension_setting)
+        .with_phobos_setting(extension_setting);
     // Startup reads this game's INIs as its launch does
     // (`rules::ares_switch::ares_way`); a caller that plays the game says so
     // after (`AssetManager::open_for_play`).
@@ -313,7 +309,6 @@ pub(crate) fn probe(
     media_archive_mode: MediaArchiveMode,
     map: Option<&str>,
     active_mod: Option<crate::app::mods::ActiveMod>,
-    kratos_setting: crate::util::kratos_launch::KratosSetting,
 ) -> Result<ProbeReport> {
     let root = &config.paths.ra2_dir;
     let (mut process, mut startup_rules, projection) = load_process_sources(
@@ -322,7 +317,6 @@ pub(crate) fn probe(
         media_archive_mode,
         active_mod,
         crate::util::ares_launch::GAME_ARES_SETTING,
-        kratos_setting,
         true,
     )?;
     let assets = process.manager().context("retail sources missing")?;
@@ -681,7 +675,7 @@ pub(crate) fn run_desktop(
     mod_switch: Option<&crate::app::mods::ModSwitch>,
 ) -> Result<ProbeReport> {
     let config = crate::util::config::GameConfig::load()?;
-    let mut config = match ra2_dir {
+    let config = match ra2_dir {
         Some(directory) => config.with_retail_directory(
             directory
                 .canonicalize()
@@ -689,9 +683,7 @@ pub(crate) fn run_desktop(
         )?,
         None => config,
     };
-    // RA2 mode as startup takes it: `-ra2` or VERA.INI's choice.
     let profile = existing_profile(config.paths.settings_dir());
-    config.use_ra2_mode(profile.ra2_mode());
     let personal_rules = existing_personal_rules(&profile);
     let map = map
         .map(|path| {
@@ -708,7 +700,6 @@ pub(crate) fn run_desktop(
         crate::app::frontend::startup_options::RetailStartupOptions::default().media_archive_mode,
         map.as_deref(),
         crate::app::mods::launch_mod(&config.paths, mod_switch).map_err(anyhow::Error::msg)?,
-        profile.kratos(),
     )
 }
 
@@ -768,10 +759,7 @@ mod tests {
         let profile = existing_profile(directory);
         crate::app::rules_parts::agreed_ini(
             crate::util::ares_launch::GAME_ARES_SETTING,
-            profile.kratos(),
-            profile.npatch(),
-            profile.phobos(),
-            profile.ra2_mode(),
+            false,
             &existing_personal_rules(&profile),
         )
     }
@@ -792,7 +780,7 @@ mod tests {
         let ini = agreed_ini_of(host.path());
         assert_eq!(
             serde_json::to_string(&ini).unwrap(),
-            r#"{"VERA":{"Ares":"On","Kratos":"On","NPatch":"On","Phobos":"Auto","RA2Mode":"no","SuperweaponLimit":"7","TerrainDeformation":"yes","WasmBudget":"5000"}}"#
+            r#"{"VERA":{"Ares":"On","RA2Mode":"no","SuperweaponLimit":"7","TerrainDeformation":"yes","WasmBudget":"5000"}}"#
         );
         let written: String = ini["VERA"]
             .iter()

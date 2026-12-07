@@ -2008,8 +2008,7 @@ impl App {
                     &state.settings,
                 )
             }
-            Purpose::SwitchEdition { ra2 } if yes => Self::confirm_edition_switch(state, ra2),
-            Purpose::ExitGame | Purpose::SwitchEdition { .. } | Purpose::Notice => {
+            Purpose::ExitGame | Purpose::Notice => {
                 state.platform.window.request_redraw();
             }
             Purpose::CampaignReplay(retry) => Self::answer_campaign_replay(state, retry, answer),
@@ -2738,20 +2737,6 @@ impl App {
                 &state.strings,
                 &state.settings,
             ),
-            Action::SwitchEdition => {
-                let ra2 = !crate::util::ra2_launch::enabled();
-                Self::open_terminal_confirm(
-                    &state.platform.window,
-                    &state.renderer,
-                    &mut state.shell_art,
-                    &mut state.frontend,
-                    &mut state.dialogs,
-                    &state.process_assets,
-                    &state.strings,
-                    &state.settings,
-                    Purpose::SwitchEdition { ra2 },
-                );
-            }
             Action::SinglePlayer => Self::open_single_player_shell(
                 &mut state.frontend,
                 &mut state.dialogs,
@@ -2849,41 +2834,12 @@ impl App {
         strings: &Strings,
         options_profile: &RetailOptionsProfile,
     ) {
-        Self::open_terminal_confirm(
-            window,
-            renderer,
-            shell_art,
-            frontend,
-            dialogs,
-            process_assets,
-            strings,
-            options_profile,
-            Purpose::ExitGame,
-        );
-    }
-
-    fn open_terminal_confirm(
-        window: &crate::app::state::PlatformWindow,
-        renderer: &RendererState,
-        shell_art: &mut ShellArt,
-        frontend: &mut FrontendState,
-        dialogs: &mut DialogController,
-        process_assets: &ProcessAssets,
-        strings: &Strings,
-        options_profile: &RetailOptionsProfile,
-        purpose: Purpose,
-    ) {
         // State 6 runs after 0xE2 is destroyed: it paints the empty shell
         // backdrop (`0x0052FEC0`) and asks; Cancel builds a new 0xE2 (state
         // 0x12, `0x0052DE39..0x0052DE42`).
         Self::destroy_current_shell_dialog(frontend, dialogs);
         let csf = |key: &str, fallback: &str| strings.label(key, fallback);
-        let shell_box = match purpose {
-            Purpose::SwitchEdition { ra2 } => {
-                crate::ui::main_menu_dialogs::edition_confirm(&csf, ra2)
-            }
-            _ => crate::ui::main_menu_dialogs::exit_confirm(&csf),
-        };
+        let shell_box = crate::ui::main_menu_dialogs::exit_confirm(&csf);
         Self::open_shell_message_box(
             window,
             renderer,
@@ -2893,50 +2849,7 @@ impl App {
             process_assets,
             options_profile,
             shell_box,
-            purpose,
-        );
-    }
-
-    fn confirm_edition_switch(state: &mut AppState, ra2: bool) {
-        let settings_dir = state
-            .config
-            .game_config()
-            .map(|config| config.paths.settings_dir());
-        if let Err(error) = state.settings.save_edition(ra2, settings_dir) {
-            log::warn!("Could not save the selected game edition: {error}");
-            Self::open_shell_notice(
-                &state.platform.window,
-                &state.renderer,
-                &mut state.shell_art,
-                &mut state.frontend,
-                &mut state.dialogs,
-                &state.process_assets,
-                &state.strings,
-                &state.settings,
-                crate::i18n::tr("VERA:SwitchEditionNotSaved"),
-            );
-            return;
-        }
-
-        state
-            .exit
-            .ask_restart(crate::app::restart::Restart::Edition);
-        let rules_source = crate::app::shell_rules::RulesSource::of(
-            state.frontend.shell_route,
-            &state.frontend.screen,
-        );
-        Self::start_quit_cascade(
-            &state.platform,
-            &state.renderer,
-            &state.diag,
-            &mut state.frontend,
-            &mut state.match_state,
-            rules_source,
-            &state.shell_rules,
-            &state.process_assets,
-            &state.strings,
-            &mut state.audio,
-            &state.settings,
+            Purpose::ExitGame,
         );
     }
 

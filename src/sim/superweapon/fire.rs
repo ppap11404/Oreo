@@ -367,7 +367,7 @@ impl Simulation {
                 sw_type_id,
                 sw,
                 ares,
-                rules.general.lightning_storm_max_concurrent,
+                rules,
             ) || !super::money::admit(
                 &mut self.sound_events,
                 &self.houses,
@@ -617,7 +617,7 @@ fn click_fire(
             sw_type_id,
             sw,
             ares,
-            rules.general.lightning_storm_max_concurrent,
+            rules,
         )
     {
         return false;
@@ -764,7 +764,7 @@ fn click_fire_admission(
     sw_type_id: InternedId,
     sw: &SuperWeaponType,
     ares: bool,
-    lightning_capacity: i32,
+    rules: &RuleSet,
 ) -> bool {
     if sw.use_charge_drain {
         return false;
@@ -782,14 +782,14 @@ fn click_fire_admission(
             lightning_storm,
             owner,
             sw_type_id,
-            lightning_capacity,
+            rules.general.lightning_storm_max_concurrent,
         );
     }
     // `LightningStorm::HasDeferment @ 0x0053A0E0`: refused while a storm
     // rages or counts down; under VERA's `LightningStormMaxConcurrent=`, once
     // that many do.
     if sw.kind == SuperWeaponKind::LightningStorm
-        && lightning_storm.count_occupied() >= lightning_capacity
+        && lightning_storm.count_occupied() >= rules.general.lightning_storm_max_concurrent
     {
         sounds.emit(SimSoundEvent::LightningStormRefused { owner });
         return false;
@@ -801,10 +801,11 @@ fn click_fire_admission(
             psychic_dominator,
             owner,
             sw_type_id,
+            rules.general.psychic_dominator_max_concurrent,
         );
     }
     if sw.kind == SuperWeaponKind::PsychicDominator
-        && super::psychic_dominator::active(psychic_dominator)
+        && psychic_dominator.occupied() >= rules.general.psychic_dominator_max_concurrent
     {
         sounds.emit(SimSoundEvent::PsychicDominatorRefused { owner });
         return false;

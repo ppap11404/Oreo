@@ -855,6 +855,9 @@ pub struct ReplayStartOptions {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReplayStartup {
     version: u32,
+    /// The fixed extension policy used by the game that wrote this replay.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) game_extensions_on: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub room_inis: Option<crate::rules::room_inis::RecordedRoomRules>,
     #[serde(default)]
@@ -997,8 +1000,13 @@ impl ReplayStartup {
         );
         let every_frame_network = options.every_frame_network;
         let blueprint = MatchStartBlueprint::capture(launch, sim.session(), options)?;
+        let rules = &runtime.resources.rules;
         Ok(Self {
             version: REPLAY_STARTUP_VERSION,
+            game_extensions_on: rules.reads_ares_way()
+                && rules.kratos()
+                && rules.phobos()
+                && rules.npatch_fixes(),
             room_inis: None,
             vera_commander_slots: match launch {
                 ReplayLaunchInput::MapHouses(_) => Vec::new(),

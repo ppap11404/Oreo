@@ -1631,20 +1631,23 @@ impl ObjectType {
         self.silo_damage
     }
 
-    /// Whether occupants fire from this building: `CanOccupyFire=`
-    /// (`+0x157C`), or in RA2 Mode, which has no such key, always
-    /// ([`Self::ra2_occupy_fire`]). `IsOccupied` and GetFireError's B1 read it.
+    /// Whether `CanOccupyFire=` lets occupants fire from this building.
     pub(crate) fn occupants_fire(&self) -> bool {
-        self.can_occupy_fire || self.ra2_occupy_fire
+        #[cfg(any(test, feature = "test-support"))]
+        if self.ra2_occupy_fire {
+            return true;
+        }
+        self.can_occupy_fire
     }
 
     /// An infantry garrison built as a base defense. The stock YR rules
     /// give this combination to the Soviet Battle Bunker.
     pub(crate) fn is_battle_bunker(&self) -> bool {
-        self.is_base_defense
-            && self.can_be_occupied
-            && self.can_occupy_fire
-            && !self.ra2_occupy_fire
+        #[cfg(any(test, feature = "test-support"))]
+        if self.ra2_occupy_fire {
+            return false;
+        }
+        self.is_base_defense && self.can_be_occupied && self.can_occupy_fire
     }
 
     /// Store the type's `SiloDamage=` resolved in `art`.

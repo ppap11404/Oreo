@@ -21,8 +21,6 @@ use crate::ui::main_menu_shell::MainMenuTypedCode;
 use crate::ui::movies_credits_shell::{MovieCatalog, MovieEntry, MovieProgress};
 use crate::ui::wol_options::WolPreferences;
 use crate::util::ini_writer::set_ini_values;
-use crate::util::kratos_launch::KratosSetting;
-use crate::util::npatch_launch::NpatchSetting;
 
 use super::options::audio::AudioVolume;
 use super::profile_file;
@@ -367,33 +365,12 @@ pub(crate) struct RetailOptionsProfile {
     /// value. Defaults to the native rule. Client presentation only: the
     /// simulation never reads it, and the profile writer round-trips the value.
     health_bars: crate::ui::main_menu_dialogs::options::HealthBarMode,
-    /// `[VERA] Kratos=Auto|On|Off`: the Kratos extension setting
-    /// (`util::kratos_launch::KratosSetting`). Read at start, like the mod: a
-    /// change applies from the next start. Auto keeps the game's data in
-    /// charge; an unknown value reads as Auto.
-    kratos: crate::util::kratos_launch::KratosSetting,
-    /// `[VERA] NPatch=Auto|On|Off`: the NPatch extension setting
-    /// (`util::npatch_launch::NpatchSetting`). Read at start, like the other
-    /// extension settings: a change applies from the next start. Auto keeps
-    /// the game's data in charge, including `[General] NPatch=`; an unknown
-    /// value reads as Auto.
-    npatch: crate::util::npatch_launch::NpatchSetting,
-    /// `[VERA] Phobos=Auto|On|Off`: the Phobos extension setting
-    /// (`util::phobos_launch::PhobosSetting`). Read at start, like the other
-    /// extension settings: a change applies from the next start. Auto keeps
-    /// the game's data in charge, including `[General] Phobos=`; an unknown
-    /// value reads as Auto.
-    phobos: crate::util::phobos_launch::PhobosSetting,
-    /// `[VERA] RA2Mode=`: the player's saved edition (docs/en/ra2-mode.md).
-    /// On, the game plays original Red Alert 2 from the installation's
-    /// non-md files (`util::ra2_launch`). Read at start, like the Ares
-    /// setting: a change applies from the next start. Off by default.
-    ra2_mode: bool,
     /// `[VERA] ColorVisionMode=`: the whole-viewport colour-vision filter, as
     /// a [`ColorVisionMode`](crate::ui::main_menu_dialogs::options::ColorVisionMode)
     /// value. `Off` keeps the retail image. Client presentation only: the
     /// final frame pass reads it live, and the simulation never sees it.
     color_vision: crate::ui::main_menu_dialogs::options::ColorVisionMode,
+    antialiasing: crate::ui::main_menu_dialogs::options::Antialiasing,
     /// `[VERA] HdArt=`: HD art (`render::hd_switch`), the HD art over the
     /// wheel-zoomed world, off by default; the Options list and the HD art key
     /// (Page Up) set it. Client presentation only: the frame reads it live,
@@ -554,7 +531,6 @@ impl Default for RetailOptionsProfile {
             house_color_strength: crate::rules::house_colors::STRENGTH_RETAIL,
             production_shortcuts: false,
             auto_repair: false,
-            ra2_mode: false,
             minimap_beacons: false,
             shift_queue_count: DEFAULT_SHIFT_QUEUE_COUNT,
             terrain_deformation: false,
@@ -570,10 +546,8 @@ impl Default for RetailOptionsProfile {
             custom_end_game_score: false,
             custom_end_game_movie: false,
             health_bars: crate::ui::main_menu_dialogs::options::HealthBarMode::Vanilla,
-            kratos: crate::util::kratos_launch::KratosSetting::Auto,
-            npatch: crate::util::npatch_launch::NpatchSetting::Auto,
-            phobos: crate::util::phobos_launch::PhobosSetting::Auto,
             color_vision: crate::ui::main_menu_dialogs::options::ColorVisionMode::Off,
+            antialiasing: Default::default(),
             hd_art_on: false,
             chat_translation: Default::default(),
             language: None,
@@ -605,7 +579,7 @@ pub(crate) struct FormattedProfileSections {
     pub(crate) audio: [(&'static str, String); 7],
     pub(crate) network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
-    pub(crate) vera: [(&'static str, String); 57],
+    pub(crate) vera: [(&'static str, String); 54],
 }
 
 impl RetailOptionsLoad {
@@ -712,14 +686,9 @@ impl RetailOptionsProfile {
         catalog.note_played(&mut self.movie_progress[catalog as usize], stem);
     }
 
-    /// The YR Original Style box as this start plays it. RA2 Mode paints the
-    /// shell with RA2 art: the YR style (GLSMD.PAL / GLSLMD.SHP, the
-    /// Cooperative setup art, the YR menu movie) lives in md archives RA2
-    /// Mode does not mount, so honouring `YROriginalStyle=yes` would leave the
-    /// splash, menu and lobby without their art. The saved choice is kept for
-    /// a start without RA2 Mode.
+    /// The YR Original Style presentation option.
     pub(crate) fn plays_yr_original_style(&self) -> bool {
-        self.yr_original_style && !crate::util::ra2_launch::enabled()
+        self.yr_original_style
     }
 
     /// `OptionsClass::Set_Score_Volume` at `0x005FA4A0` stores an upper-only
@@ -884,7 +853,6 @@ impl RetailOptionsProfile {
             self.wasm_budget =
                 u32::try_from(vera.read_int("WasmBudget", self.wasm_budget as i32)).unwrap_or(0);
             self.auto_repair = vera.read_bool("AutoRepair", self.auto_repair);
-            self.ra2_mode = vera.read_bool("RA2Mode", self.ra2_mode);
             self.minimap_beacons = vera.read_bool("MinimapBeacons", self.minimap_beacons);
             self.autosave_minutes = vera
                 .read_int("AutosaveMinutes", i32::from(self.autosave_minutes))
@@ -918,24 +886,15 @@ impl RetailOptionsProfile {
             self.health_bars = crate::ui::main_menu_dialogs::options::HealthBarMode::from_ini_value(
                 vera.read_int("HealthBars", self.health_bars.ini_value()),
             );
-            // Absent keeps the current value; an unknown one reads as Auto.
-            self.kratos = crate::util::kratos_launch::KratosSetting::from_ini_text(
-                &vera.read_string("Kratos", self.kratos.ini_value(), 16),
-            );
-            // Absent keeps the current value; an unknown one reads as Auto.
-            self.npatch = crate::util::npatch_launch::NpatchSetting::from_ini_text(
-                &vera.read_string("NPatch", self.npatch.ini_value(), 16),
-            );
-            // Absent keeps the current value; an unknown one reads as Auto.
-            self.phobos = crate::util::phobos_launch::PhobosSetting::from_ini_text(
-                &vera.read_string("Phobos", self.phobos.ini_value(), 16),
-            );
             // Absent keeps the current value; a value this build does not know
             // reads as Off instead of enabling a filter with no matrix.
             self.color_vision =
                 crate::ui::main_menu_dialogs::options::ColorVisionMode::from_ini_value(
                     vera.read_int("ColorVisionMode", self.color_vision.ini_value()),
                 );
+            self.antialiasing = crate::ui::main_menu_dialogs::options::Antialiasing::from_ini_value(
+                vera.read_int("Antialiasing", self.antialiasing.ini_value()),
+            );
             // Absent keeps the current value.
             self.hd_art_on = vera.read_bool("HdArt", self.hd_art_on);
             // `off`, or a tag this build does not offer, is off.
@@ -1109,9 +1068,6 @@ impl RetailOptionsProfile {
                 ("VeraIcon", format_bool(self.vera_icon).to_string()),
                 ("GraphicsAPI", self.graphics_api.ini_value().to_owned()),
                 ("HealthBars", self.health_bars.ini_value().to_string()),
-                ("Kratos", self.kratos.ini_value().to_string()),
-                ("NPatch", self.npatch.ini_value().to_string()),
-                ("Phobos", self.phobos.ini_value().to_string()),
                 ("HdRadar", format_bool(self.hd_radar).to_string()),
                 (
                     "SmoothSidebar",
@@ -1172,7 +1128,6 @@ impl RetailOptionsProfile {
                     format_bool(self.skirmish_cheats).to_string(),
                 ),
                 ("AutoRepair", format_bool(self.auto_repair).to_string()),
-                ("RA2Mode", format_bool(self.ra2_mode).to_string()),
                 (
                     "RA2MovieProgress",
                     encode_net_id(self.movie_progress[MovieCatalog::RedAlert2 as usize]),
@@ -1186,6 +1141,7 @@ impl RetailOptionsProfile {
                     format_bool(self.show_string_keys).to_string(),
                 ),
                 ("ColorVisionMode", self.color_vision.ini_value().to_string()),
+                ("Antialiasing", self.antialiasing.ini_value().to_string()),
                 ("HdArt", format_bool(self.hd_art_on).to_string()),
             ],
         }
@@ -1234,6 +1190,10 @@ impl RetailOptionsProfile {
                 "RA2Look",
                 "RenderInterpolation",
                 "VoxelCache",
+                "RA2Mode",
+                "Kratos",
+                "NPatch",
+                "Phobos",
                 "SoundDefaultsApplied",
                 "SkipStartupLogo",
                 "WindowX",
@@ -1564,18 +1524,10 @@ impl RetailOptionsProfile {
     pub(crate) fn health_bars(&self) -> HealthBarMode {
         self.health_bars
     }
-    pub(crate) fn kratos(&self) -> KratosSetting {
-        self.kratos
+    pub(crate) fn antialiasing(&self) -> crate::ui::main_menu_dialogs::options::Antialiasing {
+        self.antialiasing
     }
-    pub(crate) fn npatch(&self) -> NpatchSetting {
-        self.npatch
-    }
-    pub(crate) fn phobos(&self) -> crate::util::phobos_launch::PhobosSetting {
-        self.phobos
-    }
-    pub(crate) fn ra2_mode(&self) -> bool {
-        self.ra2_mode
-    }
+
     pub(crate) fn color_vision(&self) -> ColorVisionMode {
         self.color_vision
     }
@@ -1696,8 +1648,6 @@ macro_rules! stored_box {
             C::ShowHidden => $($borrow)+ $profile.show_hidden,
             C::OriginalShape => $($borrow)+ $profile.original_shape,
             C::YrOriginalStyle => $($borrow)+ $profile.yr_original_style,
-            #[cfg(target_os = "android")]
-            C::Ra2Mode => $($borrow)+ $profile.ra2_mode,
             C::MouseWheelZoom => $($borrow)+ $profile.mouse_wheel_zoom,
             #[cfg(target_os = "android")]
             C::TouchControls => $($borrow)+ $profile.touch_controls,
@@ -1751,22 +1701,12 @@ impl RetailOptionsProfile {
     }
 
 
-    /// The Options page's Kratos list, read at the next start.
-    pub(crate) fn choose_kratos(&mut self, setting: KratosSetting) {
-        self.kratos = setting;
-    }
-
-    /// The Options page's NPatch list, read at the next start.
-    pub(crate) fn choose_npatch(&mut self, setting: NpatchSetting) {
-        self.npatch = setting;
-    }
-
-    /// The Options page's Phobos list, read at the next start.
-    pub(crate) fn choose_phobos(&mut self, setting: crate::util::phobos_launch::PhobosSetting) {
-        self.phobos = setting;
-    }
 
     /// The Options page's Colour Vision list.
+    pub(crate) fn choose_antialiasing(&mut self, mode: crate::ui::main_menu_dialogs::options::Antialiasing) {
+        self.antialiasing = mode;
+    }
+
     pub(crate) fn choose_color_vision(&mut self, mode: ColorVisionMode) {
         self.color_vision = mode;
     }
@@ -1891,25 +1831,6 @@ impl RetailOptionsProfile {
     /// byte; `TOGGLE`'s row keeps its own.
     pub(crate) fn prepare_network_session(&mut self) {
         self.allow_hi_res_modes = false;
-    }
-
-    /// The main menu's edition switch (docs/en/ra2-mode.md), read at the next
-    /// start. The profile with the new edition is written to `settings_dir`
-    /// first and keeps it only once the file holds it, so a failed write
-    /// leaves the edition this run saved before.
-    pub(crate) fn save_edition(
-        &mut self,
-        ra2_mode: bool,
-        settings_dir: Option<&Path>,
-    ) -> io::Result<()> {
-        let saved = std::mem::replace(&mut self.ra2_mode, ra2_mode);
-        let written = settings_dir
-            .ok_or_else(|| io::Error::other("no game configuration"))
-            .and_then(|dir| self.commit_settings(dir));
-        if written.is_err() {
-            self.ra2_mode = saved;
-        }
-        written
     }
 
     /// VERA's Switch Layout on the wide Skirmish page: its map preview moves
@@ -2835,6 +2756,32 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         }
     }
 
+    #[test]
+    fn antialiasing_modes_read_and_round_trip() {
+        use crate::ui::main_menu_dialogs::options::Antialiasing;
+
+        let startup = RetailStartupOptions::default();
+        assert_eq!(
+            load_snapshot(&startup, b"").retained_profile.antialiasing(),
+            Antialiasing::Off
+        );
+        for (stored, expected) in [
+            (0, Antialiasing::Off),
+            (1, Antialiasing::Fxaa),
+            (2, Antialiasing::Smaa1x),
+            (3, Antialiasing::Off),
+        ] {
+            let input = format!("[VERA]\nAntialiasing={stored}\n");
+            let profile = load_snapshot(&startup, input.as_bytes()).retained_profile;
+            assert_eq!(profile.antialiasing(), expected);
+            let saved = profile.transform_settings(input.as_bytes());
+            assert_eq!(
+                load_snapshot(&startup, &saved).retained_profile.antialiasing(),
+                expected
+            );
+        }
+    }
+
     /// `[VERA] ColorVisionMode=` is the whole-viewport filter: zero is the
     /// retail image and the default, and a value this build does not know
     /// reads as Off, so a hand-edited INI never enables an unknown matrix.
@@ -2972,19 +2919,29 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         }
     }
 
-    /// RA2 Mode comes from its own key and is saved under it, and saving
-    /// keeps the player's YR Original Style choice, which RA2 Mode only sets
-    /// aside while it plays (`plays_yr_original_style`).
     #[test]
-    fn ra2_mode_round_trips_and_keeps_the_yr_original_style_choice() {
-        let on = load_snapshot(
-            &RetailStartupOptions::default(),
-            b"[VERA]\nRA2Mode=yes\nYROriginalStyle=yes\n",
-        )
-        .retained_profile;
-        assert!(on.ra2_mode);
-        let output = String::from_utf8(on.transform_settings(b"[VERA]\n")).unwrap();
-        assert!(output.contains("RA2Mode=yes"), "{output}");
+    fn saved_profiles_drop_the_retired_extension_switches() {
+        let old = b"[VERA]
+Phobos=Off
+Kratos=Auto
+NPatch=Off
+YROriginalStyle=yes
+";
+        let profile = load_snapshot(&RetailStartupOptions::default(), old).retained_profile;
+        let output = String::from_utf8(profile.transform_settings(old)).unwrap();
+        for key in ["Phobos=", "Kratos=", "NPatch="] {
+            assert!(!output.contains(key), "{output}");
+        }
+        assert!(output.contains("YROriginalStyle=yes"), "{output}");
+    }
+
+    #[test]
+    fn a_legacy_ra2_mode_setting_preserves_yuri_original_style() {
+        let old = b"[VERA]\nRA2Mode=yes\nYROriginalStyle=yes\n";
+        let profile = load_snapshot(&RetailStartupOptions::default(), old).retained_profile;
+        assert!(profile.plays_yr_original_style());
+        let output = String::from_utf8(profile.transform_settings(old)).unwrap();
+        assert!(!output.contains("RA2Mode="), "{output}");
         assert!(output.contains("YROriginalStyle=yes"), "{output}");
     }
 

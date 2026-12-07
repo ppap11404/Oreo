@@ -352,7 +352,7 @@ impl ProcessAssets {
     /// VERA: the launch's Ares setting where it decides which game this is,
     /// else Auto (`AresSetting::where_it_decides`), which other players'
     /// games must share: the rules digest counts it, the rules parts and the
-    /// rules-differ texts name it and Quick Match refuses it.
+    /// rules-differ texts name it.
     pub(crate) fn agreed_ares_setting(&self) -> crate::util::ares_launch::AresSetting {
         self.agreed_ares(self.manager.as_ref())
     }
@@ -1148,9 +1148,6 @@ impl ProcessAssets {
             }),
             ini: crate::app::rules_parts::agreed_ini(
                 assets.ares_setting(),
-                self.kratos_setting,
-                self.npatch_setting,
-                self.phobos_setting,
                 crate::util::ra2_launch::enabled(),
                 rules.personal_rules(),
             ),

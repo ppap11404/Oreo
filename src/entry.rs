@@ -115,10 +115,6 @@ pub fn run_headless_android(args: Vec<OsString>, work_dir: &Path) -> Result<Stri
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     crate::sim::parallel::start_worker_pool();
-    {
-        let refs: Vec<_> = args.iter().map(OsString::as_os_str).collect();
-        crate::util::ra2_launch::configure(&refs);
-    }
     adopt_android_data_dir(work_dir).map_err(|error| format!("{error:#}"))?;
     match crate::app::frontend::launch::headless_command(args) {
         Some(result) => result.map_err(|error| format!("{error:#}")),

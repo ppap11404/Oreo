@@ -557,7 +557,7 @@ impl LauncherOptionsLayout {
                 Setting::Slider(
                     LauncherTrackbarId::Difficulty | LauncherTrackbarId::HouseColorStrength,
                 )
-                | Setting::List(LauncherComboId::Language | LauncherComboId::Kratos)
+                | Setting::List(LauncherComboId::Language)
                 | Setting::Checkbox(
                     LauncherCheckboxId::BuildingProductionQueue
                     | LauncherCheckboxId::OriginalAi
@@ -566,8 +566,6 @@ impl LauncherOptionsLayout {
                     | LauncherCheckboxId::CustomEndGameMovie
                     | LauncherCheckboxId::HdMapPreviews,
                 ) => false,
-                #[cfg(target_os = "android")]
-                Setting::Checkbox(LauncherCheckboxId::Ra2Mode) => false,
                 _ => true,
             })
             .collect();
@@ -937,6 +935,12 @@ impl OptionsDialogState {
                     E::ZoomSelected,
                 )
             }
+            LauncherComboId::Antialiasing => LauncherList::new(
+                crate::ui::main_menu_dialogs::options::Antialiasing::choices(),
+                &v.antialiasing,
+                |mode| mode.label(),
+                E::AntialiasingSelected,
+            ),
             LauncherComboId::ColorVision => LauncherList::new(
                 ColorVisionMode::choices(),
                 &v.color_vision,
@@ -954,24 +958,6 @@ impl OptionsDialogState {
                 &v.hd_look,
                 |look| look.label(),
                 E::HdLookSelected,
-            ),
-            LauncherComboId::Kratos => LauncherList::new(
-                super::kratos_choices(),
-                &v.kratos,
-                |s| super::kratos_label(*s),
-                E::KratosSelected,
-            ),
-            LauncherComboId::Npatch => LauncherList::new(
-                super::npatch_choices(),
-                &v.npatch,
-                |s| super::npatch_label(*s),
-                E::NpatchSelected,
-            ),
-            LauncherComboId::Phobos => LauncherList::new(
-                super::phobos_choices(),
-                &v.phobos,
-                |s| super::phobos_label(*s),
-                E::PhobosSelected,
             ),
             LauncherComboId::Display => {
                 let label = |target: &DisplayTarget| match target {
@@ -1539,55 +1525,64 @@ mod tests {
     }
 
     #[test]
-    fn launcher_extensions_align_each_group_and_keep_dropdowns_clear() {
-        use LauncherComboId::{HdLook, Kratos, Npatch, Phobos};
+    fn launcher_extensions_keep_only_the_vera_controls() {
+        use LauncherComboId::HdLook;
 
-        for (w, h) in [(800, 600), (1920, 1080)] {
-            let layout = LauncherOptionsLayout::responsive(w, h, Category::Extensions);
-            let [kratos, npatch, phobos, hd] =
-                [Kratos, Npatch, Phobos, HdLook].map(|id| layout.combo_rect(id).unwrap());
-            assert_eq!((npatch.x, npatch.w), (phobos.x, phobos.w));
-            assert_eq!((kratos.x, kratos.w), (hd.x, hd.w));
-            assert_eq!((npatch.y, npatch.w), (kratos.y, kratos.w));
-            assert!(npatch.x + npatch.w < kratos.x);
-            assert!(npatch.y + npatch.h < phobos.y);
+        for (width, height) in [(800, 600), (1920, 1080)] {
+            let layout = LauncherOptionsLayout::responsive(width, height, Category::Extensions);
+            let hd = layout.combo_rect(HdLook).unwrap();
             let checks: Vec<_> = layout
                 .settings()
-                .filter_map(|(setting, rect)| {
-                    matches!(setting, Setting::Checkbox(_)).then_some(rect)
+                .filter_map(|(setting, rect)| match setting {
+                    Setting::Checkbox(_) => Some(rect),
+                    Setting::List(id) => {
+                        assert_eq!(id, HdLook);
+                        None
+                    }
+                    _ => panic!("unexpected setting on Extensions: {setting:?}"),
                 })
                 .collect();
             assert_eq!(checks.len(), 4 + usize::from(cfg!(target_os = "android")));
             for rect in checks {
                 assert_eq!((rect.x, rect.w), (hd.x, hd.w));
-                assert!(npatch.y <= rect.y && rect.y + rect.h < hd.y);
+                assert!(rect.y + rect.h < hd.y);
             }
 
-            for (id, face) in [
-                (Kratos, kratos),
-                (Npatch, npatch),
-                (Phobos, phobos),
-                (HdLook, hd),
-            ] {
-                let mut dialog = state();
-                dialog.select_category(Category::Extensions);
-                dialog.values.hd_look_available = true;
+            let mut dialog = state();
+            dialog.select_category(Category::Extensions);
+            dialog.values.hd_look_available = true;
+            dialog.shell_mouse_down(hd.x + hd.w / 2, hd.y + hd.h / 2, &layout);
+            let popup = dialog.shell_popup(&layout).unwrap();
+            assert_eq!(popup.combo, HdLook);
+            assert!(popup.rect.y + popup.rect.h <= layout.status_help.y);
+            let first = popup.row_rect(0);
+            dialog.shell_mouse_down(first.x + 2, first.y + 2, &layout);
+            assert!(dialog.shell_popup(&layout).is_none());
+            assert_eq!(dialog.drain_output().events.len(), 1);
+        }
+    }
+
+    #[test]
+    fn enhancements_antialiasing_menu_selects_smaa_and_fxaa() {
+        use crate::ui::main_menu_dialogs::options::Antialiasing;
+
+        for (width, height) in [(640, 480), (1920, 1080)] {
+            let layout = LauncherOptionsLayout::responsive(width, height, Category::Enhancements);
+            let face = layout.combo_rect(LauncherComboId::Antialiasing).unwrap();
+            assert!(face.y + face.h <= layout.status_help.y);
+            let mut dialog = state();
+            dialog.select_category(Category::Enhancements);
+            for (row, mode) in [(2, Antialiasing::Smaa1x), (1, Antialiasing::Fxaa)] {
                 dialog.shell_mouse_down(face.x + face.w / 2, face.y + face.h / 2, &layout);
                 let popup = dialog.shell_popup(&layout).unwrap();
-                assert_eq!(popup.combo, id);
-                assert!(popup.rect.y + popup.rect.h <= layout.status_help.y);
-                for (other, rect) in layout.settings() {
-                    if other != Setting::List(id) {
-                        assert!(
-                            disjoint(popup.rect, rect),
-                            "{id:?} dropdown overlaps {other:?}"
-                        );
-                    }
-                }
-                let first = popup.row_rect(0);
-                dialog.shell_mouse_down(first.x + 2, first.y + 2, &layout);
-                assert!(dialog.shell_popup(&layout).is_none());
-                assert_eq!(dialog.drain_output().events.len(), 1);
+                assert_eq!(popup.combo, LauncherComboId::Antialiasing);
+                let row = popup.row_rect(row);
+                dialog.shell_mouse_down(row.x + 2, row.y + row.h / 2, &layout);
+                assert_eq!(dialog.values.antialiasing, mode);
+                assert_eq!(
+                    dialog.drain_output().events,
+                    [LauncherOptionsEvent::AntialiasingSelected(mode)]
+                );
             }
         }
     }

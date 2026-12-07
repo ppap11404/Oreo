@@ -131,25 +131,18 @@ pub(crate) type AgreedIni =
     std::collections::BTreeMap<&'static str, std::collections::BTreeMap<&'static str, String>>;
 
 /// The VERA.INI keys whose values a launcher's network match plays and its
-/// rules digest covers: the launch settings (Ares, Kratos, NPatch, Phobos, RA2
-/// Mode)
+/// rules digest covers: the legacy Ares and edition markers
 /// and the player's own rule switches that match plays (`cncnet::start_spawn`,
 /// which leaves the Building Production Queue and Original AI off). A new
 /// VERA.INI setting that changes the digest is named here in the same change.
 pub(crate) fn agreed_ini(
     ares: crate::util::ares_launch::AresSetting,
-    kratos: crate::util::kratos_launch::KratosSetting,
-    npatch: crate::util::npatch_launch::NpatchSetting,
-    phobos: crate::util::phobos_launch::PhobosSetting,
     ra2: bool,
     personal: &crate::rules::personal_rules::PersonalRules,
 ) -> AgreedIni {
     let yes_no = |on: bool| if on { "yes" } else { "no" }.to_owned();
     let vera = std::collections::BTreeMap::from([
         ("Ares", ares.ini_value().to_owned()),
-        ("Kratos", kratos.ini_value().to_owned()),
-        ("NPatch", npatch.ini_value().to_owned()),
-        ("Phobos", phobos.ini_value().to_owned()),
         ("RA2Mode", yes_no(ra2)),
         ("TerrainDeformation", yes_no(personal.terrain_deformation())),
         ("SuperweaponLimit", personal.superweapon_limit().to_string()),
@@ -386,24 +379,28 @@ mod tests {
         assert!(ra2.json().contains(r#""ini_roots_stock":true,"ra2":true,"#));
     }
 
-    /// The agreed INI is always present in production, defaults included, so
-    /// a launcher can copy the host's Phobos setting. It is part of the v2
-    /// form; a stock game with the setting left out still names it.
     #[test]
-    fn the_production_ini_names_the_phobos_setting() {
+    fn fixed_extensions_only_appear_as_effective_rules() {
         let mut settings = settings();
+        settings.kratos = true;
+        settings.npatch = true;
+        settings.npatch_fixes = true;
+        settings.phobos = true;
         settings.ini = agreed_ini(
-            crate::util::ares_launch::AresSetting::Auto,
-            crate::util::kratos_launch::KratosSetting::Auto,
-            crate::util::npatch_launch::NpatchSetting::Auto,
-            crate::util::phobos_launch::PhobosSetting::Auto,
+            crate::util::ares_launch::AresSetting::On,
             false,
             &crate::rules::personal_rules::PersonalRules::default(),
         );
         let parts = RulesParts::new(Vec::new(), settings, None);
         assert_eq!(parts.v, 2);
         let value: serde_json::Value = serde_json::from_str(&parts.json()).unwrap();
-        assert_eq!(value["settings"]["ini"]["VERA"]["Phobos"], "Auto");
+        let settings = &value["settings"];
+        for key in ["kratos", "npatch", "npatch_fixes", "phobos"] {
+            assert_eq!(settings[key], true);
+        }
+        for key in ["Kratos", "NPatch", "Phobos"] {
+            assert!(settings["ini"]["VERA"].get(key).is_none());
+        }
     }
 
     /// Each of the player's own rule switches (`PersonalRules`, which the

@@ -1728,7 +1728,7 @@ impl AresEMPulseRules {
 /// `.CloudHeight` -1, `.DebrisMin`/`.DebrisMax` 0 and
 /// `.RadarOutageAffects` none. The four lists are NullableVectors: `None`
 /// falls back to the `[General]` list, `Some` replaces it (even empty).
-#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct AresLightningRules {
     /// `Lightning.Duration` (+0x14), else `LightningStormDuration=`.
     pub(crate) duration: Option<i32>,
@@ -1755,6 +1755,9 @@ pub(crate) struct AresLightningRules {
     /// `Lightning.BoltExplosion` (Nullable<AnimTypeClass*> +0x50), else
     /// `WeatherConBoltExplosion=`; `Some(None)` is an explicit none.
     pub(crate) bolt_explosion: Option<Option<String>>,
+    /// VERA's optional weapon detonated at each ground strike.
+    #[serde(default)]
+    pub(crate) weapon: Option<String>,
     /// `Lightning.Clouds`, `.Bolts`, `.Debris` (+0x58, +0x68, +0x78), else
     /// `WeatherConClouds=`, `WeatherConBolts=`, `MetallicDebris=`.
     pub(crate) clouds: Option<Vec<String>>,
@@ -1765,6 +1768,32 @@ pub(crate) struct AresLightningRules {
     pub(crate) sounds: Option<Vec<String>>,
     /// `Lightning.RadarOutageAffects` (+0x98): the Houses the blackout hits.
     pub(crate) radar_outage_affects: crate::rules::superweapon_targeting::HouseMask,
+}
+
+impl std::hash::Hash for AresLightningRules {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.duration.hash(state);
+        self.hit_delay.hash(state);
+        self.scatter_delay.hash(state);
+        self.scatter_count.hash(state);
+        self.separation.hash(state);
+        self.cloud_height.hash(state);
+        self.radar_outage.hash(state);
+        self.debris_min.hash(state);
+        self.debris_max.hash(state);
+        self.print_text.hash(state);
+        self.ignore_lightning_rod.hash(state);
+        self.bolt_explosion.hash(state);
+        self.clouds.hash(state);
+        self.bolts.hash(state);
+        self.debris.hash(state);
+        self.sounds.hash(state);
+        self.radar_outage_affects.hash(state);
+        if let Some(weapon) = &self.weapon {
+            b"lightning-weapon".hash(state);
+            weapon.hash(state);
+        }
+    }
 }
 
 /// VERA's bound on `Lightning.ScatterCount=`: the tries a scattered cloud
@@ -1796,6 +1825,7 @@ impl Default for AresLightningRules {
             print_text: None,
             ignore_lightning_rod: false,
             bolt_explosion: None,
+            weapon: None,
             clouds: None,
             bolts: None,
             debris: None,
@@ -1842,6 +1872,9 @@ impl AresLightningRules {
         if reads.bolt_explosion.is_some() {
             self.bolt_explosion = reads.bolt_explosion;
         }
+        if let Some(weapon) = reads.weapon {
+            self.weapon = weapon;
+        }
         if let Some(mask) = crate::rules::superweapon_targeting::HouseMask::read_ares(
             section,
             "Lightning.RadarOutageAffects",
@@ -1865,6 +1898,7 @@ impl AresLightningRules {
 /// names are skipped, `<default>` unsets a list).
 #[derive(Debug, Default)]
 pub(crate) struct AresLightningReads {
+    pub(crate) weapon: Option<Option<String>>,
     pub(crate) bolt_explosion: Option<Option<String>>,
     pub(crate) lists: Option<[Option<Vec<String>>; 4]>,
 }

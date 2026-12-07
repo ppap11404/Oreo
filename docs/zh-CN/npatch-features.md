@@ -14,7 +14,7 @@ lang: zh-CN
 
 `[General] VehicleParachute=` 为空投的非步兵选择伞盖，未设置时回退到 `Parachute=`；步兵仍用 `Parachute=`。该名称沿用既有的动画引用与资产加载所有者，包括空层保留与 `none` 清除。依据是 NPSE 2.0 #359 的 ReadGeneral（`0xC31005..0xC31017`）与 ObjectClass::Paradrop（`0x5F5ADD`、`0xC2B0E4`、`0xC2FA75`、`0xC2F939`），来自[作者提供的发布网盘](https://zhytat.ysepan.com/)。伞降炸弹及其 `IsBomb=` 分支不在当前伞降下降实现之内。
 
-SuperWeaponType 的 `Action=` 命名为 `NewIronCurtain`、`NewChronoSphere` 或 `NewChronoWarp` 时按原样保留。NPatch Extended ext173 在 `0x474F2E` 把 `ReadAction474EE0` 的尾部替换为跳到 `0xB93E00` 自有表的指令，并接受这些名称；释放查找匹配同一字符串，若按原版的 `None` 回退，会让图标在单元格 (0,0) 处发射并消耗充能。该名称同时是 NPatch 功能键，因此 `NPatch=Off` 与 `[General] NPatch=no` 会丢弃它，原版对局保持 `None`。光标使用原版 IronCurtain/Chronosphere 帧；NPatch 的动画光标帧不在 YR 的鼠标形状图集内，仍是残余。
+SuperWeaponType 的 `Action=` 命名为 `NewIronCurtain`、`NewChronoSphere` 或 `NewChronoWarp` 时按原样保留。NPatch Extended ext173 在 `0x474F2E` 把 `ReadAction474EE0` 的尾部替换为跳到 `0xB93E00` 自有表的指令，并接受这些名称；释放查找匹配同一字符串，若按原版的 `None` 回退，会让图标在单元格 (0,0) 处发射并消耗充能。光标使用原版 IronCurtain/Chronosphere 帧；NPatch 的动画光标帧不在 YR 的鼠标形状图集内，仍是残余。
 
 逐建筑的 `AIPlanningCount=` 在种子选择前重复合适的基地计划候选（`0x5056C1 → 0xC2C331`）。读取器只存一个字节；原生有符号循环比较会重复 1–127 次，而零和高位计数只保留一项。既有规划器与 RNG 所有者负责产生的候选向量。
 
@@ -68,7 +68,7 @@ Sidebar.MixFileIndex=5
 
 这些不是 NPatch 的别名：Ares 开启时按同样的键读取；两个扩展都关闭时一个也不读，保留原版路径。`Sidebar.MixFileIndex=4` 加载 `sidec04.mix`，`5` 加载 `sidec05.mix`，以此类推；未写时使用该阵营的初始化值（Side 3 及之后为尤里行）。不再有 NPatch 的 `Fourth*`、`FourthLoad`、`[Maximums] _StillUseYuriUI`、EVAMD `Fourth=`、S04/MP04 或 `sidec04` 默认回退；需要非原版文件或颜色时，在该阵营的 Ares 节里直接写对应键。
 
-`NPatch=yes`、启动设置 **On**，或任意一个 NPatch 专属键会开启额外阵营读取器。仅有 Ares SideExt 键不会开启 NPatch，因此 Ares mod 不会被误判为 NPatch。
+新对局会启用额外阵营读取器。
 
 NPatch 只补 Ares 没有的选项：
 

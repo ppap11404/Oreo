@@ -1,6 +1,6 @@
 ---
 layout: default
-title: "可选的 Phobos 兼容性"
+title: "Phobos 兼容性"
 lang: zh-CN
 ---
 
@@ -10,12 +10,9 @@ lang: zh-CN
 
 VERA20K 为一部分 Phobos 扩展提供 Rust 原生行为。它不加载 Phobos DLL，并且不支持一般 mod。
 
-本页和扩展页标题里的“可选”只表示运行时可由 Phobos 开关关闭，不是移植状态。
-
 <a id="the-phobos-switch"></a>
-## Phobos开关
 
-有八项这样的扩展存在于每个构建中，发布构建也不例外；当游戏规则、模式或地图含有它们的某个键时，它们就会参与。这样的键会为该游戏开启 Phobos，如同加载 Phobos.dll；游戏日志会点名它，例如 `Phobos plays in this game: [GlobalControls] ForbidParallelAIQueues.Building is a Phobos key`。`AllowParallelAIQueues`（Ares 也会读取）不会开启这两个扩展中的任何一个。原版数据不含这样的键，因此原版游戏按原版运行。存档、回放和在线对局中的每个玩家都从相同的规则、模式和地图得到同一答案（[Networking](Networking.md)）。这八项是：
+所有新对局固定启用已实现的 Phobos 功能。旧的启动配置 `[VERA] Phobos=` 和规则配置 `[General] Phobos=` 对新对局不生效。读取存档时采用存档记录的规则。
 
 - [Parallel AI queue limits](phobos-parallel-ai-queues.md)
 - [Skirmish AI dehardcoding](phobos-ai-dehardcode.md)
@@ -28,26 +25,7 @@ VERA20K 为一部分 Phobos 扩展提供 Rust 原生行为。它不加载 Phobos
   `NoQueueUpToEnter.BoardDistance=` 默认 384 leptons）。在 `[General]` 设置默认值，
   也可在运输载具的类型段覆盖。步兵和车辆到达装车范围后即可上车。
 
-其余部分尚未移植，因此没有构建包含它。它的代码仍位于 `cfg(feature = "phobos")` 之后，而它已不再是 Cargo 特性；每个部分在移植时都会进入所有构建，并位于 Phobos 开关之后。该开关沿用 NPatch 的三层：上面的键、游戏数据总开关，以及启动设置。
-
-```ini
-[General]
-Phobos=yes
-```
-
-`[General] Phobos=` 是数据总开关。`yes` 即使没有 Phobos 键，也会启用每个构建都包含的 Phobos 部分及其默认值；`no` 即使有键也保持关闭；缺省时由键决定。该键只是普通读取，因此它本身的存在从不会开启 Phobos；当它作出决定时，日志会点名决定的输入。
-
-**选项 → 游戏选项 → 扩展 → Phobos**（VERA.INI 的 `[VERA] Phobos=`）是整个启动更强、更外层的答案：**开启**会启用每个这样的部分及其默认值，**关闭**一律不启用，因此 Phobos 模组会按原版游戏读取，**自动**（默认）把答案留给数据。处理后的规则会携带该设置及读取结果，因此存档、回放和每个对端都会得到同一答案，实际生效的开关也属于联网协议的一部分（`settings.phobos`、约定 INI 中的 `[VERA] Phobos=`）。开启只会作用于每个构建都编译的部分：仍位于构建特性之后的代码不会询问该开关。
-
-Phobos 独立于 Ares 和 NPatch，两者都不需要，因为它们都存在于每个构建中，并由游戏数据开启（[Ares](ares.md)、[NPatch](npatch.md)）。每个已实现的 Phobos 链在 Ares 或 NPatch 参与、或其他功能被编译进来时都必须继续工作——兼容性规则和两个扩展触及同一原生位点的模式见 [NPatch](npatch.md#cross-extension-compatibility)。
-
-Phobos 版本在比赛期间的窗口标题、启动日志和战术视图右上角绘制的版本描述中标识自己。该描述是 Phobos 自己的文本：产品名称、版本和构建类型警告与 `Phobos.version.h` 派生它们完全相同，因此 Phobos 构建会打印
-
-```
-Phobos v0.5.0.0-alpha1. Please test the build before shipping.
-```
-
-黑底红字，距离视图右边缘十个像素 — 与 Phobos 的 `GScreenClass::DrawText` 钩子相同的字符串、位置和颜色。保存保留构建功能，并且无法在其他模式下加载，即使具有相同的原版 INI。
+下列索引列出 VERA20K 已实现的行为。
 
 ## 扩展页面索引
 

@@ -132,7 +132,7 @@ impl FamilyPage {
     /// menu it opened with.
     pub(crate) fn nodes(self, campaign: &CampaignMenu) -> vera20k_gui::NodeSpec {
         match self {
-            Self::MainMenu => crate::ui::main_menu_shell::nodes(crate::util::ra2_launch::enabled()),
+            Self::MainMenu => crate::ui::main_menu_shell::nodes(),
             Self::Campaign => crate::ui::campaign_shell::nodes(campaign),
             _ => self.spec().nodes(),
         }

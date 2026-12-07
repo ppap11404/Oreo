@@ -458,7 +458,7 @@ fn extension_constraints(
     owner: InternedId,
     policy: crate::rules::superweapon_targeting::AresSuperWeaponTargetingState,
     manual: bool,
-    lightning_capacity: i32,
+    rules: &RuleSet,
 ) -> bool {
     let Some(house) = houses.get(&owner) else {
         return false;
@@ -474,8 +474,10 @@ fn extension_constraints(
         crate::rules::superweapon_targeting::AutomaticConstraintObservations {
             // The native IsActive byte (`0x0053A100`); under VERA's
             // `LightningStormMaxConcurrent=`, that many storms rage.
-            lightning_storm_active: lightning_storm.count_raging() >= lightning_capacity,
-            dominator_active: super::psychic_dominator::active(psychic_dominator),
+            lightning_storm_active: lightning_storm.count_raging()
+                >= rules.general.lightning_storm_max_concurrent,
+            dominator_active: psychic_dominator.occupied()
+                >= rules.general.psychic_dominator_max_concurrent,
             last_building_attack_frame: house.strategy_emergency().last_building_attack_frame(),
             frame: binary_frame as i32,
             power_output: power.map_or(0, |power| power.total_output()),
@@ -556,7 +558,7 @@ pub(super) fn fire_extension_automatic(
         owner,
         policy,
         manual,
-        rules.general.lightning_storm_max_concurrent,
+        rules,
     ) {
         return false;
     }
@@ -1876,7 +1878,7 @@ fn psychic_dominator_target(
     rules: &RuleSet,
     owner: InternedId,
 ) -> Option<(u16, u16)> {
-    if super::psychic_dominator::active(psychic_dominator) {
+    if psychic_dominator.occupied() >= rules.general.psychic_dominator_max_concurrent {
         return None;
     }
     houses.get(&owner)?.enemy_house()?;

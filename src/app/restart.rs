@@ -1,5 +1,5 @@
 //! Starting the game again once this copy has shut down, for a change that
-//! only a fresh start applies: the active mod or game edition.
+//! only a fresh start applies: the active mod.
 //!
 //! The screen that asks for it keeps the request with the process's exit
 //! (`ProcessExit::ask_restart`); the event loop's end hands it to
@@ -20,9 +20,6 @@ use std::process::Command;
 pub enum Restart {
     /// The Mods page kept a new mod choice.
     Mod,
-    /// The main menu switched the game edition: use the saved edition
-    /// instead of repeating a launch's `-ra2` override.
-    Edition,
 }
 
 /// The last act of a copy that shut down in the ordinary way and asked for
@@ -62,10 +59,6 @@ fn command(
         Restart::Mod => {
             crate::app::mods::take_switch(args).map_or_else(|_| Vec::new(), |(_, rest)| rest)
         }
-        Restart::Edition => args
-            .into_iter()
-            .filter(|arg| !arg.eq_ignore_ascii_case("-ra2"))
-            .collect(),
     };
     let mut command = match package {
         // The app bundle: a new copy, brought forward, while this one is
@@ -88,18 +81,6 @@ fn command(
 #[cfg(all(test, tests_app))]
 mod tests {
     use super::*;
-
-    #[test]
-    fn edition_restart_removes_only_the_ra2_override() {
-        let args = ["-Ra2", "--mod", "Winter War", "-WIN", "-ra2"]
-            .map(Into::into)
-            .to_vec();
-        let next = command(Restart::Edition, args, None, "/games/vera20k".into());
-        assert_eq!(
-            next.get_args().collect::<Vec<_>>(),
-            ["--mod", "Winter War", "-WIN"]
-        );
-    }
 
     /// A copy started with `--mod` must not hand the switch on: it would win
     /// over the choice the Mods page just kept.

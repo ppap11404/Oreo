@@ -312,6 +312,12 @@ impl RuleSet {
                 quick_boarding.hash(&mut hasher);
             }
         }
+        if self.general.psychic_dominator_max_concurrent != 1 {
+            b"psychic-dominator-max-concurrent".hash(&mut hasher);
+            self.general
+                .psychic_dominator_max_concurrent
+                .hash(&mut hasher);
+        }
         if self.ares {
             b"ares-side-defaults-v1".hash(&mut hasher);
             b"ares-super-availability-v1".hash(&mut hasher);

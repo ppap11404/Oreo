@@ -42,3 +42,35 @@ check refuses.
 Code: `sim::superweapon::lightning_storm` (`LightningStorm::more`, `reserve_slot`,
 `process_one`) and the cap read in `rules::ruleset::general`
 (`LightningStormMaxConcurrent`, default 1, clamped to `1..=20`).
+
+
+## Psychic Dominators and bolt weapons
+
+Maps and mods can raise the Psychic Dominator limit separately. Both limits
+default to 1 and accept values from 1 to 20. Each Dominator has its own launching
+house, target, deferment, and animations. A storm and a Dominator can run
+together in either launch order. The storm takes priority for the shared map
+tint while it rages.
+
+```ini
+[General]
+LightningStormMaxConcurrent=2
+PsychicDominatorMaxConcurrent=2
+
+[LightningStormSpecial]
+Lightning.Weapon=StormBolt
+
+[WeaponTypes]
+900=StormBolt
+
+[StormBolt]
+Damage=150
+Projectile=Invisible
+Warhead=IonWH
+```
+
+On an Ares-style Lightning Storm superweapon, `Lightning.Weapon` detonates
+the named weapon at each ground strike and credits the storm's house. The
+normal lightning hit still runs. Set `SW.Damage=0` to use only the configured
+weapon's damage. Omit `Lightning.Weapon` to keep the normal strike alone.
+The weapon reference may also be cleared by setting it to `none`.

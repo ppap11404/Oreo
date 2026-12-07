@@ -959,10 +959,15 @@ impl RuleSet {
         self.npatch_fixes = fixes;
     }
 
-    /// VERA: whether this game plays RA2 Mode (docs/en/ra2-mode.md): original
-    /// Red Alert 2's rules where they differ from Yuri's Revenge. Sim and
-    /// rules read this one answer; app, asset and INI-root code read the
-    /// launch's choice (`util::ra2_launch`) it comes from.
+    /// Playing builds always use Yuri's Revenge.
+    #[cfg(not(any(test, feature = "test-support")))]
+    #[inline]
+    pub const fn ra2(&self) -> bool {
+        false
+    }
+
+    /// Historical fixtures can still reproduce original Red Alert 2 behavior.
+    #[cfg(any(test, feature = "test-support"))]
     #[inline]
     pub fn ra2(&self) -> bool {
         self.ra2
@@ -972,7 +977,7 @@ impl RuleSet {
     /// TiberiumShortScan=`, or in RA2 Mode `[AI] TiberiumNearScan=`, which
     /// game.exe's Mission_Harvest reads in its place (`0x00702988..`).
     pub fn tiberium_short_scan(&self) -> i32 {
-        if self.ra2 {
+        if self.ra2() {
             self.tiberium_near_scan
         } else {
             self.general.tiberium_short_scan
@@ -983,7 +988,7 @@ impl RuleSet {
     /// TiberiumLongScan=`, or in RA2 Mode `[AI] TiberiumFarScan=`
     /// (`0x0070270C`, `0x007027E9`).
     pub fn tiberium_long_scan(&self) -> i32 {
-        if self.ra2 {
+        if self.ra2() {
             self.tiberium_far_scan
         } else {
             self.general.tiberium_long_scan

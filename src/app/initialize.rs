@@ -405,7 +405,7 @@ impl App {
                 }
                 Ok(config)
             });
-        let mut game_config = startup_asset_or_error(game_config, &mut main_menu_shell_error);
+        let game_config = startup_asset_or_error(game_config, &mut main_menu_shell_error);
         if let Some(config) = &game_config {
             crate::render::vxl_raster::configure_game_vxl_light(config.graphics.voxel_lighting);
             let maps_dir = config.paths.downloaded_maps_dir();
@@ -446,17 +446,6 @@ impl App {
                 options_load.startup_shell_screen,
             )
         });
-        // RA2 mode holds for the whole launch, as the mod does: the `-ra2`
-        // switch or the saved edition, before any archive or CSF opens.
-        if let Some(config) = game_config.as_mut() {
-            config.use_ra2_mode(
-                options_profile.ra2_mode()
-                    && !cfg!(all(target_arch = "wasm32", target_os = "unknown")),
-            );
-        }
-        if crate::util::ra2_launch::enabled() {
-            log::info!("RA2 mode for this start");
-        }
         personal_rules.set_terrain_deformation(options_profile.terrain_deformation());
         personal_rules.set_superweapon_limit(i32::from(options_profile.superweapon_limit()));
         personal_rules.set_building_production_queue(options_profile.building_production_queue());
@@ -464,33 +453,8 @@ impl App {
         personal_rules.set_wasm_budget(options_profile.wasm_budget());
         let ares_setting = crate::util::ares_launch::GAME_ARES_SETTING;
         log::info!("Ares compatibility enabled");
-        // The Kratos setting holds for the whole launch too; the rules the
-        // manager selects carry it into every game (`RuleSet::kratos`).
-        let kratos_setting = options_profile.kratos();
-        if kratos_setting != crate::util::kratos_launch::KratosSetting::Auto {
-            log::info!(
-                "Kratos setting for this start: {}",
-                kratos_setting.ini_value()
-            );
-        }
-        // The NPatch setting holds for the whole launch too; the rules the
-        // manager selects carry it into every game (`RuleSet::npatch`).
-        let npatch_setting = options_profile.npatch();
-        if npatch_setting != crate::util::npatch_launch::NpatchSetting::Auto {
-            log::info!(
-                "NPatch setting for this start: {}",
-                npatch_setting.ini_value()
-            );
-        }
-        // The Phobos setting holds for the whole launch too; the rules the
-        // manager selects carry it into every game (`RuleSet::phobos`).
-        let phobos_setting = options_profile.phobos();
-        if phobos_setting != crate::util::phobos_launch::PhobosSetting::Auto {
-            log::info!(
-                "Phobos setting for this start: {}",
-                phobos_setting.ini_value()
-            );
-        }
+        let extension_setting = crate::util::extension_setting::GAME_EXTENSION_SETTING;
+        log::info!("Phobos, Kratos and NPatch compatibility enabled");
         // Before the first CSF load below, which layers this language over it.
         crate::i18n::init(
             game_config
@@ -514,11 +478,11 @@ impl App {
             .as_ref()
             .map(|config| config.ini.clone())
             .unwrap_or_default();
-        let (resources, ares_setting, kratos_setting) = mods.select_resources(
+        let (resources, ares_setting, _) = mods.select_resources(
             &base_ini,
             startup_options.media_archive_mode,
             ares_setting,
-            kratos_setting,
+            extension_setting,
         );
         // VERARULES.INI is no longer read: a file that still holds settings
         // is named once the main menu is up, in the language just chosen.
@@ -745,9 +709,6 @@ impl App {
                 quickplay_allowed,
                 resources,
                 ares_setting,
-                kratos_setting,
-                npatch_setting,
-                phobos_setting,
             )
         };
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
@@ -777,9 +738,6 @@ impl App {
         quickplay_allowed: bool,
         resources: crate::util::mod_definition::ResourceConfig,
         ares_setting: crate::util::ares_launch::AresSetting,
-        kratos_setting: crate::util::kratos_launch::KratosSetting,
-        npatch_setting: crate::util::npatch_launch::NpatchSetting,
-        phobos_setting: crate::util::phobos_launch::PhobosSetting,
     ) -> Result<InitializationStep> {
         let crate::app::renderer_state::RendererParts {
             batch_renderer,
@@ -813,10 +771,11 @@ impl App {
             )
         });
         // This is the game the launch plays (`util::ares_launch`).
+        let extension_setting = crate::util::extension_setting::GAME_EXTENSION_SETTING;
         if let Some(assets) = &mut startup_asset_manager {
-            assets.set_kratos_setting(kratos_setting);
-            assets.set_npatch_setting(npatch_setting);
-            assets.set_phobos_setting(phobos_setting);
+            assets.set_kratos_setting(extension_setting);
+            assets.set_npatch_setting(extension_setting);
+            assets.set_phobos_setting(extension_setting);
             assets.open_for_play();
         }
         // Native process startup seeds Scenario before the MPModes loader. The
@@ -939,9 +898,9 @@ impl App {
             .with_mod_name(mods.active.as_ref().map(|active| active.folder.clone()))
             .with_personal_rules(personal_rules)
             .with_ares_setting(ares_setting)
-            .with_kratos_setting(kratos_setting)
-            .with_npatch_setting(npatch_setting)
-            .with_phobos_setting(phobos_setting);
+            .with_kratos_setting(extension_setting)
+            .with_npatch_setting(extension_setting)
+            .with_phobos_setting(extension_setting);
             let strings = crate::app::strings::Strings::new(startup_csf);
             let (startup_rules, startup_rules_projection) = startup_asset_manager
                 .as_ref()

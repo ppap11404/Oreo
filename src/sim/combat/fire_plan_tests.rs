@@ -69,6 +69,7 @@ fn an_entry_after_a_burnt_first_bullet_takes_its_own_id() {
             speed: 100,
             target_on_bridge: false,
             ares_nuke_sw: None,
+            nuke_owner: None,
         },
     };
     let native = ProjectileSpec {

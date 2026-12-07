@@ -39,10 +39,8 @@ pub(crate) fn launcher_values_from_profile(
 ) -> LauncherOptionsValues {
     let mut values = LauncherOptionsValues {
         sidebar: profile.sidebar(),
-        kratos: profile.kratos(),
-        npatch: profile.npatch(),
-        phobos: profile.phobos(),
         color_vision: profile.color_vision(),
+        antialiasing: profile.antialiasing(),
         // Without an HD art pack the list shows Off whatever was saved.
         hd_look: crate::ui::main_menu_dialogs::options::HdLook::from_on(
             profile.hd_art_on() && crate::render::hd_art::pack_available(),
@@ -131,12 +129,10 @@ pub(crate) fn dispatch_launcher_preview_event(
         E::SidebarSelected(size) => settings.choose_sidebar(size),
         // Read at start, as the mod is: this launch keeps the setting it
         // opened its files with.
-        E::KratosSelected(setting) => settings.choose_kratos(setting),
-        E::PhobosSelected(setting) => settings.choose_phobos(setting),
-        E::NpatchSelected(setting) => settings.choose_npatch(setting),
         // The final-frame pass reads the profile every frame; no atlas or
         // ramp has to be rebuilt.
         E::ColorVisionModeSelected(mode) => settings.choose_color_vision(mode),
+        E::AntialiasingSelected(mode) => settings.choose_antialiasing(mode),
         // The frame reads the switch every frame.
         E::HdLookSelected(look) => settings.show_hd_art(look.is_on()),
         // Applied at once, like Full Screen: the window moves to the picked
@@ -489,28 +485,7 @@ pub(crate) fn dispatch_launcher_parent_result(
 mod tests {
     use super::*;
 
-    /// The Extensions page starts on the retained profile's Phobos value, so
-    /// opening Options never shows Auto for a game whose next start reads On
-    /// or Off.
-    #[test]
-    fn phobos_setting_reaches_the_dialog_from_the_profile() {
-        use crate::util::extension_setting::ExtensionSetting;
 
-        let mut profile = RetailOptionsProfile::default();
-        for setting in [ExtensionSetting::On, ExtensionSetting::Off] {
-            profile.choose_phobos(setting);
-            assert_eq!(
-                launcher_values_from_profile(&profile).phobos,
-                setting,
-                "Phobos={}",
-                setting.ini_value()
-            );
-        }
-    }
-
-    /// Game Controls' Medium Detail shows as High on the page's two-step
-    /// slider, so closing the page must not write a slider nobody moved, even
-    /// when another control changed. The main menu's accept still writes all.
     #[test]
     fn the_in_game_page_writes_only_what_the_player_moved() {
         let mut profile = RetailOptionsProfile::default();

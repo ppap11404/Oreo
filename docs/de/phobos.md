@@ -1,6 +1,6 @@
 ---
 layout: default
-title: "Optionale Phobos-Kompatibilität"
+title: "Phobos-Kompatibilität"
 lang: de
 ---
 
@@ -11,9 +11,8 @@ lang: de
 VERA20K kann teilweise Rust-native Unterstützung für einige Phobos-Erweiterungen einbauen. Es lädt nicht die Phobos-DLL und bietet keine allgemeine Mod-Unterstützung.
 
 <a id="the-phobos-switch"></a>
-## Der Phobos-Schalter
 
-Sieben dieser Erweiterungen sind in jedem Build enthalten, auch im Release-Build, und spielen in einem Spiel, dessen Regeln, Modus oder Karte einen ihrer Schlüssel enthalten. Ein solcher Schlüssel schaltet Phobos für dieses Spiel ein, wie das Laden von Phobos.dll es täte, und das Protokoll des Spiels benennt ihn, z. B. `Phobos plays in this game: [GlobalControls] ForbidParallelAIQueues.Building is a Phobos key`. `AllowParallelAIQueues`, das auch Ares liest, schaltet keine der beiden Erweiterungen ein. Retail-Daten enthalten keinen solchen Schlüssel, daher spielt ein Retail-Spiel wie das Original. Ein Speicherstand, eine Wiedergabe und jeder Spieler in einem Online-Spiel erreichen dieselbe Antwort aus denselben Regeln, demselben Modus und derselben Karte ([Networking](Networking.md)). Die sieben sind:
+Jede neue Partie aktiviert die implementierten Phobos-Funktionen. Frühere Starteinträge `[VERA] Phobos=` und Regeleinträge `[General] Phobos=` werden für neue Partien ignoriert. Beim Laden gelten die Regeln des Spielstands.
 
 - [Parallel AI queue limits](phobos-parallel-ai-queues.md)
 - [Skirmish AI dehardcoding](phobos-ai-dehardcode.md)
@@ -23,26 +22,7 @@ Sieben dieser Erweiterungen sind in jedem Build enthalten, auch im Release-Build
 - [Airstrike flare](phobos-airstrike-flare.md)
 - [Eignung für Luftangriffsziele](phobos-airstrike-targets.md)
 
-Der Rest ist noch nicht portiert, daher hat ihn kein Build. Sein Code liegt weiterhin hinter `cfg(feature = "phobos")`, was keine Cargo-Funktion mehr ist; jedes Stück wandert beim Portieren in jeden Build hinter den Phobos-Schalter. Dieser Schalter hat die drei Ebenen von NPatch: die Schlüssel oben, den Datenhauptschalter des Spiels und die Starteinstellung.
-
-```ini
-[General]
-Phobos=yes
-```
-
-`[General] Phobos=` ist der Datenhauptschalter. `yes` spielt die Phobos-Stücke, die jeder Build enthält, einschließlich ihrer Standardwerte, auch wenn kein Phobos-Schlüssel vorhanden ist; `no` hält sie ausgeschaltet, auch wenn einer vorhanden ist; fehlt er, entscheiden die Schlüssel. Der Schlüssel wird nur gelesen; sein bloßes Vorhandensein schaltet Phobos nie ein, und das Protokoll benennt die entscheidende Eingabe.
-
-**Optionen → Spieloptionen → Erweiterungen → Phobos** (`[VERA] Phobos=` in VERA.INI) ist die stärkere äußere Antwort für einen ganzen Start: **Ein** spielt jedes solche Stück, seine Standardwerte eingeschlossen, **Aus** spielt keines, sodass ein Phobos-Mod wie das Originalspiel gelesen wird, und **Auto**, der Standard, überlässt die Antwort den Daten. Die verarbeiteten Regeln tragen die Einstellung und die Passlesung, sodass ein Speicherstand, eine Wiedergabe und jeder Peer dieselbe Antwort entscheiden, und der effektive Schalter ist Teil der Netzwerkvereinbarung (`settings.phobos`, `[VERA] Phobos=` in der vereinbarten INI). **Ein** erreicht nur die Stücke, die jeder Build kompiliert: Code, der noch hinter der Build-Funktion liegt, läuft ohne den Schalter zu fragen.
-
-Phobos ist unabhängig von Ares und NPatch und braucht keines von beiden, da beide in jedem Build enthalten sind und die Spieldaten sie einschalten ([Ares](ares.md), [NPatch](npatch.md)). Jede implementierte Phobos-Kette muss weiterhin funktionieren, wenn Ares oder NPatch spielt oder die anderen Funktionen einkompiliert sind – die Kompatibilitätsregel und das Muster für zwei Erweiterungen, die eine native Site berühren, stehen in [NPatch](npatch.md#cross-extension-compatibility).
-
-Phobos-Builds identifizieren sich im Fenstertitel, im Startprotokoll und in der Build-Beschreibung oben rechts in der taktischen Ansicht während eines Spiels. Diese Beschreibung ist der eigene Text von Phobos: Der Produktname, die Version und die Build-Typ-Warnung werden genau so abgeleitet, wie `Phobos.version.h` sie ableitet, sodass ein Phobos-Build gedruckt wird
-
-```
-Phobos v0.5.0.0-alpha1. Please test the build before shipping.
-```
-
-in Rot auf Schwarz, zehn Pixel vom rechten Rand der Ansicht entfernt – dieselbe Zeichenfolge, dieselbe Stelle und dieselben Farben wie der `GScreenClass::DrawText`-Hook von Phobos. Speicherungen behalten die Build-Fähigkeit und können nicht im anderen Modus geladen werden, selbst mit identischen Retail-INIs.
+Der folgende Index beschreibt das in VERA20K implementierte Verhalten.
 
 Unterstützte Erweiterungen:
 
