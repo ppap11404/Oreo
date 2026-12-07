@@ -1218,7 +1218,8 @@ fn launch_missile(
         origin,
         velocity,
     ) {
-        let bullet = bullet.with_ares_nuke_sw(firing_type);
+        let owner = substrate.entities.get(id).map(|silo| silo.owner());
+        let bullet = bullet.with_ares_nuke_sw(firing_type).with_nuke_owner(owner);
         substrate
             .call_follow_ups
             .admit_bullet(&mut *interner, weapon, bullet_id, bullet);
@@ -1476,6 +1477,146 @@ mod tests {
             .mission_leaf
             .set_building_firing_super_weapon(0);
         (sim, silo)
+    }
+
+    #[test]
+    fn nuke_retains_launch_house_when_silo_is_lost_or_captured() {
+        use crate::sim::projectile::ProjectileDetonationReason;
+        use crate::sim::snapshot::GameSnapshot;
+        use crate::sim::world::FrameEffects;
+
+        let art = IniFile::from_str(ART);
+        let mut ini = crate::sim::arena_fixture::clear_ground_ini(RULES);
+        ini.merge(&IniFile::from_str(
+            "[NAMISL]\nSecondary=NukePayload\n[NukePayload]\nDamage=500\nSpeed=100\
+             \nProjectile=GiantNukeDown\nWarhead=PayloadWH\n\
+             [GiantNukeDown]\nVertical=yes\nAcceleration=1\n\
+             [Warheads]\n1=PayloadWH\n[PayloadWH]\nCellSpread=1\n\
+             Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+             [VehicleTypes]\n0=TESTTANK\n[TESTTANK]\nStrength=100\nArmor=light\nSpeed=4\n",
+        ));
+        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
+        rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art));
+        for (loss_during_ascent, silo_captured) in [(true, false), (false, false), (false, true)] {
+            let target = (15, 15);
+            let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 5);
+            *sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
+            let owner = sim.interner.intern("Russians");
+            let enemy = sim.interner.intern("Americans");
+            let silo = sim
+                .spawn_object_at_height("NAMISL", "Russians", 10, 10, 0, 0, &rules)
+                .unwrap();
+            sim.houses.get_mut(&owner).unwrap().set_nuke_target(target);
+            sim.substrate
+                .entities
+                .get_mut(silo)
+                .unwrap()
+                .mission_leaf
+                .set_building_firing_super_weapon(0);
+            let victim = sim
+                .spawn_object_at_height("TESTTANK", "Americans", target.0, target.1, 0, 0, &rules)
+                .unwrap();
+
+            sim.substrate
+                .entities
+                .get_mut(silo)
+                .unwrap()
+                .mission
+                .set_handler_state(2);
+            mission_missile(
+                &mut sim,
+                silo,
+                &rules,
+                &mut ObjectAiCtx::default(),
+                &mut false,
+            );
+
+            let detonate = |sim: &mut Simulation, projectile_id: u64| {
+                let bullet = sim.projectiles.get(projectile_id).unwrap();
+                let impact = crate::sim::projectile::cell_ground_coord(
+                    sim.map.resolved_terrain.as_ref(),
+                    target.0,
+                    target.1,
+                );
+                let detonation = crate::sim::projectile::ProjectileDetonation {
+                    projectile_id,
+                    source_id: bullet.source_id(),
+                    target: bullet.target(),
+                    impact,
+                    payload: bullet.payload(),
+                    reason: ProjectileDetonationReason::ReachedTarget,
+                };
+                sim.commit_logic_projectile_detonations(
+                    &rules,
+                    None,
+                    &[detonation],
+                    &mut FrameEffects::default(),
+                );
+            };
+
+            let (&carrier, _) = sim.projectiles.iter().next().unwrap();
+            assert_eq!(
+                sim.projectiles.get(carrier).unwrap().nuke_owner(),
+                Some(owner)
+            );
+            if loss_during_ascent {
+                sim.uninit_with_rules(silo, &rules);
+            }
+            detonate(&mut sim, carrier);
+            let (payload, _) = sim
+                .projectiles
+                .iter()
+                .find(|&(&id, _)| id != carrier)
+                .unwrap();
+            let payload = *payload;
+            if silo_captured {
+                sim.change_owner_with_rules(
+                    silo,
+                    enemy,
+                    &rules,
+                    Some(rules.overlay_registry()),
+                    &mut FrameEffects::default(),
+                );
+                assert_eq!(sim.substrate.entities.get(silo).unwrap().owner(), enemy);
+            } else if !loss_during_ascent {
+                sim.uninit_with_rules(silo, &rules);
+            }
+
+            let source = if silo_captured {
+                silo
+            } else {
+                crate::sim::combat::RAD_NO_ATTACKER
+            };
+            assert_eq!(sim.projectiles.get(payload).unwrap().source_id(), source);
+            assert_eq!(
+                sim.projectiles.get(payload).unwrap().nuke_owner(),
+                Some(owner)
+            );
+
+            let bytes = GameSnapshot::save(&sim, 0, 0, "nuke in flight", 0);
+            let mut restored = GameSnapshot::load(&bytes)
+                .unwrap()
+                .restore_checkpoint_map_for_test(
+                    &rules,
+                    rules.overlay_registry(),
+                    sim.map.resolved_terrain.as_ref().unwrap().clone(),
+                    Default::default(),
+                )
+                .unwrap();
+            assert_eq!(
+                restored.projectiles.get(payload).unwrap().nuke_owner(),
+                Some(owner)
+            );
+            detonate(&mut restored, payload);
+            assert_eq!(restored.houses[&owner].stats().units_killed(), 1);
+            assert!(
+                restored
+                    .substrate
+                    .entities
+                    .get(victim)
+                    .is_none_or(|unit| !unit.is_alive())
+            );
+        }
     }
 
     /// Ares hooks 44C9FF (10036750) and 44CB4C (10036660): the firing

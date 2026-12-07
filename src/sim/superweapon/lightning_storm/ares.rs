@@ -1080,6 +1080,46 @@ pub(super) fn ground_strike(
             log::warn!("Ares Lightning Storm warhead {warhead_name:?} not found in rules");
         }
     }
+    if let Some(weapon) = lightning
+        .weapon
+        .as_deref()
+        .and_then(|name| rules.weapon(name))
+        && let Some(warhead) = rules.weapon_warhead(weapon)
+    {
+        use crate::sim::projectile::{
+            ProjectileDetonation, ProjectileDetonationReason, ProjectilePayload, ProjectileTarget,
+        };
+
+        let projectile_id = sim.substrate.allocate_stable_id();
+        let payload = ProjectilePayload::new(
+            weapon.damage,
+            sim.interner.intern(&warhead.id),
+            weapon
+                .projectile
+                .as_deref()
+                .map(|name| sim.interner.intern(name)),
+            weapon.bright,
+        )
+        .with_installed_weapon(Some(sim.interner.intern(&weapon.id)));
+        let bolt = ProjectileDetonation {
+            projectile_id,
+            source_id: crate::sim::combat::RAD_NO_ATTACKER,
+            target: ProjectileTarget::looked_up_cell(
+                sim.map.resolved_terrain.as_ref(),
+                (coordinate.x / 256) as u16,
+                (coordinate.y / 256) as u16,
+            ),
+            impact: coordinate,
+            payload,
+            reason: ProjectileDetonationReason::WeaponAtLocation(super_owner),
+        };
+        bridge_changed |= sim.commit_logic_projectile_detonations(
+            rules,
+            overlay_registry,
+            &[bolt],
+            frame_effects,
+        );
+    }
     let after = {
         let cell = get_cellclass_fallback_leptons(sim.map.resolved_terrain.as_ref(), x, y);
         StrikeCell::read(

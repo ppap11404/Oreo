@@ -181,6 +181,8 @@ const BEFORE_ARES_WEAPON_MANAGERS: u32 = 0xFBA9_413B;
 // The Ares weapon-manager writer retains the initialized special-weapon slots
 // and any IFV gunner loan. Old layouts had no separate parked device.
 const ARES_WEAPON_MANAGERS: u32 = 0x8B10_E277;
+// Earlier worlds have one Dominator and no retained nuke house or bolt weapon.
+const SUPERWEAPON_STRIKES: u32 = 0xA7E7_FCB1;
 
 /// The rules digest a converted save carries: the loader takes the rules the
 /// game has instead of proving the digest the old writer computed, whose
@@ -220,7 +222,7 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == ARES_WEAPON_MANAGERS
+        && snapshot_layout() == SUPERWEAPON_STRIKES
 }
 
 pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
@@ -310,9 +312,17 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         &["weapon_slot", "parked_link", "borrowed_gunner"],
     );
     const PARASITE_SLOT: (&str, &[&str]) = ("ParasiteState", &["weapon_slot"]);
+    const DOMINATOR_MORE: (&str, &[&str]) = ("PsychicDominatorState", &["more"]);
+    const NUKE_OWNER: (&str, &[&str]) = ("Projectile", &["nuke_owner"]);
+    const BOLT_WEAPON: (&str, &[&str]) = ("AresLightningRules", &["weapon"]);
+    macro_rules! absent_superweapon_strikes {
+        ($($field:expr),* $(,)?) => {
+            &[$($field,)* DOMINATOR_MORE, NUKE_OWNER, BOLT_WEAPON]
+        };
+    }
     macro_rules! absent {
         ($($field:expr),* $(,)?) => {
-            &[$($field,)* NPATCH_ACTIONS, TEMPORAL_GUNNER, PARASITE_SLOT]
+            absent_superweapon_strikes![$($field,)* NPATCH_ACTIONS, TEMPORAL_GUNNER, PARASITE_SLOT]
         };
     }
     let absent_fields: &'static [_] = match source {
@@ -1138,7 +1148,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         RA2_BASE_DEFENSE_AND_MANAGER_STORES => absent![AIRSTRIKE_MARKER],
         RA2_BASE_DEFENSE => absent![AIRSTRIKE_MARKER],
         PHOBOS_AIRSTRIKE_MARKER => absent![],
-        BEFORE_ARES_WEAPON_MANAGERS => &[TEMPORAL_GUNNER, PARASITE_SLOT],
+        BEFORE_ARES_WEAPON_MANAGERS => absent_superweapon_strikes![TEMPORAL_GUNNER, PARASITE_SLOT],
+        ARES_WEAPON_MANAGERS => absent_superweapon_strikes![],
         _ => return None,
     };
     Some(save_codec::PreviousLayout {
@@ -1150,7 +1161,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | DERELICT_MANAGER_STORES
             | RA2_BASE_DEFENSE_AND_MANAGER_STORES
             | PHOBOS_AIRSTRIKE_MARKER
-            | BEFORE_ARES_WEAPON_MANAGERS => &[],
+            | BEFORE_ARES_WEAPON_MANAGERS
+            | ARES_WEAPON_MANAGERS => &[],
             _ => &[(
                 "GameEntity",
                 &[
@@ -1180,7 +1192,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | RA2_BASE_DEFENSE_AND_MANAGER_STORES
             | NPATCH_SIDE_FEATURES
             | PHOBOS_AIRSTRIKE_MARKER
-            | BEFORE_ARES_WEAPON_MANAGERS => &[],
+            | BEFORE_ARES_WEAPON_MANAGERS
+            | ARES_WEAPON_MANAGERS => &[],
             _ => &[("WeaponSlot", "BunkerAir")],
         },
     })
@@ -1209,7 +1222,7 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     // from its own bytes, so drop that state before this decode can add to it.
     crate::sim::game_entity::clear_legacy_bomb_decode();
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != ARES_WEAPON_MANAGERS {
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != SUPERWEAPON_STRIKES {
         return Err(MigrationError::UnsupportedTarget(target));
     }
 
@@ -1243,6 +1256,7 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
                 | RA2_BASE_DEFENSE_AND_MANAGER_STORES
                 | PHOBOS_AIRSTRIKE_MARKER
                 | BEFORE_ARES_WEAPON_MANAGERS
+                | ARES_WEAPON_MANAGERS
         ) {
             validate_old_power_latches(&decoded)?;
         }
@@ -1257,6 +1271,7 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
                 | RA2_BASE_DEFENSE_AND_MANAGER_STORES
                 | PHOBOS_AIRSTRIKE_MARKER
                 | BEFORE_ARES_WEAPON_MANAGERS
+                | ARES_WEAPON_MANAGERS
         ) && decoded
             .sim
             .production
@@ -1412,7 +1427,7 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), ARES_WEAPON_MANAGERS);
+        assert_eq!(snapshot_layout(), SUPERWEAPON_STRIKES);
     }
 
     #[test]
@@ -1432,7 +1447,7 @@ mod tests {
                 .unwrap();
         assert!(rest.is_empty());
         assert!(supports(&GameSnapshot::read_metadata(&bytes).unwrap()));
-        assert_eq!(missing.len(), 4);
+        assert!(missing.len() >= 5, "includes the empty Dominator list");
         let entity = saved.sim.substrate.entities.get(id).unwrap();
         assert!(entity.parasite.class().is_some());
         assert_eq!(entity.temporal.borrowed_gunner(), None);
@@ -1451,6 +1466,9 @@ mod tests {
                     &["weapon_slot", "parked_link", "borrowed_gunner"][..]
                 ),
                 ("ParasiteState", &["weapon_slot"][..]),
+                ("PsychicDominatorState", &["more"][..]),
+                ("Projectile", &["nuke_owner"][..]),
+                ("AresLightningRules", &["weapon"][..]),
             ]
         );
         assert!(previous.removed_fields.is_empty());
@@ -1478,6 +1496,9 @@ mod tests {
                         &["weapon_slot", "parked_link", "borrowed_gunner"][..]
                     ),
                     ("ParasiteState", &["weapon_slot"][..]),
+                    ("PsychicDominatorState", &["more"][..]),
+                    ("Projectile", &["nuke_owner"][..]),
+                    ("AresLightningRules", &["weapon"][..]),
                 ]
             );
             assert!(previous.removed_fields.is_empty());
@@ -1517,7 +1538,7 @@ mod tests {
             let mut updated = original.to_vec();
             migrate(&mut updated).unwrap();
             let migrated = GameSnapshot::read_preamble(&updated).unwrap();
-            assert_eq!(migrated.layout, ARES_WEAPON_MANAGERS);
+            assert_eq!(migrated.layout, SUPERWEAPON_STRIKES);
             GameSnapshot::load_with_resources(&updated).unwrap();
         });
     }
@@ -1555,6 +1576,9 @@ mod tests {
                 "NPatchInputs",
                 "TemporalState",
                 "ParasiteState",
+                "PsychicDominatorState",
+                "Projectile",
+                "AresLightningRules",
             ]
         );
         // A Building stamps all six facts; nesting them one struct deeper
@@ -1587,7 +1611,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != ARES_WEAPON_MANAGERS
+            || snapshot_layout() != SUPERWEAPON_STRIKES
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;

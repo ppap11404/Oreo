@@ -228,6 +228,7 @@ pub(crate) struct FiredBullet {
     /// bullet's Fire. Admission stores it with the bullet; nothing Fire runs
     /// reads it.
     pub(super) ares_nuke_sw: Option<crate::sim::intern::InternedId>,
+    pub(super) nuke_owner: Option<crate::sim::intern::InternedId>,
 }
 
 /// An Object target's OnBridge (`+0x8C`); `false` for anything else.
@@ -311,7 +312,13 @@ impl FiredBullet {
                 .clamp(0.0, f64::from(u16::MAX)) as u16,
             target_on_bridge: target_on_bridge(entities, target),
             ares_nuke_sw: None,
+            nuke_owner: None,
         })
+    }
+
+    pub(crate) fn with_nuke_owner(mut self, owner: Option<crate::sim::intern::InternedId>) -> Self {
+        self.nuke_owner = owner;
+        self
     }
 
     /// The bullet carrying Ares's superweapon type (BulletExt NukeSW).
@@ -441,6 +448,9 @@ fn admit_bullet(
     world.admit_projectile(bullet_id, spawn);
     if let Some(sw_type) = bullet.ares_nuke_sw {
         world.projectiles.set_ares_nuke_sw(bullet_id, Some(sw_type));
+    }
+    if let Some(owner) = bullet.nuke_owner {
+        world.projectiles.set_nuke_owner(bullet_id, owner);
     }
     world.unlimbo_alpha_shape(bullet_id, crate::sim::world::ObjectKind::Projectile, rules);
     Simulation::construct_bullet_scheme(
