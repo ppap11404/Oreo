@@ -5,13 +5,16 @@ use anyhow::Result;
 
 use super::batch::{BatchRenderer, CameraUniform, SpriteInstance};
 use super::draw_state::{FX_TERRAIN_WATER, FX_TERRAIN_WATER_EDGES};
+use super::gpu::GpuContext;
 use super::reshade::{Effects, compile, create_pipeline, custom_quad, pixel_corner, quad_buffer};
+use super::reshade_qgr_water::{INTERMEDIATE_FORMAT, QgrWater};
 use super::tile_atlas::TileAtlas;
 
 pub(crate) struct WaterRipples {
     horizontal: wgpu::RenderPipeline,
     vertical: wgpu::RenderPipeline,
     mask_layout: wgpu::BindGroupLayout,
+    qgr_assets: Option<wgpu::BindGroup>,
     targets: RefCell<Option<WaterTargets>>,
 }
 
@@ -36,13 +39,14 @@ struct MaskInputs {
 
 impl WaterRipples {
     pub(super) fn load(
-        device: &wgpu::Device,
-        format: wgpu::TextureFormat,
+        gpu: &GpuContext,
         compiler: &Path,
         dir: &Path,
         frame_layout: &wgpu::BindGroupLayout,
         vertex: &wgpu::ShaderModule,
     ) -> Result<Self> {
+        let device = gpu.device();
+        let format = gpu.surface_format();
         let source = dir.join("water.hlsl");
         std::fs::write(&source, include_str!("reshade_water.hlsl"))?;
         let mask_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -58,6 +62,30 @@ impl WaterRipples {
                 count: None,
             }],
         });
+        if let Some(root) = std::env::var_os("VERA20K_QGR_WATER").filter(|path| !path.is_empty()) {
+            match QgrWater::load(
+                gpu,
+                compiler,
+                dir,
+                Path::new(&root),
+                frame_layout,
+                &mask_layout,
+                vertex,
+            ) {
+                Ok(qgr) => {
+                    return Ok(Self {
+                        horizontal: qgr.horizontal,
+                        vertical: qgr.vertical,
+                        mask_layout,
+                        qgr_assets: Some(qgr.assets),
+                        targets: RefCell::new(None),
+                    });
+                }
+                Err(error) => {
+                    log::warn!("QGR water unavailable, using built-in water ripples: {error:#}");
+                }
+            }
+        }
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Water ripples layout"),
             bind_group_layouts: &[Some(frame_layout), Some(&mask_layout)],
@@ -74,6 +102,7 @@ impl WaterRipples {
             horizontal,
             vertical,
             mask_layout,
+            qgr_assets: None,
             targets: RefCell::new(None),
         })
     }
@@ -96,12 +125,22 @@ impl WaterRipples {
         let Some(material) = &atlas.water_mask_group else {
             return;
         };
+        let intermediate_format = if self.qgr_assets.is_some() {
+            INTERMEDIATE_FORMAT
+        } else {
+            target.format()
+        };
         let mut slot = self.targets.borrow_mut();
         if slot.as_ref().is_none_or(|targets| {
             targets.horizontal.size() != target.size()
-                || targets.horizontal.format() != target.format()
+                || targets.horizontal.format() != intermediate_format
         }) {
-            *slot = Some(WaterTargets::new(device, target, &self.mask_layout));
+            *slot = Some(WaterTargets::new(
+                device,
+                target,
+                &self.mask_layout,
+                intermediate_format,
+            ));
         }
         let targets = slot.as_mut().expect("water targets match the composition");
         let camera = batch.camera_uniform();
@@ -175,6 +214,9 @@ impl WaterRipples {
             pass.set_scissor_rect(x, y, width, height);
             pass.set_bind_group(0, &frame, &[]);
             pass.set_bind_group(1, &targets.mask_group, &[]);
+            if let Some(assets) = &self.qgr_assets {
+                pass.set_bind_group(2, assets, &[]);
+            }
             pass.set_vertex_buffer(0, vertices.slice(..));
             pass.draw(0..6, 0..1);
         }
@@ -186,6 +228,7 @@ impl WaterTargets {
         device: &wgpu::Device,
         target: &wgpu::Texture,
         mask_layout: &wgpu::BindGroupLayout,
+        intermediate_format: wgpu::TextureFormat,
     ) -> Self {
         let texture = |label, format, usage| {
             device.create_texture(&wgpu::TextureDescriptor {
@@ -220,8 +263,8 @@ impl WaterTargets {
             }],
         });
         let horizontal = texture(
-            "Horizontal water ripples",
-            target.format(),
+            "Horizontal water",
+            intermediate_format,
             wgpu::TextureUsages::TEXTURE_BINDING,
         );
         Self {

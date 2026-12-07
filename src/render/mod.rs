@@ -81,6 +81,8 @@ pub(crate) mod reshade;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub(crate) mod reshade_qgr;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+mod reshade_qgr_water;
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub(crate) mod reshade_water;
 pub(crate) mod retained_hud;
 pub(crate) mod scaled_copy;
