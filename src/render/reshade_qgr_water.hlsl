@@ -8,7 +8,7 @@
     float4 QgrWaveParams; // magnification, wave speed divisor in ms, sigma, sRGB target
     float4 QgrLand;      // shallow color, maximum shallow blend
     float4 QgrDeep;      // deep color, diffuse gain
-    float4 QgrSpec;      // exponent, reflection gain, map shoreline flag, reserved
+    float4 QgrSpec;      // exponent, sky reflection gain, map shoreline flag, shore reflection gain
 };
 
 float QgrWeight(float offset)
@@ -23,8 +23,38 @@ bool QgrInViewport(int2 pixel)
     return all(pixel >= lo) && all(pixel < lo + int2(VeraViewport.zw));
 }
 
-// Keep RGB for the vertical pass and use alpha for the first axis of the
-// QGR shoreline filter. Dry pixels can carry coverage from neighboring water.
+float QgrTerrainClass(int2 pixel)
+{
+    if (!QgrInViewport(pixel))
+        return 0.0;
+    return WaterMask.Load(int3(pixel, 0)).r;
+}
+
+bool QgrDry(float terrainClass)
+{
+    return terrainClass > 0.125 && terrainClass < 0.5;
+}
+
+float3 QgrBlurDryHorizontal(int2 pixel)
+{
+    float3 color = 0;
+    float total = 0;
+    [unroll]
+    for (int i = -2; i <= 2; ++i)
+    {
+        int2 tap = pixel + int2(int(round(i * 4.0 * VeraCamera.z)), 0);
+        if (QgrDry(QgrTerrainClass(tap)))
+        {
+            float weight = i == 0 ? 6.0 : (abs(i) == 1 ? 4.0 : 1.0);
+            color += weight * VeraColor.Load(int3(tap, 0)).rgb;
+            total += weight;
+        }
+    }
+    return color / max(total, 1e-6);
+}
+
+// Water keeps its RGB. Visible dry terrain can store the first axis of the
+// reflection blur in RGB. Alpha still carries the QGR water coverage.
 float4 QgrWaterHorizontal(VeraPixel input) : SV_Target
 {
     int2 pixel = int2(input.position.xy);
@@ -41,7 +71,10 @@ float4 QgrWaterHorizontal(VeraPixel input) : SV_Target
             total += weight;
         }
     }
-    return float4(VeraColor.Load(int3(pixel, 0)).rgb, covered / max(total, 1e-6));
+    float3 color = VeraColor.Load(int3(pixel, 0)).rgb;
+    if (QgrSpec.w > 0.0 && QgrDry(QgrTerrainClass(pixel)))
+        color = QgrBlurDryHorizontal(pixel);
+    return float4(color, covered / max(total, 1e-6));
 }
 
 float3 QgrNormal(float2 uv)
@@ -75,6 +108,68 @@ float3 ToLinearRgb(float3 encoded)
 {
     return lerp(encoded / 12.92, pow((encoded + 0.055) / 1.055, 2.4),
                 step(0.04045, encoded));
+}
+
+// Walk upward through visible water to the first bank. Refine the coarse
+// hit in screen pixels so the mirrored surface starts on the actual shore.
+int QgrUpperBank(int2 pixel)
+{
+    int nearY = pixel.y;
+    [loop]
+    for (int step = 6; step <= 42; step += 6)
+    {
+        int farY = pixel.y - int(round(step * VeraCamera.z));
+        float terrainClass = QgrTerrainClass(int2(pixel.x, farY));
+        if (terrainClass <= 0.125)
+            return -1;
+        if (QgrDry(terrainClass))
+        {
+            [loop]
+            while (nearY - farY > 1)
+            {
+                int midY = (nearY + farY) / 2;
+                float midClass = QgrTerrainClass(int2(pixel.x, midY));
+                if (midClass <= 0.125)
+                    return -1;
+                if (QgrDry(midClass))
+                    farY = midY;
+                else
+                    nearY = midY;
+            }
+            // Skip isolated dry texels in a mixed water tile.
+            int inland = max(1, int(round(5.0 * VeraCamera.z)));
+            return QgrDry(QgrTerrainClass(int2(pixel.x, farY - inland))) ? farY : -1;
+        }
+        nearY = farY;
+    }
+    return -1;
+}
+
+float4 QgrShoreReflection(int2 pixel, float3 normal)
+{
+    int bankY = QgrUpperBank(pixel);
+    if (bankY < 0)
+        return 0;
+    int depth = pixel.y - bankY;
+    float distanceWorld = depth / VeraCamera.z;
+    float fade = smoothstep(1.0, 8.0, distanceWorld)
+               * (1.0 - smoothstep(15.0, 42.0, distanceWorld));
+    int reflectedX = pixel.x + int(round(normal.x * 7.0 * VeraCamera.z));
+    int reflectedY = bankY - depth;
+    float3 color = 0;
+    float total = 0;
+    [unroll]
+    for (int i = -1; i <= 1; ++i)
+    {
+        int2 tap = int2(reflectedX, reflectedY + int(round(i * 4.0 * VeraCamera.z)));
+        if (QgrDry(QgrTerrainClass(tap)))
+        {
+            float weight = i == 0 ? 2.0 : 1.0;
+            color += weight * VeraColor.Load(int3(tap, 0)).rgb;
+            total += weight;
+        }
+    }
+    return float4(color / max(total, 1e-6), fade * total * 0.25);
 }
 
 float4 QgrWaterVertical(VeraPixel input) : SV_Target
@@ -115,6 +210,12 @@ float4 QgrWaterVertical(VeraPixel input) : SV_Target
     color = lerp(color, QgrLand.rgb, shallow * QgrLand.a);
     color *= lerp(QgrDeep.rgb, 1.0, shallow);
     color *= QgrDeep.a * max(normal.z, 0.0);
+    if (QgrSpec.w > 0.0)
+    {
+        float4 shore = QgrShoreReflection(pixel, normal);
+        float3 shoreColor = QgrWaveParams.w != 0.0 ? ToEncodedRgb(shore.rgb) : shore.rgb;
+        color = lerp(color, shoreColor * float3(0.55, 0.70, 0.88), QgrSpec.w * shore.a);
+    }
     color += QgrSpec.y * sky * specular * coverage;
     color = saturate(color);
     if (QgrWaveParams.w != 0.0)

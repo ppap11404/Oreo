@@ -15,6 +15,7 @@ pub(crate) struct WaterRipples {
     vertical: wgpu::RenderPipeline,
     mask_layout: wgpu::BindGroupLayout,
     qgr_assets: Option<wgpu::BindGroup>,
+    shore_reflection: bool,
     targets: RefCell<Option<WaterTargets>>,
 }
 
@@ -78,6 +79,7 @@ impl WaterRipples {
                         vertical: qgr.vertical,
                         mask_layout,
                         qgr_assets: Some(qgr.assets),
+                        shore_reflection: qgr.shore_reflection,
                         targets: RefCell::new(None),
                     });
                 }
@@ -103,6 +105,7 @@ impl WaterRipples {
             vertical,
             mask_layout,
             qgr_assets: None,
+            shore_reflection: false,
             targets: RefCell::new(None),
         })
     }
@@ -144,6 +147,11 @@ impl WaterRipples {
         }
         let targets = slot.as_mut().expect("water targets match the composition");
         let camera = batch.camera_uniform();
+        let bounds = if self.shore_reflection {
+            reflection_bounds(bounds, viewport, camera.zoom)
+        } else {
+            bounds
+        };
         let mask_inputs = MaskInputs {
             camera,
             bounds,
@@ -275,6 +283,20 @@ impl WaterTargets {
             mask_inputs: None,
         }
     }
+}
+
+fn reflection_bounds(
+    [x, y, width, height]: [u32; 4],
+    [vx, vy, vw, _]: [u32; 4],
+    zoom: f32,
+) -> [u32; 4] {
+    // Up to 42 world pixels to the bank, up to 42 farther to its mirror
+    // sample, plus the blur and the wave displacement.
+    let side = (16.0 * zoom).ceil() as u32;
+    let top = y.saturating_sub((96.0 * zoom).ceil() as u32).max(vy);
+    let left = x.saturating_sub(side).max(vx);
+    let right = (x + width + side).min(vx + vw);
+    [left, top, right - left, y + height - top]
 }
 
 fn color_attachment(

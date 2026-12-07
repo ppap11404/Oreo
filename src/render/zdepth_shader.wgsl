@@ -174,8 +174,8 @@ struct WaterMaskOutput {
 
 @fragment
 fn fs_water_mask(input: VertexOutput) -> WaterMaskOutput {
-    // Replay TMP coverage and Z in tile walk order. A dry cliff covering
-    // water writes zero after passing exactly the same depth test.
+    // Replay TMP coverage and Z in tile walk order. A dry cliff can
+    // replace the water below it after passing the same depth test.
     let color = covered_color(input);
     // Keep the stock shroud/fog edge in the terrain composition. A
     // refracted tap must be fully visible as well as belong to WaterSet.
@@ -186,9 +186,11 @@ fn fs_water_mask(input: VertexOutput) -> WaterMaskOutput {
         let material_edges = u32(round(textureLoad(water_material, texel, 0).r * 255.0));
         wet = wet || (material_edges & edges) != 0u;
     }
-    let water = wet && color.a >= 0.999 && tactical_a_at(input.position.xy) >= 127u;
-    if !water {
-        return WaterMaskOutput(vec2f(0.0), tile_depth(input));
+    let visible = color.a >= 0.999 && tactical_a_at(input.position.xy) >= 127u;
+    if !wet || !visible {
+        // Mark visible dry art below the QGR water threshold.
+        // Hidden and undrawn pixels are zero, and water remains above 0.5.
+        return WaterMaskOutput(vec2f(select(0.0, 0.25, visible), 0.0), tile_depth(input));
     }
     // Project the source pixel from the TMP canvas onto the isometric cell.
     // Shared corner values interpolate continuously across neighboring tiles.

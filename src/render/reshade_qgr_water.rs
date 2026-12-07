@@ -14,6 +14,7 @@ pub(super) struct QgrWater {
     pub(super) horizontal: wgpu::RenderPipeline,
     pub(super) vertical: wgpu::RenderPipeline,
     pub(super) assets: wgpu::BindGroup,
+    pub(super) shore_reflection: bool,
 }
 
 #[repr(C)]
@@ -93,7 +94,13 @@ impl QgrWater {
     ) -> Result<Self> {
         let device = gpu.device();
         let format = gpu.surface_format();
-        let preset = Preset::read(&root.join("DefaultPreset.ini"), format)?;
+        let mut preset = Preset::read(&root.join("DefaultPreset.ini"), format)?;
+        let shore_reflection =
+            std::env::var_os("VERA20K_QGR_SHORE_REFLECTION").is_some_and(|value| value == "1");
+        if shore_reflection {
+            preset.spec[3] = 0.58;
+            log::info!("QGR water: blurred upper shore reflections enabled");
+        }
         let textures = root.join("reshade-shaders").join("Textures");
         let normal = load_texture(gpu, &textures.join("4141-normal.jpg"), [512, 512])?;
         let sky = load_texture(gpu, &textures.join("sky.png"), [910, 348])?;
@@ -183,6 +190,7 @@ impl QgrWater {
             horizontal,
             vertical,
             assets,
+            shore_reflection,
         })
     }
 }
