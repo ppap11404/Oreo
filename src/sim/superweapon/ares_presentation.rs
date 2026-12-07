@@ -1,5 +1,5 @@
 //! Accepted custom-handler presentation from SWTypeExt::Launch10032ED0.
-//! The animation owner retains a viewer-independent snapshot of Anim+19D;
+//! The animation retains a viewer-independent snapshot of Anim+19D;
 //! local presentation never writes authoritative simulation state.
 //! UnitDelivery100A8E70, GenericWarhead100A8ECC and HunterSeeker100A9280 share GetAnim
 //! 1006D0C0 (null fallback), GetSound1006D1C0 (-1 fallback), and Flags
@@ -13,6 +13,7 @@
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::ruleset::RuleSet;
+use crate::rules::superweapon_type::AresSuperWeaponPresentation;
 use crate::rules::superweapon_targeting::HouseMask;
 use crate::sim::components::DriveCoord;
 use crate::sim::dirty_cells::DirtyCells;
@@ -82,7 +83,7 @@ pub(super) fn on_launch(
     // Launch10033068..100330F9: GetAnim (base Nullable fallback nullptr;
     // SW_Protect::GetAnim10074A90 falls back to IronCurtainInvokeAnim), add
     // the signed height, construct regardless of visibility, then write
-    // Hidden. No OwnerHouse store is made by this producer.
+    // Hidden. The explicit SW.Animation owner assignment is a VERA extension.
     let animation = match &presentation.animation {
         _ if flags.has(F::NO_ANIM) => None,
         Some(animation) => animation.clone(),
@@ -123,14 +124,8 @@ pub(super) fn on_launch(
             name,
             coord,
         ) {
-            hide_from_unaffected_viewers(
-                &mut *substrate,
-                &*interner,
-                alliances,
-                &mut *houses,
-                anim,
-                owner,
-                presentation.visibility,
+            configure_launch_animation(
+                substrate, interner, alliances, houses, anim, owner, presentation,
             );
         }
     }
@@ -218,18 +213,22 @@ pub fn ares_timer_visible(
     sw.presentation.timer_visibility.intersects(relation)
 }
 
-/// `AnimClass+0x19D` (Invisible) per viewer: hidden from each House the
-/// type's `SW.AnimationVisibility` excludes (IsAnimVisible, inlined in
-/// CreateChronoAnim 10032470 and Launch 10033060), from the owner's view.
-pub(super) fn hide_from_unaffected_viewers(
+/// The configured animation inherits the firing House. Each viewer's
+/// `AnimClass+0x19D` still follows `SW.AnimationVisibility` (IsAnimVisible
+/// in CreateChronoAnim 10032470 and Launch 10033060).
+pub(super) fn configure_launch_animation(
     substrate: &mut ObjectSubstrate,
     interner: &StringInterner,
     alliances: &HouseAlliances,
-    houses: &mut Houses,
+    houses: &Houses,
     anim: crate::sim::anim_class::AnimId,
     owner: InternedId,
-    mask: HouseMask,
+    presentation: &AresSuperWeaponPresentation,
 ) {
+    if matches!(presentation.animation, Some(Some(_))) {
+        substrate.set_anim_owner_house(anim, owner);
+    }
+    let mask = presentation.visibility;
     if mask == HouseMask::ALL || mask == HouseMask::NONE {
         substrate.set_anim_hidden(anim, mask == HouseMask::NONE);
         return;

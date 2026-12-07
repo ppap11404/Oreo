@@ -37,17 +37,18 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
 ";
 const ART: &str = "[LAUNCHER]\nFoundation=1x1\n[TARGET]\nFoundation=1x1\n";
 
-fn common_presentation_layers(visibility: &str) -> RulesLayerStack {
+fn common_presentation_layers(visibility: &str, extra_rules: &str) -> RulesLayerStack {
     let mut base = crate::sim::arena_fixture::clear_ground_ini(RULES);
     base.merge(&IniFile::from_str(&format!(
         "[Animations]\n0=INVOKE\n[Strike]\nSW.Animation=INVOKE\nSW.AnimationHeight=-9\n\
          SW.AnimationVisibility={visibility}\nSW.Sound=Launch\n"
     )));
+    base.merge(&IniFile::from_str(extra_rules));
     RulesLayerStack::new(base)
 }
 
-fn common_presentation_rules(layers: &RulesLayerStack) -> RuleSet {
-    let art = IniFile::from_str(&format!("{ART}[INVOKE]\nEnd=4\nRate=1\n"));
+fn common_presentation_rules(layers: &RulesLayerStack, animation_keys: &str) -> RuleSet {
+    let art = IniFile::from_str(&format!("{ART}[INVOKE]\nEnd=4\nRate=900\n{animation_keys}"));
     let processed = layers.process_with_fixed_art(&art).unwrap();
     let mut rules = RuleSet::from_processed_rules(&processed).unwrap();
     let sounds = crate::rules::sound_ini::SoundRegistry::from_ini(&IniFile::from_str(
@@ -63,7 +64,7 @@ fn common_presentation_rules(layers: &RulesLayerStack) -> RuleSet {
 #[test]
 fn ares_common_launch_visibility_snapshots_alliances_and_uniform_writes_replace_it() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let rules = common_presentation_rules(&common_presentation_layers("team"));
+    let rules = common_presentation_rules(&common_presentation_layers("team", ""), "");
     let (mut sim, rules, owner, typ, _) = fixture_with_rules(rules, "Russians");
     let enemy = sim.interner.get("Americans").unwrap();
     let ally = sim.interner.intern("ViewerAlly");
@@ -82,11 +83,13 @@ fn ares_common_launch_visibility_snapshots_alliances_and_uniform_writes_replace_
         .map(|(id, _)| *id)
         .unwrap();
     let anim = sim.anim(id).unwrap();
+    assert_eq!(anim.owner_house(), Some(owner));
     assert!(!anim.hidden_for(Some(owner)) && !anim.hidden_for(Some(ally)));
     assert!(anim.hidden_for(Some(enemy)) && anim.hidden_for(None));
     let bytes = crate::util::save_codec::serialize(anim).unwrap();
     let saved: crate::sim::anim_class::AnimObject =
         crate::util::save_codec::deserialize(&bytes).unwrap();
+    assert_eq!(saved.owner_house(), Some(owner));
     assert!(!saved.hidden_for(Some(ally)) && saved.hidden_for(Some(enemy)));
     sim.house_alliances_mut_for_test().clear();
     assert!(
@@ -96,6 +99,54 @@ fn ares_common_launch_visibility_snapshots_alliances_and_uniform_writes_replace_
     assert!(sim.substrate.set_anim_hidden(id, false));
     assert!(!sim.anim(id).unwrap().hidden_for(Some(enemy)));
     assert!(!sim.anim(id).unwrap().hidden_for(None));
+}
+
+#[test]
+fn sw_animation_make_infantry_inherits_the_firing_house_even_when_hidden() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let layers = common_presentation_layers(
+        "none",
+        "[General]\nAnimToInfantry=BRUTE\n[InfantryTypes]\n0=BRUTE\n\
+         [BRUTE]\nStrength=200\nArmor=plate\nSpeed=4\n[Strike]\nSW.AnimationHeight=0\n",
+    );
+    let rules = common_presentation_rules(&layers, "MakeInfantry=0\n");
+    let (mut sim, rules, owner, typ, _) = fixture_with_rules(rules, "Russians");
+    assert!(fire(&mut sim, &rules, owner, typ, (12, 12)));
+    let brute = sim.interner.get("BRUTE").unwrap();
+    for _ in 0..16 {
+        sim.advance_tick(&[], Some(&rules), None, None, 33);
+    }
+    let mut infantry = sim
+        .entities()
+        .values()
+        .filter(|entity| entity.type_ref() == brute);
+    let spawned = infantry.next().expect("SW.Animation completes its MakeInfantry");
+    assert_eq!(spawned.owner(), owner);
+    assert!(!spawned.lifecycle.in_limbo());
+    assert!(infantry.next().is_none());
+}
+
+#[test]
+fn configured_chronosphere_placement_animation_inherits_the_firing_house() {
+    use crate::sim::superweapon::chronosphere_tests::{SOURCE, charge_super, world_with};
+
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let mut base = crate::sim::arena_fixture::clear_ground_ini(RULES);
+    base.merge(&IniFile::from_str(
+        "[SuperWeaponTypes]\n1=Sphere\n[Sphere]\nType=ChronoSphere\nSW.Animation=INVOKE\n\
+         SW.AnimationVisibility=owner\n[Animations]\n0=INVOKE\n",
+    ));
+    let rules = common_presentation_rules(&RulesLayerStack::new(base), "");
+    let (rules, mut sim, owner) = world_with(rules, 40, &[]);
+    let enemy = sim.interner.get("Russians").unwrap();
+    let sphere = charge_super(&mut sim, owner, "Sphere");
+    assert!(fire(&mut sim, &rules, owner, sphere, SOURCE));
+    let id = sim.super_weapons[&owner][&sphere].placement_anim.unwrap();
+    let anim = sim.anim(id).unwrap();
+    assert_eq!(sim.interner.resolve(anim.type_id()), "INVOKE");
+    assert_eq!(anim.owner_house(), Some(owner));
+    assert!(!anim.hidden_for(Some(owner)));
+    assert!(anim.hidden_for(Some(enemy)));
 }
 
 fn rules(extra: &str) -> RuleSet {

@@ -806,14 +806,8 @@ pub(super) fn ares_launch_source(
         coords,
     );
     if let Some(anim) = anim {
-        super::ares_presentation::hide_from_unaffected_viewers(
-            &mut *substrate,
-            &*interner,
-            alliances,
-            &mut *houses,
-            anim,
-            owner,
-            presentation.visibility,
+        super::ares_presentation::configure_launch_animation(
+            substrate, interner, alliances, houses, anim, owner, presentation,
         );
     }
     if let Some(instance) = super_weapons.instance_mut(&owner, &sw_type) {
