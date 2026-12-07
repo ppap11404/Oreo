@@ -681,7 +681,7 @@ pub(crate) fn run_desktop(
     mod_switch: Option<&crate::app::mods::ModSwitch>,
 ) -> Result<ProbeReport> {
     let config = crate::util::config::GameConfig::load()?;
-    let mut config = match ra2_dir {
+    let config = match ra2_dir {
         Some(directory) => config.with_retail_directory(
             directory
                 .canonicalize()
@@ -689,9 +689,7 @@ pub(crate) fn run_desktop(
         )?,
         None => config,
     };
-    // RA2 mode as startup takes it: `-ra2` or VERA.INI's choice.
     let profile = existing_profile(config.paths.settings_dir());
-    config.use_ra2_mode(profile.ra2_mode());
     let personal_rules = existing_personal_rules(&profile);
     let map = map
         .map(|path| {
@@ -771,7 +769,7 @@ mod tests {
             profile.kratos(),
             profile.npatch(),
             profile.phobos(),
-            profile.ra2_mode(),
+            false,
             &existing_personal_rules(&profile),
         )
     }

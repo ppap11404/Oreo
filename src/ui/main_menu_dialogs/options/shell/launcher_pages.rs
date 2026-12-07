@@ -138,8 +138,6 @@ pub(super) fn controls(
                 Check::SmoothOnlineMenus,
                 Check::ShowStringKeys,
                 Check::PerformanceStats,
-                #[cfg(target_os = "android")]
-                Check::Ra2Mode,
                 Check::WideMainMenu,
             ]
             .into_iter()

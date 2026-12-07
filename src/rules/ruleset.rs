@@ -1035,9 +1035,8 @@ pub struct RuleSet {
     /// `[General] NPatch=yes` master switch: one feature key must not
     /// silently turn every NPExt fix on. Read through [`Self::npatch_fixes`].
     npatch_fixes: bool,
-    /// VERA: whether this game plays RA2 Mode (docs/en/ra2-mode.md), decided once
-    /// at load from the launch's choice (`util::ra2_launch`). Read through
-    /// [`Self::ra2`].
+    /// The edition requested by a historical rules or save fixture.
+    #[cfg(any(test, feature = "test-support"))]
     ra2: bool,
     /// Whether its Rules were read the Ares way (`ares_switch::ares_way`).
     /// Read through [`Self::reads_ares_way`].

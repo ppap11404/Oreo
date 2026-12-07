@@ -54,9 +54,7 @@ houses, with starts and teams 0 to 29. A build that lacks the field seats 30 in 
 `"shared_starts": true` says the build reads [shared starts](#shared-starts); a build without it
 lacks the field and refuses a shared start.
 The game folder comes from `config.toml` unless `--ra2-dir` names one, the mod from `config.toml`
-unless `--mod` or `--no-mod` chooses, [RA2 Mode](ra2-mode.md) from VERA.INI or `-ra2`, as
-the game takes it; `--generate-map` takes RA2 Mode the same way. In the browser, `probe(map_name)` returns the same JSON
-text.
+unless `--mod` or `--no-mod` chooses. In the browser, `probe(map_name)` returns the same JSON text.
 
 The mode catalog is the selected mod's `[Files] Modes`, or `MPModesMD.ini` by default. The
 probe's default is loaded mode 1 when its class supports Skirmish, otherwise the first loaded

@@ -346,7 +346,6 @@ const LAYER_ITEMS: &[(&str, &str, Layer)] = &[
     ("app/shell_main_menu.rs", "begin_leaving_shell_dialog", Layer::Entry),
     ("app/shell_main_menu.rs", "close_finished_scenario", Layer::Entry),
     ("app/shell_main_menu.rs", "commit_in_game_options_page", Layer::Entry),
-    ("app/shell_main_menu.rs", "confirm_edition_switch", Layer::Entry),
     ("app/shell_main_menu.rs", "dispatch_launcher_options_output", Layer::Entry),
     ("app/shell_main_menu.rs", "drive_shell_exit", Layer::Entry),
     ("app/shell_main_menu.rs", "handle_shell_message_box_mouse", Layer::Entry),

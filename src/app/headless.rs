@@ -5,7 +5,6 @@
 //! renderer by hand: one [`App`] with a headless platform, its offscreen GPU
 //! context, and the picture session's own wake deadlines.
 
-use std::ffi::OsString;
 use std::path::Path;
 
 use anyhow::{Result, bail};
@@ -64,10 +63,6 @@ pub fn run_map_picture_helper() -> Result<()> {
     map_picture::hold_helper_lock();
     map_picture::watch_lifetime();
     let args = map_picture::take_request_file(Path::new(map_picture::HELPER_REQUEST))?;
-    // What the desktop's `main` and `entry::run` do with a run's arguments:
-    // the edition before any configuration loads, then the mod.
-    let refs: Vec<_> = args.iter().map(OsString::as_os_str).collect();
-    crate::util::ra2_launch::configure(&refs);
     let (mod_switch, args) = crate::app::mods::take_switch(args)?;
     let mut request = map_picture::parse_args(args)?;
     let mod_switch = request.take_mod_switch(mod_switch)?;

@@ -228,7 +228,7 @@ NPatch 遵循同一规则，既有其启动设置，也有其数据答案。规�
 
 Phobos 遵循同一规则，既有其启动设置，也有其数据答案。规则部件是 `settings.phobos`（Phobos 参与启动规则），`settings.ini.VERA.Phobos` 携带启动器复制的 VERA.INI 值。Phobos 关闭时该部件省略 `settings.phobos`，如同没有该开关的游戏；约定 INI 始终点名该设置。`Vera-Changes` 头在启动规则启用它时点名 `phobos: true`；开启它的模式或地图会在已加载对局的开局处像 Kratos 一样被点名。答案本身来自每个玩家加载的相同规则、模式与地图，因此同一构建无需新的启动字段就能得到同一答案。含无 Phobos 设置构建的混合房间会被构建检查拒绝，回滚则读取其旧的纯数据答案。
 
-[RA2 模式](ra2-mode.md)（`[VERA] RA2Mode=` 或 `-ra2`）也不是房间规则：每个游戏在开局时读取，它会给规则摘要加上自己的字（`ProcessAssets::multiplayer_rules_digest`），并给规则部件加上 `ra2: true`，因此 RA2 模式的玩家会在《尤里的复仇》玩家的房间里被拒，其游戏会点名该设置。它的 `Vera-Changes` 头写 `ini_roots: true`——大厅与较旧游戏已知的键，因此不交换新内容；本版本的 `LobbyChangeIniRoots` 文本会连带 INI 文件点名 RA2 模式。较旧的游戏不读取 RA2 模式，玩《尤里的复仇》；它是另一个构建，会先被构建检查拒绝。
+对局使用《尤里的复仇》的玩法逻辑。探针保留旧版 `[VERA] RA2Mode` 字段，值固定为 `no`。
 
 在 `VERARULES.INI` 因[新 Mod](modding.md#start-a-new-mod) 退役之前，`host_rules` 还会以 `personal_rules` 携带房主的该文件。本版本从不发送它，并拒绝其 `host_rules` 仍含该项的房间或回放：较旧房主的房间会在那之前被构建检查拒绝，较旧的播放则不带它进行并通不过规则检查。较旧版本的访客会被构建检查拒绝。大厅仍接受该字段，因此回滚无需改动大厅；回滚后的游戏会再次读取 `VERARULES.INI`。
 

@@ -971,6 +971,7 @@ impl ObjectType {
                 && section.read_bool("CrateBeneathIsMoney", false),
             can_occupy_fire: section.read_bool("CanOccupyFire", false),
             // Decided by the RuleSet at load.
+            #[cfg(any(test, feature = "test-support"))]
             ra2_occupy_fire: false,
             show_occupant_pips: section.read_bool("ShowOccupantPips", true),
             bridge_repair_hut: section.read_bool("BridgeRepairHut", false),

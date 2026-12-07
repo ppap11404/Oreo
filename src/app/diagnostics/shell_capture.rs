@@ -1797,7 +1797,7 @@ where
                 ensure!(!online_quick_match, "duplicate --online-quick-match");
                 online_quick_match = true;
             }
-            // Startup has read it (`util::ra2_launch::configure`).
+            // Accept the retired switch in older capture commands.
             "-ra2" => {}
             _ => bail!("unknown shell-capture option {flag:?}"),
         }

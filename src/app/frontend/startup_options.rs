@@ -51,12 +51,8 @@ const SUBSTRING_SWITCHES: &[(&str, bool)] = &[
 /// subsystem for.
 const ACCEPTED_EXACT_SWITCHES: &[&str] = &["-JABBER", "-STR", "-NOSTR", "-RECORD", "-PLAY", "-O"];
 
-/// VERA's own switch for original Red Alert 2 mode. Native has no such switch;
-/// the argv is consumed here so it never reaches the strict capture parser,
-/// which would otherwise reject it as an unknown argument. The actual choice
-/// is recorded process-wide by `util::ra2_launch::configure` before any switch
-/// parsing, and config loading then selects the non-md INI roots.
-const RA2_SWITCH: &str = "-RA2";
+/// Consume the retired edition switch in existing shortcuts.
+const LEGACY_RA2_SWITCH: &str = "-RA2";
 
 /// The four help forms. Native prints its usage strings and returns a failure
 /// from the switch parser, which makes `WinMain` bail before any window exists.
@@ -216,7 +212,7 @@ fn classify(normalized: &str) -> Vec<RecognizedSwitch> {
     if normalized == NO_AUDIO_SWITCH {
         return vec![RecognizedSwitch::NoAudio];
     }
-    if normalized == RA2_SWITCH {
+    if normalized == LEGACY_RA2_SWITCH {
         return vec![RecognizedSwitch::NoLocalEffect];
     }
     if ACCEPTED_EXACT_SWITCHES.contains(&normalized) {
@@ -317,7 +313,6 @@ pub fn usage_text() -> String {
         "  -CD             Use the wildcard media-archive branch.",
         "  -WIN            No effect: full screen is a choice on the Options page.",
         "  -NOAUDIO        Disable music and sound output.",
-        "  -ra2            Play original Red Alert 2.",
         "  -SPAWN          Start an offline CnCNet session from ./spawn.ini.",
         "  --mod <folder>  Play with the mod in that folder of Mods.",
         "  --no-mod        Play the original game, whatever config.toml says.",
@@ -361,6 +356,15 @@ mod tests {
                 .map(|argument| argument.to_string_lossy().into_owned())
                 .collect(),
         )
+    }
+
+    #[test]
+    fn old_ra2_shortcuts_leave_only_their_other_arguments() {
+        let (options, rest) = consume(&["-RA2", "--version"]);
+        assert_eq!(options, RetailStartupOptions::default());
+        assert_eq!(rest, ["--version"]);
+        assert!(!crate::util::ra2_launch::enabled());
+        assert!(!usage_text().contains("-ra2 "));
     }
 
     #[test]

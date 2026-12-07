@@ -1,6 +1,6 @@
 //! Dialog 0xE2 shell layout recovered from gamemd.exe.
 
-use super::state::{HAS_EDITION_SWITCH, MAIN_MENU_DIALOG, MainMenuControlId, SWITCH_EDITION};
+use super::state::{MAIN_MENU_DIALOG, MainMenuControlId};
 use crate::ui::shell::descriptor::{AnchorRule, HEADING_ANCHOR, MONITOR_ANCHOR};
 use crate::ui::shell::geom::SDBTNANM_CELL_W_NARROW;
 pub use crate::ui::shell::geom::{RIGHT_PANEL_TILE_H, RIGHT_PANEL_WIDTH};
@@ -164,23 +164,13 @@ pub const MAIN_MENU_PAGE: MenuPageSpec = MenuPageSpec {
         .returning(6),
 };
 
-fn edition_button(ra2: bool) -> MenuPageButtonSpec {
-    let key = if ra2 {
-        "VERA:SwitchToYR"
-    } else {
-        "VERA:SwitchToRA2"
-    };
-    MenuPageButtonSpec::new(SWITCH_EDITION, 0, key, "VERA:SwitchEditionHelp")
-}
-
-pub(crate) fn nodes(ra2: bool) -> vera20k_gui::NodeSpec {
+pub(crate) fn nodes() -> vera20k_gui::NodeSpec {
     use vera20k_gui::{NodeKind, NodeSpec};
     NodeSpec::new(NodeKind::Dialog).children(
         MAIN_MENU_PAGE
             .stacked
             .iter()
             .copied()
-            .chain(HAS_EDITION_SWITCH.then(|| edition_button(ra2)))
             .chain([MAIN_MENU_PAGE.back])
             .map(|button| button.node()),
     )
@@ -189,7 +179,7 @@ pub(crate) fn nodes(ra2: bool) -> vera20k_gui::NodeSpec {
 /// A short retail surface cannot hold the full column.
 pub(crate) fn retail_column_fits(screen_w: i32, screen_h: i32) -> bool {
     right_panel_rects(screen_w, screen_h).tile_count
-        >= MAIN_MENU_PAGE.stacked.len() as i32 + 1 + i32::from(HAS_EDITION_SWITCH)
+        > MAIN_MENU_PAGE.stacked.len() as i32
 }
 
 pub fn compute_layout(screen_w: u32, screen_h: u32) -> MainMenuShellLayout {
@@ -228,14 +218,6 @@ pub fn compute_layout(screen_w: u32, screen_h: u32) -> MainMenuShellLayout {
         .iter()
         .map(|b| button(b, snap))
         .collect();
-    if HAS_EDITION_SWITCH && retail_column_fits(screen_w, screen_h) {
-        let mut rect = exit.rect;
-        rect.y -= crate::ui::shell::geom::RIGHT_PANEL_TILE_H;
-        buttons.push(MainMenuButtonRect {
-            id: MainMenuControlId::SwitchEdition,
-            rect,
-        });
-    }
     buttons.push(exit);
 
     MainMenuShellLayout {
