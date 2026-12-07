@@ -369,7 +369,7 @@ impl App {
         host: WindowHost<'_>,
         capture_dimensions: Option<(u32, u32)>,
         startup_options: RetailStartupOptions,
-        external_launch: bool,
+        client_spawn: bool,
         replay_retail_directory: Option<&Path>,
         // A `-SPAWN` test run's opt-in invisible window (tools/spawn/README.md).
         hidden_spawn_window: bool,
@@ -380,6 +380,7 @@ impl App {
         // full-read profile `AppState::settings` keeps. Capture is a sealed
         // automation lane, so it uses exact defaults and its explicit
         // dimensions instead of ingesting operator argv/profile screen state.
+        let external_launch = client_spawn || replay_retail_directory.is_some();
         let mut main_menu_shell_error = None;
         let mut personal_rules = crate::rules::personal_rules::PersonalRules::default();
         let mut startup_problem = None;
@@ -439,6 +440,9 @@ impl App {
             RetailOptionsLoad::from_settings,
         );
         let mut options_profile = options_load.retained_profile;
+        if client_spawn {
+            options_profile.leave_launch_preferences_to_client();
+        }
         options_profile.apply_display_defaults();
         options_profile.apply_interface_defaults();
         let profile_screen = options_profile.game_resolution().unwrap_or_else(|| {

@@ -127,6 +127,8 @@ pub(crate) fn player_launch_window_size(startup_shell_screen: ScreenSize) -> Scr
 /// loaded without silently becoming a second settings authority.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct RetailOptionsProfile {
+    client_owns_launch_preferences: bool,
+
     // [Options]
     game_speed: i32,
     difficulty: i32,
@@ -473,6 +475,7 @@ impl Default for RetailOptionsProfile {
         // Retail provenance: Options profile defaults —
         // `OptionsClass__SetDefaults` @ `0x005FA350`.
         Self {
+            client_owns_launch_preferences: false,
             game_speed: 3,
             difficulty: 1,
             // Native relies on the static object's zero initialization for
@@ -1150,7 +1153,12 @@ impl RetailOptionsProfile {
     /// Transform one raw profile snapshot without performing filesystem I/O.
     pub(crate) fn transform_settings(&self, input: &[u8]) -> Vec<u8> {
         let formatted = self.formatted_sections();
-        let output = apply_formatted_section(input, OPTIONS_SECTION, &formatted.options);
+        let options: Vec<_> = formatted
+            .options
+            .into_iter()
+            .filter(|(key, _)| !self.client_owns_launch_preferences || *key != "Difficulty")
+            .collect();
+        let output = apply_formatted_section(input, OPTIONS_SECTION, &options);
         let output = apply_formatted_section(&output, VIDEO_SECTION, &formatted.video);
         let output = apply_formatted_section(&output, AUDIO_SECTION, &formatted.audio);
         // DestNet is the native byte string returned by NewEdit/ReadString.
@@ -1177,7 +1185,24 @@ impl RetailOptionsProfile {
         let settings: Vec<_> = formatted
             .vera
             .into_iter()
-            .filter(|(key, _)| !matches!(*key, "FullScreen" | "VSync"))
+            .filter(|(key, _)| {
+                if matches!(*key, "FullScreen" | "VSync") {
+                    return false;
+                }
+                !self.client_owns_launch_preferences
+                    || !matches!(
+                        *key,
+                        "Language"
+                            | "HouseColorStrength"
+                            | "BuildingProductionQueue"
+                            | "OriginalAI"
+                            | "CustomEndGameBanner"
+                            | "CustomEndGameScore"
+                            | "CustomEndGameMovie"
+                            | "HdMapPreviews"
+                            | "GraphicsAPI"
+                    )
+            })
             .collect();
         let output = apply_formatted_section(&output, VERA_SECTION, &settings);
         // Keys earlier builds wrote: a windowed launch now always opens
@@ -1332,6 +1357,12 @@ impl RetailOptionsProfile {
 /// What the profile answers. Each value's meaning is on its field; the
 /// profile changes only through the operations below it.
 impl RetailOptionsProfile {
+    /// CnCNet owns the next launch's preferences even when the previous game
+    /// is still open and saves live controls against an older profile.
+    pub(crate) fn leave_launch_preferences_to_client(&mut self) {
+        self.client_owns_launch_preferences = true;
+    }
+
     // [Options]
     pub(crate) fn game_speed(&self) -> i32 {
         self.game_speed
@@ -2436,6 +2467,33 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
             let ini = format!("[VERA]\nGameResolution={invalid}\n");
             assert!(load_snapshot(&startup, ini.as_bytes()).retained_profile.game_resolution().is_none());
         }
+    }
+
+    #[test]
+    fn active_client_game_preserves_preferences_saved_for_the_next_launch() {
+        let startup = RetailStartupOptions::default();
+        let mut active = load_snapshot(&startup, b"[Options]\nDifficulty=0\n").retained_profile;
+        active.leave_launch_preferences_to_client();
+        active.choose_scroll_rate(5);
+        let newer = b"[Options]\nDifficulty=2\n[VERA]\nLanguage=de\nHouseColorStrength=4\n\
+                      BuildingProductionQueue=yes\nOriginalAI=yes\nCustomEndGameBanner=yes\n\
+                      CustomEndGameScore=yes\nCustomEndGameMovie=yes\nHdMapPreviews=no\nGraphicsAPI=dx12\n";
+        let saved = active.transform_settings(newer);
+        let next_launch = load_snapshot(&startup, &saved).retained_profile;
+        assert_eq!(next_launch.difficulty(), 2);
+        assert_eq!(next_launch.scroll_rate(), 5);
+        assert_eq!(next_launch.language(), Some("de"));
+        assert_eq!(next_launch.house_color_strength, 4);
+        assert_eq!(next_launch.graphics_api, GraphicsApi::DirectX12);
+        assert!(next_launch.building_production_queue && next_launch.original_ai);
+        assert!(next_launch.custom_end_game_banner && next_launch.custom_end_game_score);
+        assert!(next_launch.custom_end_game_movie && !next_launch.hd_map_previews);
+
+        let standalone = load_snapshot(&startup, b"").retained_profile;
+        let saved = standalone.transform_settings(newer);
+        let next_launch = load_snapshot(&startup, &saved).retained_profile;
+        assert_eq!(next_launch.difficulty(), 1);
+        assert_eq!(next_launch.house_color_strength, 1);
     }
 
     #[test]

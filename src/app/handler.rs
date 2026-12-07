@@ -2681,7 +2681,7 @@ impl ApplicationHandler for App {
             super::initialize::WindowHost::Loop(event_loop),
             capture_dimensions,
             self.startup_options,
-            self.spawn_request.is_some() || self.replay_request.is_some(),
+            self.spawn_request.is_some(),
             self.replay_request
                 .as_ref()
                 .map(|request| request.retail_dir.as_path()),
