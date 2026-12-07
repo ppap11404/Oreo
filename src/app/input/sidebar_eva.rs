@@ -289,8 +289,7 @@ pub(crate) fn cancel_names_clicked_type(order: Option<CameoOrder>) -> bool {
 /// `Begin_Production` never queues a second building; and a held or finished
 /// build, which resumes or places rather than appending.
 ///
-/// `shift` is the Shift bit only while the player's `[VERA] ShiftQueue=` is on;
-/// the caller clears it otherwise. `count` is the configured
+/// `shift` is the click's Shift state. `count` is the configured
 /// `[VERA] ShiftQueueCount=`, already clamped by the profile owner. The
 /// expansion is deliberately not capped further here: each copy is an
 /// ordinary PRODUCE event, so `FactoryClass::StartProduction`'s own
@@ -323,54 +322,6 @@ pub(crate) fn shift_queue_repeat_with_queue(
     } else {
         1
     }
-}
-
-/// Copies of the PRODUCE event Ares 3.0 queues for a Shift press:
-/// `((modifier & 1) << 2) | 1`.
-pub(crate) const ARES_SHIFT_PRODUCE_COPIES: u32 = 5;
-
-/// How many PRODUCE events a left press on a build cameo queues, from the
-/// press's Shift state and the player's `[VERA] ShiftQueue=` options.
-///
-/// Without Ares, Shift repeats only when the player ticked Shift-Click
-/// Batch Queue (`vera_shift_queue`), `vera_count` times. When Ares plays in the
-/// game (`ares`, `RuleSet::ares`), it also queues copies without the option:
-/// Ares 3.0
-/// `SelectClass_ProcessInput_ProduceUnsuspended` (Ares.dll 10064520, hook
-/// 0x6AB773) replaces the single insertion of `SelectClass::Action` 0x006AAD00's
-/// fresh/append PRODUCE event (the one after `CheckBuildLimit`) with a loop of
-/// [`ARES_SHIFT_PRODUCE_COPIES`] copies when the key modifier's Shift bit is
-/// set. The resume of a held build (0x006AB4E8) and the placement arms are other
-/// events and keep their single copy, as in [`shift_queue_repeat_with_queue`].
-/// The player's own count, when the option is on, replaces Ares' five.
-pub(crate) fn produce_copies(
-    category: ProductionCategory,
-    own: Option<BuildQueueState>,
-    shift: bool,
-    vera_shift_queue: bool,
-    vera_count: u32,
-    building_production_queue: bool,
-    ares: bool,
-) -> u32 {
-    let (shift_repeats, count) = if ares {
-        (
-            shift,
-            if vera_shift_queue {
-                vera_count
-            } else {
-                ARES_SHIFT_PRODUCE_COPIES
-            },
-        )
-    } else {
-        (shift && vera_shift_queue, vera_count)
-    };
-    shift_queue_repeat_with_queue(
-        category,
-        own,
-        shift_repeats,
-        count,
-        building_production_queue,
-    )
 }
 
 /// `0x006AB484..0x006AB498` / `0x006AB6A1..0x006AB6C9`: infantry trains,
@@ -457,41 +408,22 @@ mod tests {
         }
     }
 
-    /// Without the Options tick a game without Ares never repeats; when Ares
-    /// plays in the game (`RuleSet::ares`) Shift queues Ares' five
-    /// (Ares.dll 10064520), in the same arms only.
     #[test]
-    fn shift_queues_without_the_option_only_when_ares_plays() {
-        for ares in [false, true] {
-            let copies =
-                |category, own, shift| produce_copies(category, own, shift, false, 8, false, ares);
-            let expected = if ares { 5 } else { 1 };
-            assert_eq!(copies(ProductionCategory::Infantry, None, true), expected);
-            assert_eq!(copies(ProductionCategory::Infantry, None, false), 1);
-            // A held build resumes and a structure strip never appends.
-            assert_eq!(
-                copies(
-                    ProductionCategory::Vehicle,
-                    Some(BuildQueueState::Paused),
-                    true
-                ),
-                1
-            );
-            assert_eq!(copies(ProductionCategory::Building, None, true), 1);
-            // The ticked option keeps the player's own count either way.
-            assert_eq!(
-                produce_copies(
-                    ProductionCategory::Vehicle,
-                    None,
-                    true,
-                    true,
-                    8,
-                    false,
-                    ares
-                ),
-                8
-            );
-        }
+    fn shift_batch_uses_the_saved_count_with_legacy_shortcuts_off() {
+        let profile = crate::app::persistence::options_profile::RetailOptionsProfile::from_ini_text(
+            "[VERA]\nShiftQueue=no\nShiftQueueCount=8\n",
+        );
+        assert!(!profile.production_shortcuts());
+        assert_eq!(
+            shift_queue_repeat_with_queue(
+                ProductionCategory::Vehicle,
+                None,
+                true,
+                profile.shift_queue_count(),
+                false,
+            ),
+            8
+        );
     }
 
     /// VERA's Shift repeat is an app convenience layered after the native

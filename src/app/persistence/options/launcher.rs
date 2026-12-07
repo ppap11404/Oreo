@@ -39,12 +39,9 @@ pub(crate) fn launcher_values_from_profile(
 ) -> LauncherOptionsValues {
     let mut values = LauncherOptionsValues {
         sidebar: profile.sidebar(),
-        sidebar_columns: profile.sidebar_columns(),
-        health_bars: profile.health_bars(),
         kratos: profile.kratos(),
         npatch: profile.npatch(),
         phobos: profile.phobos(),
-        voxel_cache_mode: profile.voxel_cache_mode(),
         color_vision: profile.color_vision(),
         // Without an HD art pack the list shows Off whatever was saved.
         hd_look: crate::ui::main_menu_dialogs::options::HdLook::from_on(
@@ -132,14 +129,11 @@ pub(crate) fn dispatch_launcher_preview_event(
             App::sync_zoom_pass(platform, renderer, settings);
         }
         E::SidebarSelected(size) => settings.choose_sidebar(size),
-        E::SidebarColumnsSelected(columns) => settings.choose_sidebar_columns(columns),
-        E::HealthBarModeSelected(mode) => settings.choose_health_bars(mode),
         // Read at start, as the mod is: this launch keeps the setting it
         // opened its files with.
         E::KratosSelected(setting) => settings.choose_kratos(setting),
         E::PhobosSelected(setting) => settings.choose_phobos(setting),
         E::NpatchSelected(setting) => settings.choose_npatch(setting),
-        E::VoxelCacheSelected(mode) => settings.choose_voxel_cache_mode(mode),
         // The final-frame pass reads the profile every frame; no atlas or
         // ramp has to be rebuilt.
         E::ColorVisionModeSelected(mode) => settings.choose_color_vision(mode),
@@ -174,9 +168,8 @@ pub(crate) fn dispatch_launcher_preview_event(
             }
         }
         E::SetWindowSizeRequested => platform.restore_launch_window(),
-        // The in-game menu opens these dialogs, and starts the layout edit
-        // mode, itself (`app::input::pause_menu`).
-        E::InGameKeyboardRequested | E::InGameSoundRequested | E::EditLayoutRequested => {}
+        // The in-game menu opens Keyboard itself.
+        E::InGameKeyboardRequested => {}
         // Retail's three boxes apply with the accepted pack and publish
         // nothing. The custom end-game stages are read when a match ends, so
         // a match on screen keeps what it started with; the clip layer reads
@@ -496,22 +489,6 @@ pub(crate) fn dispatch_launcher_parent_result(
 mod tests {
     use super::*;
 
-    /// The Health Bars list starts on the retained profile's mode, so the page
-    /// never shows a different strip policy from the one the battle draws.
-    #[test]
-    fn health_bar_mode_reaches_the_dialog_from_the_profile() {
-        use crate::ui::main_menu_dialogs::options::HealthBarMode;
-        for mode in [
-            HealthBarMode::Vanilla,
-            HealthBarMode::Always,
-            HealthBarMode::AlwaysExceptFull,
-        ] {
-            let mut profile = RetailOptionsProfile::default();
-            profile.choose_health_bars(mode);
-            assert_eq!(launcher_values_from_profile(&profile).health_bars, mode);
-        }
-    }
-
     /// The Extensions page starts on the retained profile's Phobos value, so
     /// opening Options never shows Auto for a game whose next start reads On
     /// or Off.
@@ -611,21 +588,15 @@ mod tests {
         for (id, on) in [
             (C::Tooltips, false),
             (C::TargetLines, false),
-            (C::ShowHidden, true),
-            (C::YrOriginalStyle, true),
-            (C::SkipIntro, true),
+            (C::ShowHidden, false),
             (C::MouseWheelZoom, true),
-            (C::ShiftQueue, true),
         ] {
             profile.tick_box(id, on);
         }
         let booleans = launcher_values_from_profile(&profile);
         assert!(!booleans[C::Tooltips]);
         assert!(!booleans[C::TargetLines]);
-        assert!(booleans[C::ShowHidden]);
-        assert!(booleans[C::YrOriginalStyle]);
-        assert!(booleans[C::SkipIntro]);
+        assert!(!booleans[C::ShowHidden]);
         assert!(booleans[C::MouseWheelZoom]);
-        assert!(booleans[C::ShiftQueue]);
     }
 }

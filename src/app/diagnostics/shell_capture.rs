@@ -138,13 +138,11 @@ const CHECKPOINT_LOAD_SAVED_GAME_0XB7_BOX: &str = "load-saved-game-0xb7-box";
 const CHECKPOINT_LOAD_SAVED_GAME_0XB7_ENTRY_PREFIX: &str = "load-saved-game-0xb7-entry-tick-";
 const CHECKPOINT_OPTIONS_0XD5_STEADY: &str = "options-0xd5-steady";
 /// A page's column button pressed on the settled `0xD5`: that page showing.
-const OPTIONS_SETTINGS_CHECKPOINTS: [(&str, Category); 10] = [
+const OPTIONS_SETTINGS_CHECKPOINTS: [(&str, Category); 8] = [
     ("options-0xd5-settings-main", Category::LauncherMain),
     ("options-0xd5-settings-enhancements", Category::Enhancements),
     ("options-0xd5-settings-experimental", Category::Experimental),
     ("options-0xd5-settings-extensions", Category::Extensions),
-    ("options-0xd5-settings-display", Category::Display),
-    ("options-0xd5-settings-gameplay", Category::Gameplay),
     ("options-0xd5-settings-interface", Category::Interface),
     ("options-0xd5-settings-audio", Category::Audio),
     ("options-0xd5-settings-controls", Category::Controls),
@@ -165,13 +163,13 @@ const CHECKPOINT_OPTIONS_0XD5_ENTRY_PREFIX: &str = "options-0xd5-entry-tick-";
 const OPTIONS_0XD5_HOVER_CHECKPOINTS: [(&str, Category, (i32, i32)); 3] = [
     (
         "options-0xd5-hover-difficulty",
-        Category::Gameplay,
-        (224, 97),
+        Category::LauncherMain,
+        (424, 101),
     ),
     (
         "options-0xd5-hover-tooltips",
         Category::Interface,
-        (160, 250),
+        (160, 129),
     ),
     ("options-0xd5-hover-music", Category::Audio, (200, 141)),
 ];

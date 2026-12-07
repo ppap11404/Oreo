@@ -438,10 +438,14 @@ impl App {
                 .map(|config| config.paths.settings_dir()),
             RetailOptionsLoad::from_settings,
         );
-        let profile_screen = crate::app::persistence::options_profile::player_launch_window_size(
-            options_load.startup_shell_screen,
-        );
-        let options_profile = options_load.retained_profile;
+        let mut options_profile = options_load.retained_profile;
+        options_profile.apply_display_defaults();
+        options_profile.apply_interface_defaults();
+        let profile_screen = options_profile.game_resolution().unwrap_or_else(|| {
+            crate::app::persistence::options_profile::player_launch_window_size(
+                options_load.startup_shell_screen,
+            )
+        });
         // RA2 mode holds for the whole launch, as the mod does: the `-ra2`
         // switch or the saved edition, before any archive or CSF opens.
         if let Some(config) = game_config.as_mut() {
@@ -543,7 +547,7 @@ impl App {
         // was left, as gamemd's shell does (`WinMain` 006BD9B5,
         // `RetailOptionsLoad`); VERA opens it at 1024x768 where gamemd's shell
         // is 800x600 (`player_launch_window_size`).
-        let inner_size: winit::dpi::Size = if capture {
+        let inner_size: winit::dpi::Size = if capture || options_profile.game_resolution().is_some() {
             PhysicalSize::new(window_width, window_height).into()
         } else {
             winit::dpi::LogicalSize::new(window_width, window_height).into()
@@ -582,7 +586,12 @@ impl App {
         // A player window shrinks no further than gamemd's smallest mode,
         // 640x480, the view every zoom step keeps.
         if !capture {
-            window_attrs = window_attrs.with_min_inner_size(winit::dpi::LogicalSize::new(640, 480));
+            let min_size: winit::dpi::Size = if options_profile.game_resolution().is_some() {
+                PhysicalSize::new(640, 480).into()
+            } else {
+                winit::dpi::LogicalSize::new(640, 480).into()
+            };
+            window_attrs = window_attrs.with_min_inner_size(min_size);
         }
         // The Wayland app ID and X11 class, which the AppImage's desktop entry
         // names (StartupWMClass), so docks show its icon for the window.
@@ -778,11 +787,12 @@ impl App {
             status_card_glow,
             terrain_draw_renderer,
             combat_light_renderer,
-            performance_overlay,
+            mut performance_overlay,
             window_ui,
             depth_view,
             shell_surface_presenter,
         } = crate::app::renderer_state::RendererParts::new(&gpu)?;
+        performance_overlay.set_visible(options_profile.performance_stats());
         let input_delay_ticks: u64 = game_config
             .as_ref()
             .map(|cfg| u64::from(cfg.gameplay.input_delay_ticks))

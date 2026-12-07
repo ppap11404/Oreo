@@ -266,6 +266,43 @@ fn single_player_spawn_keeps_its_offline_admission() {
 }
 
 #[test]
+fn offline_skirmish_accepts_one_player_and_no_ai() {
+    let SpawnGame::Skirmish(session) = SpawnRequest::parse(
+        "[Settings]\nName=Player\nSide=0\nColor=0\nPlayerCount=1\nAIPlayers=0\nSpecialHouseIsAlly=No\n",
+    )
+    .unwrap()
+    .game
+    else {
+        panic!("expected offline skirmish");
+    };
+    assert_eq!(session.humans.len(), 1);
+    assert!(session.opponents.is_empty());
+}
+
+#[test]
+fn only_offline_skirmish_can_start_with_every_house_allied() {
+    let alliances = "[Multi1_Alliances]\nHouseAllyOne=1\n[Multi2_Alliances]\nHouseAllyOne=0\n";
+    let offline = format!(
+        "[Settings]\nName=Player\nSide=0\nColor=0\nPlayerCount=1\nAIPlayers=1\nSpecialHouseIsAlly=No\nAlliesAllowed=Yes\n\
+         [HouseHandicaps]\nMulti2=2\n[HouseCountries]\nMulti2=1\n[HouseColors]\nMulti2=1\n{alliances}"
+    );
+    let SpawnGame::Skirmish(session) = SpawnRequest::parse(&offline).unwrap().game else {
+        panic!("expected offline skirmish");
+    };
+    assert_eq!(session.opponents.len(), 1);
+    assert_eq!(session.local_slot().team, session.opponents[0].team);
+    assert!(session.all_allied());
+
+    let online = network_spawn(2, 0, alliances).replacen(
+        "[Settings]\n",
+        "[Settings]\nAlliesAllowed=Yes\n",
+        1,
+    );
+    let error = SpawnRequest::parse(&online).unwrap_err();
+    assert_eq!(error.to_string(), "every house is on one team");
+}
+
+#[test]
 fn a_resume_names_the_agreed_timing_of_every_player() {
     let text = network_spawn(2, 1, &relay_section(1, 0b11));
     let relay = |text: &str| {

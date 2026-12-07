@@ -899,7 +899,8 @@ fn skirmish(
             session.mode.id
         ),
     }
-    ensure!(!session.all_allied(), "every house is on one team");
+    // Offline skirmish can be used to explore the map alone or with allied AI.
+    ensure!(!multiplayer || !session.all_allied(), "every house is on one team");
     Ok(session)
 }
 

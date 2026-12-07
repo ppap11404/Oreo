@@ -49,9 +49,8 @@ pub(in super::super) struct AbortReturnInput {
     phase: AbortInputPhase,
     /// The B6 button to press, or none to stop once B6 has presented.
     choice: Option<AbortButton>,
-    /// Stop on the presented menu instead of pressing Abort; on FF, first
-    /// open the Game Options page, which FF's group heads, and jump its speed
-    /// trackbar to the fastest end.
+    /// Stop on the presented menu instead of pressing Abort. On FF, jump
+    /// its Game Controls speed trackbar to the fastest end.
     stop_at_menu: bool,
     /// Abort opens the Surrender box instead of B6: `Some(true)` presses
     /// its OK, `Some(false)` stops once it has presented.
@@ -60,8 +59,7 @@ pub(in super::super) struct AbortReturnInput {
 /// Where an [`AbortReturnInput`] route ends.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in super::super) enum AbortGoal {
-    /// Stop on the presented menu; on FF, first open the Game Options page
-    /// and jump its speed trackbar to the fastest end.
+    /// Stop on the presented menu after moving FF's speed trackbar to its fastest end.
     Menu,
     /// Press Abort, then this B6 button, or stop once B6 has presented.
     Choose(Option<AbortButton>),
@@ -218,7 +216,7 @@ impl AbortReturnInput {
                     &state.shell_rules,
                     &state.match_state.sim_runtime,
                 );
-                let mut layout = crate::app::input::pause_menu::current_layout(
+                let layout = crate::app::input::pause_menu::current_layout(
                     &state.platform,
                     &state.renderer,
                     &state.frontend,
@@ -231,44 +229,8 @@ impl AbortReturnInput {
                     let internet = state.match_state.match_presentation.pause_menu_template
                         == crate::ui::shell::pause_menu::PauseMenuTemplate::Internet;
                     if internet {
-                        // The menu opens on Game Controls; FF's group heads
-                        // the Game Options page, which Options' column shows:
-                        // Keyboard, then a button per category.
-                        use crate::ui::main_menu_dialogs::options::Category;
-                        let game_options = 1 + Category::ALL
-                            .iter()
-                            .position(|category| *category == Category::Gameplay)
-                            .context("the column has no Game Options page")?;
-                        for (step, row) in [("Options", 0), ("Game Options page", game_options)] {
-                            let rect = *layout
-                                .page_column()
-                                .get(row)
-                                .with_context(|| format!("FF has no {step} button"))?;
-                            let point = click_in_game(state, rect);
-                            let rules = crate::app::shell_rules::active_rules(
-                                crate::app::shell_rules::RulesSource::of(
-                                    state.frontend.shell_route,
-                                    &state.frontend.screen,
-                                ),
-                                &state.shell_rules,
-                                &state.match_state.sim_runtime,
-                            );
-                            layout = crate::app::input::pause_menu::current_layout(
-                                &state.platform,
-                                &state.renderer,
-                                &state.frontend,
-                                &state.match_state,
-                                rules,
-                                &state.settings,
-                            )
-                            .context("FF has no loaded hit geometry")?;
-                            route.push(json!({"frame": frame, "action": step,
-                                "dialog": dialog, "point": point}));
-                        }
-                    }
-                    if internet {
                         let internet = layout.internet.context(
-                            "FF's Game Options page has no Internet Game Controls group",
+                            "FF has no Internet Game Controls group",
                         )?;
                         use crate::ui::shell::pause_menu::InternetSlider;
                         let rect = internet.sliders[InternetSlider::Speed as usize];

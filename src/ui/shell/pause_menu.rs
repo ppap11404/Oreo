@@ -13,7 +13,7 @@
 //! opens those settings as dialog BBB from it. An Options button in the
 //! sidebar row under it ([`PauseMenuLayout::add_options_button`]) hands the column
 //! to the main menu's Options pages ([`PauseMenuLayout::show_options_column`]),
-//! and FF's group heads the Game Options page.
+//! and FF's group heads the Game Controls page.
 
 use vera20k_gui::{NodeKind, NodeSpec, Prop, Value};
 
@@ -349,7 +349,7 @@ pub struct InternetControlsLayout {
 /// The main menu's Options column as the in-game menu's other pages show it:
 /// Keyboard, a button per category, then Back
 /// ([`PauseMenuLayout::show_options_column`]).
-pub const OPTIONS_COLUMN: usize = 8;
+pub const OPTIONS_COLUMN: usize = crate::ui::main_menu_dialogs::options::Category::ALL.len() + 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PauseMenuLayout {
@@ -496,7 +496,7 @@ impl PauseMenuLayout {
         self.buttons = [None; 9];
     }
 
-    /// FF's group heads the Game Options page, which VERA shows on the left of
+    /// FF's group heads the Game Controls page, which VERA shows on the left of
     /// the screen that gamemd leaves to the group: up from its native 118 DLUs.
     pub fn raise_internet_group(&mut self) {
         if let Some(internet) = self.internet.as_mut() {
@@ -800,8 +800,9 @@ mod tests {
                 menu.enable_shared_pause();
                 menu.show_options_column();
                 let (back, rows) = menu.page_column().split_last().unwrap();
-                assert_eq!(rows, (0..7).map(row).collect::<Vec<_>>());
-                assert!(row(6).y + row(6).h <= resume.y, "{width}x{height}");
+                assert_eq!(rows, (0..(OPTIONS_COLUMN as i32 - 1)).map(row).collect::<Vec<_>>());
+                let last = rows.last().unwrap();
+                assert!(last.y + last.h <= resume.y, "{width}x{height}");
                 assert_eq!(*back, resume);
                 assert_eq!(menu.buttons().count(), 0);
             }

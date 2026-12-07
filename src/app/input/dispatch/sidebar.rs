@@ -175,8 +175,7 @@ pub(crate) fn push_local_eva(match_audio: &mut MatchAudioState, event: &str) {
 /// gamemd reads the modifier for the right button only (`0x006AAD66`), so an
 /// unshifted or right-button press is byte-for-byte the ported decision. The
 /// sound and the EVA line are spoken once per click regardless of the repeat.
-/// When Ares plays in the game (`RuleSet::ares`) Shift repeats without the
-/// option, five copies ([`sidebar_eva::produce_copies`]).
+/// Shift-click uses the configured batch size whenever the cameo appends builds.
 fn sidebar_cameo_press(
     platform: &PlatformState,
     renderer: &RendererState,
@@ -245,11 +244,8 @@ fn sidebar_cameo_press(
         at_build_limit,
         building_production_queue,
     );
-    // VERA's own modifiers, all behind the Options page's Shift-Click Batch
-    // Queue (`[VERA] ShiftQueue=`): Shift + right cancels a running build and
-    // its copies at once; Ctrl + left builds a mobile type endlessly, and a
-    // second Ctrl + left or any cancel ends that.
-    let vera_keys = settings.shift_queue();
+    // The legacy shortcut setting still applies to Ctrl, Alt and right-click.
+    let vera_keys = settings.production_shortcuts();
     let click = if vera_keys {
         sidebar_eva::shift_right_cancels_running(click, press)
     } else {
@@ -347,26 +343,13 @@ fn sidebar_cameo_press(
     match click.order {
         None => {}
         Some(sidebar_eva::CameoOrder::Produce) => {
-            // The copies carry the current tick, so they execute in one frame in
-            // issue order; the sound and EVA above were spoken once. Shift
-            // repeats while the Options page's Shift-Click Batch Queue
-            // (`[VERA] ShiftQueue=`) is ticked, `[VERA] ShiftQueueCount=` times,
-            // and always when Ares plays in the game (`RuleSet::ares`; Ares.dll
-            // 10064520, hook 0x6AB773).
-            let ares = crate::app::shell_rules::active_rules(
-                rules_source,
-                shell_rules,
-                &match_state.sim_runtime,
-            )
-            .is_some_and(|rules| rules.ares());
-            let repeat = sidebar_eva::produce_copies(
+            // All copies are queued at the same tick, with one sound and EVA line.
+            let repeat = sidebar_eva::shift_queue_repeat_with_queue(
                 category,
                 own_for_repeat,
                 shift,
-                settings.shift_queue(),
                 settings.shift_queue_count(),
                 building_production_queue,
-                ares,
             );
             // VERA's Alt + left click (same option): the new copies jump the
             // waiting builds of other types, through ordinary ABANDON and
@@ -379,7 +362,7 @@ fn sidebar_cameo_press(
                         | crate::sim::production::BuildQueueState::Done
                 )
             );
-            let front = (settings.shift_queue()
+            let front = (vera_keys
                 && press == sidebar_eva::CameoPress::Left
                 && is_alt_held(&match_state.input)
                 && !sidebar_eva::is_structure_strip(category)

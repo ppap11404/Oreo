@@ -238,12 +238,6 @@ pub(super) fn build_world_instances(
     bracket_palette: Option<[u16; 2]>,
     cursor: &crate::app::input::cursor::CursorTargets,
 ) -> WorldInstances {
-    use crate::ui::main_menu_dialogs::options::VoxelCacheMode;
-    match_state
-        .match_presentation
-        .voxel_images
-        .get_mut()
-        .set_performance_mode(settings.voxel_cache_mode() == VoxelCacheMode::Performance);
     let hover = cursor.hover;
     let terrain_started = Instant::now();
     // The draw before hands its tile list back (`render_game`).

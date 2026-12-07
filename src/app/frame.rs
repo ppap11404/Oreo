@@ -73,7 +73,6 @@ pub(super) enum FramePass {
 fn unit_draw_clock(
     platform: &PlatformState,
     match_state: &MatchState,
-    enabled: bool,
     exact: bool,
 ) -> (u32, Option<MotionInterval>) {
     let Some(runtime) = match_state.sim_runtime.runtime() else {
@@ -81,8 +80,7 @@ fn unit_draw_clock(
     };
     let sim = &runtime.simulation;
     let frame = sim.session().binary_frame();
-    let interval = if enabled
-        && !exact
+    let interval = if !exact
         && !match_state.paused()
         && !sim.session().scenario_paused()
         && !match_state.frame_stopped
@@ -1588,7 +1586,6 @@ impl App {
         let (motion_frame, motion_clock) = unit_draw_clock(
             &state.platform,
             &state.match_state,
-            state.settings.render_interpolation(),
             focus_frozen || shell_capture.is_some() || hidden_run.is_some(),
         );
         let verdict = (pass == FramePass::Probe).then(|| {

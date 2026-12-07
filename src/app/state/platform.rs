@@ -313,6 +313,7 @@ impl PlatformState {
         full_screen: bool,
         leaving_full_screen: bool,
         display: &DisplayTarget,
+        use_physical_launch_size: bool,
     ) {
         let launch = &mut self.launch_window;
         if full_screen {
@@ -333,11 +334,16 @@ impl PlatformState {
         if std::mem::take(&mut launch.owed) {
             let displays = crate::app::display_target::current_displays(&self.window);
             let size = launch.size;
+            let size = if use_physical_launch_size {
+                PhysicalSize::new(size.width, size.height).into()
+            } else {
+                winit::dpi::LogicalSize::new(size.width, size.height).into()
+            };
             crate::app::display_target::restore_launch_placement(
                 &self.window,
                 &displays,
                 display,
-                winit::dpi::LogicalSize::new(size.width, size.height),
+                size,
             );
         }
     }
