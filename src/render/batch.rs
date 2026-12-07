@@ -1447,7 +1447,7 @@ impl BatchRenderer {
                         module: &zdepth_shader,
                         entry_point: Some("fs_water_mask"),
                         targets: &[Some(wgpu::ColorTargetState {
-                            format: wgpu::TextureFormat::R8Unorm,
+                            format: wgpu::TextureFormat::Rg8Unorm,
                             blend: None,
                             write_mask: wgpu::ColorWrites::ALL,
                         })],

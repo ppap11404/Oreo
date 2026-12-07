@@ -298,6 +298,7 @@ pub(crate) fn build_tile_atlas(
         batch,
         &images,
         theater.water_transition_sets(),
+        grid,
     );
     log::info!("Atlas built: {} tiles", atlas.tile_count());
     Some(atlas)

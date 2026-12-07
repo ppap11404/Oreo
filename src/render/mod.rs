@@ -89,6 +89,8 @@ pub(crate) mod scaled_copy;
 pub(crate) mod screen_presentation;
 pub mod screenshot;
 pub mod selection_overlay;
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+mod shore_depth;
 pub mod shell_paint;
 pub mod shell_surface_present;
 pub mod shell_text;

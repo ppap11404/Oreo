@@ -204,6 +204,8 @@ pub fn build_visible_instances(
             alpha: 1.0,
             draw_state,
             z_adjust,
+            // The water mask reuses this unused TMP lane for diamond coordinates.
+            zshape_origin: p.draw_offset,
             ..Default::default()
         };
         instances.normal.push(inst);

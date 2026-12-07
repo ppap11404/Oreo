@@ -243,8 +243,8 @@ impl WaterTargets {
             })
         };
         let mask = texture(
-            "Pure-water mask",
-            wgpu::TextureFormat::R8Unorm,
+            "Water coverage and shore depth",
+            wgpu::TextureFormat::Rg8Unorm,
             wgpu::TextureUsages::TEXTURE_BINDING,
         )
         .create_view(&Default::default());

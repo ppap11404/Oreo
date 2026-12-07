@@ -1,12 +1,12 @@
 #include "vera_reshade.hlsli"
 
-[[vk::binding(0, 1)]] Texture2D<float> WaterMask;
+[[vk::binding(0, 1)]] Texture2D<float2> WaterMask;
 
 bool IsWater(int2 pixel)
 {
     int2 lo = int2(VeraViewport.xy);
     int2 hi = lo + int2(VeraViewport.zw);
-    return all(pixel >= lo) && all(pixel < hi) && WaterMask.Load(int3(pixel, 0)) > 0.5;
+    return all(pixel >= lo) && all(pixel < hi) && WaterMask.Load(int3(pixel, 0)).r > 0.5;
 }
 
 float4 WaterTap(int2 pixel, float4 fallback)

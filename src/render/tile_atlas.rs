@@ -60,6 +60,8 @@ pub struct TileAtlas {
     pub(crate) water_surface_tiles: Option<TilesetBounds>,
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     pub(crate) water_mask_group: Option<wgpu::BindGroup>,
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    pub(crate) shore_depth: Option<super::shore_depth::ShoreDepth>,
     mixed_water: std::collections::HashSet<TileKey>,
     /// VERA's HD art terrain (`render::hd_terrain::RgbaTwin`), when this
     /// start has a pack with tiles.
@@ -121,6 +123,7 @@ impl TileAtlas {
         batch: &BatchRenderer,
         images: &HashMap<TileKey, TileImage>,
         mixed: [Option<TilesetBounds>; 4],
+        grid: &crate::map::terrain::TerrainGrid,
     ) {
         let Some(layout) = batch.water_material_layout() else {
             return;
@@ -152,6 +155,20 @@ impl TileAtlas {
             );
             create_r8_texture(device, queue, &data, size.width, size.height)
         };
+        if super::shore_depth::enabled() && self.water_surface_tiles.is_some() {
+            self.shore_depth = super::shore_depth::ShoreDepth::build(
+                grid,
+                |cell| self.is_water_surface(cell.tile_id),
+                |cell| {
+                    mixed[2..].iter().flatten().any(|bounds| {
+                        cell.tile_id
+                            .checked_sub(bounds.start)
+                            .is_some_and(|offset| offset < bounds.count)
+                    })
+                },
+            );
+            log::info!("QGR water: map shoreline distance field");
+        }
         self.water_mask_group = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Terrain water material atlas"),
             layout,
@@ -194,6 +211,8 @@ pub fn build_atlas(
             water_surface_tiles: None,
             #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             water_mask_group: None,
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+            shore_depth: None,
             mixed_water: Default::default(),
             hd: None,
         };
@@ -312,6 +331,8 @@ pub fn build_atlas(
         water_surface_tiles: None,
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         water_mask_group: None,
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        shore_depth: None,
         mixed_water: Default::default(),
         hd,
     }

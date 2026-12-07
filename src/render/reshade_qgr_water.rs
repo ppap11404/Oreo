@@ -64,7 +64,7 @@ impl Preset {
             spec: [
                 scalar("water_reflection_coeff", 0.0, 5.0)?,
                 scalar("water_spec_coeff", 0.0, 3.0)?,
-                0.0,
+                if super::shore_depth::enabled() { 1.0 } else { 0.0 },
                 0.0,
             ],
         };

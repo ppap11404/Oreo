@@ -276,7 +276,8 @@ pub(super) fn build_world_instances(
     } else {
         None
     };
-    let terrain = if let Some(grid) = &match_state.match_presentation.terrain_grid {
+    #[allow(unused_mut)]
+    let mut terrain = if let Some(grid) = &match_state.match_presentation.terrain_grid {
         // Terrain draws regardless of shroud — the native tile walk has no
         // explored gate (`CellOverlay_TileDraw @ 0x00480350`); the flat shroud
         // curtain blacks out unexplored ground in the multiply pass.
@@ -300,6 +301,16 @@ pub(super) fn build_world_instances(
             walk: Vec::new(),
         }
     };
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    if mark_water
+        && let Some(depth) = match_state
+            .match_presentation
+            .tile_atlas
+            .as_ref()
+            .and_then(|atlas| atlas.shore_depth.as_ref())
+    {
+        depth.write_instances(&mut terrain);
+    }
     let terrain_span = terrain_started.elapsed();
 
     // Map overlays and walls remain in the fixed per-cell draw plan. Terrain

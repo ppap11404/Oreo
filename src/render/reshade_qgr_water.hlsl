@@ -8,7 +8,7 @@
     float4 QgrWaveParams; // magnification, wave speed divisor in ms, sigma, sRGB target
     float4 QgrLand;      // shallow color, maximum shallow blend
     float4 QgrDeep;      // deep color, diffuse gain
-    float4 QgrSpec;      // exponent, reflection gain, reserved
+    float4 QgrSpec;      // exponent, reflection gain, map shoreline flag, reserved
 };
 
 float QgrWeight(float offset)
@@ -96,9 +96,11 @@ float4 QgrWaterVertical(VeraPixel input) : SV_Target
         }
     }
     float coverage = saturate(covered / max(total, 1e-6));
-    // VERA derives a shallow-water factor from shore coverage. The old
-    // WATERDEPTH/WATER brightness ratio is not available in this draw path.
+    // The shore distance travels with the terrain mask. Coverage still
+    // softens the reflection at the pixel boundary.
     float shallow = 1.0 - coverage;
+    if (QgrSpec.z != 0.0)
+        shallow = 1.0 - smoothstep(0.0, 1.0, WaterMask.Load(int3(pixel, 0)).g);
     float2 world = input.position.xy / VeraCamera.z + VeraCamera.xy;
     float3 normal = QgrWaves(world);
     float3 view = normalize(float3(1.0, 1.0, 0.8164965809));
