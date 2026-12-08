@@ -118,6 +118,7 @@ struct AttachedEffect {
 pub(super) struct AttachEffects {
     entries: Vec<AttachedEffect>,
     animations_hidden: bool,
+    temporal_animations_hidden: bool,
     self_effect: SelfEffectState,
     rof_multiplier: NativeF64Bits,
 }
@@ -127,6 +128,7 @@ impl Default for AttachEffects {
         Self {
             entries: Vec::new(),
             animations_hidden: false,
+            temporal_animations_hidden: false,
             self_effect: SelfEffectState::default(),
             // Installed Ares TechnoExt constructor10042D98..10042DAC:
             // FLD1; FST qword[Ext+78], independent of crate baselines.
@@ -313,6 +315,7 @@ impl GameEntity {
     pub(crate) fn hash_attach_effects<H: Hasher>(&self, hasher: &mut H) {
         if !self.seldom.ares.attach_effects.entries.is_empty()
             || self.seldom.ares.attach_effects.animations_hidden
+            || self.seldom.ares.attach_effects.temporal_animations_hidden
             || self.seldom.ares.attach_effects.self_effect != SelfEffectState::default()
             || self.seldom.ares.attach_effects.rof_multiplier != NativeF64Bits::ONE
         {
@@ -741,6 +744,8 @@ mod tests {
             sim.object_ai_visit_one(target, Some(&rules), &mut ObjectAiCtx::default());
         }
         let frozen = attachments(&sim);
+        assert!(frozen.temporal_animations_hidden);
+        assert!(!frozen.animations_hidden);
         for (index, (before, during)) in before.entries.iter().zip(&frozen.entries).enumerate() {
             assert_eq!(during.remaining, before.remaining);
             if index < 2 {
@@ -762,6 +767,7 @@ mod tests {
 
         let released = attachments(&sim);
         assert!(!released.animations_hidden);
+        assert!(!released.temporal_animations_hidden);
         assert_eq!(released.entries[0].remaining, -1);
         assert_eq!(released.entries[1].remaining, 4);
         assert_eq!(released.entries[2].remaining, 4);
@@ -769,6 +775,7 @@ mod tests {
             assert!(effect.animation.is_some());
         }
         assert_ne!(released.entries[1].animation, before.entries[1].animation);
+        assert_eq!(released.entries[2].animation, before.entries[2].animation);
         assert_eq!(
             sim.anim(released.entries[1].animation.unwrap()).unwrap().owner_house(),
             source_house,
@@ -1290,12 +1297,15 @@ mod receiver {
         let Some(settings) = entry.origin.settings(rules, &*interner) else {
             return;
         };
-        if victim.temporal.is_warped() && settings.temporal_hides_anim() {
-            return;
-        }
         let Some(name) = settings.animation() else {
             return;
         };
+        if victim.temporal.is_warped() && settings.temporal_hides_anim() {
+            if let Some(victim) = substrate.entities.get_mut(target) {
+                victim.seldom.ares.attach_effects.temporal_animations_hidden = true;
+            }
+            return;
+        }
         let coord = crate::sim::movement::ground_pose::position_world_coord(&victim.position);
         let world = AnimWorldCoord {
             x: coord.x,
@@ -1464,15 +1474,18 @@ mod receiver {
                 return;
             }
             let len = attachments.entries.len();
+            let mut retired_anim = false;
             for index in 0..len {
                 let hides_under_temporal = self
                     .substrate
                     .entities
                     .get(target)
                     .and_then(|victim| victim.seldom.ares.attach_effects.entries.get(index))
+                    .filter(|entry| entry.animation.is_some())
                     .and_then(|entry| entry.origin.settings(rules, &self.interner))
                     .is_some_and(|settings| settings.temporal_hides_anim());
                 if hides_under_temporal {
+                    retired_anim = true;
                     retire_attached_effect_anim(
                         self.object_placement_scope_depth(),
                         &mut self.substrate,
@@ -1503,8 +1516,8 @@ mod receiver {
                     );
                 }
             }
-            if let Some(victim) = self.substrate.entities.get_mut(target) {
-                victim.seldom.ares.attach_effects.animations_hidden = true;
+            if retired_anim && let Some(victim) = self.substrate.entities.get_mut(target) {
+                victim.seldom.ares.attach_effects.temporal_animations_hidden = true;
             }
         }
     }
@@ -1559,10 +1572,12 @@ mod receiver {
         let own_settings = own_origin.settings(rules, &*interner);
         let deactivated = victim.deactivated.is_offline();
         let hidden = matches!(victim.cloak().map(|cloak| cloak.state()), Some(1 | 2));
-        if !victim.seldom.ares.attach_effects.entries.is_empty()
-            && hidden != victim.seldom.ares.attach_effects.animations_hidden
+        let attachments = &victim.seldom.ares.attach_effects;
+        let was_hidden = attachments.animations_hidden;
+        if !attachments.entries.is_empty()
+            && (hidden != was_hidden || (!hidden && attachments.temporal_animations_hidden))
         {
-            let len = victim.seldom.ares.attach_effects.entries.len();
+            let len = attachments.entries.len();
             for index in 0..len {
                 if hidden {
                     retire_attached_effect_anim(
@@ -1593,7 +1608,15 @@ mod receiver {
                         index,
                         rules,
                     );
-                } else {
+                } else if was_hidden
+                    || substrate
+                        .entities
+                        .get(target)
+                        .and_then(|victim| victim.seldom.ares.attach_effects.entries.get(index))
+                        .filter(|entry| entry.animation.is_none())
+                        .and_then(|entry| entry.origin.settings(rules, &*interner))
+                        .is_some_and(|settings| settings.temporal_hides_anim())
+                {
                     create_attached_effect_anim(
                         object_placement_scope_depth,
                         substrate,
@@ -1624,14 +1647,15 @@ mod receiver {
                     );
                 }
             }
-            substrate
+            let attachments = &mut substrate
                 .entities
                 .get_mut(target)
                 .unwrap()
                 .seldom
                 .ares
-                .attach_effects
-                .animations_hidden = hidden;
+                .attach_effects;
+            attachments.animations_hidden = hidden;
+            attachments.temporal_animations_hidden = false;
         }
         // Update10058EC0..10058EEF decrements positive counters. Only
         // a descriptor owned by the actor's current Type has self-effect

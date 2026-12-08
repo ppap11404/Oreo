@@ -185,6 +185,8 @@ const ARES_WEAPON_MANAGERS: u32 = 0x8B10_E277;
 const SUPERWEAPON_STRIKES: u32 = 0xA7E7_FCB1;
 // The InfantryType references now retain its ordered DeathAnims vector.
 const INFANTRY_DEATH_ANIMS: u32 = 0xEFDD_9817;
+// Attachment visibility records whether temporal warp hid a subset of animations.
+const ARES_TEMPORAL_EFFECT_VISIBILITY: u32 = 0x8F60_FEF4;
 
 /// The rules digest a converted save carries: the loader takes the rules the
 /// game has instead of proving the digest the old writer computed, whose
@@ -224,7 +226,7 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == INFANTRY_DEATH_ANIMS
+        && snapshot_layout() == ARES_TEMPORAL_EFFECT_VISIBILITY
 }
 
 pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
@@ -318,9 +320,11 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
     const NUKE_OWNER: (&str, &[&str]) = ("Projectile", &["nuke_owner"]);
     const BOLT_WEAPON: (&str, &[&str]) = ("AresLightningRules", &["weapon"]);
     const TYPE_DEATH_ANIMS: (&str, &[&str]) = ("TechnoTypeReferences", &["death_anims"]);
+    const TEMPORAL_EFFECT_VISIBILITY: (&str, &[&str]) =
+        ("AttachEffects", &["temporal_animations_hidden"]);
     macro_rules! absent_superweapon_strikes {
         ($($field:expr),* $(,)?) => {
-            &[$($field,)* DOMINATOR_MORE, NUKE_OWNER, BOLT_WEAPON, TYPE_DEATH_ANIMS]
+            &[$($field,)* DOMINATOR_MORE, NUKE_OWNER, BOLT_WEAPON, TYPE_DEATH_ANIMS, TEMPORAL_EFFECT_VISIBILITY]
         };
     }
     macro_rules! absent {
@@ -1153,7 +1157,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         PHOBOS_AIRSTRIKE_MARKER => absent![],
         BEFORE_ARES_WEAPON_MANAGERS => absent_superweapon_strikes![TEMPORAL_GUNNER, PARASITE_SLOT],
         ARES_WEAPON_MANAGERS => absent_superweapon_strikes![],
-        SUPERWEAPON_STRIKES => &[TYPE_DEATH_ANIMS],
+        SUPERWEAPON_STRIKES => &[TYPE_DEATH_ANIMS, TEMPORAL_EFFECT_VISIBILITY],
+        INFANTRY_DEATH_ANIMS => &[TEMPORAL_EFFECT_VISIBILITY],
         _ => return None,
     };
     Some(save_codec::PreviousLayout {
@@ -1167,7 +1172,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_AIRSTRIKE_MARKER
             | BEFORE_ARES_WEAPON_MANAGERS
             | ARES_WEAPON_MANAGERS
-            | SUPERWEAPON_STRIKES => &[],
+            | SUPERWEAPON_STRIKES
+            | INFANTRY_DEATH_ANIMS => &[],
             _ => &[(
                 "GameEntity",
                 &[
@@ -1199,7 +1205,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_AIRSTRIKE_MARKER
             | BEFORE_ARES_WEAPON_MANAGERS
             | ARES_WEAPON_MANAGERS
-            | SUPERWEAPON_STRIKES => &[],
+            | SUPERWEAPON_STRIKES
+            | INFANTRY_DEATH_ANIMS => &[],
             _ => &[("WeaponSlot", "BunkerAir")],
         },
     })
@@ -1228,7 +1235,7 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     // from its own bytes, so drop that state before this decode can add to it.
     crate::sim::game_entity::clear_legacy_bomb_decode();
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != INFANTRY_DEATH_ANIMS {
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != ARES_TEMPORAL_EFFECT_VISIBILITY {
         return Err(MigrationError::UnsupportedTarget(target));
     }
 
@@ -1264,6 +1271,7 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
                 | BEFORE_ARES_WEAPON_MANAGERS
                 | ARES_WEAPON_MANAGERS
                 | SUPERWEAPON_STRIKES
+                | INFANTRY_DEATH_ANIMS
         ) {
             validate_old_power_latches(&decoded)?;
         }
@@ -1280,6 +1288,7 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
                 | BEFORE_ARES_WEAPON_MANAGERS
                 | ARES_WEAPON_MANAGERS
                 | SUPERWEAPON_STRIKES
+                | INFANTRY_DEATH_ANIMS
         ) && decoded
             .sim
             .production
@@ -1435,7 +1444,7 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), INFANTRY_DEATH_ANIMS);
+        assert_eq!(snapshot_layout(), ARES_TEMPORAL_EFFECT_VISIBILITY);
     }
 
     #[test]
@@ -1478,6 +1487,7 @@ mod tests {
                 ("Projectile", &["nuke_owner"][..]),
                 ("AresLightningRules", &["weapon"][..]),
                 ("TechnoTypeReferences", &["death_anims"][..]),
+                ("AttachEffects", &["temporal_animations_hidden"][..]),
             ]
         );
         assert!(previous.removed_fields.is_empty());
@@ -1509,6 +1519,7 @@ mod tests {
                     ("Projectile", &["nuke_owner"][..]),
                     ("AresLightningRules", &["weapon"][..]),
                 ("TechnoTypeReferences", &["death_anims"][..]),
+                ("AttachEffects", &["temporal_animations_hidden"][..]),
                 ]
             );
             assert!(previous.removed_fields.is_empty());
@@ -1548,7 +1559,7 @@ mod tests {
             let mut updated = original.to_vec();
             migrate(&mut updated).unwrap();
             let migrated = GameSnapshot::read_preamble(&updated).unwrap();
-            assert_eq!(migrated.layout, INFANTRY_DEATH_ANIMS);
+            assert_eq!(migrated.layout, ARES_TEMPORAL_EFFECT_VISIBILITY);
             GameSnapshot::load_with_resources(&updated).unwrap();
         });
     }
@@ -1563,8 +1574,9 @@ mod tests {
         // Later saves added the storm, sensor deposit, AI profile, commander,
         // Phobos key reads, deployment cue, NPatch's side rules fields, its
         // extra-Side reader flag, RA2 Mode's base defense values, airstrike
-        // marker, NPatch action inputs and special-weapon state. Building
-        // facts keep their bytes.
+        // marker, NPatch action inputs, special-weapon state, death animation
+        // references, and temporal attachment visibility. Building facts keep
+        // their bytes.
         let owners: Vec<_> = previous
             .absent_fields
             .iter()
@@ -1589,6 +1601,8 @@ mod tests {
                 "PsychicDominatorState",
                 "Projectile",
                 "AresLightningRules",
+                "TechnoTypeReferences",
+                "AttachEffects",
             ]
         );
         // A Building stamps all six facts; nesting them one struct deeper
@@ -1621,7 +1635,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != INFANTRY_DEATH_ANIMS
+            || snapshot_layout() != ARES_TEMPORAL_EFFECT_VISIBILITY
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;
