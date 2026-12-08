@@ -192,11 +192,9 @@ fn relay_section_at(source: u8, sources_mask: u32, tick_hz: u16) -> String {
 }
 
 #[test]
-fn client_skirmish_observer_takes_no_start_or_country() {
+fn client_skirmish_observer_takes_no_start_country_or_legacy_team() {
+    // The client keeps the previous team when switching this player to Spectator.
     let text = SKIRMISH
-        .split("[Multi1_Alliances]")
-        .next()
-        .unwrap()
         .replace("Side=0\nColor=2", "Side=10\nColor=6\nIsSpectator=True")
         .replace("Multi1=3", "Multi1=90");
     let text = format!("{text}[IsSpectator]\nMulti1=True\n");
@@ -217,7 +215,17 @@ fn client_skirmish_observer_takes_no_start_or_country() {
         LaunchStartPosition::Position(0)
     );
     assert_eq!(session.required_start_count(), 2);
+    assert_eq!(session.local_slot().team, LaunchTeam::None);
+    assert!(
+        session.opponents.iter().all(|opponent| opponent.team == LaunchTeam::None)
+    );
     assert!(session.house_roster_is_consistent());
+
+    // Explicit VERA team tables still enforce that the observer has no team.
+    let without_legacy = text.split("[Multi1_Alliances]").next().unwrap();
+    let explicit = format!("{without_legacy}[HouseTeams]\nMulti1=0\n");
+    let error = SpawnRequest::parse(&explicit).unwrap_err();
+    assert!(error.to_string().contains("cannot belong to a team"));
 }
 
 #[test]

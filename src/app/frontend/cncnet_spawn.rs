@@ -764,7 +764,15 @@ fn skirmish(
         opponents.len()
     );
     // `active` lists the humans' houses first, then the AI houses in order.
-    let teams = teams(ini, &active, &rows, house_limit)?;
+    let observer_houses: Vec<_> = active
+        .iter()
+        .zip(&rows)
+        .take(player_count)
+        .filter_map(|(&house, &row)| {
+            humans[usize::from(row)].is_observer().then_some(house)
+        })
+        .collect();
+    let teams = teams(ini, &active, &rows, &observer_houses, house_limit)?;
     for (row, team) in rows.iter().zip(&teams).take(player_count) {
         let human = &mut humans[usize::from(*row)];
         ensure!(
@@ -1040,6 +1048,7 @@ fn teams(
     ini: &IniFile,
     active: &[usize],
     rows: &[u8],
+    observer_houses: &[usize],
     house_limit: usize,
 ) -> Result<Vec<LaunchTeam>> {
     const KEYS: [&str; 8] = [
@@ -1107,7 +1116,12 @@ fn teams(
                 active.contains(&raw_slot) && active.contains(&(target as usize)),
                 "alliance references an inactive house"
             );
-            allies[raw_slot][target as usize] = true;
+            // CnCNet can keep a spectator's old team in its legacy table.
+            // Discard that edge in either direction before forming teams.
+            let target = target as usize;
+            if !observer_houses.contains(&raw_slot) && !observer_houses.contains(&target) {
+                allies[raw_slot][target] = true;
+            }
         }
     }
     // LaunchTeam represents disjoint complete symmetric sets, not arbitrary
