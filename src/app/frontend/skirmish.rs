@@ -148,12 +148,11 @@ pub(crate) fn build_overlay_presentation(
     let overlay_radar_colors: HashMap<(u8, u8), [u8; 3]> =
         overlay_atlas::compute_overlay_radar_colors(
             asset_manager,
-            overlay_registry,
+            rules,
             overlay_atlas::OverlayRadarColorSource::Cell,
             &overlay_names,
             theater_ext,
             theater_name,
-            art_registry,
         );
 
     // The browser build's rubble shadow stencils, read by the overlay atlas
