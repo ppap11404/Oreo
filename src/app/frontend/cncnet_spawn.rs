@@ -32,6 +32,9 @@ use crate::skirmish_launch::{
 };
 use crate::skirmish_modes::{ModeStartEffect, SkirmishGameMode, mode_by_id};
 
+// CnCNet writes this placeholder for spectators in both offline and network games.
+const CNCNET_SPECTATOR_WAYPOINT: i32 = 90;
+
 #[derive(Debug)]
 pub(crate) struct SpawnRequest {
     pub(crate) game: SpawnGame,
@@ -446,10 +449,6 @@ impl SpawnRequest {
         // service still own the clock and lifecycle.
         let multiplayer = player_count > 1 || ini.section("Relay").is_some();
         ensure!(
-            !boolean(settings, "IsSpectator", false)?,
-            "spectator launches are unsupported"
-        );
-        ensure!(
             !boolean(settings, "LoadSaveGame", false)?,
             "CnCNet/native saved games are unsupported"
         );
@@ -487,6 +486,10 @@ impl SpawnRequest {
         );
         let game = if boolean(settings, "IsSinglePlayer", false)? {
             ensure!(!multiplayer, "multiplayer campaigns are unsupported");
+            ensure!(
+                !human_spectator(&ini, settings, 0)?,
+                "campaigns cannot have spectators"
+            );
             ensure!(
                 expected.rules_digest.is_none() && expected.map_digest.is_none(),
                 "ExpectedRulesDigest and ExpectedMapDigest apply to Battle launches only"
@@ -652,33 +655,34 @@ fn skirmish(
         } else {
             section.read_string("Name", "Player", 512)
         };
-        // docs/en/spawn.md: a multiplayer human may watch. Spectators take no
-        // country, colour or start; scenario startup normalizes them.
-        let observer = spectator(ini, house)?;
-        ensure!(
-            multiplayer || !observer,
-            "Multi{} is a spectator",
-            house + 1
-        );
-        let (country, color) = if observer {
-            (LaunchCountry::from_country_index(0), 0)
+        let observer = human_spectator(ini, section, house)?;
+        let (country, color, start) = if observer {
+            let key = format!("Multi{}", house + 1);
+            let waypoint = integer(ini.section_or_empty("SpawnLocations"), &key, -2)?;
+            ensure!(
+                matches!(waypoint, -2 | -1 | CNCNET_SPECTATOR_WAYPOINT),
+                "spectator {key} cannot have a start location"
+            );
+            (
+                LaunchCountry::from_country_index(0),
+                0,
+                LaunchStartPosition::Auto,
+            )
         } else {
-            (country(section, "Side")?, color(section, "Color")?)
+            (
+                country(section, "Side")?,
+                color(section, "Color")?,
+                start(
+                    ini,
+                    house,
+                    house_limit,
+                    StartHolder::Human {
+                        shares: shared_starts,
+                    },
+                    &mut held_starts,
+                )?,
+            )
         };
-        let start = start(
-            ini,
-            house,
-            house_limit,
-            StartHolder::Human {
-                shares: shared_starts,
-            },
-            &mut held_starts,
-        )?;
-        ensure!(
-            !observer || start == LaunchStartPosition::Auto,
-            "spectator Multi{} cannot have a start location",
-            house + 1
-        );
         validate_house_extensions(ini, house)?;
         // MultiN of a human is never an additional AI slot.
         let key = format!("Multi{}", house + 1);
@@ -900,7 +904,10 @@ fn skirmish(
         ),
     }
     // Offline skirmish can be used to explore the map alone or with allied AI.
-    ensure!(!multiplayer || !session.all_allied(), "every house is on one team");
+    ensure!(
+        !multiplayer || !session.all_allied(),
+        "every house is on one team"
+    );
     Ok(session)
 }
 
@@ -998,7 +1005,13 @@ fn start(
     Ok(LaunchStartPosition::Position(value as u8))
 }
 
-/// `[IsSpectator] MultiN`; only multiplayer humans may set it.
+/// CnCNet marks each human in its own section and in the per-house table.
+fn human_spectator(ini: &IniFile, section: &IniSection, raw_slot: usize) -> Result<bool> {
+    let section_flag = boolean(section, "IsSpectator", false)?;
+    Ok(spectator(ini, raw_slot)? || section_flag)
+}
+
+/// Flag from the per-house table. AI houses cannot set it.
 fn spectator(ini: &IniFile, raw_slot: usize) -> Result<bool> {
     boolean(
         ini.section_or_empty("IsSpectator"),
