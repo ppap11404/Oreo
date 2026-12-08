@@ -192,6 +192,80 @@ fn relay_section_at(source: u8, sources_mask: u32, tick_hz: u16) -> String {
 }
 
 #[test]
+fn client_skirmish_observer_takes_no_start_or_country() {
+    let text = SKIRMISH
+        .split("[Multi1_Alliances]")
+        .next()
+        .unwrap()
+        .replace("Side=0\nColor=2", "Side=10\nColor=6\nIsSpectator=True")
+        .replace("Multi1=3", "Multi1=90");
+    let text = format!("{text}[IsSpectator]\nMulti1=True\n");
+    let request = SpawnRequest::parse(&text)
+        .unwrap()
+        .admit_loaded_modes(&[])
+        .unwrap();
+    let SpawnGame::Skirmish(session) = request.game else {
+        panic!("a client observer watching AIs should start offline");
+    };
+    assert!(session.local_player().is_observer());
+    assert_eq!(
+        session.local_slot().start_position,
+        LaunchStartPosition::Auto
+    );
+    assert_eq!(
+        session.opponents[0].start_position,
+        LaunchStartPosition::Position(0)
+    );
+    assert_eq!(session.required_start_count(), 2);
+    assert!(session.house_roster_is_consistent());
+}
+
+#[test]
+fn client_network_observer_normalizes_the_same_source_on_every_peer() {
+    for local in 0..4 {
+        let mut text = network_spawn(4, local, "");
+        let observer_section = if local == 3 { "[Settings]" } else { "[Other3]" };
+        text = text.replacen(
+            observer_section,
+            &format!("{observer_section}\nIsSpectator=True"),
+            1,
+        );
+        let observer_house = if local == 3 { 1 } else { 4 };
+        text.push_str(&format!("[SpawnLocations]\nMulti{observer_house}=90\n"));
+        let session = parse_network(&text).session;
+        assert_eq!(session.local_player_index, local);
+        assert_eq!(session.local_player().is_observer(), local == 3);
+        assert!(session.humans[3].is_observer());
+        assert_eq!(
+            session.humans[3].slot.start_position,
+            LaunchStartPosition::Auto
+        );
+        assert_eq!(session.required_start_count(), 3);
+        assert!(session.house_roster_is_consistent());
+    }
+}
+
+#[test]
+fn observer_waypoint_does_not_reserve_a_real_offline_player_start() {
+    let text = SKIRMISH
+        .split("[Multi1_Alliances]")
+        .next()
+        .unwrap()
+        .replace("Multi1=3\nMulti2=0", "Multi1=90\nMulti2=90");
+    let text = format!("{text}[IsSpectator]\nMulti1=True\n");
+    let SpawnGame::Skirmish(session) = SpawnRequest::parse(&text).unwrap().game else {
+        panic!("expected an offline skirmish");
+    };
+    assert!(session.local_player().is_observer());
+    assert_eq!(
+        session.opponents[0].start_position,
+        LaunchStartPosition::Position(90)
+    );
+    assert!(SpawnRequest::parse(&text.replace("Multi1=90", "Multi1=1")).is_err());
+    assert!(SpawnRequest::parse("[Settings]\nIsSinglePlayer=Yes\nIsSpectator=True").is_err());
+}
+
+#[test]
 fn one_human_with_ai_uses_the_certified_relay_transport() {
     let text = network_spawn(1, 0, &relay_section(0, 1)).replacen(
         "[Settings]\n",
