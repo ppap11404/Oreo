@@ -994,11 +994,9 @@ pub fn network_match_winners(
     )
 }
 
-/// VERA: a network match in which every human watches, as VERA's room
-/// starts while two or more AI play: no House is a human's but an
-/// observer's. gamemd's rooms never start one.
-pub(crate) fn network_ai_alone(session: &ScenarioSession, houses: &Houses) -> bool {
-    session.execution_topology().is_lockstep()
+/// A lobby or offline observer match whose competing Houses are all AI.
+pub(crate) fn only_ai_compete(session: &ScenarioSession, houses: &Houses) -> bool {
+    (session.execution_topology().is_lockstep() || !session.observer_houses().is_empty())
         && !houses.order().iter().any(|owner| {
             !session.is_observer_house(*owner)
                 && houses.get(owner).is_some_and(|house| house.is_human())
@@ -1044,8 +1042,7 @@ fn multiplayer_decision(
     });
     // VERA: in a match only AI play, no human's defeat ends it; it ends
     // when one side is left.
-    if !all_allied && alive.len() != 1 && (living_humans != 0 || network_ai_alone(session, houses))
-    {
+    if !all_allied && alive.len() != 1 && (living_humans != 0 || only_ai_compete(session, houses)) {
         return None;
     }
     // 0x004FC5DD/5EC: both class virtuals return true only for Cooperative

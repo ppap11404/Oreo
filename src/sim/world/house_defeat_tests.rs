@@ -198,6 +198,42 @@ fn observer_defeat_waits_for_hostile_players_then_finishes_without_loss_voice() 
     );
 }
 
+#[test]
+fn offline_observer_keeps_watching_two_hostile_computers() {
+    let (mut sim, owners) = sim_with_houses(&[0, 1, 2]);
+    let [observer, computer1, computer2] = owners.as_slice() else {
+        panic!("expected an observer and two computers");
+    };
+    sim.session.set_current_house_for_test(Some(*observer));
+    sim.session.install_multiplayer_house_identity(
+        crate::skirmish_modes::MpModeClass::Battle,
+        vec![*observer],
+    );
+    sim.houses
+        .get_mut(observer)
+        .unwrap()
+        .set_is_human_for_test(true);
+    for owner in [computer1, computer2] {
+        sim.houses
+            .get_mut(owner)
+            .unwrap()
+            .tracking_mut_for_test()
+            .set_for_test(1, &[], (0, 0, 0), &[]);
+    }
+
+    sim.check_defeat(None, None);
+    assert!(sim.houses[observer].is_defeated());
+    assert!(!sim.houses[observer].has_lost());
+
+    sim.houses
+        .get_mut(computer1)
+        .unwrap()
+        .tracking_mut_for_test()
+        .set_for_test(0, &[], (0, 0, 0), &[]);
+    sim.check_defeat(None, None);
+    assert!(sim.houses[observer].has_lost());
+}
+
 /// A watcher on the observer's sidebar takes no side: the House it stands
 /// in wins without a verdict said to it, though the House's result stands.
 #[test]

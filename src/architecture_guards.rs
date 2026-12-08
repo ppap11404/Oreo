@@ -668,6 +668,8 @@ fn engine_per_client_reads_have_pinned_callers() {
             &[
                 ("sim/scenario_session.rs", 1),
                 ("sim/snapshot/simulation_restore.rs", 1),
+                // Offline AI matches need an observer; lockstep keeps the room's policy.
+                ("sim/world/house_defeat.rs", 1),
             ],
         ),
         (
@@ -683,7 +685,7 @@ fn engine_per_client_reads_have_pinned_callers() {
                 // IsTimerVisible's observer case, as for `current_house`.
                 ("sim/superweapon/ares_presentation.rs", 1),
                 ("sim/superweapon/mod.rs", 1),
-                // The third is `network_ai_alone`: it asks of every House,
+                // The third is `only_ai_compete`: it asks of every House,
                 // and each peer holds the same observer list from the room.
                 ("sim/world/house_defeat.rs", 3),
             ],
