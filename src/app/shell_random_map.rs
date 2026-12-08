@@ -173,12 +173,11 @@ fn random_map_preview_cells(
                 .collect();
             crate::render::overlay_atlas::compute_overlay_radar_colors(
                 assets,
-                registry,
+                &rules.rules,
                 crate::render::overlay_atlas::OverlayRadarColorSource::OverlayType,
                 &names,
                 theater_ext,
                 &map_file.header.theater,
-                rules.rules.art(),
             )
         }
         _ => Default::default(),

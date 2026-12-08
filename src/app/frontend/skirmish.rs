@@ -93,7 +93,6 @@ pub(crate) fn build_overlay_presentation(
     match_types: Option<&std::collections::HashSet<String>>,
 ) -> OverlayPresentationAssets {
     let overlay_registry = rules.overlay_registry();
-    let art_registry = rules.art();
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     let rubble_arts: Vec<_> = rules.building_rubble_arts().cloned().collect();
     // The browser build's: every SHP rubble, as on the desktop, and the
@@ -148,12 +147,11 @@ pub(crate) fn build_overlay_presentation(
     let overlay_radar_colors: HashMap<(u8, u8), [u8; 3]> =
         overlay_atlas::compute_overlay_radar_colors(
             asset_manager,
-            overlay_registry,
+            rules,
             overlay_atlas::OverlayRadarColorSource::Cell,
             &overlay_names,
             theater_ext,
             theater_name,
-            art_registry,
         );
 
     // The browser build's rubble shadow stencils, read by the overlay atlas

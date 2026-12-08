@@ -4,6 +4,7 @@
 //! routed paths with it, and a game's own Phobos key turns Phobos on.
 
 use crate::assets::asset_manager::AssetManager;
+use crate::rules::error::RulesError;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::process_owner::{NativeRulesProcessOwner, NativeScenarioRulesPrefix};
 use crate::rules::retail_ini_fixture::{retail_assets, retail_rules_owner};
@@ -59,10 +60,10 @@ fn water_image_retains_find_only_bindings_through_layers_and_save() {
     assert_eq!(restored.object("CMIN").unwrap().water_image(), None);
 }
 
-/// Saved Rules restore only into a game read the same way: the Rules owner's
-/// own `ares.mix` answer decides, not the launch or the calling thread.
+/// Restoring a save preserves its rule mode. Saves made with Ares
+/// require Ares support in the game loading them.
 #[test]
-fn saved_rules_restore_only_into_a_game_read_the_same_way() {
+fn restored_rules_keep_the_saved_mode_when_supported() {
     let owner = |ships_ares: bool| {
         let _ares_way = crate::rules::ares_switch::read_ares_way(ships_ares);
         let mut owner = NativeRulesProcessOwner::from_cold_start_sources(
@@ -82,16 +83,21 @@ fn saved_rules_restore_only_into_a_game_read_the_same_way() {
         owner
     };
     let (stock, ares) = (owner(false), owner(true));
-    for (from, into, restores) in [
-        (&stock, &stock, true),
-        (&ares, &ares, true),
-        (&ares, &stock, false),
-        (&stock, &ares, false),
+    for (from, into, restored_ares_mode) in [
+        (&stock, &stock, Some(false)),
+        (&ares, &ares, Some(true)),
+        (&ares, &stock, None),
+        (&stock, &ares, Some(false)),
     ] {
-        assert_eq!(
-            into.project_saved_scenario_rules(from.saved_scenario_rules().unwrap())
-                .is_ok(),
-            restores
-        );
+        let restored = into.project_saved_scenario_rules(from.saved_scenario_rules().unwrap());
+        match restored_ares_mode {
+            Some(mode) => assert_eq!(restored.unwrap().reads_ares_way(), mode),
+            None => assert!(matches!(
+                restored,
+                Err(RulesError::InvalidSavedState(
+                    "saved Rules require Ares support in the active game"
+                ))
+            )),
+        }
     }
 }

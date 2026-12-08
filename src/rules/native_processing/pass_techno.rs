@@ -705,12 +705,14 @@ impl RulesPassProcessor {
                         ) {
                             self.family_mut(family)[index].techno_references.dead_bodies = anims;
                         }
-                        self.allocate_list_from(
+                        if let Some(anims) = self.resolve_list_from(
                             &raw,
                             "DeathAnims",
                             RulesTypeFamily::Animation,
                             0x80,
-                        );
+                        ) {
+                            self.family_mut(family)[index].techno_references.death_anims = anims;
+                        }
                         // InfantryRead5246A1..52472D: Crawls and the four
                         // discharge frames from this pass's Image section.
                         self.family_mut(family)[index]

@@ -118,6 +118,7 @@ struct AttachedEffect {
 pub(super) struct AttachEffects {
     entries: Vec<AttachedEffect>,
     animations_hidden: bool,
+    temporal_animations_hidden: bool,
     self_effect: SelfEffectState,
     rof_multiplier: NativeF64Bits,
 }
@@ -127,6 +128,7 @@ impl Default for AttachEffects {
         Self {
             entries: Vec::new(),
             animations_hidden: false,
+            temporal_animations_hidden: false,
             self_effect: SelfEffectState::default(),
             // Installed Ares TechnoExt constructor10042D98..10042DAC:
             // FLD1; FST qword[Ext+78], independent of crate baselines.
@@ -313,6 +315,7 @@ impl GameEntity {
     pub(crate) fn hash_attach_effects<H: Hasher>(&self, hasher: &mut H) {
         if !self.seldom.ares.attach_effects.entries.is_empty()
             || self.seldom.ares.attach_effects.animations_hidden
+            || self.seldom.ares.attach_effects.temporal_animations_hidden
             || self.seldom.ares.attach_effects.self_effect != SelfEffectState::default()
             || self.seldom.ares.attach_effects.rof_multiplier != NativeF64Bits::ONE
         {
@@ -335,8 +338,8 @@ mod tests {
         world::{FrameEffects, ObjectAiCtx, Simulation},
     };
 
-    fn scene(discard: bool, reset: bool) -> (Simulation, RuleSet, u64, u64) {
-        let ini = crate::sim::arena_fixture::clear_ground_ini(&format!(
+    fn scene(discard: bool, reset: bool, extra_rules: &str) -> (Simulation, RuleSet, u64, u64) {
+        let mut ini = crate::sim::arena_fixture::clear_ground_ini(&format!(
             "[VehicleTypes]\n0=EMITTER\n[BuildingTypes]\n0=TOWER\n[Warheads]\n0=AE_TEST\n[Animations]\n0=VISUAL\n\
              [EMITTER]\nStrength=400\nArmor=heavy\nSpeed=6\nPrimary=PULSE\nLocomotor={{4A582741-9839-11d1-B709-00A024DDAFD1}}\nMovementZone=Normal\n\
              [TOWER]\nStrength=1000\nArmor=steel\nCanPassiveAquire=no\n\
@@ -346,6 +349,9 @@ mod tests {
             if discard { "yes" } else { "no" },
             if reset { "yes" } else { "no" }
         ));
+        if !extra_rules.is_empty() {
+            ini.merge(&IniFile::from_str(extra_rules));
+        }
         let art = IniFile::from_str("[TOWER]\nFoundation=1x1\n[VISUAL]\nRate=1\nEnd=4\n");
         let layers = crate::rules::native_processing::RulesLayerStack::new(ini);
         let processed = layers.process_with_fixed_art(&art).unwrap();
@@ -444,6 +450,7 @@ mod tests {
             let (mut sim, rules, target, source) = scene(
                 row["discard_on_entry"].as_bool().unwrap(),
                 row["anim_reset_on_reapply"].as_bool().unwrap_or(false),
+                "",
             );
             let source_house = sim.entities().get(source).unwrap().owner();
             sim.substrate
@@ -688,10 +695,98 @@ mod tests {
     }
 
     #[test]
+    fn attach_effect_temporal_hides_only_flagged_anims_and_pauses_their_duration() {
+        let _ares = crate::rules::ares_switch::read_ares_way(true);
+        let (mut sim, rules, target, source) = scene(
+            false,
+            true,
+            "[AE_TEST]\nAttachEffect.TemporalHidesAnim=yes\nAttachEffect.ArmorMultiplier=2\n\
+             [VehicleTypes]\n1=WARPUNIT\n[Warheads]\n1=ALWAYS_VISIBLE\n2=TEMPORAL_WH\n\
+             [WARPUNIT]\nStrength=400\nArmor=heavy\nSpeed=6\nPrimary=ERASE\n\
+             Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\nMovementZone=Normal\n\
+             [ERASE]\nDamage=5\nROF=1\nRange=9.5\nSpeed=100\nProjectile=INVIS\nWarhead=TEMPORAL_WH\n\
+             [TEMPORAL_WH]\nTemporal=yes\n\
+             [ALWAYS_VISIBLE]\nCellSpread=.7\nAffectsAllies=yes\n\
+             Verses=3%,3%,3%,3%,3%,3%,3%,3%,3%,3%,3%\n\
+             AttachEffect.Duration=5\nAttachEffect.Animation=VISUAL\n\
+             [TOWER]\nAttachEffect.Duration=-1\nAttachEffect.Animation=VISUAL\n\
+             AttachEffect.TemporalHidesAnim=yes\n",
+        );
+        let warper = sim
+            .spawn_object("WARPUNIT", "Americans", 10, 12, 0, &rules)
+            .unwrap();
+        sim.resolve_type_handles(&rules);
+        let coord = crate::sim::movement::ground_pose::position_world_coord(
+            &sim.entities().get(target).unwrap().position,
+        );
+        let impact = ProjectileCoord::new(coord.x, coord.y, coord.z);
+        let source_house = Some(sim.entities().get(source).unwrap().owner());
+        let attachments = |sim: &Simulation| {
+            sim.entities().get(target).unwrap().seldom.ares.attach_effects.clone()
+        };
+
+        // The type-owned attachment now initializes even with TemporalHidesAnim enabled.
+        sim.object_ai_visit_one(target, Some(&rules), &mut ObjectAiCtx::default());
+        assert_eq!(attachments(&sim).entries.len(), 1);
+        for warhead in ["AE_TEST", "ALWAYS_VISIBLE"] {
+            sim.apply_ares_attach_effect_detonation(
+                impact, source_house, rules.warhead(warhead).unwrap(), &rules,
+            );
+        }
+        let before = attachments(&sim);
+        assert_eq!(before.entries.len(), 3);
+        assert!(before.entries.iter().all(|effect| effect.animation.is_some()));
+
+        let mut effects = FrameEffects::empty();
+        sim.temporal_initiate_warp(warper, Some(target), &rules, None, &mut effects);
+        assert!(sim.entities().get(target).unwrap().is_warped_out());
+        for _ in 0..2 {
+            sim.object_ai_visit_one(target, Some(&rules), &mut ObjectAiCtx::default());
+        }
+        let frozen = attachments(&sim);
+        assert!(frozen.temporal_animations_hidden);
+        assert!(!frozen.animations_hidden);
+        for (index, (before, during)) in before.entries.iter().zip(&frozen.entries).enumerate() {
+            assert_eq!(during.remaining, before.remaining);
+            if index < 2 {
+                assert!(during.animation.is_none());
+                assert!(sim.pending_delete().contains_object(&before.animation.unwrap()));
+            } else {
+                assert_eq!(during.animation, before.animation);
+            }
+        }
+
+        // AnimResetOnReapply cannot publish a new flagged animation while warped.
+        sim.apply_ares_attach_effect_detonation(
+            impact, source_house, rules.warhead("AE_TEST").unwrap(), &rules,
+        );
+        assert_eq!(attachments(&sim), frozen);
+        sim.temporal_initiate_warp(warper, None, &rules, None, &mut effects);
+        assert!(!sim.entities().get(target).unwrap().is_warped_out());
+        sim.object_ai_visit_one(target, Some(&rules), &mut ObjectAiCtx::default());
+
+        let released = attachments(&sim);
+        assert!(!released.animations_hidden);
+        assert!(!released.temporal_animations_hidden);
+        assert_eq!(released.entries[0].remaining, -1);
+        assert_eq!(released.entries[1].remaining, 4);
+        assert_eq!(released.entries[2].remaining, 4);
+        for effect in &released.entries {
+            assert!(effect.animation.is_some());
+        }
+        assert_ne!(released.entries[1].animation, before.entries[1].animation);
+        assert_eq!(released.entries[2].animation, before.entries[2].animation);
+        assert_eq!(
+            sim.anim(released.entries[1].animation.unwrap()).unwrap().owner_house(),
+            source_house,
+        );
+    }
+
+    #[test]
     fn attach_effect_parent_bullet_actual_ai_snapshot_and_limbo_use_one_owner() {
         let _ares = crate::rules::ares_switch::read_ares_way(true);
         use crate::sim::combat::{TargetKind, world_fire::FireVisit};
-        let (mut sim, rules, target, source) = scene(false, false);
+        let (mut sim, rules, target, source) = scene(false, false, "");
         sim.commit_fire_visit(
             FireVisit::Direct {
                 id: source,
@@ -916,16 +1011,6 @@ mod receiver {
         };
         let settings = extension.attach_effect();
         if settings.duration() == 0 {
-            return;
-        }
-        // Ground WH speed/firepower/armor share the existing aggregate owner.
-        // ROF and Temporal remain explicit
-        // later mechanisms; never apply a misleading visual-only substitute.
-        if !settings.visual_combat_path() {
-            log::debug!(
-                "Ares AttachEffect {} requires a later dependency chain",
-                warhead.id
-            );
             return;
         }
         let targets = crate::sim::game_entity::emp::ares_cell_spread_items(
@@ -1209,13 +1294,18 @@ mod receiver {
             return;
         };
         let source = entry.source_house;
-        let Some(name) = entry
-            .origin
-            .settings(rules, &*interner)
-            .and_then(|settings| settings.animation())
-        else {
+        let Some(settings) = entry.origin.settings(rules, &*interner) else {
             return;
         };
+        let Some(name) = settings.animation() else {
+            return;
+        };
+        if victim.temporal.is_warped() && settings.temporal_hides_anim() {
+            if let Some(victim) = substrate.entities.get_mut(target) {
+                victim.seldom.ares.attach_effects.temporal_animations_hidden = true;
+            }
+            return;
+        }
         let coord = crate::sim::movement::ground_pose::position_world_coord(&victim.position);
         let world = AnimWorldCoord {
             x: coord.x,
@@ -1368,6 +1458,70 @@ mod receiver {
         }
     }
 
+    impl Simulation {
+        /// TemporalClass_UpdateA (1004BB60) removes flagged animations and
+        /// schedules the ordinary visibility pass to recreate them after release.
+        pub(crate) fn temporal_hide_ares_attach_effect_anims(
+            &mut self,
+            target: u64,
+            rules: &RuleSet,
+        ) {
+            let Some(victim) = self.substrate.entities.get(target) else {
+                return;
+            };
+            let attachments = &victim.seldom.ares.attach_effects;
+            if attachments.animations_hidden {
+                return;
+            }
+            let len = attachments.entries.len();
+            let mut retired_anim = false;
+            for index in 0..len {
+                let hides_under_temporal = self
+                    .substrate
+                    .entities
+                    .get(target)
+                    .and_then(|victim| victim.seldom.ares.attach_effects.entries.get(index))
+                    .filter(|entry| entry.animation.is_some())
+                    .and_then(|entry| entry.origin.settings(rules, &self.interner))
+                    .is_some_and(|settings| settings.temporal_hides_anim());
+                if hides_under_temporal {
+                    retired_anim = true;
+                    retire_attached_effect_anim(
+                        self.object_placement_scope_depth(),
+                        &mut self.substrate,
+                        &mut self.interner,
+                        &self.building_upgrade_art_names,
+                        &mut self.terrain_objects,
+                        &self.ore_growth_config,
+                        &mut self.ore_growth_state,
+                        &self.session,
+                        &mut self.scenario_rng,
+                        &mut self.native_unique_ids,
+                        &mut self.fog,
+                        &mut self.lifecycle_test_events,
+                        &mut self.sound_events,
+                        &mut self.projectiles,
+                        &mut self.waves,
+                        &mut self.expiry_listeners,
+                        &mut self.map.resolved_terrain,
+                        &self.map.shared_cell_dummy,
+                        &mut self.map.overlay_grid,
+                        &mut self.map.smudge_grid,
+                        &mut self.dirty_cells,
+                        &self.power_states,
+                        &mut self.alpha_shapes,
+                        target,
+                        index,
+                        rules,
+                    );
+                }
+            }
+            if retired_anim && let Some(victim) = self.substrate.entities.get_mut(target) {
+                victim.seldom.ares.attach_effects.temporal_animations_hidden = true;
+            }
+        }
+    }
+
     /// Common head1004B434, before delayed EMP/power recovery1004B528.
     /// Actual actor visits own the clock; passenger/chrono/limbo skip it.
     pub(crate) fn update_ares_attach_effects(
@@ -1418,10 +1572,12 @@ mod receiver {
         let own_settings = own_origin.settings(rules, &*interner);
         let deactivated = victim.deactivated.is_offline();
         let hidden = matches!(victim.cloak().map(|cloak| cloak.state()), Some(1 | 2));
-        if !victim.seldom.ares.attach_effects.entries.is_empty()
-            && hidden != victim.seldom.ares.attach_effects.animations_hidden
+        let attachments = &victim.seldom.ares.attach_effects;
+        let was_hidden = attachments.animations_hidden;
+        if !attachments.entries.is_empty()
+            && (hidden != was_hidden || (!hidden && attachments.temporal_animations_hidden))
         {
-            let len = victim.seldom.ares.attach_effects.entries.len();
+            let len = attachments.entries.len();
             for index in 0..len {
                 if hidden {
                     retire_attached_effect_anim(
@@ -1452,7 +1608,15 @@ mod receiver {
                         index,
                         rules,
                     );
-                } else {
+                } else if was_hidden
+                    || substrate
+                        .entities
+                        .get(target)
+                        .and_then(|victim| victim.seldom.ares.attach_effects.entries.get(index))
+                        .filter(|entry| entry.animation.is_none())
+                        .and_then(|entry| entry.origin.settings(rules, &*interner))
+                        .is_some_and(|settings| settings.temporal_hides_anim())
+                {
                     create_attached_effect_anim(
                         object_placement_scope_depth,
                         substrate,
@@ -1483,14 +1647,15 @@ mod receiver {
                     );
                 }
             }
-            substrate
+            let attachments = &mut substrate
                 .entities
                 .get_mut(target)
                 .unwrap()
                 .seldom
                 .ares
-                .attach_effects
-                .animations_hidden = hidden;
+                .attach_effects;
+            attachments.animations_hidden = hidden;
+            attachments.temporal_animations_hidden = false;
         }
         // Update10058EC0..10058EEF decrements positive counters. Only
         // a descriptor owned by the actor's current Type has self-effect
@@ -1588,9 +1753,6 @@ mod receiver {
                 .ares
                 .attach_effects
                 .self_effect = SelfEffectState::Disabled(saved_delay);
-            return;
-        }
-        if !settings.visual_combat_path() {
             return;
         }
         let delay = if saved_delay == i32::MAX {

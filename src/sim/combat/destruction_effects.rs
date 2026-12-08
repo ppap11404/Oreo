@@ -467,6 +467,7 @@ pub(crate) fn admit_death_anim(
             }
         }
     }
+    log::trace!("Constructed death animation [{}] as {anim:?}", interner.resolve(type_id));
     Some(anim)
 }
 

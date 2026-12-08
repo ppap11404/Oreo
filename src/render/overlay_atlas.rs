@@ -1384,13 +1384,14 @@ pub enum OverlayRadarColorSource {
 /// initial map, so the client-local table retains every parsed source frame.
 pub fn compute_overlay_radar_colors(
     asset_manager: &AssetManager,
-    overlay_registry: &OverlayTypeRegistry,
+    rules: &RuleSet,
     source: OverlayRadarColorSource,
     overlay_names: &BTreeMap<u8, String>,
     theater_ext: &str,
     theater_name: &str,
-    art_registry: &ArtRegistry,
 ) -> HashMap<(u8, u8), [u8; 3]> {
+    let overlay_registry = rules.overlay_registry();
+    let art_registry = rules.art();
     // Cache: overlay_id -> loaded ShpFile
     let mut shp_cache: HashMap<u8, ShpFile> = HashMap::new();
     let mut result: HashMap<(u8, u8), [u8; 3]> = HashMap::new();
@@ -1444,14 +1445,18 @@ pub fn compute_overlay_radar_colors(
             })
     };
     for (&overlay_id, name) in overlay_names {
-        let cell_anim_source = source == OverlayRadarColorSource::Cell
-            && overlay_registry
-                .flags(overlay_id)
-                .is_some_and(|flags| flags.tiberium);
+        let flags = overlay_registry.flags(overlay_id);
+        let cell_anim_source =
+            source == OverlayRadarColorSource::Cell && flags.is_some_and(|flags| flags.tiberium);
+        // Ares 1006ACC0 replaces OverlayTypeClass::GetRadarColor at 5FED00
+        // with the type's stored RadarColor, independent of the frame or image.
+        if rules.ares() && !cell_anim_source {
+            let rgb = flags.and_then(|flags| flags.radar_color).unwrap_or([0; 3]);
+            result.extend((0..=u8::MAX).map(|frame| ((overlay_id, frame), rgb)));
+            continue;
+        }
         let declared = if cell_anim_source {
-            overlay_registry
-                .flags(overlay_id)
-                .and_then(|flags| flags.cell_anim.as_deref())
+            flags.and_then(|flags| flags.cell_anim.as_deref())
                 // An AnimType's picture is its own section's, as it draws.
                 .and_then(|anim| art_registry.resolve_declared_picture(anim, ""))
         } else {
@@ -1470,8 +1475,6 @@ pub fn compute_overlay_radar_colors(
                     .and_then(|data| ShpFile::from_bytes(data).ok())
             })
         };
-        let flags = overlay_registry.flags(overlay_id);
-        let is_tiberium = flags.is_some_and(|flags| flags.tiberium);
         let cell_anim = || {
             flags
                 .and_then(|flags| flags.cell_anim.as_deref())
@@ -1487,7 +1490,7 @@ pub fn compute_overlay_radar_colors(
                     ))
                 })
         };
-        let shp = if source == OverlayRadarColorSource::Cell && is_tiberium {
+        let shp = if cell_anim_source {
             cell_anim()
         } else {
             load_overlay_shape(
@@ -1527,7 +1530,7 @@ pub fn compute_overlay_radar_colors(
     }
 
     log::info!(
-        "Loaded overlay SHP-header radar colors: {} entries from {} overlay IDs",
+        "Loaded overlay radar colors: {} entries from {} overlay IDs",
         result.len(),
         overlay_names.len(),
     );
@@ -1809,6 +1812,52 @@ impl OverlayAtlas {
 
 #[cfg(all(test, tests_render_a_r))]
 mod tests {
+    #[test]
+    fn ares_overlay_radar_uses_type_color_and_preserves_the_cell_anim_path() {
+        use super::*;
+        use crate::map::source::test_support::TestDirectory;
+        use crate::rules::ini_parser::IniFile;
+
+        let root = TestDirectory::new("ares-overlay-radar");
+        let assets = AssetManager::from_loose_root_for_test(root.path());
+        let ini = IniFile::from_str(
+            "[OverlayTypes]\n0=BRIDGE\n1=GEMS\n2=COLORLESS\n\
+             [BRIDGE]\nRadarColor=115,116,117\n\
+             [GEMS]\nRadarColor=140,0,140\nTiberium=yes\n\
+             [COLORLESS]\nWall=yes\n",
+        );
+        let names = BTreeMap::from([
+            (0, "BRIDGE".to_owned()),
+            (1, "GEMS".to_owned()),
+            (2, "COLORLESS".to_owned()),
+        ]);
+        let _ares = crate::rules::ares_switch::read_ares_way(true);
+        let rules = RuleSet::from_ini(&ini).unwrap();
+        let colors = |source| {
+            compute_overlay_radar_colors(&assets, &rules, source, &names, ".tem", "TEMPERATE")
+        };
+
+        let preview = colors(OverlayRadarColorSource::OverlayType);
+        assert_eq!(preview[&(0, 0)], [115, 116, 117]);
+        assert_eq!(preview[&(0, u8::MAX)], [115, 116, 117]);
+        assert_eq!(preview[&(1, 4)], [140, 0, 140]);
+        assert_eq!(preview[&(2, 0)], [0; 3]);
+
+        let radar = colors(OverlayRadarColorSource::Cell);
+        assert_eq!(radar[&(0, 1)], [115, 116, 117]);
+        assert!(!radar.contains_key(&(1, 4)), "no CellAnim on this tiberium type");
+
+        let _stock = crate::rules::ares_switch::read_ares_way(false);
+        let rules = RuleSet::from_ini(&ini).unwrap();
+        assert!(
+            compute_overlay_radar_colors(
+                &assets, &rules, OverlayRadarColorSource::OverlayType, &names, ".tem", "TEMPERATE",
+            )
+            .is_empty(),
+            "the stock path requires an image"
+        );
+    }
+
     #[test]
     fn static_extended_pair_preserves_source_indices_through_decode_and_atlas_copy() {
         use super::*;

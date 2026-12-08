@@ -70,8 +70,10 @@ keys, so the defaults above apply.
 | `0x5A66B0` | `1006AB90` | MapSeedClass_Generate_PlaceUrbanStructures_SanityCheck | Ported: same |
 | `0x5A6998` | `1006AAD0` | MapSeedClass_Generate_PlaceUrbanFoots | Ported: `urban_areas.rs` `place_foots` |
 
-`0x5FED00` (OverlayTypeClass_GetRadarColor, `1006ACC0`) is not part of this
-chain; see [remaining work](ares-remaining.md).
+OverlayTypeClass_GetRadarColor (`0x5FED00`, Ares `1006ACC0`) uses the
+overlay type's `RadarColor` in both the preview and the live radar when those
+call the overlay-type reader. The live CellAnim branch for tiberium keeps
+its separate frame-header reader.
 
 ## Where VERA20K owns it
 

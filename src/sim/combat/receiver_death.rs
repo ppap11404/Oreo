@@ -779,8 +779,15 @@ fn finish_concrete_death(
         // The house InfDeath 8 and 9 give their anim (`0x0051887B`,
         // `0x00518A96`): the source's owner (`+0x21C`), else the house
         // argument.
-        let anim_house = killing_attacker(&world.substrate.entities, damage_events, dead_id)
-            .and_then(|attacker| world.substrate.entities.get(attacker))
+        let attacker = killing_attacker(&world.substrate.entities, damage_events, dead_id)
+            .and_then(|attacker| world.substrate.entities.get(attacker));
+        let laser_fence = attacker.is_some_and(|attacker| {
+            attacker.category() == EntityCategory::Structure
+                && world
+                    .object_type(attacker.type_ref(), rules)
+                    .is_some_and(|object| object.laser_fence)
+        });
+        let anim_house = attacker
             .map(|attacker| attacker.owner())
             .or_else(|| {
                 damage_events
@@ -799,6 +806,7 @@ fn finish_concrete_death(
         let postlude = world.begin_infantry_receiver_death(
             dead_id,
             inf_death,
+            laser_fence,
             anim_house,
             inf_death_anim,
             rules,
