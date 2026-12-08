@@ -408,7 +408,7 @@ impl App {
             });
         let game_config = startup_asset_or_error(game_config, &mut main_menu_shell_error);
         if let Some(config) = &game_config {
-            crate::render::vxl_raster::configure_game_vxl_light(config.graphics.voxel_lighting);
+            crate::render::vxl_raster::configure_game_vxl_light(&config.graphics);
             let maps_dir = config.paths.downloaded_maps_dir();
             #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
             if let Err(error) = crate::map::installed::install_desktop_map(&maps_dir) {

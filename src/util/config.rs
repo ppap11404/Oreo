@@ -238,6 +238,8 @@ pub struct GraphicsConfig {
     /// their tile row (`locomotor_visual::building_terrain_correction`). Off
     /// by default: the original game draws them 1-2 px lower.
     pub high_terrain_building_lift: bool,
+    /// Use Tiberian Sun's diffuse-only VXL lighting in the game.
+    pub ts_voxel_lighting: bool,
     /// Local VXL lighting, read from [voxel_lighting].
     pub voxel_lighting: VoxelLightConfig,
 }
@@ -248,12 +250,13 @@ impl Default for GraphicsConfig {
             extra_animations: true,
             translucent_fog: false,
             high_terrain_building_lift: false,
+            ts_voxel_lighting: false,
             voxel_lighting: VoxelLightConfig::default(),
         }
     }
 }
 
-/// VXL shading relative to the original game's light.
+/// VXL shading relative to the selected game's light.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VoxelLightConfig {
     pub intensity_percent: u16,
@@ -483,6 +486,9 @@ impl GameConfig {
                 }
                 ("graphics", "high_terrain_building_lift") => {
                     parse_bool(value).map(|on| graphics.high_terrain_building_lift = on)
+                }
+                ("graphics", "ts_voxel_lighting") => {
+                    parse_bool(value).map(|on| graphics.ts_voxel_lighting = on)
                 }
                 ("voxel_lighting", "intensity_percent") => {
                     parse_bounded_i16(value, VoxelLightConfig::INTENSITY)
@@ -793,6 +799,22 @@ fn retail_asset_root_from_executable(executable: &Path) -> Result<PathBuf> {
 #[cfg(all(test, tests_util))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ts_voxel_lighting_is_an_opt_in_graphics_setting() {
+        const PATHS: &str = "[paths]\nra2_dir = 'retail'\n";
+        assert!(!GameConfig::parse(PATHS).unwrap().graphics.ts_voxel_lighting);
+        for on in [false, true] {
+            let contents = format!("{PATHS}\n[graphics]\nts_voxel_lighting = {on}\n");
+            assert_eq!(
+                GameConfig::parse(&contents)
+                    .unwrap()
+                    .graphics
+                    .ts_voxel_lighting,
+                on
+            );
+        }
+    }
 
     #[test]
     fn voxel_light_export_round_trips_through_the_game_config() {
