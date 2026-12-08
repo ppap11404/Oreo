@@ -113,9 +113,6 @@ pub(super) enum LoadingTarget {
 pub enum InGameMenuTarget {
     /// Escape: B5 on the page it opens on, Game Controls.
     Menu,
-    /// B5's Options button: the Options column with its first category's
-    /// page.
-    Options,
     /// Open the Sound dialog directly for capture: B8.
     Sound,
     /// B5's Keyboard button (the Game Controls page's on a sidebar with no row
@@ -130,7 +127,7 @@ impl InGameMenuTarget {
     fn state(self) -> crate::ui::pause_menu::InGameMenuState {
         use crate::ui::pause_menu::InGameMenuState;
         match self {
-            Self::Menu | Self::Options => InGameMenuState::Menu,
+            Self::Menu => InGameMenuState::Menu,
             Self::Sound => InGameMenuState::Sound,
             Self::Keyboard => InGameMenuState::Keyboard,
             Self::AbortConfirm => InGameMenuState::AbortConfirm,
@@ -2506,7 +2503,7 @@ impl SkirmishCapture {
     /// move so no control keeps the hover; later frames count the settled
     /// dialog.
     fn in_game_menu_step(&mut self, state: &mut AppState, frame: u32) -> Result<()> {
-        use crate::ui::main_menu_dialogs::options::{Category, LauncherButton};
+        use crate::ui::main_menu_dialogs::options::LauncherButton;
         use crate::ui::shell::pause_menu::PauseMenuButton;
         let Some(LoadingTarget::InGameMenu(target)) = self.loading else {
             bail!("the in-game menu phase runs only for menu targets");
@@ -2546,41 +2543,6 @@ impl SkirmishCapture {
         }
         match target {
             InGameMenuTarget::Menu | InGameMenuTarget::AbortConfirm => {}
-            InGameMenuTarget::Options => {
-                let rules = crate::app::shell_rules::active_rules(
-                    crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
-                    ),
-                    &state.shell_rules,
-                    &state.match_state.sim_runtime,
-                );
-                let rect = *crate::app::input::pause_menu::current_layout(
-                    &state.platform,
-                    &state.renderer,
-                    &state.frontend,
-                    &state.match_state,
-                    rules,
-                    &state.settings,
-                )
-                .context("B5 has no loaded hit geometry")?
-                .page_column()
-                .first()
-                .context("B5 shows no Options button")?;
-                let point = super::movies::click_in_game(state, rect);
-                self.route.push(
-                    json!({"frame": frame, "action": "Options", "dialog": 0xb5, "point": point}),
-                );
-                ensure!(
-                    state
-                        .match_state
-                        .match_presentation
-                        .options_page
-                        .as_ref()
-                        .is_some_and(|page| page.dialog.category() != Category::GameControls),
-                    "B5's Options did not show the Options column"
-                );
-            }
             InGameMenuTarget::Sound => {
                 let rules_source = crate::app::shell_rules::RulesSource::of(
                     state.frontend.shell_route,

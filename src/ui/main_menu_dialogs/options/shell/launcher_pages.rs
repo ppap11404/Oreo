@@ -1,5 +1,5 @@
 use super::*;
-use crate::ui::main_menu_dialogs::options::{HAS_AUDIO_OUTPUT, HAS_HD_MAP_PREVIEWS};
+use crate::ui::main_menu_dialogs::options::HAS_HD_MAP_PREVIEWS;
 use crate::ui::shell::geom::{SDBTNANM_CELL_H, SDBTNANM_CELL_W_NARROW};
 use LauncherCheckboxId as Check;
 use LauncherComboId as Combo;
@@ -63,13 +63,7 @@ pub(super) fn controls(
             slider(&mut row, Slider::Scroll, right, 189, 181);
 
             section(&mut row, Category::Audio, 315);
-            // Leave room for the output device above the volumes.
-            let volumes_y = if HAS_AUDIO_OUTPUT {
-                combo(&mut row, Combo::AudioOutput, x, 343);
-                407
-            } else {
-                349
-            };
+            let volumes_y = 349;
             for (index, id) in [Slider::Score, Slider::Sound, Slider::Voice]
                 .into_iter()
                 .enumerate()
@@ -94,7 +88,6 @@ pub(super) fn controls(
                 combo(&mut row, id, xp, y);
             }
             let width = 181;
-            slider(&mut row, Slider::SidebarSize, x, 129, 181);
             slider(&mut row, Slider::HouseColorStrength, right, 129, width);
             for (index, id) in [Check::RightClickOrders, Check::MinimapBeacons, Check::MouseWheelZoom]
                 .into_iter()
@@ -205,10 +198,6 @@ impl WideColumns {
         );
 
         let mut y = wide_heading(row, Category::Audio, audio, WIDE_TOP);
-        if HAS_AUDIO_OUTPUT {
-            combo(row, Combo::AudioOutput, audio, y);
-            y += WIDE_ROW_H;
-        }
         for id in [Slider::Score, Slider::Sound, Slider::Voice] {
             slider(row, id, audio, y, 181);
             y += WIDE_ROW_H;

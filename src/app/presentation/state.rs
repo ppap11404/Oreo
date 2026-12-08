@@ -347,11 +347,8 @@ pub(crate) struct MatchPresentationState {
     pub(crate) pause_menu_template: crate::ui::shell::pause_menu::PauseMenuTemplate,
     /// FF's trackbars (WOL in-game menu), recreated on every state-1 entry.
     pub(crate) internet_pause: crate::app::input::pause_menu::InternetPauseControls,
-    /// VERA's Options pages on the in-game menu, while it is open.
+    /// VERA's Game Controls on the in-game menu, while it is open.
     pub(crate) options_page: Option<crate::app::input::pause_menu::InGameOptionsPage>,
-    /// The page the menu showed when it left for one of its dialogs, which it
-    /// returns to. `None` from play: Escape opens on Game Controls.
-    pub(crate) options_page_category: Option<crate::ui::main_menu_dialogs::options::Category>,
     /// What B6 init (4F1840) made of control712 when the dialog last opened;
     /// its stored results stay for that dialog's lifetime.
     pub(crate) abort_secondary: crate::ui::shell::abort::AbortSecondary,

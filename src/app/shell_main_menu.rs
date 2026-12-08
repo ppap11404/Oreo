@@ -1112,8 +1112,6 @@ impl App {
         );
         dialog.set_languages(crate::i18n::choices(), crate::i18n::selected_language());
         // VERA's Output Device list reads the devices plugged in now.
-        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-        read_audio_outputs(&mut dialog, options_profile.audio_output().to_owned());
         let launch = platform.launch_window.size();
         dialog.set_launch_window_size((launch.width, launch.height));
         dialog
@@ -1220,7 +1218,6 @@ impl App {
             Self::dispatch_launcher_options_output(state, dialog);
             Self::leave_shell_dialog(state, ShellSlideKind::Options, |state| {
                 let layout = crate::app::frontend::shell_layout::launcher_options_layout(
-                    &state.platform,
                     &state.renderer,
                     &state.frontend.screen,
                     &state.settings,
@@ -1499,7 +1496,6 @@ impl App {
             state.match_state.input.cursor_y as i32,
         );
         let layout = shell_layout::launcher_options_layout(
-            &state.platform,
             &state.renderer,
             &state.frontend.screen,
             &state.settings,
@@ -3097,51 +3093,5 @@ mod status_error_tests {
         assert!(text.contains("C:/\u{6e38}\u{620f}/config.toml"), "{text}");
         assert!(text.ends_with(&format!("Details: {details}")), "{text}");
         assert!(!text.contains("boxes"), "{text}");
-    }
-}
-
-/// Fill `dialog`'s Output Device list with the playback devices the system has
-/// now, `saved` being the pick it shows.
-#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-fn read_audio_outputs(
-    dialog: &mut crate::ui::main_menu_dialogs::OptionsDialogState,
-    saved: String,
-) {
-    use crate::ui::main_menu_dialogs::options::AudioOutputChoice;
-    let (outputs, default) = crate::audio::output_health::list_outputs();
-    let choice = |output: crate::audio::output_health::OutputDevice| AudioOutputChoice {
-        id: output.id,
-        name: output.name,
-        short: output.short,
-    };
-    dialog.set_audio_outputs(
-        outputs.into_iter().map(choice).collect(),
-        default.map(choice),
-        saved,
-    );
-}
-
-/// Every open Options page (the main menu's and the in-game menu's) reads the
-/// playback devices again once a second, so its Output Device list follows a
-/// default changed in the system's sound settings and devices plugged in or
-/// out. The Esc menu's settings have no Output Device list.
-#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-pub(crate) fn follow_audio_outputs(
-    frontend: &mut crate::app::frontend::state::FrontendState,
-    presentation: &mut crate::app::presentation::state::MatchPresentationState,
-    now_ms: u64,
-) {
-    let dialogs = [
-        frontend.options_dialog.as_mut(),
-        presentation
-            .options_page
-            .as_mut()
-            .map(|page| &mut page.dialog),
-    ];
-    for dialog in dialogs.into_iter().flatten() {
-        if dialog.audio_outputs_due(now_ms) {
-            let saved = dialog.audio_output().to_owned();
-            read_audio_outputs(dialog, saved);
-        }
     }
 }

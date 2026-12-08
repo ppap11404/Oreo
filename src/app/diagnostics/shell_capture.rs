@@ -138,13 +138,11 @@ const CHECKPOINT_LOAD_SAVED_GAME_0XB7_BOX: &str = "load-saved-game-0xb7-box";
 const CHECKPOINT_LOAD_SAVED_GAME_0XB7_ENTRY_PREFIX: &str = "load-saved-game-0xb7-entry-tick-";
 const CHECKPOINT_OPTIONS_0XD5_STEADY: &str = "options-0xd5-steady";
 /// A page's column button pressed on the settled `0xD5`: that page showing.
-const OPTIONS_SETTINGS_CHECKPOINTS: [(&str, Category); 8] = [
+const OPTIONS_SETTINGS_CHECKPOINTS: [(&str, Category); 6] = [
     ("options-0xd5-settings-main", Category::LauncherMain),
     ("options-0xd5-settings-enhancements", Category::Enhancements),
     ("options-0xd5-settings-experimental", Category::Experimental),
     ("options-0xd5-settings-extensions", Category::Extensions),
-    ("options-0xd5-settings-interface", Category::Interface),
-    ("options-0xd5-settings-audio", Category::Audio),
     ("options-0xd5-settings-controls", Category::Controls),
     ("options-0xd5-settings-general", Category::General),
 ];
@@ -168,10 +166,10 @@ const OPTIONS_0XD5_HOVER_CHECKPOINTS: [(&str, Category, (i32, i32)); 3] = [
     ),
     (
         "options-0xd5-hover-tooltips",
-        Category::Interface,
-        (160, 129),
+        Category::LauncherMain,
+        (152, 196),
     ),
-    ("options-0xd5-hover-music", Category::Audio, (200, 141)),
+    ("options-0xd5-hover-music", Category::LauncherMain, (190, 382)),
 ];
 /// `skirmish-0x102-hover-<control>`: once `0x102` settles the pointer rests
 /// on a control, as in the retail stills `sk-hover-start.png` and
@@ -229,15 +227,10 @@ const CHECKPOINT_SKIRMISH_DEFEAT_REPLAY: &str = "skirmish-defeat-replay";
 const CHECKPOINT_SKIRMISH_DIPLOMACY: &str = "skirmish-diplomacy";
 /// A skirmish's in-game menu dialogs, each opened through the ordinary key
 /// and pointer path from the offline menu B5 and captured settled with the
-/// pointer at rest: B5 itself (Escape), its Options column, the Game
-/// Controls page's Sound (B8), B5's Keyboard (A3) and Abort's confirmation
-/// (B6, without the campaign's Restart).
-const SKIRMISH_IN_GAME_MENU_CHECKPOINTS: [(&str, skirmish::InGameMenuTarget); 5] = [
+/// pointer at rest: B5 itself (Escape), Sound (B8), B5's Keyboard (A3) and
+/// Abort's confirmation (B6, without the campaign's Restart).
+const SKIRMISH_IN_GAME_MENU_CHECKPOINTS: [(&str, skirmish::InGameMenuTarget); 4] = [
     ("skirmish-pause-menu", skirmish::InGameMenuTarget::Menu),
-    (
-        "skirmish-pause-options",
-        skirmish::InGameMenuTarget::Options,
-    ),
     ("skirmish-pause-sound", skirmish::InGameMenuTarget::Sound),
     (
         "skirmish-pause-keyboard",

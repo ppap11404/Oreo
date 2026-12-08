@@ -17,7 +17,6 @@ fn template(mode: SavedSeedMode, id: u16) -> RectPx {
 }
 
 const ACTION_DLU: RectPx = RectPx::new(425, 122, 108, 22);
-const CONVERT_DLU_TOP: i32 = 152;
 
 /// Original saved-game vtable getters 55A050/55A070/55A090. The common
 /// SavedSeedMode action/prompt labels also apply to these retail resources.
@@ -61,7 +60,7 @@ pub fn saved_game_layout(
         name_edit: (mode == SavedSeedMode::Save)
             .then(|| ordinary_rect(template(mode, 0x526), width, height)),
         action: column_button(ACTION_DLU.y),
-        convert: (mode == SavedSeedMode::Load).then(|| column_button(CONVERT_DLU_TOP)),
+        convert: None,
         load: None,
         delete: None,
         // 609730 ->60B350: bottom button follows the SIDE3 upper edge.
@@ -78,8 +77,8 @@ pub const LOAD_BUTTON: u16 = 0x040F;
 pub const CONVERT_BUTTON: u16 = 0x7503;
 /// Back `0x686`, the bottom button (`0x00609844`).
 pub const BACK_BUTTON: u16 = 0x0686;
-/// The template's third stacked tile (`0x006091A5` places only the first).
-const DELETE_DLU_TOP: i32 = 176;
+/// The second stacked tile on the Load page.
+const DELETE_DLU_TOP: i32 = 152;
 /// Status help of the list `0x525` (`0x00604261..0x0060429A`).
 pub const LOAD_LIST_HELP_KEY: &str = "STT:LoadList";
 
@@ -93,13 +92,7 @@ pub const LOAD_SAVED_GAME_PAGE: MenuPageSpec = MenuPageSpec {
     stacked: &[
         MenuPageButtonSpec::new(LOAD_BUTTON, ACTION_DLU.y, "GUI:Load", "STT:LoadButtonLoad")
             .returning(LOAD_BUTTON as i32),
-        MenuPageButtonSpec::new(
-            CONVERT_BUTTON,
-            CONVERT_DLU_TOP,
-            "VERA:ConvertSave",
-            "VERA:ConvertSaveHelp",
-        ),
-        // VERA: the third tile deletes the selected save, after the shared
+        // VERA: the second tile deletes the selected save, after the shared
         // browser's confirmation box (`SavedSeedOutcome::Delete`).
         MenuPageButtonSpec::new(DELETE, DELETE_DLU_TOP, "GUI:Delete", "VERA:DeleteSaveHelp"),
     ],
@@ -155,7 +148,7 @@ fn saved_game_layout_on(
 ) -> MainMenuSavedGameLayout {
     if mode != SavedSeedMode::Load {
         page.buttons
-            .retain(|button| button.id != CONVERT_BUTTON && button.id != DELETE);
+            .retain(|button| button.id != DELETE);
     }
     let rect = |id| {
         let dlu = template(mode, id);
@@ -177,7 +170,7 @@ fn saved_game_layout_on(
         )),
         name_edit: (mode == SavedSeedMode::Save).then(|| placed(rect(0x526))),
         action: button(LOAD_BUTTON),
-        convert: page.button_rect(CONVERT_BUTTON),
+        convert: None,
         load: None,
         delete: page.button_rect(DELETE),
         back: button(BACK_BUTTON),
@@ -230,18 +223,17 @@ mod tests {
         let save = main_menu_saved_game_layout(SavedSeedMode::Save, 800, 600);
         assert!(save.browser.list.y + save.browser.list.h <= save.browser.name_edit.unwrap().y);
         assert!(save.browser.list.h < layout.browser.list.h);
-        assert_eq!(save.page.button_rect(CONVERT_BUTTON), None);
+        assert_eq!(layout.page.button_rect(CONVERT_BUTTON), None);
     }
 
     #[test]
-    fn the_load_page_stacks_delete_under_convert() {
+    fn the_load_page_stacks_delete_under_load() {
         let layout = main_menu_saved_game_layout(SavedSeedMode::Load, 800, 600);
-        let convert = layout.browser.convert.expect("the convert row");
+        let load = layout.browser.action;
         let delete = layout.browser.delete.expect("the delete row");
-        // One column above Back, under Convert: VERA's third tile.
-        assert_eq!(delete.x, convert.x);
-        assert_eq!(delete.w, convert.w);
-        assert!(delete.y > convert.y);
+        assert_eq!(delete.x, load.x);
+        assert_eq!(delete.w, load.w);
+        assert!(delete.y > load.y);
         assert!(delete.y + delete.h <= layout.browser.back.y);
         // Only Load has it: the Save and Delete modes keep their own rows.
         for mode in [SavedSeedMode::Save, SavedSeedMode::Delete] {
@@ -298,8 +290,8 @@ mod tests {
                 assert_eq!(wide.browser.blank, wide.page.status_help, "{w}x{h}");
                 assert_eq!(wide.browser.back, docked.button_rect(BACK_BUTTON).unwrap());
                 assert_eq!(wide.browser.action, docked.button_rect(LOAD_BUTTON).unwrap());
-                assert_eq!(wide.browser.convert, wide.page.button_rect(CONVERT_BUTTON));
-                assert_eq!(wide.browser.convert.is_some(), mode == SavedSeedMode::Load);
+                assert_eq!(wide.page.button_rect(CONVERT_BUTTON), None);
+                assert_eq!(wide.browser.convert, None);
 
                 let step = wide.page.scale.factor().ceil() as i32 + 1;
                 let mut parts = vec![

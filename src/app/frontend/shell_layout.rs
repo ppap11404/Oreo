@@ -527,7 +527,6 @@ pub(crate) fn score_layout(gpu: &GpuContext, wide: bool) -> crate::ui::score_she
 
 /// Launcher Options `0xD5`, showing `category`'s page.
 pub(crate) fn launcher_options_layout(
-    platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
     options_profile: &RetailOptionsProfile,
@@ -542,15 +541,13 @@ pub(crate) fn launcher_options_layout(
         .wide_main_menu()
         .then(|| LauncherOptionsLayout::wide(width, height, category))
         .flatten();
-    let layout = if let Some(wide) = wide {
+    if let Some(wide) = wide {
         wide
     } else if fills_window(&renderer.gpu) {
         LauncherOptionsLayout::responsive(width, height, category)
     } else {
         LauncherOptionsLayout::new(width, height, category)
-    };
-    let battle = crate::app::App::match_zoom_geometry(platform, &renderer.gpu, options_profile);
-    layout.with_battle_frame((battle.src_width, battle.src_height))
+    }
 }
 
 /// The width a page's art set is keyed on. A fitted page maps from the

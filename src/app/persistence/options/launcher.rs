@@ -38,7 +38,6 @@ pub(crate) fn launcher_values_from_profile(
     profile: &RetailOptionsProfile,
 ) -> LauncherOptionsValues {
     let mut values = LauncherOptionsValues {
-        sidebar: profile.sidebar(),
         color_vision: profile.color_vision(),
         antialiasing: profile.antialiasing(),
         // Without an HD art pack the list shows Off whatever was saved.
@@ -126,7 +125,6 @@ pub(crate) fn dispatch_launcher_preview_event(
             settings.choose_zoom(zoom);
             App::sync_zoom_pass(platform, renderer, settings);
         }
-        E::SidebarSelected(size) => settings.choose_sidebar(size),
         // Read at start, as the mod is: this launch keeps the setting it
         // opened its files with.
         // The final-frame pass reads the profile every frame; no atlas or
@@ -141,12 +139,6 @@ pub(crate) fn dispatch_launcher_preview_event(
             settings.choose_display(display.clone());
             let displays = crate::app::display_target::current_displays(&platform.window);
             crate::app::display_target::apply(&platform.window, &displays, &display);
-        }
-        // Both outputs move at their next service pass; the pick is kept even
-        // for a device unplugged later, which plays on the default meanwhile.
-        E::AudioOutputSelected(id) => {
-            audio.set_output_device(&id);
-            settings.choose_audio_output(id);
         }
         // The open Options page reads its captions again once the events
         // have run.

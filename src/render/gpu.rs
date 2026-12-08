@@ -302,7 +302,7 @@ impl GpuContext {
         display: OwnedDisplayHandle,
     ) -> Result<Self> {
         // The browser picks its one API itself; there is no start record to name the adapter in.
-        Self::new_async(window, display, false, wgpu::Backends::empty(), |_| {}).await
+        Self::new_async(window, display, false, wgpu::Backends::empty(), false, |_| {}).await
     }
 
     /// Initialize wgpu with the given window.
@@ -316,6 +316,7 @@ impl GpuContext {
         display: OwnedDisplayHandle,
         hidden_capture: bool,
         backends: wgpu::Backends,
+        require_hardware: bool,
         on_adapter: impl FnOnce(&wgpu::AdapterInfo),
     ) -> Result<Self> {
         block_on(Self::new_async(
@@ -323,6 +324,7 @@ impl GpuContext {
             display,
             hidden_capture,
             backends,
+            require_hardware,
             on_adapter,
         ))
         .context(GraphicsUnavailable)
@@ -418,6 +420,7 @@ impl GpuContext {
         display: OwnedDisplayHandle,
         hidden_capture: bool,
         backends: wgpu::Backends,
+        require_hardware: bool,
         on_adapter: impl FnOnce(&wgpu::AdapterInfo),
     ) -> Result<Self> {
         // The instance over the APIs this start asks for, the surface it
@@ -478,6 +481,9 @@ impl GpuContext {
             .context("No suitable GPU adapter found — is a GPU available?")?;
 
         let adapter_info = adapter.get_info();
+        if require_hardware && adapter_info.device_type == wgpu::DeviceType::Cpu {
+            bail!("{} is a software renderer", adapter_info.name);
+        }
         log::info!(
             "Using GPU adapter: {} ({:?}, driver {} {})",
             adapter_info.name,
@@ -538,8 +544,7 @@ impl GpuContext {
         );
 
         // OpenGL runs the WebGL2 fallback renderers: the browser's WebGL2
-        // context, and on the desktop the compatibility mode `choose_adapter`
-        // falls back to (`gl_compatibility`).
+        // context and the desktop compatibility mode.
         let gl_fallback = adapter_info.backend == wgpu::Backend::Gl;
         let (device, queue) = request_device(&adapter, texture_dim, gl_fallback).await?;
         // A device whose shader compiler refuses storage arrays, which only
@@ -568,11 +573,6 @@ impl GpuContext {
         };
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         let fallback = gl_fallback;
-        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-        watch_device_loss(&device);
-        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-        crate::web::graphics_loss::watch(&device);
-
         // Pick the best texture format for the surface.
         // This is usually Bgra8UnormSrgb on Windows, Bgra8Unorm on some other platforms.
         let surface_caps: wgpu::SurfaceCapabilities = surface.get_capabilities(&adapter);
@@ -643,7 +643,8 @@ impl GpuContext {
             .iter()
             .find(|f| f.is_srgb())
             .copied()
-            .unwrap_or(surface_caps.formats[0]);
+            .or_else(|| surface_caps.formats.first().copied())
+            .context("GPU adapter offers no window surface format")?;
         // Desktop OpenGL has no reinterpreting views, so `web_present` can
         // only copy the sRGB frame to an sRGB window surface.
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
@@ -665,7 +666,10 @@ impl GpuContext {
             // `App::sync_present_mode` applies the Options page's VSync box
             // once the profile is loaded.
             present_mode,
-            alpha_mode: surface_caps.alpha_modes[0],
+            alpha_mode: *surface_caps
+                .alpha_modes
+                .first()
+                .context("GPU adapter offers no window surface alpha mode")?,
             view_formats: vec![],
             desired_maximum_frame_latency,
             // wgpu 30 selects an HDR colour space per surface format; Auto keeps
@@ -718,6 +722,11 @@ impl GpuContext {
                 super::gpu_timer::GpuTimer::default()
             }
         };
+
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        watch_device_loss(&device);
+        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+        crate::web::graphics_loss::watch(&device);
 
         log::info!(
             "GPU initialized: {}x{}, format={:?}",

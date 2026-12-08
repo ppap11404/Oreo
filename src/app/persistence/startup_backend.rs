@@ -1,6 +1,6 @@
-//! Windows uses one graphics API per process. A client launch selects it
-//! for that process, and a standalone launch reads VERA.INI. Startup
-//! markers retain driver failures for diagnostics.
+//! Windows tries the preferred graphics API first, then the other native
+//! API, then OpenGL. Once a device starts, the process keeps that API.
+//! Startup markers retain driver failures for diagnostics.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -20,10 +20,14 @@ const RECORD_HEADER: &str = "# VERA20k did not finish starting on these graphics
 const STARTING: &str = "GraphicsStarting.txt";
 const UNFINISHED: &str = "(never finished starting)";
 
-/// Windows' two APIs, in wgpu's own order of preference.
-const WINDOWS_APIS: [wgpu::Backend; 2] = [wgpu::Backend::Vulkan, wgpu::Backend::Dx12];
+/// Windows' default order, including the compatibility renderer.
+const WINDOWS_APIS: [wgpu::Backend; 3] = [
+    wgpu::Backend::Vulkan,
+    wgpu::Backend::Dx12,
+    wgpu::Backend::Gl,
+];
 
-/// Where [`backends`] found the record, for [`record_loss`] and
+/// Where [`start_graphics`] found the record, for [`record_loss`] and
 /// [`start_finished`].
 ///
 /// This and [`STARTED`] are process-wide because their readers
@@ -34,38 +38,77 @@ const WINDOWS_APIS: [wgpu::Backend; 2] = [wgpu::Backend::Vulkan, wgpu::Backend::
 static SETTINGS_DIR: OnceLock<PathBuf> = OnceLock::new();
 /// Startup has finished ([`start_finished`]): a loss from now on is play's.
 static STARTED: AtomicBool = AtomicBool::new(false);
-fn selected_windows_api(
+fn windows_apis(
     configured: GraphicsApi,
-    client: Option<&str>,
-    diagnostic: Option<&str>,
-) -> GraphicsApi {
-    client
-        .and_then(GraphicsApi::parse)
-        .or_else(|| diagnostic.and_then(GraphicsApi::parse))
-        .unwrap_or(configured)
+    client_override: Option<&str>,
+    diagnostic_override: Option<&str>,
+) -> Vec<wgpu::Backend> {
+    fn parse_override(value: &str) -> Option<wgpu::Backend> {
+        let value = value.trim();
+        if value.eq_ignore_ascii_case("gl") || value.eq_ignore_ascii_case("opengl") {
+            Some(wgpu::Backend::Gl)
+        } else {
+            GraphicsApi::parse(value).map(GraphicsApi::backend)
+        }
+    }
+
+    if let Some(api) = client_override
+        .and_then(parse_override)
+        .or_else(|| diagnostic_override.and_then(parse_override))
+    {
+        return vec![api];
+    }
+
+    let preferred = configured.backend();
+    std::iter::once(preferred)
+        .chain(WINDOWS_APIS.into_iter().filter(|&api| api != preferred))
+        .collect()
 }
 
-/// The only API requested on Windows. Browser selection has its own entry
-/// point. Other native platforms use their primary APIs.
-pub(crate) fn backends(settings_dir: Option<&Path>, configured: GraphicsApi) -> wgpu::Backends {
+pub(crate) fn start_graphics<T>(
+    settings_dir: Option<&Path>,
+    configured: GraphicsApi,
+    mut start: impl FnMut(wgpu::Backends, bool) -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
     if !cfg!(target_os = "windows") {
-        return wgpu::Backends::PRIMARY;
+        return start(wgpu::Backends::PRIMARY, false);
     }
-    let client = std::env::var("VERA20K_GRAPHICS_API").ok();
-    let diagnostic = std::env::var("WGPU_BACKEND").ok();
-    let api = selected_windows_api(configured, client.as_deref(), diagnostic.as_deref()).backend();
     if let Some(dir) = settings_dir {
         let _ = SETTINGS_DIR.set(dir.to_owned());
         if let Some(previous) = note_unfinished_in(dir) {
             log::warn!("The previous startup did not finish on {}", api_name(previous));
         }
     }
-    log::info!("Requested graphics API: {}", api_name(api));
-    wgpu::Backends::from(api)
+    let client = std::env::var("VERA20K_GRAPHICS_API").ok();
+    let diagnostic = std::env::var("WGPU_BACKEND").ok();
+    let apis = windows_apis(configured, client.as_deref(), diagnostic.as_deref());
+    try_windows_apis(&apis, start)
+}
+
+fn try_windows_apis<T>(
+    apis: &[wgpu::Backend],
+    mut start: impl FnMut(wgpu::Backends, bool) -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
+    let mut failures = Vec::new();
+    for &api in apis {
+        log::info!("Requested graphics API: {}", api_name(api));
+        // Skip CPU adapters on the native APIs so the remaining APIs can
+        // try the graphics card. An explicit override may use the CPU.
+        let require_hardware = apis.len() > 1 && api != wgpu::Backend::Gl;
+        match start(wgpu::Backends::from(api), require_hardware) {
+            Ok(gpu) => return Ok(gpu),
+            Err(error) => {
+                forget_start();
+                log::warn!("{} startup failed: {error:#}", api_name(api));
+                failures.push(format!("{}: {error:#}", api_name(api)));
+            }
+        }
+    }
+    Err(anyhow::anyhow!(failures.join("; ")).context(crate::render::gpu::GraphicsUnavailable))
 }
 
 /// The start has chosen its adapter and is about to ask the driver for a
-/// device (`GpuContext::new`): leave the marker that [`backends`] reads as
+/// device (`GpuContext::new`): leave the marker that [`start_graphics`] reads as
 /// this API's failure if startup never finishes.
 pub(crate) fn starting(info: &wgpu::AdapterInfo) {
     if !cfg!(target_os = "windows") {
@@ -228,6 +271,7 @@ fn api_of(line: &str) -> Option<wgpu::Backend> {
     match line.split_whitespace().next()? {
         "vulkan" => Some(wgpu::Backend::Vulkan),
         "dx12" => Some(wgpu::Backend::Dx12),
+        "gl" => Some(wgpu::Backend::Gl),
         _ => None,
     }
 }
@@ -235,7 +279,7 @@ fn api_of(line: &str) -> Option<wgpu::Backend> {
 #[cfg(all(test, tests_app))]
 mod tests {
     use super::*;
-    use wgpu::Backend::{Dx12, Vulkan};
+    use wgpu::Backend::{Dx12, Gl, Vulkan};
 
     fn record_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("vera-{name}-{}", std::process::id()));
@@ -244,13 +288,40 @@ mod tests {
     }
 
     #[test]
-    fn client_graphics_api_takes_precedence_and_legacy_gl_is_ignored() {
-        use GraphicsApi::{DirectX12, Vulkan};
-        assert_eq!(selected_windows_api(Vulkan, None, None), Vulkan);
-        assert_eq!(selected_windows_api(Vulkan, None, Some("gl")), Vulkan);
-        assert_eq!(selected_windows_api(Vulkan, None, Some("dx12")), DirectX12);
-        assert_eq!(selected_windows_api(DirectX12, Some("vulkan"), Some("dx12")), Vulkan);
-        assert_eq!(selected_windows_api(Vulkan, Some("dx12"), Some("vulkan")), DirectX12);
+    fn configured_renderer_is_tried_first_and_overrides_are_exact() {
+        assert_eq!(windows_apis(GraphicsApi::Vulkan, None, None), [Vulkan, Dx12, Gl]);
+        assert_eq!(windows_apis(GraphicsApi::DirectX12, None, None), [Dx12, Vulkan, Gl]);
+        assert_eq!(windows_apis(GraphicsApi::Vulkan, None, Some("opengl")), [Gl]);
+        assert_eq!(windows_apis(GraphicsApi::Vulkan, Some("dx12"), Some("gl")), [Dx12]);
+    }
+
+    #[test]
+    fn failed_initialization_advances_in_order_and_success_stops_the_search() {
+        use wgpu::Backends;
+        let order = [(Backends::VULKAN, true), (Backends::DX12, true), (Backends::GL, false)];
+        for (index, (expected, _)) in order.into_iter().enumerate() {
+            let mut tried = Vec::new();
+            let picked = try_windows_apis(&WINDOWS_APIS, |api, require_hardware| {
+                tried.push((api, require_hardware));
+                if api == expected {
+                    Ok(api)
+                } else {
+                    anyhow::bail!("test initialization failure");
+                }
+            })
+            .unwrap();
+            assert_eq!(picked, expected);
+            assert_eq!(tried, order[..=index]);
+        }
+
+        let error = try_windows_apis(&WINDOWS_APIS, |_, _| -> anyhow::Result<()> {
+            anyhow::bail!("test initialization failure");
+        })
+        .unwrap_err();
+        assert!(error.is::<crate::render::gpu::GraphicsUnavailable>());
+        for api in WINDOWS_APIS {
+            assert!(format!("{error:#}").contains(api_name(api)));
+        }
     }
 
     #[test]

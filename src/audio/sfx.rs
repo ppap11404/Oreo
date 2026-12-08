@@ -1315,9 +1315,8 @@ fn sfx_buffer_frames(sample_rate: u32, supported: &rodio::cpal::SupportedBufferS
     }
 }
 
-/// Open `device` (the output's target, `OutputHealth::for_choice`) with
-/// [`sfx_buffer_frames`], falling back to its own period when it refuses that
-/// one, and to rodio's opener when there is no device to name.
+/// Open the system default with [`sfx_buffer_frames`], falling back to its
+/// own period when it refuses that buffer size.
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 fn open_sfx_sink(
     health: &crate::audio::output_health::OutputHealth,
@@ -1344,7 +1343,6 @@ fn open_sfx_sink(
     });
     let mut sink = match low_latency {
         Some(sink) => Ok(sink),
-        // With no usable device, rodio's own opener tries every other.
         None => device
             .ok_or(rodio::DeviceSinkError::NoDevice)
             .and_then(DeviceSinkBuilder::from_device)
@@ -1352,8 +1350,7 @@ fn open_sfx_sink(
                 builder
                     .with_error_callback(health.callback("SFX"))
                     .open_sink_or_fallback()
-            })
-            .or_else(|_| DeviceSinkBuilder::open_default_sink()),
+            }),
     }?;
     // Rodio's drop message can panic when stderr is a closed pipe.
     sink.log_on_drop(false);
@@ -1371,18 +1368,8 @@ impl SfxPlayer {
     /// Create a new SfxPlayer on the system default. Returns None if audio
     /// output cannot be opened.
     pub fn new() -> Option<Self> {
-        Self::on_output("")
-    }
-
-    /// As [`Self::new`], on the device `saved` names (`[VERA] AudioOutput=`,
-    /// blank for the system default; the browser build always uses its own).
-    pub fn on_output(saved: &str) -> Option<Self> {
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-        let (health, target) = crate::audio::output_health::OutputHealth::for_choice(
-            crate::audio::output_health::parse_choice(saved),
-        );
-        #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-        let _ = saved;
+        let (health, target) = crate::audio::output_health::OutputHealth::for_system_default();
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         let opened = open_sfx_sink(&health, target);
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
@@ -2407,18 +2394,9 @@ impl SfxPlayer {
         self.tick_stream_volumes(now_ms);
     }
 
-    /// The Options pick (`[VERA] AudioOutput=`, blank for the system
-    /// default); the output moves at the next service pass.
-    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-    pub(crate) fn set_output_choice(&mut self, choice: Option<rodio::cpal::DeviceId>) {
-        self.health.set_choice(choice);
-    }
-
-    /// VERA-only: when the device went away, the system default is now
-    /// another device or the player picked one, open the device the output
-    /// should be on. Sounds on the old stream would never finish, so they are
-    /// stopped the way a world change stops them; sounds asked for from here
-    /// on are heard.
+    /// Reopen on the system default after a device change. Sounds on the
+    /// old stream would never finish, so clear them as on a world change.
+    /// New sounds play through the new stream.
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     fn reopen_lost_output(&mut self, now_ms: u64) {
         // An offline mixer has no device to lose; a video capture must stay
@@ -2431,7 +2409,7 @@ impl SfxPlayer {
             return;
         }
         let (health, target) =
-            crate::audio::output_health::OutputHealth::for_choice(self.health.choice());
+            crate::audio::output_health::OutputHealth::for_system_default();
         let Ok(device) = open_sfx_sink(&health, target) else {
             return;
         };

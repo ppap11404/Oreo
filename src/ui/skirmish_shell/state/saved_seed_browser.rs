@@ -200,10 +200,6 @@ fn spec(mode: SavedSeedMode) -> NodeSpec {
         .child(edit)
         .child(help(list, LOAD_LIST_HELP_KEY))
         .child(help(action, PAGE.stacked[0].tooltip_key))
-        .child(help(
-            button((CONVERT, "VERA:ConvertSave")),
-            "VERA:ConvertSaveHelp",
-        ))
         .child(button((LOAD, "GUI:Load")))
         .child(help(button((DELETE, "GUI:Delete")), "VERA:DeleteSaveHelp"))
         .child(help(button((BACK, "GUI:Back")), PAGE.back.tooltip_key))

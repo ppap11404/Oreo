@@ -83,8 +83,7 @@ impl InternetPauseControls {
 /// The page the menu opens on is Game Controls: gamemd's `0xBBB` settings and
 /// the three volumes of its Sound child, with the template's own Game
 /// Controls button as its tab. gamemd opens BBB as a dialog of its own from
-/// that button (4F11B0 writes state 5). Its Options button shows the main
-/// menu's pages with their own column.
+/// that button (4F11B0 writes state 5).
 #[derive(Debug)]
 pub(crate) struct InGameOptionsPage {
     pub(crate) dialog: OptionsDialogState,
@@ -188,26 +187,12 @@ pub(crate) fn current_layout(
     if multiplayer_control(match_state).is_some() {
         layout.enable_shared_pause();
     }
-    let category = match_state
-        .match_presentation
-        .options_page
-        .as_ref()
-        .map(|page| page.dialog.category());
-    // Game Controls has Options under it; the other pages have the main
-    // menu's column in place of the menu's buttons.
-    match category {
-        Some(Category::GameControls) | None => {
-            layout.add_options_button(terrain_view_available(match_state))
-        }
-        Some(_) => layout.show_options_column(),
-    }
-    // Keep legacy online speed and latency on Game Controls. The relay
-    // uses the page's own speed slider and does not read LatencyFudge.
-    match category {
-        _ if relay_match_speed(match_state) => layout.internet = None,
-        Some(Category::GameControls) => layout.raise_internet_group(),
-        Some(_) => layout.internet = None,
-        None => {}
+    layout.add_shortcuts(terrain_view_available(match_state));
+    // Relay matches use the page's speed slider instead of legacy FF controls.
+    if relay_match_speed(match_state) {
+        layout.internet = None;
+    } else if match_state.match_presentation.options_page.is_some() {
+        layout.raise_internet_group();
     }
     Some(layout)
 }
@@ -230,19 +215,15 @@ pub(crate) fn options_page_layout(
         rules,
         settings,
     )?;
-    let battle = App::match_zoom_geometry(platform, &renderer.gpu, settings);
     let menu = current_layout(platform, renderer, frontend, match_state, rules, settings)?;
     Some(
         LauncherOptionsLayout::in_game(
             (shell.width, shell.height),
-            menu.page_column(),
-            page.dialog.category(),
             menu.internet.is_some(),
             page.game_speed_shown,
             menu.button(PauseMenuButton::Keyboard).is_none(),
             (renderer.gpu.config().width, renderer.gpu.config().height),
-        )
-        .with_battle_frame((battle.src_width, battle.src_height)),
+        ),
     )
 }
 
@@ -271,8 +252,7 @@ fn run_options_page(
         return;
     };
     let output = page.dialog.drain_output();
-    // The Options column's Keyboard is the main menu's own button, whose
-    // parent result opens the in-game key page here.
+    // If the sidebar has no room, the in-page shortcut opens the same Keyboard dialog.
     let open_keyboard = output
         .events
         .contains(&LauncherOptionsEvent::InGameKeyboardRequested)
@@ -281,7 +261,6 @@ fn run_options_page(
         matches!(
             event,
             LauncherOptionsEvent::ZoomSelected(_)
-                | LauncherOptionsEvent::SidebarSelected(_)
                 | LauncherOptionsEvent::Toggled(LauncherCheckboxId::OriginalShape, _)
         )
     });
@@ -414,19 +393,6 @@ fn options_page_pointer(
         settings,
     );
     was_taken || match_state.match_presentation.options_page.is_none()
-}
-
-/// Esc on a page of the Options column goes back to Game Controls and the
-/// menu's own buttons, as the column's Back does. False on Game Controls.
-pub(crate) fn back_from_options(presentation: &mut MatchPresentationState) -> bool {
-    let Some(page) = presentation.options_page.as_mut() else {
-        return false;
-    };
-    if page.dialog.category() == Category::GameControls {
-        return false;
-    }
-    page.dialog.select_category(Category::GameControls);
-    true
 }
 
 /// Esc closes the page's open list before anything else hears it.
@@ -638,13 +604,6 @@ pub(crate) fn on_open(
         match_state.session.latency_fudge(),
         current_game_speed(&match_state.sim_runtime),
     );
-    // Escape opens on Game Controls, the settings a player most often reaches
-    // for mid-match. Back from one of the menu's dialogs shows the page it
-    // left (`App::enter_in_game_menu_state` forgets it on the way to play).
-    let category = match_state
-        .match_presentation
-        .options_page_category
-        .unwrap_or(Category::GameControls);
     // BBB's init (4E1FE0, message 0x497) decides the Game Speed row and
     // reads the speed in effect.
     crate::app::input::in_game_options::on_open(match_state);
@@ -665,7 +624,7 @@ pub(crate) fn on_open(
         options_profile,
     );
     dialog.set_in_game_controls(speed_caption, speed_names, speed_position);
-    dialog.select_category(category);
+    dialog.select_category(Category::GameControls);
     let opened = dialog.pack();
     let opened_profile = options_profile.clone();
     match_state.match_presentation.options_page = Some(InGameOptionsPage {
@@ -778,7 +737,6 @@ fn close_page(
     let Some(page) = match_state.match_presentation.options_page.take() else {
         return;
     };
-    match_state.match_presentation.options_page_category = Some(page.dialog.category());
     // A moved Game Speed is BBB's accepted speed (4E1DE0): the profile and
     // the match take it, and the commit below writes the profile once.
     // VERA: under the relay's clock it is the match's speed, which the relay
@@ -1508,17 +1466,7 @@ mod tests {
         live.tick_box(LauncherCheckboxId::LockCursor, !profile.lock_cursor());
         assert!(!page.untouched(&live), "a list or box that applies at once");
 
-        let row = |row| crate::ui::shell::geom::RectPx::new(653, 227 + row * 25, 125, 25);
-        let column = [row(0)];
-        let layout = LauncherOptionsLayout::in_game(
-            (800, 600),
-            &column,
-            Category::GameControls,
-            false,
-            true,
-            false,
-            (800, 600),
-        );
+        let layout = LauncherOptionsLayout::in_game((800, 600), false, true, false, (800, 600));
         let scroll = layout
             .trackbar_rect(LauncherTrackbarId::Scroll)
             .expect("Scroll speed is on this page");
