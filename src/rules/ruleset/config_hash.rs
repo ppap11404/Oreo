@@ -1056,6 +1056,18 @@ impl RuleSet {
             })
             .collect::<BTreeMap<_, _>>()
             .hash(&mut hasher);
+        let infantry_death_anims = Self::by_upper_id(
+            self.object_list
+                .iter()
+                .filter(|object| {
+                    object.category == ObjectCategory::Infantry && !object.death_anims.is_empty()
+                })
+                .map(|object| (&object.id, &object.death_anims)),
+        );
+        if !infantry_death_anims.is_empty() {
+            b"infantry-death-anims-v1".hash(&mut hasher);
+            infantry_death_anims.hash(&mut hasher);
+        }
         Self::by_upper_id(
             self.projectile_entries()
                 .map(|(id, projectile)| (id, &projectile.shrapnel_weapon)),

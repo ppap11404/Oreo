@@ -105,7 +105,7 @@ cites each hook.
 - The storage pips (0x44D755, 0x709B4E; ares-tiberium.md). The storage
   itself is ported in `sim::ares_tiberium_storage`.
 - Doggie (0x51F628, 0x518CB3, 0x51ABD7,
-  0x5200C1), `DeathAnims=` owners (0x51849A), Mission_Guard's SW gate
+  0x5200C1), Mission_Guard's SW gate
   (0x449716) and the ICBM crate's Ares Nuke type (0x6CEEB0): dormant on
   retail data.
 - Presentation and input: `Message.SilosNeeded`
@@ -316,7 +316,7 @@ DLL removed are not listed.
 |---|---|---|---|
 | `469C4E` | BulletClass_DetonateAt_DamageAnimSelected | `10025C90` | residual: bullet damage anim MakeInfantryOwner outside Phobos (dormant: no retail AnimList anim has MakeInfantry); its -15 ZAdjust equals Explosion_Z_Adjust |
 | `5183DE` | InfantryClass_ReceiveDamage_InfantryVirus1 | `10025EF0` | ported: paradrop InfantryVirus owner, kept without SpawnsParticle (`emit_inline_virus_particle`) |
-| `51849A` | InfantryClass_ReceiveDamage_DeathAnim | `10025D60` | residual: `DeathAnims=` owner: the stock DeathAnims rung is not ported (dormant on retail) |
+| `51849A` | InfantryClass_ReceiveDamage_DeathAnim | `10025D60` | ported: the InfantryType's selected animation uses the victim as invoker and preserves the killer House for MakeInfantryOwner |
 | `518575` | InfantryClass_ReceiveDamage_InfantryVirus1 | `10025EF0` | ported: NotHuman InfantryVirus owner, same |
 | `5185C8` | InfantryClass_ReceiveDamage_InfDeath | `10025DE0` | ported earlier |
 | `518698` | InfantryClass_ReceiveDamage_Anims | `10025D20` | ported: InfantryExplode owner (`InfantryDeathPostlude::commit`) |

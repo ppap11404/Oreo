@@ -128,6 +128,8 @@ enum ReceiverDeathRecipe {
     /// table, owned by SetMakeInfOwner, then the anim arms' tail
     /// (`0x005185F1`) and UnInit.
     AresInfDeathAnim(String),
+    /// InfantryType's own DeathAnims vector, ahead of NotHuman and InfDeathAnim.
+    TypeDeathAnim(String),
 }
 
 /// Captured concrete-receiver inputs after recursive DeathWeapon damage;
@@ -235,22 +237,6 @@ impl InfantryDeathPostlude {
                     ),
                 );
             }
-            // Native5185F1 tests Crashable after both constructors, even
-            // when the selected anim arm preceded the JumpJet type gate.
-            // A grounded object's Crash refuses; at height1..10 it can retain
-            // the object instead of UnInit, alive at Health 0 and falling.
-            // Reuse FootClass's one Crash owner.
-            if let Some(context) = uninit.as_mut()
-                && world
-                    .substrate
-                    .entities
-                    .get(self.id)
-                    .and_then(|entity| world.object_type(entity.type_ref(), rules))
-                    .is_some_and(|object| object.crashable)
-                && world.foot_crash(self.id, None, rules, context.effects())
-            {
-                return;
-            }
         }
         let anim = match self.recipe {
             ReceiverDeathRecipe::ExternalAnim(inf_death) => Some((
@@ -267,7 +253,7 @@ impl InfantryDeathPostlude {
             ReceiverDeathRecipe::Sequence
             | ReceiverDeathRecipe::Cleanup
             | ReceiverDeathRecipe::WaterSplash => None,
-            ReceiverDeathRecipe::AresInfDeathAnim(_) => None,
+            ReceiverDeathRecipe::AresInfDeathAnim(_) | ReceiverDeathRecipe::TypeDeathAnim(_) => None,
         };
         // Ares replaces each anim arm's owner write with SetMakeInfOwner
         // (1000A5F0): InfantryClass_ReceiveDamage_InfantryVirus2 (10025F50,
@@ -296,49 +282,32 @@ impl InfantryDeathPostlude {
         } else {
             anim
         };
-        if rules.ares()
-            && let ReceiverDeathRecipe::AresInfDeathAnim(name) = &self.recipe
-        {
-            emit_death_anim(
-                world.object_placement_scope_depth(),
-                &mut world.substrate,
-                &mut world.interner,
-                &mut world.terrain_objects,
-                &world.ore_growth_config,
-                &mut world.ore_growth_state,
-                &world.session,
-                &mut world.scenario_rng,
-                &mut world.native_unique_ids,
-                &mut world.lifecycle_test_events,
-                &world.receiver_fixture,
-                &mut world.sound_events,
-                &mut world.projectiles,
-                &mut world.waves,
-                &mut world.houses,
-                &world.effect_anims,
-                &mut world.map.resolved_terrain,
-                &world.map.shared_cell_dummy,
-                &mut world.map.overlay_grid,
-                &mut world.map.smudge_grid,
-                &mut world.dirty_cells,
-                &mut world.alpha_shapes,
-                rules,
-                &mut effects.explosion_effects,
-                name,
-                DeathAnimSpawn {
-                    follow_up: Some(DeathAnimFollowUp::AresMakeInfOwner {
-                        invoker: self.house,
-                        victim: self.victim_house,
-                        killer: self.house,
-                        tail: AresMakeInfTail::None,
-                    }),
-                    ..DeathAnimSpawn::at(self.location, 0)
-                },
-            );
-        }
-        if let Some((inf_death, follow_up)) = anim
-            && let Some(name) = rules.general.infantry_death_anim(inf_death)
-        {
+        let named = match &self.recipe {
+            ReceiverDeathRecipe::TypeDeathAnim(name) => Some((
+                name.as_str(),
+                rules.ares().then_some(DeathAnimFollowUp::AresMakeInfOwner {
+                    invoker: Some(self.victim_house),
+                    victim: self.victim_house,
+                    killer: self.house,
+                    tail: AresMakeInfTail::None,
+                }),
+            )),
+            ReceiverDeathRecipe::AresInfDeathAnim(name) => Some((
+                name.as_str(),
+                Some(DeathAnimFollowUp::AresMakeInfOwner {
+                    invoker: self.house,
+                    victim: self.victim_house,
+                    killer: self.house,
+                    tail: AresMakeInfTail::None,
+                }),
+            )),
+            _ => None,
+        };
+        let selected = named.or_else(|| {
+            let (kind, follow_up) = anim?;
+            Some((rules.general.infantry_death_anim(kind)?, follow_up))
+        });
+        if let Some((name, follow_up)) = selected {
             emit_death_anim(
                 world.object_placement_scope_depth(),
                 &mut world.substrate,
@@ -371,17 +340,26 @@ impl InfantryDeathPostlude {
                 },
             );
         }
-        let ares_anim =
-            rules.ares() && matches!(self.recipe, ReceiverDeathRecipe::AresInfDeathAnim(_));
-        if ares_anim
-            || matches!(
-                self.recipe,
-                ReceiverDeathRecipe::ExternalAnim(_)
-                    | ReceiverDeathRecipe::Mutate
-                    | ReceiverDeathRecipe::Cleanup
-                    | ReceiverDeathRecipe::WaterSplash
-            )
+        // Both arms enter 5185F1, which offers Crashable infantry the
+        // existing FootClass::Crash before removing the object.
+        if matches!(
+            self.recipe,
+            ReceiverDeathRecipe::WaterSplash | ReceiverDeathRecipe::TypeDeathAnim(_)
+        ) && let Some(context) = uninit.as_mut()
+            && world
+                .substrate
+                .entities
+                .get(self.id)
+                .and_then(|entity| world.object_type(entity.type_ref(), rules))
+                .is_some_and(|object| object.crashable)
+            && world.foot_crash(self.id, None, rules, context.effects())
         {
+            return;
+        }
+        if !matches!(
+            self.recipe,
+            ReceiverDeathRecipe::Sequence | ReceiverDeathRecipe::CrashExplode
+        ) {
             match uninit {
                 Some(context) => world.uninit_with_context(self.id, context),
                 None => effects.immediate_uninit_ids.push(self.id),
@@ -414,7 +392,7 @@ const PARADROP_INF_DEATH: i32 = INFANTRY_EXPLODE_INF_DEATH;
 /// The arm of `InfantryClass::ReceiveDamage`'s death ladder (`0x00517FA0`)
 /// that takes a killed infantryman, as far as VERA ports the ladder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum InfantryDeathArm {
+enum InfantryDeathArm<'a> {
     /// Low DropAsBomb over water, before JumpJet, Paradrop and NotHuman.
     WaterSplash(crate::sim::anim_class::AnimWorldCoord),
     /// A `JumpJet=` type (`+0xD94`, `0x00518313`): InfantryExplode whatever
@@ -423,6 +401,8 @@ enum InfantryDeathArm {
     /// A `NotHuman=` type (`+0xEAD`, `0x005184F7`): Do_Action Die1
     /// (`0x0051850F`) whatever the InfDeath.
     NotHuman,
+    /// The InfantryType DeathAnims slot selected at 518460..518494.
+    TypeAnim(&'a str),
     /// The InfDeath table (`0x00518D58`) with this InfDeath.
     Table(i32),
 }
@@ -573,12 +553,9 @@ fn emit_inline_virus_particle(
 /// Paradrop; [`InfantryDeathArm::NotHuman`] for a `NotHuman=` type;
 /// else the table.
 ///
-/// RESIDUAL: two rungs between the Paradrop and NotHuman ones are not
-/// ported, both dormant on retail data: a killing building whose type
-/// sets `LaserFence=` (`+0x16BF`) forces InfDeath 5
-/// (`0x00518434..0x0051845B`), and a type with `DeathAnims=` (`+0xE7C`)
-/// builds the list's InfDeath entry, else its first
-/// (`0x00518460..0x005184F2`). Retail sets neither key.
+/// A LaserFence attacker overrides the effective InfDeath to 5 after
+/// the Paradrop step (518434..51845B). The type's DeathAnims vector comes
+/// before NotHuman. It selects the effective slot or falls back to zero.
 ///
 /// RESIDUAL: two rungs ahead of the JumpJet one are not ported, dormant
 /// on retail. An ignoreDefenses kill of a `Cyborg=` (`+0xEAC`)
@@ -593,25 +570,25 @@ fn emit_inline_virus_particle(
 /// `Cyborg=`. The preceding low DropAsBomb water arm is ported here
 /// (`0x005181B5..0x005182AF`; original `tools.native_inspect` instructions).
 ///
-fn infantry_death_arm(
+fn infantry_death_arm<'a>(
     entities: &EntityStore,
     interner: &StringInterner,
     terrain: Option<&ResolvedTerrainGrid>,
     shared_cell_dummy: &SharedCellDummy,
     entity: &crate::sim::game_entity::GameEntity,
     inf_death: i32,
-    rules: &RuleSet,
-) -> InfantryDeathArm {
+    laser_fence: bool,
+    rules: &'a RuleSet,
+) -> InfantryDeathArm<'a> {
     if let Some(location) =
         dropped_bomb_water_death_location(entities, terrain, shared_cell_dummy, entity.stable_id())
     {
         return InfantryDeathArm::WaterSplash(location);
     }
-    let (jumpjet, crashable, not_human) = interner
-        .object_type(entity.type_ref(), rules)
-        .map_or((false, false, false), |object| {
-            (object.jumpjet, object.crashable, object.not_human)
-        });
+    let object = interner.object_type(entity.type_ref(), rules);
+    let (jumpjet, crashable, not_human) = object.map_or((false, false, false), |object| {
+        (object.jumpjet, object.crashable, object.not_human)
+    });
     if jumpjet {
         return InfantryDeathArm::JumpJetExplode { crashable };
     }
@@ -619,14 +596,25 @@ fn infantry_death_arm(
         .mission_leaf
         .as_infantry()
         .is_some_and(|leaf| leaf.doing() == DO_PARADROP);
-    if not_human {
-        return InfantryDeathArm::NotHuman;
-    }
-    InfantryDeathArm::Table(if paradrop {
+    let index = if laser_fence {
+        5
+    } else if paradrop {
         PARADROP_INF_DEATH
     } else {
         inf_death
-    })
+    };
+    if let Some(anims) = object.map(|object| &object.death_anims)
+        && let Some(name) = usize::try_from(index)
+            .ok()
+            .and_then(|slot| anims.get(slot))
+            .or_else(|| anims.first())
+    {
+        return InfantryDeathArm::TypeAnim(name);
+    }
+    if not_human {
+        return InfantryDeathArm::NotHuman;
+    }
+    InfantryDeathArm::Table(index)
 }
 
 impl Simulation {
@@ -762,6 +750,7 @@ impl Simulation {
         &mut self,
         id: u64,
         inf_death: i32,
+        laser_fence: bool,
         house: Option<crate::sim::intern::InternedId>,
         inf_death_anim: Option<&str>,
         rules: &RuleSet,
@@ -838,6 +827,7 @@ impl Simulation {
             &self.map.shared_cell_dummy,
             entity,
             inf_death,
+            laser_fence,
             rules,
         );
         let entity_owner = entity.owner();
@@ -853,7 +843,14 @@ impl Simulation {
             None
         };
         if inf_death == VIRUS_INF_DEATH
-            && matches!(arm, InfantryDeathArm::Table(PARADROP_INF_DEATH))
+            && matches!(
+                arm,
+                InfantryDeathArm::Table(PARADROP_INF_DEATH) | InfantryDeathArm::TypeAnim(_)
+            )
+            && entity
+                .mission_leaf
+                .as_infantry()
+                .is_some_and(|leaf| leaf.doing() == DO_PARADROP)
         {
             emit_inline_virus_particle(
                 self.object_placement_scope_depth(),
@@ -895,6 +892,9 @@ impl Simulation {
                 } else {
                     ReceiverDeathRecipe::ExternalAnim(INFANTRY_EXPLODE_INF_DEATH)
                 }
+            }
+            InfantryDeathArm::TypeAnim(name) => {
+                ReceiverDeathRecipe::TypeDeathAnim(name.to_owned())
             }
             InfantryDeathArm::NotHuman => {
                 begin_infantry_death_sequence(
@@ -1395,6 +1395,81 @@ mod corpse_tests {
             0,
             "no second, radiation death anim"
         );
+    }
+
+    #[test]
+    fn death_anims_override_warhead_animations_with_native_owner_and_index() {
+        use crate::sim::combat::{EntityDamageEvent, ReceiverCallFlags};
+        use crate::sim::world::intern_rule_type_ids;
+
+        let ini = crate::sim::arena_fixture::clear_ground_ini(
+            "[InfantryTypes]\n0=VICTIM\n1=OVERRIDE\n2=CLEAR\n\
+             [VehicleTypes]\n0=KILLER\n\
+             [BuildingTypes]\n0=FENCE\n\
+             [Warheads]\n0=PICK\n1=OUTSIDE\n2=NEGATIVE\n\
+             [Animations]\n0=TYPE0\n1=TYPE1\n2=TYPE5\n3=KILLERFX\n4=WARHEADFX\n\
+             [VICTIM]\nImage=GI\nStrength=100\nNotHuman=yes\nDeathAnims=TYPE0,TYPE1,TYPE0,TYPE0,TYPE0,TYPE5\n\
+             [OVERRIDE]\nImage=GI\nStrength=100\nDeathAnims=KILLERFX\n\
+             [CLEAR]\nImage=GI\nStrength=100\nDeathAnims=none\n\
+             [KILLER]\nStrength=500\n\
+             [FENCE]\nStrength=500\nLaserFence=yes\n\
+             [PICK]\nInfDeath=1\nInfDeathAnim=WARHEADFX\n\
+             [OUTSIDE]\nInfDeath=42\n\
+             [NEGATIVE]\nInfDeath=-1\n",
+        );
+        let art = IniFile::from_str(&format!(
+            "{}\n[FENCE]\nFoundation=1x1\n[TYPE0]\nEnd=4\n[TYPE1]\nEnd=4\n\
+             [TYPE5]\nEnd=4\n[KILLERFX]\nEnd=4\nMakeInfantryOwner=killer\n[WARHEADFX]\nEnd=4\n",
+            crate::rules::retail_ini_fixture::GI_ART_EXCERPT,
+        ));
+        for ares in [false, true] {
+            let _mode = crate::rules::ares_switch::read_ares_way(ares);
+            let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
+            assert!(rules.object("CLEAR").unwrap().death_anims.is_empty());
+            let mut registry = crate::rules::art_data::ArtRegistry::from_ini(&art);
+            for anim in ["TYPE0", "TYPE1", "TYPE5", "KILLERFX", "WARHEADFX"] {
+                registry.bind_anim_frame_count_for_test(anim, 4);
+            }
+            rules.install_art_data(registry);
+
+            let mut cases = vec![
+                ("VICTIM", "KILLER", "PICK", "TYPE1", "Russians"),
+                ("VICTIM", "KILLER", "OUTSIDE", "TYPE0", "Russians"),
+                ("VICTIM", "KILLER", "NEGATIVE", "TYPE0", "Russians"),
+                ("VICTIM", "FENCE", "PICK", "TYPE5", "Russians"),
+                ("OVERRIDE", "KILLER", "PICK", "KILLERFX", "Americans"),
+            ];
+            if ares {
+                cases.push(("CLEAR", "KILLER", "PICK", "WARHEADFX", "Americans"));
+            }
+            for (victim, attacker, warhead, wanted, owner) in cases {
+                let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
+                intern_rule_type_ids(&mut sim.interner, &rules);
+                let source = sim.spawn_object(attacker, "Americans", 5, 5, 0, &rules).unwrap();
+                let target = sim.spawn_object(victim, "Russians", 8, 5, 0, &rules).unwrap();
+                sim.resolve_type_handles(&rules);
+                let hit = EntityDamageEvent::direct_receiver(
+                    target,
+                    10_000,
+                    0,
+                    source,
+                    None,
+                    sim.interner.intern(warhead),
+                    ReceiverCallFlags {
+                        ignore_defenses: false,
+                        arg6: false,
+                    },
+                );
+                sim.commit_direct_damage_receiver(&rules, None, hit, &mut FrameEffects::default());
+
+                let anims: Vec<_> = sim.anims().map(|(_, anim)| {
+                    (sim.interner.resolve(anim.type_id()), anim.owner_house())
+                }).collect();
+                let expected_owner = ares.then(|| sim.interner.get(owner)).flatten();
+                assert_eq!(anims, [(wanted, expected_owner)], "{victim}/{attacker}/{warhead}, Ares={ares}");
+                assert!(sim.substrate.pending_delete.contains_object(&target));
+            }
+        }
     }
 
     /// The InfDeath table (`0x00518D58`) dispatches on `InfDeath - 1` over

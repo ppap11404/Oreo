@@ -677,6 +677,9 @@ pub(crate) struct TechnoTypeReferences {
     pub(super) convert_water: Option<crate::rules::superweapon_type::DeliveryType>,
     #[serde(default)]
     pub(super) convert_land: Option<crate::rules::superweapon_type::DeliveryType>,
+    /// InfantryType +E6C. ReadINI5242E1 replaces the vector on a nonempty read.
+    #[serde(default)]
+    pub(super) death_anims: Vec<String>,
 }
 
 impl TechnoTypeReferences {
@@ -709,6 +712,7 @@ impl TechnoTypeReferences {
             convert_script: None,
             convert_water: None,
             convert_land: None,
+            death_anims: Vec::new(),
         }
     }
 
@@ -747,6 +751,7 @@ impl TechnoTypeReferences {
             .elite_occupy_weapon
             .clone_from(&self.elite_occupy_weapon);
         object.dead_bodies.clone_from(&self.dead_bodies);
+        object.death_anims.clone_from(&self.death_anims);
         object.free_unit.clone_from(&self.free_unit);
         object.to_overlay.clone_from(&self.to_overlay);
         // Ares' Convert.* targets; only a read the Ares way sets them.
