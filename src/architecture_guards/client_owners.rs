@@ -1000,7 +1000,6 @@ const OPEN_SLOTS: &[(&str, &str)] = &[
     ("MatchPresentationState", "minimap"),
     ("MatchPresentationState", "modal_latch"),
     ("MatchPresentationState", "options_page"),
-    ("MatchPresentationState", "options_page_category"),
     ("MatchPresentationState", "overlay_atlas"),
     ("MatchPresentationState", "overlay_names"),
     ("MatchPresentationState", "overlay_radar_colors"),

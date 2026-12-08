@@ -11,7 +11,7 @@
 use super::{
     Category, HAS_MODS, HAS_SET_WINDOW_SIZE, LauncherButton, LauncherCheckboxId, LauncherComboId,
     LauncherOptionsEvent, LauncherParentResult, LauncherTrackbarId, OptionsDialogState, Setting,
-    SidebarSize, Zoom,
+    Zoom,
 };
 use std::borrow::Cow;
 
@@ -162,10 +162,10 @@ impl ShellGui {
 
 pub(crate) const KEYBOARD_BUTTON: u16 = 0x05CE;
 pub(crate) const MAIN_MENU_BUTTON: u16 = 0x0686;
-/// VERA's category buttons under Keyboard, in [`Category::ALL`]'s order. Not
-/// retail controls: the ids only name their rects in the page layout.
-const CATEGORY_BUTTONS: [u16; 4] = [0x7FF0, 0x7FF1, 0x7FF2, 0x7FF3];
-const _: () = assert!(CATEGORY_BUTTONS.len() == Category::ALL.len());
+/// VERA's category button slots under Keyboard. The launcher uses three;
+/// the Options column uses the leading slots in [`Category::ALL`]'s order.
+const CATEGORY_BUTTONS: [u16; 3] = [0x7FF0, 0x7FF1, 0x7FF2];
+const _: () = assert!(CATEGORY_BUTTONS.len() >= Category::ALL.len());
 /// VERA's Mods button, on the tile between the last category and Main Menu.
 const MODS_BUTTON: u16 = 0x7FF6;
 
@@ -187,15 +187,14 @@ const COLUMN: &[MenuPageButtonSpec] = &[
     category_button(0),
     category_button(1),
     category_button(2),
-    category_button(3),
-    MenuPageButtonSpec::new(MODS_BUTTON, 149 + 27 * 4, "", ""),
+    MenuPageButtonSpec::new(MODS_BUTTON, 149 + 27 * CATEGORY_BUTTONS.len() as i32, "", ""),
 ];
 
 /// `0xD5` as a family page (Session `+0x30D8` clear at the main menu): the
 /// right-panel column is Keyboard and Network (`0x006092CB`), then Main Menu
 /// (`0x0060982C`); the heading and status line sit at the family places.
 /// VERA leaves Network (`0x5CD`) out: it opens the IPX settings page `0xD7`,
-/// and VERA's LAN runs on IPv4 UDP. VERA's category buttons take the four
+/// and VERA's LAN runs on IPv4 UDP. VERA's category buttons take the three
 /// tiles under Keyboard, and VERA's Mods the one after them, where the build
 /// has mods ([`HAS_MODS`]). Button captions come from the dialog's own labels.
 pub(crate) const OPTIONS_PAGE: MenuPageSpec = MenuPageSpec {
@@ -226,13 +225,12 @@ pub(crate) fn launcher_slide_column(category: Category) -> Option<(u32, bool)> {
     }
 }
 
-/// Whether the retail panel at this window size has a tile for every column
-/// button above Main Menu's. 640x480's six tiles hold five, too few for the
-/// column, so `0xD5` takes the fitted 800x600 page there instead: not native,
-/// and the only size whose Options art is scaled while the other pages keep
-/// the 640-wide set.
+/// Whether both the authored controls and the retail panel column can fit
+/// without scaling. Smaller windows use the fitted 800x600 Options page.
 pub(crate) fn retail_column_fits(width: i32, height: i32) -> bool {
-    right_panel_rects(width, height).tile_count > OPTIONS_PAGE.stacked.len() as i32
+    width >= 800
+        && height >= 600
+        && right_panel_rects(width, height).tile_count > OPTIONS_PAGE.stacked.len() as i32
 }
 
 // A page in DLUs: the category's name in the first retail band heading's
@@ -301,9 +299,6 @@ pub(crate) struct LauncherOptionsLayout {
     pub(crate) scale: ShellScale,
     /// The window, which a match shares: the zoom list depends on it.
     screen: (u32, u32),
-    /// A battle's frame in this window at the chosen zoom and shape: the
-    /// sidebar list depends on it.
-    battle_frame: (u32, u32),
     surface: OptionsSurface,
 }
 
@@ -404,7 +399,6 @@ impl LauncherOptionsLayout {
             controls,
             scale,
             screen: size,
-            battle_frame: size,
             surface: OptionsSurface::Launcher,
         })
     }
@@ -459,7 +453,6 @@ impl LauncherOptionsLayout {
                 controls,
                 scale,
                 screen: size,
-                battle_frame: size,
                 surface: OptionsSurface::Launcher,
             };
         }
@@ -504,90 +497,57 @@ impl LauncherOptionsLayout {
             controls,
             scale,
             screen: size,
-            battle_frame: size,
             surface: OptionsSurface::Launcher,
         }
     }
 
-    /// VERA's in-game menu (`app::input::pause_menu`): a page left of the
-    /// sidebar, on the active-game shell of `size` pixels, placed as gamemd's
-    /// ordinary children are there. `column` is the sidebar rows the menu has
-    /// for the page's own buttons (`PauseMenuLayout::page_column`): Options
-    /// under Game Controls on that page, and on the others the main menu's
-    /// column, Keyboard and a button per category, then Back. `game_speed`
-    /// is whether Game Controls shows its Game Speed row, which gamemd's
-    /// `0xBBB` init decides, and `keyboard` whether it holds the Keyboard
-    /// button, for a sidebar with no row for one. `ff_group` leaves room
-    /// for the internet controls and their own game-speed slider.
+    /// The ESC menu's Game Controls. Sliders and toggle switches have their
+    /// own aligned columns, clear of the sidebar and the old Internet group.
     pub(crate) fn in_game(
         (width, height): (i32, i32),
-        column: &[RectPx],
-        category: Category,
         ff_group: bool,
         game_speed: bool,
         keyboard: bool,
         window: (u32, u32),
     ) -> Self {
-        let nothing = RectPx::new(0, 0, 0, 0);
         let px = |rect: RectPx| in_game_shell::ordinary_child_rect(rect, width, height);
-        let mut controls = Vec::new();
-        if category == Category::GameControls {
-            controls.extend(
-                column
-                    .first()
-                    .map(|&rect| (Control::Button(LauncherButton::InGameOptions), rect)),
-            );
-        } else if let Some((&back, rows)) = column.split_last() {
-            let ids = std::iter::once(LauncherButton::Exit(LauncherParentResult::Keyboard))
-                .chain(Category::ALL.map(LauncherButton::Category));
-            controls.extend(ids.map(Control::Button).zip(rows.iter().copied()));
-            controls.push((Control::Button(LauncherButton::InGameBack), back));
-        }
         let first_row = if ff_group {
             IN_GAME_FIRST_ROW_UNDER_FF_GROUP
         } else {
             IN_GAME_FIRST_ROW
         };
-        let settings: Vec<Setting> = category
+        let (sliders, checks): (Vec<_>, Vec<_>) = Category::GameControls
             .settings()
             .into_iter()
-            .filter(|setting| match setting {
-                Setting::Slider(LauncherTrackbarId::GameSpeed) => game_speed && !ff_group,
-                // Launch and end-screen preferences are set before the match.
-                Setting::Slider(
-                    LauncherTrackbarId::Difficulty | LauncherTrackbarId::HouseColorStrength,
-                )
-                | Setting::List(LauncherComboId::Language)
-                | Setting::Checkbox(
-                    LauncherCheckboxId::BuildingProductionQueue
-                    | LauncherCheckboxId::OriginalAi
-                    | LauncherCheckboxId::CustomEndGameBanner
-                    | LauncherCheckboxId::CustomEndGameScore
-                    | LauncherCheckboxId::CustomEndGameMovie
-                    | LauncherCheckboxId::HdMapPreviews,
-                ) => false,
-                _ => true,
+            .filter(|setting| {
+                *setting != Setting::Slider(LauncherTrackbarId::GameSpeed) || (game_speed && !ff_group)
             })
-            .collect();
-        let end = page_rows(&mut controls, &settings, first_row, px);
-        if category == Category::GameControls && keyboard {
-            // Keep the keyboard entry on the page when the sidebar has no row for it.
-            let rect = if ff_group {
-                dlu_rect(ROW_X + 165, first_row + 6, 83, 15)
-            } else {
-                dlu_rect(ROW_X, end + 6, 83, 15)
-            };
+            .partition(|setting| matches!(setting, Setting::Slider(_)));
+        let mut controls = Vec::new();
+        page_rows(&mut controls, &sliders, first_row, |rect| px(rect.translate(-32, 0)));
+
+        let mut checkbox_row = first_row;
+        for setting in checks {
+            let mut rect = px(dlu_rect(BOX_X, checkbox_row, BOX_W, 10).translate(210, 0));
+            // In a 640-pixel frame the right column has less room for captions.
+            rect.w = rect.w.min((width - 180 - rect.x).max(0));
+            controls.push((Control::Setting(setting), rect));
+            checkbox_row += BOX_PITCH;
+        }
+        if keyboard {
+            let rect = dlu_rect(BOX_X, checkbox_row + 6, 83, 15).translate(210, 0);
             controls.push((Control::Button(LauncherButton::InGameKeyboard), px(rect)));
         }
+
+        let nothing = RectPx::new(0, 0, 0, 0);
         Self {
-            category,
+            category: Category::GameControls,
             title: nothing,
             warning: nothing,
             status_help: in_game_shell::status_line_rect(height),
             controls,
             scale: crate::ui::shell::geom::RETAIL_SCALE,
             screen: window,
-            battle_frame: window,
             surface: OptionsSurface::InGame,
         }
     }
@@ -634,16 +594,8 @@ impl LauncherOptionsLayout {
             controls,
             scale,
             screen: size,
-            battle_frame: size,
             surface: OptionsSurface::EscMenu(scale.scale_rect(body)),
         }
-    }
-
-    /// The same page for a battle frame other than the window: a zoomed or
-    /// 4:3 match (`App::match_zoom_geometry`).
-    pub(crate) fn with_battle_frame(mut self, battle_frame: (u32, u32)) -> Self {
-        self.battle_frame = battle_frame;
-        self
     }
 
     /// `control`'s rect when this page has it.
@@ -694,32 +646,6 @@ impl LauncherOptionsLayout {
     pub(crate) fn combo_rect(&self, id: LauncherComboId) -> Option<RectPx> {
         self.rect(Control::Setting(Setting::List(id)))
     }
-}
-
-/// Where the Output Device list opens: twice the face's width, so a device's
-/// full name keeps one row, and above the face when the face sits in the
-/// screen's lower half (the launcher page's Audio band), so the list stays
-/// clear of the status line. On the wide page, whose Audio column is beside
-/// the right panel, it opens to the left. VERA's own list; retail's lists
-/// hang under their face at its width.
-fn audio_output_popup(face: RectPx, layout: &LauncherOptionsLayout, rows: usize) -> Option<RectPx> {
-    if rows == 0 {
-        return None;
-    }
-    let row_h = vera20k_gui::shell::list::ListMetrics::combo(layout.scale).row_h;
-    let h = row_h * i32::try_from(rows).ok()?;
-    let screen_h = i32::try_from(layout.screen.1).unwrap_or(i32::MAX);
-    let y = if face.y > screen_h / 2 {
-        face.y - 1 - h
-    } else {
-        face.y + face.h + 1
-    };
-    let x = if layout.is_wide() {
-        face.x - face.w
-    } else {
-        face.x
-    };
-    Some(RectPx::new(x, y, face.w * 2, h))
 }
 
 /// A list's rows on a layout, the row and text its face shows, and what a pick
@@ -818,7 +744,7 @@ impl OptionsDialogState {
             }
             PageLabel::Caption(setting) => self.text(setting.text().0),
             PageLabel::Localized(key) => tr(key).into(),
-            PageLabel::Step(id) => return (self.slider_step(id, layout), ShellAlign::H_RIGHT),
+            PageLabel::Step(id) => return (self.slider_step(id), ShellAlign::H_RIGHT),
             PageLabel::Blank => self.labels.get("GUI:Blank").into(),
         };
         (text, ShellAlign::NONE)
@@ -828,7 +754,7 @@ impl OptionsDialogState {
     /// value on the plaque instead. VERA's Team Color Strength prints the
     /// level its position stands for, so the player never sees a 0 for
     /// gamemd's own colours.
-    fn slider_step(&self, id: LauncherTrackbarId, layout: &LauncherOptionsLayout) -> Cow<'_, str> {
+    fn slider_step(&self, id: LauncherTrackbarId) -> Cow<'_, str> {
         let position = usize::from(self.trackbar_position(id));
         Cow::Borrowed(match id {
             LauncherTrackbarId::GameSpeed => self
@@ -837,9 +763,6 @@ impl OptionsDialogState {
                 .map_or("", String::as_str),
             LauncherTrackbarId::HouseColorStrength => {
                 return Cow::Owned(self.house_color_strength().to_string());
-            }
-            LauncherTrackbarId::SidebarSize => {
-                return Cow::Owned(self.shell_selected_sidebar(layout).label());
             }
             _ => id
                 .steps()
@@ -875,8 +798,6 @@ impl OptionsDialogState {
             LauncherButton::Exit(LauncherParentResult::Terminal) => return Cow::Borrowed(""),
             LauncherButton::Category(Category::LauncherMain) => "VERA:Previous",
             LauncherButton::Category(category) => category.heading(),
-            LauncherButton::InGameOptions => "GUI:OptionsMenu",
-            LauncherButton::InGameBack => "GUI:Back",
             LauncherButton::CheckForUpdates => "VERA:CheckForUpdates",
             LauncherButton::SetWindowSize => {
                 let (width, height) = self.launch_window_size;
@@ -902,13 +823,6 @@ impl OptionsDialogState {
             Zoom::Auto => Zoom::Auto,
             fixed => Zoom::Percent(fixed.percent(layout.screen.0, layout.screen.1)),
         }
-    }
-
-    /// The sidebar size the face shows: a size this battle frame has no room
-    /// for shows as the size it gives way to.
-    pub(super) fn shell_selected_sidebar(&self, layout: &LauncherOptionsLayout) -> SidebarSize {
-        let (width, height) = layout.battle_frame;
-        self.values.sidebar.in_effect(width, height)
     }
 
     /// `combo`'s list on this page. The Display list shows a screen the window
@@ -989,16 +903,6 @@ impl OptionsDialogState {
                 };
                 LauncherList::new(tags, &self.language, label, E::LanguageSelected)
             }
-            LauncherComboId::AudioOutput => {
-                let mut list = LauncherList::new(
-                    self.audio_output_choices(),
-                    &self.audio_output().to_owned(),
-                    |id| self.audio_output_label(id, false),
-                    E::AudioOutputSelected,
-                );
-                list.face = self.audio_output_label(self.audio_output(), true);
-                list
-            }
         }
     }
 
@@ -1034,8 +938,6 @@ impl OptionsDialogState {
         let in_game = layout.surface == OptionsSurface::InGame;
         Some(match id {
             LauncherButton::Category(category) => return category.help(),
-            LauncherButton::InGameOptions => "VERA:InGameOptionsHelp",
-            LauncherButton::InGameBack => "VERA:InGameOptionsBackHelp",
             LauncherButton::CheckForUpdates if self.button_enabled(id) => {
                 "VERA:CheckForUpdatesHelp"
             }
@@ -1087,15 +989,8 @@ impl OptionsDialogState {
                 }
                 Control::Setting(Setting::Slider(id)) => {
                     let base = id.value_base();
-                    let (position, maximum) = if id == LauncherTrackbarId::SidebarSize {
-                        let (w, h) = layout.battle_frame;
-                        (
-                            self.shell_selected_sidebar(layout) as u8,
-                            SidebarSize::ExtraLarge.in_effect(w, h) as u8,
-                        )
-                    } else {
-                        (self.trackbar_position(id), self.trackbar_maximum(id))
-                    };
+                    let position = self.trackbar_position(id);
+                    let maximum = self.trackbar_maximum(id);
                     node.with(Prop::Min, Value::Int(base))
                         .with(Prop::Max, Value::Int(base + i32::from(maximum)))
                         .with(Prop::Step, Value::Int(1))
@@ -1112,13 +1007,7 @@ impl OptionsDialogState {
                                 },
                             ),
                         )
-                        .with(
-                            Prop::Enabled,
-                            Value::Bool(
-                                self.trackbar_enabled(id)
-                                    && (id != LauncherTrackbarId::SidebarSize || maximum > 0),
-                            ),
-                        )
+                        .with(Prop::Enabled, Value::Bool(self.trackbar_enabled(id)))
                 }
                 // The boxes toggle on the press (`0x006163A0`).
                 Control::Setting(Setting::Checkbox(id)) => {
@@ -1145,7 +1034,6 @@ impl OptionsDialogState {
                 // publishes even the row the face shows.
                 Control::Setting(Setting::List(combo)) => {
                     let list = self.shell_list(combo, layout);
-                    let rows = list.rows.len();
                     node = node
                         .with(Prop::Selected, Value::Int(list.shown.unwrap_or(0) as i32))
                         .with(Prop::Text, Value::Text(list.face))
@@ -1158,12 +1046,6 @@ impl OptionsDialogState {
                         // enough to clear the footer. Extra installed languages
                         // can use the window above the panel as well.
                         Some(body) => node.with(Prop::PopupBottom, Value::Int(body.y + body.h)),
-                        None if combo == LauncherComboId::AudioOutput => {
-                            match audio_output_popup(rect, layout, rows) {
-                                Some(popup) => node.with(Prop::PopupRect, Value::Rect(popup)),
-                                None => node,
-                            }
-                        }
                         None => node,
                     }
                 }
@@ -1304,8 +1186,6 @@ impl OptionsDialogState {
         let event = match id {
             LauncherButton::Exit(result) => return self.request_result(result),
             LauncherButton::Category(category) => return self.select_category(category),
-            LauncherButton::InGameOptions => return self.select_category(Category::ALL[0]),
-            LauncherButton::InGameBack => return self.select_category(Category::GameControls),
             LauncherButton::CheckForUpdates => return self.request_update_check(),
             LauncherButton::SetWindowSize => LauncherOptionsEvent::SetWindowSizeRequested,
             LauncherButton::InGameKeyboard => LauncherOptionsEvent::InGameKeyboardRequested,
@@ -1492,8 +1372,8 @@ mod tests {
         use LauncherCheckboxId as Check;
         use LauncherTrackbarId as Slider;
 
-        for (w, h) in [(800, 600), (1600, 1200)] {
-            let layout = LauncherOptionsLayout::responsive(w, h, Category::LauncherMain);
+        for (w, h) in [(640, 480), (800, 600), (1600, 1200)] {
+            let layout = LauncherOptionsLayout::new(w, h, Category::LauncherMain);
             let mut dialog = state();
             dialog.select_category(Category::LauncherMain);
             assert!(layout.checkbox_rect(Check::LockCursor).is_some());
@@ -1588,176 +1468,52 @@ mod tests {
     }
 
     #[test]
-    fn interface_sidebar_slider_refits_and_respects_the_battle_frame() {
-        let category = Category::Interface;
-        let slider = LauncherTrackbarId::SidebarSize;
-        let layout = in_game((1920, 1080), category, false).with_battle_frame((1920, 1080));
-        let mut dialog = state();
-        let rect = layout.trackbar_rect(slider).unwrap();
-        let x = rect.x + rect.w - 3;
-        let y = rect.y + rect.h - 3;
-        dialog.shell_mouse_down(x, y, &layout);
-        dialog.shell_mouse_up(x, y, &layout);
-        assert_eq!(
-            dialog.drain_output().events,
-            [LauncherOptionsEvent::SidebarSelected(SidebarSize::ExtraLarge)]
-        );
-        let small = layout.with_battle_frame((640, 480));
-        let controls = dialog.shell_wanted(&small);
-        let (_, node) = controls.iter().find(|(control, _)| {
-            *control == Control::Setting(Setting::Slider(slider))
-        }).unwrap();
-        assert!(node.props.contains(&(Prop::Pos, Value::Int(0))));
-        assert!(node.props.contains(&(Prop::Enabled, Value::Bool(false))));
-        assert_eq!(dialog.slider_step(slider, &small), SidebarSize::Normal.label());
-    }
-
-    /// The menu the in-game page goes with, as the app lays it out: B5, or
-    /// FF for `internet`, with the column `category`'s page gives it.
-    fn in_game_menu(
-        (width, height): (i32, i32),
-        category: Category,
-        internet: bool,
-    ) -> PauseMenuLayout {
-        let mut menu = pause_menu_layout(
-            width,
-            height,
-            in_game_shell::allied_fixture_layout(width, height),
-            [125, 25],
-            if internet {
-                PauseMenuTemplate::Internet
-            } else {
-                PauseMenuTemplate::Offline
-            },
-        );
-        if category == Category::GameControls {
-            menu.add_options_button(false);
-            menu.raise_internet_group();
-        } else {
-            menu.show_options_column();
-            menu.internet = None;
-        }
-        menu
-    }
-
-    /// A page on the in-game menu in a shell of `size` pixels.
-    fn in_game(size: (i32, i32), category: Category, internet: bool) -> LauncherOptionsLayout {
-        LauncherOptionsLayout::in_game(
-            size,
-            in_game_menu(size, category, internet).page_column(),
-            category,
-            internet && category == Category::GameControls,
-            true,
-            true,
-            (1920, 1080),
-        )
-    }
-
-    #[test]
-    fn in_game_options_start_at_interface_and_skip_gameplay() {
-        let layout = in_game((800, 600), Category::Interface, false);
-        assert!(layout.button_rect(LauncherButton::Category(Category::Gameplay)).is_none());
-        let mut dialog = state();
-        dialog.select_category(Category::GameControls);
-        let controls = in_game((800, 600), Category::GameControls, false);
-        let options = controls.button_rect(LauncherButton::InGameOptions).unwrap();
-        dialog.shell_mouse_down(options.x + 5, options.y + 5, &controls);
-        dialog.shell_mouse_up(options.x + 5, options.y + 5, &controls);
-        assert_eq!(dialog.category(), Category::Interface);
-    }
-
-    #[test]
-    fn game_controls_has_no_window_size_or_sound_shortcut() {
-        let size = (800, 600);
-        let category = Category::GameControls;
-        let menu = in_game_menu(size, category, false);
-        for keyboard in [false, true] {
-            let layout = LauncherOptionsLayout::in_game(
-                size,
-                menu.page_column(),
-                category,
-                false,
-                true,
-                keyboard,
-                (1024, 768),
-            );
-            let page_buttons = layout
-                .buttons()
-                .map(|(id, _)| id)
-                .filter(|id| id.on_page());
-            assert!(page_buttons.eq(keyboard.then_some(LauncherButton::InGameKeyboard)));
-            assert!(!layout.controls.iter().any(|(control, _)| {
-                *control == Control::Label(PageLabel::Localized(SET_WINDOW_SIZE_LABEL))
-            }));
-            let sliders = trackbars(&layout);
-            for audio in [
-                LauncherTrackbarId::Score,
-                LauncherTrackbarId::Sound,
-                LauncherTrackbarId::Voice,
-            ] {
-                assert!(sliders.iter().any(|&(id, _)| id == audio));
-            }
-        }
-    }
-
-    /// Every in-game page fits left of the sidebar and above the status line
-    /// at every shell size, down to the 640x480 minimum, clear of FF's group
-    /// and with authored art for each slider and list.
-    #[test]
-    fn every_in_game_page_fits_beside_the_sidebar() {
+    fn esc_menu_places_live_sliders_and_switches_in_two_columns() {
         use crate::render::skirmish_shell_chrome::trackbar_frame_slot;
-        const SIDEBAR_W: i32 = 168;
+        use LauncherCheckboxId as Check;
         for (size, internet) in [
             ((640, 480), false),
             ((640, 480), true),
+            ((800, 600), false),
             ((1920, 1080), true),
         ] {
-            for category in [Category::GameControls].into_iter().chain(Category::ALL) {
-                let menu = in_game_menu(size, category, internet);
-                let layout = in_game(size, category, internet);
-                if menu.internet.is_some() {
-                    assert!(layout.trackbar_rect(LauncherTrackbarId::GameSpeed).is_none());
-                }
-                for (id, rect) in trackbars(&layout) {
-                    assert!(
-                        trackbar_frame_slot(id.plaque_reserve() > 0, rect.w, rect.h).is_some(),
-                        "{id:?} on {category:?} at {size:?} is {}x{}",
-                        rect.w,
-                        rect.h
-                    );
-                }
-                for (id, rect) in combos(&layout) {
-                    assert_eq!(rect.w, 180, "{id:?} on {category:?}");
-                }
-                let rects: Vec<RectPx> = layout
-                    .settings()
-                    .map(|(_, rect)| rect)
-                    .chain(
-                        layout
-                            .buttons()
-                            .filter(|(id, _)| id.on_page())
-                            .map(|(_, rect)| rect),
-                    )
-                    .chain(
-                        menu.internet.map(|internet| internet.group),
-                    )
-                    .collect();
-                for (index, a) in rects.iter().enumerate() {
-                    assert!(
-                        a.x >= 0
-                            && a.y >= 0
-                            && a.x + a.w <= size.0 - SIDEBAR_W
-                            && a.y + a.h <= layout.status_help.y,
-                        "{category:?} at {size:?}: {a:?}"
-                    );
-                    for b in &rects[index + 1..] {
-                        assert!(
-                            disjoint(*a, *b),
-                            "{category:?} at {size:?}: {a:?} overlaps {b:?}"
-                        );
-                    }
+            let (width, height) = size;
+            let mut menu = pause_menu_layout(
+                width, height, in_game_shell::allied_fixture_layout(width, height), [125, 25],
+                if internet { PauseMenuTemplate::Internet } else { PauseMenuTemplate::Offline },
+            );
+            menu.raise_internet_group();
+            let layout = LauncherOptionsLayout::in_game(size, internet, true, false, (800, 600));
+            assert!(layout.buttons().next().is_none());
+            assert_eq!(layout.trackbar_rect(LauncherTrackbarId::GameSpeed).is_some(), !internet);
+            for id in [
+                LauncherTrackbarId::Scroll, LauncherTrackbarId::Score,
+                LauncherTrackbarId::Sound, LauncherTrackbarId::Voice,
+            ] {
+                assert!(layout.trackbar_rect(id).is_some(), "{id:?}");
+            }
+            for id in [
+                Check::TargetLines, Check::ShowHidden, Check::Tooltips, Check::RightClickOrders,
+                Check::MinimapBeacons, Check::MouseWheelZoom, Check::LockCursor,
+            ] {
+                assert!(layout.checkbox_rect(id).is_some(), "{id:?}");
+            }
+            for (id, rect) in trackbars(&layout) {
+                assert!(trackbar_frame_slot(id.plaque_reserve() > 0, rect.w, rect.h).is_some());
+            }
+            let mut rects: Vec<_> = layout.settings().map(|(_, rect)| rect).collect();
+            rects.extend(menu.internet.map(|group| group.group));
+            for (index, a) in rects.iter().enumerate() {
+                assert!(a.x >= 0 && a.y >= 0 && a.x + a.w <= width - 168
+                    && a.y + a.h <= layout.status_help.y, "{size:?}: {a:?}");
+                for b in &rects[index + 1..] {
+                    assert!(disjoint(*a, *b), "{size:?}: {a:?} overlaps {b:?}");
                 }
             }
+            let fallback = LauncherOptionsLayout::in_game(size, internet, true, true, (800, 600));
+            let keyboard = fallback.button_rect(LauncherButton::InGameKeyboard).unwrap();
+            assert!(keyboard.y + keyboard.h <= fallback.status_help.y);
+            assert!(rects.iter().all(|&r| disjoint(r, keyboard)));
         }
     }
 
@@ -1785,9 +1541,9 @@ mod tests {
         for category in [Category::Enhancements, Category::Experimental] {
             assert_client_display_controls_absent(&page(category));
         }
-        for category in Category::ALL {
-            assert_client_display_controls_absent(&in_game(size, category, false));
-        }
+        assert_client_display_controls_absent(
+            &LauncherOptionsLayout::in_game(size, false, true, false, (800, 600)),
+        );
         let esc = LauncherOptionsLayout::esc_menu(
             800,
             600,

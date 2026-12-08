@@ -183,7 +183,6 @@ impl App {
             &state.persistence,
             &mut state.settings,
         );
-        state.match_state.match_presentation.options_page_category = None;
         state.match_state.match_presentation.in_game_menu =
             crate::ui::pause_menu::InGameMenuState::Closed;
         state.match_state.match_presentation.dialog_ui = Default::default();
@@ -499,8 +498,6 @@ impl App {
                 audio,
                 persistence,
                 settings,
-            ) || crate::app::input::pause_menu::back_from_options(
-                &mut match_state.match_presentation,
             ))
         {
             return;
@@ -583,7 +580,6 @@ impl App {
         if !next.is_open() {
             // Back in play by any route (Resume, or a cancelled Abort or
             // Surrender): the next Escape opens on Game Controls again.
-            match_state.match_presentation.options_page_category = None;
         }
         let was_open = previous.is_open();
         let will_be_open = next.is_open();

@@ -642,28 +642,28 @@ impl App {
         // An invisible spawn test window renders into the same offscreen
         // target as a hidden capture: it has no presentable swapchain.
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-        let backends = crate::app::persistence::startup_backend::backends(
+        let gpu = crate::app::persistence::startup_backend::start_graphics(
             game_config
                 .as_ref()
                 .map(|config| config.paths.settings_dir()),
             options_profile.graphics_api(),
-        );
-        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-        let gpu = match &window {
-            Some(window) => GpuContext::new(
-                window.clone(),
-                host.event_loop()
-                    .expect("a created window came from an event loop")
-                    .owned_display_handle(),
-                capture || hidden_spawn_window,
-                backends,
-                crate::app::persistence::startup_backend::starting,
-            ),
-            None => GpuContext::new_offscreen(
-                host.headless_size().unwrap_or((window_width, window_height)),
-                backends,
-            ),
-        }
+            |backends, require_hardware| match &window {
+                Some(window) => GpuContext::new(
+                    window.clone(),
+                    host.event_loop()
+                        .expect("a created window came from an event loop")
+                        .owned_display_handle(),
+                    capture || hidden_spawn_window,
+                    backends,
+                    require_hardware,
+                    crate::app::persistence::startup_backend::starting,
+                ),
+                None => GpuContext::new_offscreen(
+                    host.headless_size().unwrap_or((window_width, window_height)),
+                    backends,
+                ),
+            },
+        )
         .inspect_err(|_| crate::app::persistence::startup_backend::forget_start())?;
         // On the processor, building the renderers and reaching the first
         // picture can take minutes, and the window stays blank until then: a
@@ -1106,12 +1106,12 @@ impl App {
                 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
                 let music_player = startup_audio
                     .initialize_music_output
-                    .then(|| MusicPlayer::on_output(options_profile.audio_output()))
+                    .then(MusicPlayer::new)
                     .flatten();
                 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
                 let sfx_player = startup_audio
                     .initialize_sfx_output
-                    .then(|| SfxPlayer::on_output(options_profile.audio_output()))
+                    .then(SfxPlayer::new)
                     .flatten();
                 // Player-supplied in-match music: read once at startup from
                 // <settings>/musics/music.ini. Any absence or error keeps the
@@ -1223,7 +1223,6 @@ impl App {
                                 pause_menu_template: Default::default(),
                                 internet_pause: Default::default(),
                                 options_page: None,
-                                options_page_category: None,
                                 abort_secondary: Default::default(),
                                 sound_dialog: None,
                                 diplomacy_page: Default::default(),

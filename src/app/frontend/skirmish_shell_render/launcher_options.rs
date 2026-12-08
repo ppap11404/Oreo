@@ -233,7 +233,6 @@ pub(crate) fn render_launcher_options<R>(
         .expect("launcher active")
         .category();
     let layout = crate::app::frontend::shell_layout::launcher_options_layout(
-        platform,
         renderer,
         &frontend.screen,
         settings,

@@ -107,31 +107,6 @@ pub(crate) fn zoom_label(zoom: Zoom, (width, height): (u32, u32), original_shape
     }
 }
 
-/// The Output Device list: the desktop builds pick among the system's playback
-/// devices. The browser build plays through the browser's own output.
-pub(crate) const HAS_AUDIO_OUTPUT: bool = !cfg!(all(
-    feature = "wasm",
-    target_arch = "wasm32",
-    target_os = "unknown"
-));
-
-/// How often an open Options page reads the playback devices again.
-const AUDIO_OUTPUTS_REFRESH_MS: u64 = 1_000;
-
-/// One playback device the Output Device list offers, as the audio layer
-/// last listed it (`audio::output_health::list_outputs`): when the page
-/// opened, then once a second while it is open.
-/// VERA's own data: gamemd opens one DirectSound device and offers no choice.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct AudioOutputChoice {
-    /// `[VERA] AudioOutput=`'s value.
-    pub(crate) id: String,
-    /// The name the system shows, in the list's rows.
-    pub(crate) name: String,
-    /// Its short form, on the list's face, which is too narrow for most full
-    /// names.
-    pub(crate) short: String,
-}
 /// A button of the dialog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LauncherButton {
@@ -139,12 +114,6 @@ pub(crate) enum LauncherButton {
     Exit(LauncherParentResult),
     /// A category in the right-hand column: shows that category's page.
     Category(Category),
-    /// The in-game menu's Options, under its Game Controls: the main menu's
-    /// column takes the menu's place, on its first page.
-    InGameOptions,
-    /// The foot of that column, where Resume stands on the menu: the menu
-    /// and its Game Controls page again.
-    InGameBack,
     /// Check for Updates on the General page.
     CheckForUpdates,
     /// The Esc menu's Set Window Size: the window goes back to how a launch opens it.
@@ -350,7 +319,8 @@ impl ZoomGeometry {
 /// VERA's sidebar size: how big a battle draws its sidebar, on top of the
 /// zoom; the battlefield takes the rest of the frame. Like the zoom, a size
 /// never leaves less than gamemd's smallest mode: it needs a battle frame of
-/// at least 640x480 at that size. Saved as `[VERA] Sidebar`, the percent.
+/// at least 640x480 at that size. Player matches use Normal; diagnostic
+/// captures can specify a scale in their presentation profile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub(crate) enum SidebarSize {
     #[default]
@@ -360,19 +330,8 @@ pub(crate) enum SidebarSize {
 }
 
 impl SidebarSize {
-    /// The slider's notches, from the smallest size to the largest.
+    /// The available capture scales, from the smallest to the largest.
     const ALL: [Self; 3] = [Self::Normal, Self::Large, Self::ExtraLarge];
-
-    /// The row's text.
-    pub(crate) fn label(self) -> String {
-        crate::i18n::tr(
-            [
-                "VERA:SidebarNormal",
-                "VERA:SidebarLarge",
-                "VERA:SidebarExtraLarge",
-            ][self as usize],
-        )
-    }
 
     /// Frame pixels per 100 sidebar pixels.
     const fn requested_percent(self) -> u32 {
@@ -401,7 +360,7 @@ impl SidebarSize {
             .requested_percent()
     }
 
-    /// The `[VERA] Sidebar` value: the percent.
+    /// The capture profile's sidebar scale as a percentage.
     pub(crate) const fn ini_value(self) -> i32 {
         self.requested_percent() as i32
     }
@@ -727,9 +686,6 @@ pub(crate) enum LauncherComboId {
     /// VERA's interface language. Its rows are each language's own name for
     /// itself, so they need no translation.
     Language,
-    /// The `[VERA] AudioOutput=` list: the system default, or one playback
-    /// device; applied at once ([`HAS_AUDIO_OUTPUT`]).
-    AudioOutput,
 }
 
 /// The retail captions of [`LAUNCHER_LABEL_SPECS`], read from the string table
@@ -776,8 +732,6 @@ pub(crate) enum LauncherTrackbarId {
     /// How strongly the `[Colors]` team-colour bands are boosted, on the
     /// [`crate::rules::house_colors`] scale: position 0 is the retail strength.
     HouseColorStrength,
-    /// The sidebar's scale, from its normal size to extra large.
-    SidebarSize,
     /// The in-game menu's Game Speed, the slider of gamemd's Game Controls
     /// (`0xBBB` control `0x529`). The profile pack leaves it out: the menu
     /// sets it up with [`OptionsDialogState::set_in_game_controls`] and
@@ -815,7 +769,6 @@ impl LauncherTrackbarId {
         match self {
             Self::Score | Self::Sound | Self::Voice => 10,
             Self::GameSpeed => crate::ui::shell::game_speed::MAX_POSITION as u8,
-            Self::SidebarSize => (SidebarSize::ALL.len() - 1) as u8,
             Self::HouseColorStrength => {
                 crate::rules::house_colors::STRENGTH_MAX - crate::rules::house_colors::STRENGTH_MIN
             }
@@ -960,7 +913,6 @@ impl Setting {
             Self::Checkbox(
                 LauncherCheckboxId::VSync | LauncherCheckboxId::HighRefreshRateInBattle,
             ) => HAS_VSYNC,
-            Self::List(LauncherComboId::AudioOutput) => HAS_AUDIO_OUTPUT,
             Self::Checkbox(LauncherCheckboxId::HdMapPreviews) => HAS_HD_MAP_PREVIEWS,
             _ => true,
         }
@@ -1023,7 +975,6 @@ pub(crate) const ROWS: &[Row] = {
         ),
         row!(Gameplay, Checkbox(CustomEndGameScore), "CustomEndGameScore"),
         row!(Gameplay, Checkbox(CustomEndGameMovie), "CustomEndGameMovie"),
-        row!(Interface, Slider(SidebarSize), "Sidebar"),
         row!(
             Interface,
             Checkbox(Tooltips),
@@ -1042,7 +993,6 @@ pub(crate) const ROWS: &[Row] = {
             "GUI:ShowHidden",
             "STT:MainOptCBoxHidden"
         ),
-        row!(Audio, List(AudioOutput), "AudioOutput"),
         row!(
             Audio,
             Slider(Score),
@@ -1089,8 +1039,8 @@ pub(crate) const ROWS: &[Row] = {
 };
 
 /// The in-game menu's Game Controls page: gamemd's `0xBBB` settings and the
-/// three volumes of its Sound child, each also on its own page.
-const GAME_CONTROLS: [Setting; 8] = {
+/// three volumes of its Sound child.
+const GAME_CONTROLS: [Setting; 12] = {
     use LauncherCheckboxId as Check;
     use LauncherTrackbarId as Slider;
     [
@@ -1102,6 +1052,10 @@ const GAME_CONTROLS: [Setting; 8] = {
         Setting::Checkbox(Check::TargetLines),
         Setting::Checkbox(Check::ShowHidden),
         Setting::Checkbox(Check::Tooltips),
+        Setting::Checkbox(Check::RightClickOrders),
+        Setting::Checkbox(Check::MinimapBeacons),
+        Setting::Checkbox(Check::MouseWheelZoom),
+        Setting::Checkbox(Check::LockCursor),
     ]
 };
 
@@ -1128,12 +1082,7 @@ pub enum Category {
 
 impl Category {
     /// Every page of the column, in its order.
-    pub(crate) const ALL: [Self; 4] = [
-        Self::Interface,
-        Self::Audio,
-        Self::Controls,
-        Self::General,
-    ];
+    pub(crate) const ALL: [Self; 2] = [Self::Controls, Self::General];
 
     /// The page's controls, top to bottom: the build's own.
     pub(crate) fn settings(self) -> Vec<Setting> {
@@ -1171,14 +1120,12 @@ impl Category {
     /// Game Controls has no column button.
     pub(crate) const fn help(self) -> Option<&'static str> {
         match self {
-            Self::Interface => Some("VERA:InterfacePageHelp"),
-            Self::Audio => Some("VERA:AudioPageHelp"),
             Self::Controls => Some("VERA:ControlsPageHelp"),
             Self::General => Some("VERA:GeneralPageHelp"),
             Self::Enhancements => Some("VERA:EnhancementsHelp"),
             Self::Experimental => Some("VERA:ExperimentalHelp"),
             Self::Extensions => Some("VERA:ExtensionsOptionsHelp"),
-            Self::Gameplay | Self::LauncherMain | Self::GameControls => None,
+            Self::Gameplay | Self::Interface | Self::Audio | Self::LauncherMain | Self::GameControls => None,
         }
     }
 }
@@ -1190,7 +1137,6 @@ impl Category {
 /// and a VERA box's change publish at once; see their ids for what each does.
 pub(crate) enum LauncherOptionsEvent {
     ZoomSelected(Zoom),
-    SidebarSelected(SidebarSize),
     ColorVisionModeSelected(ColorVisionMode),
     AntialiasingSelected(Antialiasing),
     /// The HD art list's pick, applied to the next frame.
@@ -1198,7 +1144,6 @@ pub(crate) enum LauncherOptionsEvent {
     DisplaySelected(DisplayTarget),
     /// The Output Device list's pick: a device id, empty for the system
     /// default. Both outputs move to it at once.
-    AudioOutputSelected(String),
     /// A language tag.
     LanguageSelected(String),
     /// A VERA box's new state ([`LauncherCheckboxId::publishes`]).
@@ -1249,7 +1194,6 @@ pub(crate) struct LauncherOptionsValues {
     /// [`crate::rules::house_colors::STRENGTH_MIN`]: position 0 is gamemd's
     /// own bands.
     pub(crate) positions: [u8; LauncherTrackbarId::COUNT],
-    pub(crate) sidebar: SidebarSize,
     /// The Graphics API list's choice; it applies from the next start.
     pub(crate) color_vision: ColorVisionMode,
     pub(crate) antialiasing: Antialiasing,
@@ -1278,8 +1222,7 @@ impl Default for LauncherOptionsValues {
         }
         Self {
             checks,
-            positions: [1, 1, 3, 4, 7, 7, 0, 0, 0],
-            sidebar: SidebarSize::default(),
+            positions: [1, 1, 3, 4, 7, 7, 0, 0],
             color_vision: ColorVisionMode::default(),
             antialiasing: Default::default(),
             hd_look: HdLook::default(),
@@ -1361,14 +1304,6 @@ pub(crate) struct OptionsDialogState {
     /// use. Set by [`Self::set_languages`]; empty until then.
     languages: Vec<crate::i18n::LanguageChoice>,
     language: String,
-    /// The playback devices the Output Device list offers, the system
-    /// default's name, and the saved pick (empty: the default). Set by
-    /// [`Self::set_audio_outputs`]; empty until then.
-    audio_outputs: Vec<AudioOutputChoice>,
-    audio_output_default: Option<AudioOutputChoice>,
-    audio_output: String,
-    /// When the app reads the devices again ([`Self::audio_outputs_due`]).
-    audio_outputs_next_ms: u64,
     /// The size this launch opened the window at, which the Esc menu's Set
     /// Window Size button names.
     launch_window_size: (u32, u32),
@@ -1442,10 +1377,6 @@ impl OptionsDialogState {
             display,
             languages: Vec::new(),
             language: String::new(),
-            audio_outputs: Vec::new(),
-            audio_output_default: None,
-            audio_output: String::new(),
-            audio_outputs_next_ms: 0,
             launch_window_size: (0, 0),
             game_speed_caption: String::new(),
             game_speed_names: Vec::new(),
@@ -1468,72 +1399,6 @@ impl OptionsDialogState {
     ) {
         self.languages = languages;
         self.language = language;
-    }
-
-    /// What the Output Device list offers: the playback devices, the name of
-    /// the one the system uses by default, and the saved pick.
-    pub(crate) fn set_audio_outputs(
-        &mut self,
-        outputs: Vec<AudioOutputChoice>,
-        default: Option<AudioOutputChoice>,
-        saved: String,
-    ) {
-        self.audio_outputs = outputs;
-        self.audio_output_default = default;
-        self.audio_output = saved;
-    }
-
-    /// Whether the app should read the playback devices again, once a second
-    /// while the page is open, so a default changed in the system's sound
-    /// settings, or a device plugged in or out, shows without reopening it.
-    pub(crate) fn audio_outputs_due(&mut self, now_ms: u64) -> bool {
-        if now_ms < self.audio_outputs_next_ms {
-            return false;
-        }
-        self.audio_outputs_next_ms = now_ms.saturating_add(AUDIO_OUTPUTS_REFRESH_MS);
-        true
-    }
-
-    /// The Output Device list's rows, top to bottom: the system default
-    /// (empty), every device listed, then a saved device that is not
-    /// plugged in now, so the pick still shows.
-    pub(crate) fn audio_output_choices(&self) -> Vec<String> {
-        let listed = self.audio_outputs.iter().map(|output| output.id.clone());
-        let missing = (!self.audio_output.is_empty()
-            && !self
-                .audio_outputs
-                .iter()
-                .any(|output| output.id == self.audio_output))
-        .then(|| self.audio_output.clone());
-        std::iter::once(String::new())
-            .chain(listed)
-            .chain(missing)
-            .collect()
-    }
-
-    /// A row's text: `Headphones (2- G333) (Default)` for the system default
-    /// (or `System Default` when the system names none), a device by its
-    /// name, and a saved device not plugged in now as such. `short` gives the
-    /// face's shorter names.
-    pub(crate) fn audio_output_label(&self, id: &str, short: bool) -> String {
-        let name =
-            |output: &AudioOutputChoice| if short { &output.short } else { &output.name }.clone();
-        if id.is_empty() {
-            return match &self.audio_output_default {
-                Some(output) => {
-                    crate::i18n::tr_fill("VERA:AudioOutputDefault", &[("name", &name(output))])
-                }
-                None => crate::i18n::tr("VERA:AudioOutputSystemDefault"),
-            };
-        }
-        self.audio_outputs
-            .iter()
-            .find(|output| output.id == id)
-            .map_or_else(|| crate::i18n::tr("VERA:AudioOutputMissing"), name)
-    }
-
-    pub(crate) fn audio_output(&self) -> &str {
-        &self.audio_output
     }
 
     /// The size this launch opened the window at, width then height.
@@ -1628,9 +1493,6 @@ impl OptionsDialogState {
     }
 
     pub(crate) fn trackbar_position(&self, id: LauncherTrackbarId) -> u8 {
-        if id == LauncherTrackbarId::SidebarSize {
-            return self.values.sidebar as u8;
-        }
         self.values[id]
     }
 
@@ -1644,21 +1506,13 @@ impl OptionsDialogState {
         {
             return;
         }
-        if id != LauncherTrackbarId::SidebarSize {
-            self.values[id] = position;
-        }
+        self.values[id] = position;
         let volume = f32::from(position) * 0.1;
         // The audio sliders preview instead of the notch click.
         let event = match id {
             LauncherTrackbarId::Score => LauncherOptionsEvent::ScorePreview(volume),
             LauncherTrackbarId::Sound => LauncherOptionsEvent::SoundPreview(volume),
             LauncherTrackbarId::Voice => LauncherOptionsEvent::VoicePreview(volume),
-            LauncherTrackbarId::SidebarSize => {
-                self.pending_cues.push(PageCue::ListClick);
-                let size = SidebarSize::ALL[usize::from(position)];
-                self.values.sidebar = size;
-                LauncherOptionsEvent::SidebarSelected(size)
-            }
             // 61E609..61E6DD: a changed position plays the cue. Game Speed
             // applies when the menu closes. The strength is a once-per-drag
             // setting rather than a live preview: the battle it applies to
@@ -1709,14 +1563,11 @@ impl OptionsDialogState {
         let v = &mut self.values;
         match &event {
             E::ZoomSelected(zoom) => self.zoom = *zoom,
-            E::SidebarSelected(size) => v.sidebar = *size,
             E::ColorVisionModeSelected(mode) => v.color_vision = *mode,
             E::AntialiasingSelected(mode) => v.antialiasing = *mode,
             E::HdLookSelected(look) => v.hd_look = *look,
             E::DisplaySelected(display) if *display == self.display => return,
             E::DisplaySelected(display) => self.display = display.clone(),
-            E::AudioOutputSelected(id) if *id == self.audio_output => return,
-            E::AudioOutputSelected(id) => self.audio_output = id.clone(),
             E::LanguageSelected(tag) if *tag == self.language => return,
             E::LanguageSelected(tag) => self.language = tag.clone(),
             _ => {}
@@ -1872,7 +1723,7 @@ mod tests {
     #[test]
     fn checkbox_hit_is_strict_icon_square_and_cue_follows_toggle() {
         let mut state = state(true);
-        let layout = page(Category::Interface);
+        let layout = page(Category::LauncherMain);
         let rect = checkbox(&layout, LauncherCheckboxId::Tooltips);
         let click = |state: &mut OptionsDialogState, x, y| {
             state.shell_mouse_down(rect.x + x, rect.y + y, &layout);
@@ -1965,21 +1816,5 @@ mod tests {
         assert!(ZoomGeometry::for_fullscreen_resolution(1280, 720, source).is_whole_window(1280, 720));
     }
 
-    #[test]
-    fn in_game_column_does_not_repeat_controls() {
-        let placed: Vec<Setting> = Category::ALL
-            .iter()
-            .flat_map(|page| page.settings())
-            .collect();
-        for (index, setting) in placed.iter().enumerate() {
-            assert!(!placed[index + 1..].contains(setting), "{setting:?}");
-        }
-        for setting in Category::GameControls.settings() {
-            assert!(
-                setting == Setting::Slider(LauncherTrackbarId::GameSpeed)
-                    || placed.contains(&setting),
-                "{setting:?}"
-            );
-        }
-    }
+
 }

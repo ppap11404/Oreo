@@ -1224,7 +1224,6 @@ impl MoviesCapture {
                     // A launcher page button slides the column out and back
                     // in on its page (`App::handle_launcher_options_mouse`).
                     let layout = crate::app::frontend::shell_layout::launcher_options_layout(
-                        &state.platform,
                         &state.renderer,
                         &state.frontend.screen,
                         &state.settings,
@@ -1613,7 +1612,6 @@ impl MoviesCapture {
                     && Self::slide_settled(&state.frontend, ShellSlideKind::Options)
                 {
                     let layout = crate::app::frontend::shell_layout::launcher_options_layout(
-                        &state.platform,
                         &state.renderer,
                         &state.frontend.screen,
                         &state.settings,
