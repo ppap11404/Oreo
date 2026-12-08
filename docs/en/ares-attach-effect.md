@@ -177,13 +177,16 @@ DiscardOnEntry restore the baseline through the shared attachment lifecycle.
 Both baseline and effective armor are saved, hashed and validated on restore;
 the added saved field is Ares-only. A game Ares does not play in keeps its state and hashes.
 
-The current chain admits effects with TemporalHidesAnim disabled. Temporal
-hide behavior and airborne half-distance collection remain later mechanisms, not silently visual-only
-effects. Their active callers keep the wider compatibility goal open. The
-shared collector retains its documented fractional-distance rounding residual.
-No explicit RNG draw or timer is added beyond actual positive-duration visits;
-the existing Anim constructor owns its own RNG, and synchronous UnInit owns
-detach/expiry work. Manual game acceptance remains pending.
+TemporalClass_UpdateA removes animations of effects with
+`AttachEffect.TemporalHidesAnim=yes` before applying the erase step, using the
+same deferred animation destruction as removal and expiry. When the target
+returns to its ordinary AI, the existing visibility pass recreates the
+animations from the retained effects and source Houses. A reapplication while
+the target is warped cannot replace a hidden animation. The ordinary Temporal
+freeze leaves attachment timers paused.
+The shared collector retains its documented fractional-distance rounding residual.
+The existing Anim constructor owns its RNG, and synchronous UnInit owns
+detach and expiry work.
 
 ## Self effects and temporary cloakability
 
