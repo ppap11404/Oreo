@@ -637,10 +637,10 @@ pub struct VxlLightOverride {
 
 impl VxlLightOverride {
     pub(crate) fn from_config(config: crate::util::config::VoxelLightConfig) -> Option<Self> {
-        if config == Default::default() {
-            return None;
-        }
-        let mut direction = vxl_normals::world_light();
+        (config != Default::default()).then(|| Self::from_base(config, vxl_normals::world_light()))
+    }
+
+    fn from_base(config: crate::util::config::VoxelLightConfig, mut direction: Vec3) -> Self {
         if config.azimuth_offset_deg != 0 || config.elevation_offset_deg != 0 {
             let azimuth =
                 direction.y.atan2(direction.x) + f32::from(config.azimuth_offset_deg).to_radians();
@@ -650,19 +650,41 @@ impl VxlLightOverride {
             let (z, horizontal) = elevation.sin_cos();
             direction = Vec3::new(x * horizontal, y * horizontal, z);
         }
-        Some(Self {
+        Self {
             direction,
             intensity_percent: config.intensity_percent,
-        })
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct GameVxlLight {
+    ts_diffuse: bool,
+    light: Option<VxlLightOverride>,
+}
+
+impl GameVxlLight {
+    fn from_config(config: &crate::util::config::GraphicsConfig) -> Self {
+        // OpenTS _voxel.cpp/_voxel.h: rotate (-1, 0, 0) about Y by its default
+        // 45 degrees (truncated pi). Ordinary Techno draws use only diffuse.
+        const TS_LIGHT: Vec3 = Vec3::new(-0.707_123_16, 0.0, 0.707_090_4);
+        Self {
+            ts_diffuse: config.ts_voxel_lighting,
+            light: if config.ts_voxel_lighting {
+                Some(VxlLightOverride::from_base(config.voxel_lighting, TS_LIGHT))
+            } else {
+                VxlLightOverride::from_config(config.voxel_lighting)
+            },
+        }
     }
 }
 
 // Set once at game startup, before any cached or live VXL draw. The standalone
 // viewer supplies its light per draw instead.
-static GAME_VXL_LIGHT: std::sync::OnceLock<Option<VxlLightOverride>> = std::sync::OnceLock::new();
+static GAME_VXL_LIGHT: std::sync::OnceLock<GameVxlLight> = std::sync::OnceLock::new();
 
-pub(crate) fn configure_game_vxl_light(config: crate::util::config::VoxelLightConfig) {
-    GAME_VXL_LIGHT.get_or_init(|| VxlLightOverride::from_config(config));
+pub(crate) fn configure_game_vxl_light(config: &crate::util::config::GraphicsConfig) {
+    GAME_VXL_LIGHT.get_or_init(|| GameVxlLight::from_config(config));
 }
 
 /// Configuration for rendering a single VXL model frame.
@@ -751,13 +773,28 @@ impl Default for VxlRenderParams {
 
 impl VxlRenderParams {
     fn lighting_pages(&self, mode: u8, rotation: Mat3) -> [u8; 256] {
-        let Some(light) = self
-            .preview_light
-            .or_else(|| GAME_VXL_LIGHT.get().copied().flatten())
-        else {
-            return self.lighting.pages(mode, rotation);
+        self.lighting_pages_with_game_light(
+            mode,
+            rotation,
+            GAME_VXL_LIGHT.get().copied().unwrap_or_default(),
+        )
+    }
+
+    fn lighting_pages_with_game_light(
+        &self,
+        mode: u8,
+        rotation: Mat3,
+        game: GameVxlLight,
+    ) -> [u8; 256] {
+        let lighting = if self.preview_light.is_none() && game.ts_diffuse {
+            VxlLighting::Diffuse
+        } else {
+            self.lighting
         };
-        let pages = match self.lighting {
+        let Some(light) = self.preview_light.or(game.light) else {
+            return lighting.pages(mode, rotation);
+        };
+        let pages = match lighting {
             VxlLighting::BlinnPhong => {
                 vxl_normals::blinn_phong_pages_with_light(mode, rotation, light.direction)
             }
@@ -1649,6 +1686,40 @@ pub fn hva_to_mat4(raw: &[f32; 12], limb_scale: f32) -> Mat4 {
 mod tests {
     use super::*;
     use crate::assets::vxl_file::{VxlLimb, VxlVoxel};
+
+    #[test]
+    fn ts_voxel_lighting_uses_diffuse_pages_for_both_normal_tables() {
+        let config = crate::util::config::GraphicsConfig {
+            ts_voxel_lighting: true,
+            ..Default::default()
+        };
+        let game = GameVxlLight::from_config(&config);
+        let params = VxlRenderParams::default();
+        for (mode, count) in [(2, 36), (4, 245)] {
+            for rotation in [Mat3::IDENTITY, Mat3::from_rotation_z(1.3)] {
+                let pages = params.lighting_pages_with_game_light(mode, rotation, game);
+                let model_light = rotation.transpose() * Vec3::new(-0.707_123_16, 0.0, 0.707_090_4);
+                for normal in 0..count {
+                    let cosine = model_light.dot(vxl_normals::get_normal(mode, normal));
+                    assert_eq!(pages[usize::from(normal)], (cosine.max(0.0) * 16.0) as u8);
+                }
+                assert_eq!(&pages[253..], &[16, 16, 16]);
+                assert_ne!(pages, params.lighting.pages(mode, rotation));
+            }
+        }
+
+        let preview = VxlRenderParams {
+            preview_light: Some(VxlLightOverride {
+                direction: Vec3::Z,
+                intensity_percent: 100,
+            }),
+            ..params
+        };
+        assert_eq!(
+            preview.lighting_pages_with_game_light(4, Mat3::IDENTITY, game),
+            preview.lighting_pages_with_game_light(4, Mat3::IDENTITY, GameVxlLight::default()),
+        );
+    }
 
     #[test]
     fn prepared_lighting_matches_native_all_flat_facings() {
