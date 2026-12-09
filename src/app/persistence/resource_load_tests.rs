@@ -1035,7 +1035,8 @@ fn saved_local_lighting_projects_pending_history_and_rejects_invalid_cells_body(
         constructor_rgb: sim.palette_constructor_rgb(),
     };
     sim.lighting_sources_mut_for_test().publish_for_test(retint);
-    // Loaded Scenario normal RGB differs from the surviving process cache.
+    saved.normal_scheme_rgb = lights.clone().saved_at(sim).0.normal_scheme_rgb;
+    // The saved Scenario normal RGB differs from the saved ColorScheme RGB.
     let normal = sim
         .session_mut_for_test()
         .lighting_mut()
@@ -1137,8 +1138,8 @@ fn saved_local_lighting_projects_pending_history_and_rejects_invalid_cells_body(
     assert_eq!(restored.grid().color_scheme_rgb(), [1750, 1500, 1250]);
     assert_eq!(restored.grid().color_scheme_normal_rgb(), [1200, 800, 600]);
 
-    // A separate Normal file-load continuation restores that cache, rather than
-    // passing the saved Scenario RGB1400/1300/1200 to53AD00.
+    // A separate Normal file-load continuation restores the saved ColorScheme
+    // RGB while the Scenario retains its own profile inputs.
     let mut normal_prepared = save
         .assets
         .prepare_saved_load(|assets| {
