@@ -269,11 +269,15 @@ impl MessageList {
     /// without a message, as Set_View_Dimensions' Init does.
     /// RESIDUAL: that Init also deletes every row; VERA keeps them.
     pub fn set_view(&mut self, tactical_x: i32, tactical_y: i32, tactical_w: i32) {
+        let x = tactical_x + MESSAGE_X_INSET;
         let max_width_px = (tactical_w - self.width_inset).max(0);
+        if (x, tactical_y, max_width_px) == (self.x, self.y, self.max_width_px) {
+            return;
+        }
         if max_width_px != self.max_width_px && self.edit.is_some() {
             self.end_edit();
         }
-        self.x = tactical_x + MESSAGE_X_INSET;
+        self.x = x;
         self.y = tactical_y;
         self.max_width_px = max_width_px;
         self.restack();
@@ -303,7 +307,7 @@ impl MessageList {
         (self.max_width_px as f32 / self.text_scale) as i32
     }
 
-    fn line_height(&self) -> i32 {
+    pub(crate) fn line_height(&self) -> i32 {
         (MESSAGE_LINE_HEIGHT_PX as f32 * self.text_scale).ceil() as i32
     }
 

@@ -150,10 +150,13 @@ pub(crate) struct PanelPlacement {
     pub(crate) left: f32,
     /// The top edge of the first row's box.
     pub(crate) top: f32,
-    /// Window pixels per font pixel: the match zoom, as the game's messages.
+    /// Window pixels per font pixel, including the in-game text scale.
     pub(crate) scale: f32,
+    /// Window pixels per battlefield pixel, used to place chat below the panel.
+    frame_scale: f32,
     /// The widest a row may draw; a longer row loses its end.
     pub(crate) max_width: f32,
+    bottom_limit: f32,
 }
 
 impl PanelPlacement {
@@ -164,15 +167,30 @@ impl PanelPlacement {
             left: left + EDGE * scale,
             top: top + EDGE * scale,
             scale,
+            frame_scale: scale,
             max_width: (width - 2.0 * (EDGE + 1.0) * scale).max(0.0),
+            bottom_limit: f32::INFINITY,
         }
     }
 
-    /// The battlefield's top rows, in frame pixels, that a match panel ending
-    /// at window y `bottom` takes, with an `EDGE` gap below it. A frame pixel
-    /// is one font pixel at the match zoom.
+    fn battlefield(
+        [left, top]: [f32; 2],
+        [width, height]: [f32; 2],
+        frame_scale: f32,
+        text_scale: f32,
+    ) -> Self {
+        let scale = frame_scale * text_scale;
+        Self {
+            frame_scale,
+            // Leave the chat edit line room even at the largest panel size.
+            bottom_limit: top + height - (EDGE + crate::ui::messages::MESSAGE_LINE_HEIGHT_PX as f32) * scale,
+            ..Self::top_left(left, top, width, scale)
+        }
+    }
+
+    /// Battlefield pixels from its upper edge to the gap below the panel.
     fn battlefield_rows(self, bottom: f32) -> i32 {
-        ((bottom - self.top) / self.scale + 2.0 * EDGE).ceil() as i32
+        ((bottom - self.top + 2.0 * EDGE * self.scale) / self.frame_scale).ceil() as i32
     }
 }
 
@@ -182,6 +200,7 @@ pub(crate) struct MatchPanel<'a> {
     pub(crate) placement: PanelPlacement,
     pub(crate) host: &'a SimHost,
     pub(crate) loop_counts: crate::app::match_runtime::frame_pacer::LoopCounts,
+    settings_open: bool,
 }
 
 /// The panel over the battlefield of the match on screen, if one is.
@@ -197,13 +216,14 @@ pub(crate) fn match_panel<'a>(
     }
     // The battlefield is the frame beside the sidebar column and the command
     // bar's strip: its top left in the original, wherever a layout puts it.
-    let (x, y, width, _) = crate::app::input::camera::tactical_viewport_px(
+    let (x, y, width, height) = crate::app::input::camera::tactical_viewport_px(
         platform,
         renderer,
         screen,
         &match_state.match_presentation,
         settings,
     );
+    let text_scale = settings.battle_text_scale();
     let (scale, origin) = renderer
         .tactical_zoom(screen)
         .map_or((1.0, (0, 0)), |zoom| {
@@ -224,7 +244,7 @@ pub(crate) fn match_panel<'a>(
         // `scale`; the panel's placement is in window pixels and adds its own
         // `EDGE` inside the placement.
         let lane = match_state.match_presentation.message_list.x() as f32;
-        (lane * scale - EDGE * scale, y as f32 * scale + dy as f32)
+        (lane * scale - EDGE * scale * text_scale, y as f32 * scale + dy as f32)
     };
     #[cfg(not(target_os = "android"))]
     let (left, top) = (
@@ -232,9 +252,15 @@ pub(crate) fn match_panel<'a>(
         origin.1 as f32 + y as f32 * scale,
     );
     Some(MatchPanel {
-        placement: PanelPlacement::top_left(left, top, width as f32 * scale, scale),
+        placement: PanelPlacement::battlefield(
+            [left, top],
+            [width as f32 * scale, height as f32 * scale],
+            scale,
+            text_scale,
+        ),
         host: &match_state.sim_runtime,
         loop_counts: platform.frame_pacer.loop_counts(),
+        settings_open: match_state.match_presentation.options_page.is_some(),
     })
 }
 
@@ -358,6 +384,7 @@ impl PerformanceOverlay {
         }
         let size = [destination.width(), destination.height()];
         let over_battlefield = in_match.is_some();
+        let settings_open = in_match.as_ref().is_some_and(|panel| panel.settings_open);
         let (placement, source) = match in_match {
             Some(panel) => (panel.placement, Some((panel.host, panel.loop_counts))),
             // Loading and menu screens: the window's own pixels, at the same
@@ -390,10 +417,16 @@ impl PerformanceOverlay {
                 gpu_ms,
             );
         }
+        // This pass is above the battle and its menus. Keep sampling while
+        // the ESC settings are open so a large panel cannot cover the controls.
+        if settings_open {
+            frame.message_top = 0;
+            return;
+        }
         let frame = &mut *frame;
         let mut rows = panel::rows(&frame.stats.shown, self.thread_rows);
         let bottom = layout_rows(font, &mut rows, placement, &mut frame.view);
-        frame.message_top = if over_battlefield {
+        frame.message_top = if over_battlefield && bottom > placement.top.round() {
             placement.battlefield_rows(bottom)
         } else {
             0
@@ -525,18 +558,41 @@ fn layout_rows(
     view: &mut PanelView,
 ) -> f32 {
     let scale = placement.scale;
-    let row_height = (font.cell_height() + 2.0) * scale;
+    let text_row_height = font.cell_height() + 2.0;
     let left = placement.left.round();
     let mut box_top = placement.top.round();
     let max_width = placement.max_width / scale;
     view.begin(scale);
+    if max_width <= 0.0 {
+        return box_top;
+    }
     for row in rows.iter_mut() {
+        let chart_width: f32 = row.iter().filter_map(|part| match part {
+            Part::Bars(loads) => Some(bars_width(loads.len())),
+            Part::Text(..) => None,
+        }).sum();
+        let row_height = if chart_width > 0.0 {
+            text_row_height.max(BAR_DROP + BAR_HEIGHT + 2.0)
+        } else {
+            text_row_height
+        } * scale;
+        if box_top + row_height > placement.bottom_limit {
+            break;
+        }
         let fit = font
-            .first_fit(|font| row_width(font, row) <= max_width)
+            .first_fit(|font| row_width(font, row, 1.0) <= max_width)
             .unwrap_or_else(|tightest| tightest);
         font.fitted(fit, |font| {
-            fit_row(font, row, max_width);
-            let width = row_width(font, row) * scale + 2.0 * scale;
+            // Preserve the text's chosen size while keeping even a many-core
+            // chart in the battlefield when the panel is enlarged.
+            let chart_scale = if chart_width > 0.0 {
+                let room = (max_width - row_width(font, row, 0.0)).max(max_width * 0.25);
+                (room / chart_width).min(1.0)
+            } else {
+                1.0
+            };
+            fit_row(font, row, max_width, chart_scale);
+            let width = row_width(font, row, chart_scale).min(max_width) * scale + 2.0 * scale;
             view.solid([left, box_top], [width, row_height], [0; 3]);
             let text_top = box_top + scale;
             let mut x = left + scale;
@@ -551,8 +607,8 @@ fn layout_rows(
                     Part::Bars(loads) => {
                         let bar_top = text_top + BAR_DROP * scale;
                         for (index, &load) in loads.iter().enumerate() {
-                            let bar_x = x + index as f32 * (BAR_WIDTH + BAR_GAP) * scale;
-                            let size = [BAR_WIDTH * scale, BAR_HEIGHT * scale];
+                            let bar_x = x + index as f32 * (BAR_WIDTH + BAR_GAP) * scale * chart_scale;
+                            let size = [BAR_WIDTH * scale * chart_scale, BAR_HEIGHT * scale];
                             view.solid([bar_x, bar_top], size, TRACK);
                             let filled = (BAR_HEIGHT * load.clamp(0.0, 100.0) / 100.0)
                                 .round()
@@ -570,7 +626,7 @@ fn layout_rows(
                                 color,
                             );
                         }
-                        x += bars_width(loads.len()) * scale;
+                        x += bars_width(loads.len()) * scale * chart_scale;
                     }
                 }
             }
@@ -581,11 +637,11 @@ fn layout_rows(
 }
 
 /// A row's width in font pixels.
-fn row_width(font: &BitFont, row: &[Part]) -> f32 {
+fn row_width(font: &BitFont, row: &[Part], chart_scale: f32) -> f32 {
     row.iter()
         .map(|part| match part {
             Part::Text(text, _) => font.text_width(text) as f32,
-            Part::Bars(loads) => bars_width(loads.len()),
+            Part::Bars(loads) => bars_width(loads.len()) * chart_scale,
         })
         .sum()
 }
@@ -598,8 +654,8 @@ fn bars_width(count: usize) -> f32 {
 /// Cut the end of a row wider than `max_width` font pixels: its last text
 /// drops whole entries from its end, the least costly areas on the Most CPU
 /// row, and only then loses characters behind an ellipsis.
-fn fit_row(font: &BitFont, row: &mut [Part], max_width: f32) {
-    let width = row_width(font, row);
+fn fit_row(font: &BitFont, row: &mut [Part], max_width: f32, chart_scale: f32) {
+    let width = row_width(font, row, chart_scale);
     if width <= max_width {
         return;
     }
@@ -712,9 +768,9 @@ mod tests {
             Part::Bars(vec![50.0]),
             Part::Text("aaaaaaaa".to_owned(), WARM),
         ];
-        let fits = row_width(&font, &row) - 9.0;
-        fit_row(&font, &mut row, fits);
-        assert!(row_width(&font, &row) <= fits);
+        let fits = row_width(&font, &row, 1.0) - 9.0;
+        fit_row(&font, &mut row, fits, 1.0);
+        assert!(row_width(&font, &row, 1.0) <= fits);
         let Part::Text(text, _) = &row[2] else {
             panic!("the last part stays text");
         };
@@ -729,7 +785,7 @@ mod tests {
         );
         let two = format!("aa{DOT}aaaa");
         let mut row = vec![Part::Text(format!("{two}{DOT}aaaaaa"), GREEN)];
-        fit_row(&font, &mut row, font.text_width(&two) as f32 + 1.0);
+        fit_row(&font, &mut row, font.text_width(&two) as f32 + 1.0, 1.0);
         assert_eq!(row[0], Part::Text(two, GREEN));
     }
 
@@ -742,8 +798,8 @@ mod tests {
         let placement = PanelPlacement {
             left: 0.0,
             top: 0.0,
-            scale: 1.0,
             max_width: natural * 0.9,
+            ..PanelPlacement::top_left(-EDGE, -EDGE, natural, 1.0)
         };
         let (_, boxes) = painted(&font, &mut rows, placement);
         assert_eq!(rows[0][0], Part::Text(text.to_owned(), GREEN));
@@ -753,6 +809,21 @@ mod tests {
             "{}",
             boxes[0].size[0]
         );
+    }
+
+    #[test]
+    fn enlarged_panel_fits_the_core_bars_and_reserves_scaled_space_for_chat() {
+        let font = crate::render::bit_font::tests::make_test_font(&[(u16::from(b'a'), 4)], 16);
+        let mut rows = vec![
+            vec![Part::Text("aaaa".to_owned(), GREEN)],
+            vec![Part::Text("aa".to_owned(), GREEN), Part::Bars(vec![50.0; 32])],
+        ];
+        let placement = PanelPlacement::battlefield([60.0, 30.0], [450.0, 450.0], 1.0, 4.0);
+        let (bottom, boxes) = painted(&font, &mut rows, placement);
+        assert_eq!(placement.scale, 4.0);
+        assert_eq!(boxes.len(), 2 + 32 * 2);
+        assert!(boxes.iter().all(|quad| quad.position[0] + quad.size[0] <= 510.0));
+        assert_eq!(30.0 + placement.battlefield_rows(bottom) as f32, bottom + 16.0);
     }
 
     #[test]

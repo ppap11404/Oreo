@@ -38,7 +38,6 @@ pub(crate) const DEFAULT_SHIFT_QUEUE_COUNT: u32 = 5;
 pub(crate) const SHIFT_QUEUE_COUNT_RANGE: std::ops::RangeInclusive<u32> = 1..=30;
 
 fn display_scale(id: LauncherTrackbarId, percent: i32) -> i32 {
-    let percent = if percent > 0 { percent } else { 100 };
     id.scale_percent(id.scale_position(percent))
 }
 
@@ -513,8 +512,8 @@ impl Default for RetailOptionsProfile {
             skip_intro: false,
             show_string_keys: false,
             mouse_wheel_zoom: false,
-            in_game_ui_scale: 100,
-            in_game_text_scale: 100,
+            in_game_ui_scale: LauncherTrackbarId::InGameUiScale.scale_percent(0),
+            in_game_text_scale: LauncherTrackbarId::InGameTextScale.scale_percent(0),
             touch_controls: true,
             right_click_orders: false,
             lock_cursor: false,
@@ -2515,7 +2514,7 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
                     DetailedEvaText=yes\nConvenienceHelp=yes\n";
         let mut profile = load_snapshot(&startup, old).retained_profile;
         profile.apply_interface_defaults();
-        assert_eq!(profile.sidebar_percent(None, 800, 600), 100);
+        assert_eq!(profile.sidebar_percent(None, 800, 600), 125);
         let saved = profile.transform_settings(old);
         assert!(!String::from_utf8_lossy(&saved).contains("\nSidebar="));
         assert_eq!(profile.sidebar_columns(), SidebarColumns::Two);
@@ -2694,21 +2693,26 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
     fn in_game_display_preferences_round_trip_and_ui_scale_fits_the_frame() {
         let startup = RetailStartupOptions::default();
         let profile = load_snapshot(&startup, b"").retained_profile;
-        assert_eq!((profile.in_game_ui_scale(), profile.in_game_text_scale()), (100, 100));
+        assert_eq!((profile.in_game_ui_scale(), profile.in_game_text_scale()), (150, 150));
 
-        let input = b"[VERA]\nInGameUiScale=200\nInGameTextScale=85\nMouseWheelZoom=yes\n";
+        let input = b"[VERA]\nInGameUiScale=300\nInGameTextScale=400\nMouseWheelZoom=yes\n";
         let profile = load_snapshot(&startup, input).retained_profile;
         let written = profile.transform_settings(input);
         let reloaded = load_snapshot(&startup, &written).retained_profile;
-        assert_eq!((reloaded.in_game_ui_scale(), reloaded.in_game_text_scale()), (200, 85));
+        assert_eq!((reloaded.in_game_ui_scale(), reloaded.in_game_text_scale()), (300, 400));
         assert!(reloaded.mouse_wheel_zoom());
         assert_eq!(reloaded.sidebar_percent(None, 640, 480), 100);
         assert_eq!(reloaded.sidebar_percent(None, 1280, 720), 150);
-        assert_eq!(reloaded.sidebar_percent(None, 1920, 1080), 200);
+        assert_eq!(reloaded.sidebar_percent(None, 1920, 1080), 225);
+        assert_eq!(reloaded.sidebar_percent(None, 1920, 1440), 300);
+
+        let legacy = b"[VERA]\nInGameUiScale=180\nInGameTextScale=85\n";
+        let profile = load_snapshot(&startup, legacy).retained_profile;
+        assert_eq!((profile.in_game_ui_scale(), profile.in_game_text_scale()), (183, 150));
 
         let invalid = b"[VERA]\nInGameUiScale=900\nInGameTextScale=garbage\n";
         let profile = load_snapshot(&startup, invalid).retained_profile;
-        assert_eq!((profile.in_game_ui_scale(), profile.in_game_text_scale()), (200, 100));
+        assert_eq!((profile.in_game_ui_scale(), profile.in_game_text_scale()), (300, 150));
     }
 
     #[test]

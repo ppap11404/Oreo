@@ -769,8 +769,8 @@ impl LauncherTrackbarId {
 
     const fn maximum(self) -> u8 {
         match self {
-            Self::Score | Self::Sound | Self::Voice | Self::InGameUiScale => 10,
-            Self::InGameTextScale => 15,
+            Self::Score | Self::Sound | Self::Voice => 10,
+            Self::InGameUiScale | Self::InGameTextScale => (self.scale_levels().len() - 1) as u8,
             Self::GameSpeed => crate::ui::shell::game_speed::MAX_POSITION as u8,
             Self::HouseColorStrength => {
                 crate::rules::house_colors::STRENGTH_MAX - crate::rules::house_colors::STRENGTH_MIN
@@ -801,23 +801,24 @@ impl LauncherTrackbarId {
         matches!(self, Self::InGameUiScale | Self::InGameTextScale)
     }
 
-    const fn scale_range(self) -> (i32, i32) {
+    /// Percentages at levels 1 through 10, rounded from evenly spaced steps.
+    const fn scale_levels(self) -> &'static [i32; 10] {
         match self {
-            Self::InGameUiScale => (100, 10),
-            Self::InGameTextScale => (75, 5),
+            Self::InGameUiScale => &[150, 167, 183, 200, 217, 233, 250, 267, 283, 300],
+            Self::InGameTextScale => &[150, 178, 206, 233, 261, 289, 317, 344, 372, 400],
             _ => panic!("expected an in-game scale slider"),
         }
     }
 
     pub(crate) const fn scale_percent(self, position: u8) -> i32 {
-        let (minimum, step) = self.scale_range();
-        minimum + position as i32 * step
+        self.scale_levels()[position as usize]
     }
 
     pub(crate) fn scale_position(self, percent: i32) -> u8 {
-        let (minimum, step) = self.scale_range();
-        let percent = percent.clamp(minimum, self.scale_percent(self.maximum()));
-        ((percent - minimum) / step) as u8
+        // Existing profiles store percentages, so read the nearest level.
+        (0..=self.maximum())
+            .min_by_key(|&position| self.scale_percent(position).abs_diff(percent))
+            .unwrap_or(0)
     }
 
     const fn is_audio(self) -> bool {
@@ -1256,7 +1257,7 @@ impl Default for LauncherOptionsValues {
         }
         Self {
             checks,
-            positions: [1, 1, 3, 4, 7, 7, 0, 0, 0, 5],
+            positions: [1, 1, 3, 4, 7, 7, 0, 0, 0, 0],
             color_vision: ColorVisionMode::default(),
             antialiasing: Default::default(),
             hd_look: HdLook::default(),

@@ -2336,13 +2336,13 @@ pub(crate) fn ime_edit_state(state: &AppState) -> Option<(String, usize)> {
         .edit_ime_state()
 }
 
-fn sync_view(
+pub(crate) fn sync_view(
     platform: &PlatformState,
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
     settings: &RetailOptionsProfile,
-) {
+) -> i32 {
     let typing = frontend
         .multiplayer_shell_runtime
         .scroll_text(match_state.session_mode());
@@ -2354,21 +2354,18 @@ fn sync_view(
     // sidebar, unless the side's layout gives it another.
     // VERA's performance panel holds the viewport's top left while it shows, and the
     // list and its edit line start below it.
-    let [x, y, width, _] = crate::app::presentation::field_parts::rect(
-        platform,
-        renderer,
-        &frontend.screen,
-        &match_state.match_presentation,
-        settings,
-        crate::ui::field_layout::FieldPart::Messages,
-    );
-    let (_, tactical_y, _, _) = crate::app::input::camera::tactical_viewport_px(
+    let (tactical_x, tactical_y, tactical_w, tactical_h) = crate::app::input::camera::tactical_viewport_px(
         platform,
         renderer,
         &frontend.screen,
         &match_state.match_presentation,
         settings,
     );
+    let [x, y, width, height] = crate::app::presentation::field_parts::layout(&match_state.match_presentation)
+        .part_rect(crate::ui::field_layout::FieldPart::Messages, [
+            tactical_x as i32, tactical_y as i32, tactical_w as i32, tactical_h as i32,
+        ]);
+    let bottom = y.saturating_add(height);
     let top = renderer.performance_overlay.message_top();
     // Android: the battle view fills the window, so the screen's rounded
     // corner and its cutout sit over the lane's first rows. Move the lane in
@@ -2390,6 +2387,7 @@ fn sync_view(
     let list = &mut match_state.match_presentation.message_list;
     list.set_text_scale(settings.battle_text_scale());
     list.set_view(x, y, width);
+    bottom
 }
 
 /// Android: the one-shot "touch here to chat" line, five seconds into the first
@@ -2488,6 +2486,7 @@ pub(crate) fn build_message_instances(
     bit_font: &crate::render::bit_font::BitFont,
     screen: &GameScreen,
     match_state: &MatchState,
+    bottom: i32,
     hud: &mut TextHud,
 ) -> (Vec<SpriteInstance>, Vec<SpriteInstance>) {
     if *screen != GameScreen::InGame {
@@ -2506,6 +2505,7 @@ pub(crate) fn build_message_instances(
         list,
         ime.composition(crate::app::input::ime::ImeTarget::InGameChat)
             .map(|(units, _)| units),
+        bottom,
     );
     draw_message_rows(
         bit_font,
@@ -2566,11 +2566,12 @@ fn message_rows(
     font: &crate::render::bit_font::BitFont,
     list: &crate::ui::messages::MessageList,
     composition: Option<&[u16]>,
+    bottom: i32,
 ) -> Vec<MessageRow> {
     let x = list.x() as f32;
     let edit = list
         .edit_line()
-        .filter(|edit| !edit.hidden)
+        .filter(|edit| !edit.hidden && edit.y.saturating_add(list.line_height()) <= bottom)
         .map(|edit| crate::ui::messages::Message::edit_row(&edit));
     let composition = edit.as_ref().zip(composition).map(|(row, units)| {
         let mut row = row.clone();
@@ -2582,11 +2583,16 @@ fn message_rows(
     let composition_x = edit.as_ref().map_or(x, |row| {
         x + font.text_width(&row.text) as f32 * scale
     });
+    // Keep the newest rows in view if a larger font or the performance
+    // panel leaves less room. The backing list and reveal timing stay intact.
+    let messages = list.messages();
+    let skipped = messages.iter().filter(|row| row.y.saturating_add(list.line_height()) > bottom).count();
+    let scroll_y = skipped as i32 * list.line_height();
     edit.iter()
-        .map(|row| (x, row))
-        .chain(composition.iter().map(|row| (composition_x, row)))
-        .chain(list.messages().iter().map(|row| (x, row)))
-        .map(|(row_x, row)| {
+        .map(|row| (x, row.y, row))
+        .chain(composition.iter().map(|row| (composition_x, row.y, row)))
+        .chain(messages[skipped..].iter().map(|row| (x, row.y - scroll_y, row)))
+        .map(|(row_x, y, row)| {
             // Rows already on screen may have been fitted at another size.
             // Keep their backing text and reveal count so resizing is reversible.
             let limit = (list.text_width_limit() - ((row_x - x) / scale) as i32).max(0) as u32;
@@ -2604,7 +2610,7 @@ fn message_rows(
             MessageRow {
                 x: row_x,
                 text: text.to_owned(),
-                y: row.y,
+                y,
                 rgb: row.rgb.map(|channel| (channel * 255.0).round() as u8),
                 reveal: row.reveal_count(),
             }
@@ -2669,7 +2675,7 @@ mod tests {
         composition: Option<&[u16]>,
         camera_offset: [f32; 2],
     ) -> (Vec<SpriteInstance>, Vec<SpriteInstance>) {
-        let rows = message_rows(font, list, composition);
+        let rows = message_rows(font, list, composition, i32::MAX);
         draw_message_rows(font, &rows, camera_offset, list.text_scale(), &mut TextHud::default())
     }
 
@@ -2677,11 +2683,11 @@ mod tests {
     fn battle_text_scale_resizes_message_rows_and_revealed_glyphs() {
         let font = crate::render::bit_font::tests::make_test_font(&[(u16::from(b'a'), 6)], 4);
         let mut list = crate::ui::messages::MessageList::new(3, 0, 6, 600);
-        for _ in 0..2 {
+        for text in ["a", "aa"] {
             list.add_message(
                 &crate::ui::messages::MessagePost {
                     prefix: None,
-                    text: "a",
+                    text,
                     rgb: [1.0; 3],
                     timeout_ms: None,
                     silent: true,
@@ -2691,13 +2697,18 @@ mod tests {
             );
         }
         let (native_boxes, native_text) = message_instances(&font, &list, None, [0.0; 2]);
-        list.set_text_scale(1.5);
+        list.set_text_scale(4.0);
         let (scaled_boxes, scaled_text) = message_instances(&font, &list, None, [0.0; 2]);
-        assert_eq!(list.text_width_limit(), 400);
+        assert_eq!(list.text_width_limit(), 150);
         assert_eq!(scaled_text.len(), native_text.len());
-        assert_eq!(scaled_text[0].size, native_text[0].size.map(|side| side * 1.5));
+        assert_eq!(scaled_text[0].size, native_text[0].size.map(|side| side * 4.0));
         assert!(scaled_boxes[1].position[1] > native_boxes[1].position[1]);
         assert!(scaled_boxes[0].size[0] > native_boxes[0].size[0]);
+
+        let visible = message_rows(&font, &list, None, list.line_height());
+        assert_eq!(visible.len(), 1);
+        assert_eq!((visible[0].text.as_str(), visible[0].y), ("aa", 0));
+        assert_eq!(list.messages().len(), 2);
     }
 
     #[test]

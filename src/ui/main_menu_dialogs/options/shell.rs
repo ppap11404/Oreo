@@ -765,7 +765,7 @@ impl OptionsDialogState {
         let position = usize::from(self.trackbar_position(id));
         Cow::Borrowed(match id {
             id if id.is_in_game_scale() => {
-                return Cow::Owned(format!("{}%", id.scale_percent(position as u8)));
+                return Cow::Owned((position + 1).to_string());
             }
             LauncherTrackbarId::GameSpeed => self
                 .game_speed_names
@@ -1545,15 +1545,18 @@ mod tests {
         let mut dialog = state();
         dialog.select_category(Category::GameControls);
         for (id, event) in [
-            (Slider::InGameUiScale, Event::InGameUiScaleChanged(200)),
-            (Slider::InGameTextScale, Event::InGameTextScaleChanged(150)),
+            (Slider::InGameUiScale, Event::InGameUiScaleChanged(300)),
+            (Slider::InGameTextScale, Event::InGameTextScaleChanged(400)),
         ] {
+            assert_eq!(dialog.trackbar_maximum(id), 9);
+            assert_eq!(dialog.slider_step(id), "1");
             let rect = layout.trackbar_rect(id).unwrap();
             let y = rect.y + rect.h - 3;
             let thumb = dialog.shell_trackbar_thumb_left(id, rect, layout.scale);
             dialog.shell_mouse_down(rect.x + thumb + 5, y, &layout);
             dialog.shell_mouse_move(rect.x + rect.w + 10, y, &layout);
             let drag = dialog.drain_output().events;
+            assert_eq!(dialog.slider_step(id), "10");
             dialog.shell_mouse_up(rect.x + rect.w + 10, y, &layout);
             let release = dialog.drain_output().events;
             if id == Slider::InGameUiScale {
