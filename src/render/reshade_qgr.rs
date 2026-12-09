@@ -8,7 +8,7 @@ use anyhow::{Context, Result};
 
 use super::batch::{CameraUniform, SpriteInstance};
 use super::gpu::GpuContext;
-use super::reshade::{Quad, compile, create_pipeline, custom_quad, pixel_corner, quad_buffer};
+use super::reshade::{Quad, create_pipeline, custom_quad, pixel_corner, quad_buffer};
 use super::sprite_atlas::SpriteAtlas;
 use crate::rules::ini_parser::IniFile;
 
@@ -96,16 +96,9 @@ impl QgrEffects {
 
     pub(super) fn load(
         gpu: &GpuContext,
-        compiler: &Path,
-        dir: &Path,
         frame_layout: &wgpu::BindGroupLayout,
         vertex: &wgpu::ShaderModule,
     ) -> Option<Self> {
-        let source = dir.join("qgr.hlsl");
-        if let Err(error) = std::fs::write(&source, include_str!("reshade_qgr.hlsl")) {
-            log::warn!("QGR effects could not be staged: {error}");
-            return None;
-        }
         let device = gpu.device();
         let texture_binding = |binding, sample_type| wgpu::BindGroupLayoutEntry {
             binding,
@@ -143,8 +136,14 @@ impl QgrEffects {
         let aux_pipeline = make_layout(&aux_layout);
         let atlas_pipeline = make_layout(&atlas_layout);
         let pipeline = |layout: &wgpu::PipelineLayout, format, entry| {
-            let code = compile(compiler, dir, &source, entry)?;
-            create_pipeline(device, format, layout, vertex, &code, entry)
+            create_pipeline(
+                device,
+                format,
+                layout,
+                vertex,
+                include_str!("reshade_qgr.wgsl"),
+                entry,
+            )
         };
         let mut effects = Self {
             aux_layout,
@@ -390,7 +389,7 @@ impl QgrEffects {
 fn loaded<T>(name: &str, path: &Path, result: Result<T>) -> Option<T> {
     match result {
         Ok(effect) => {
-            log::info!("QGR HLSL: loaded {name} ({})", path.display());
+            log::info!("QGR WGSL: loaded {name} ({})", path.display());
             Some(effect)
         }
         Err(error) => {
