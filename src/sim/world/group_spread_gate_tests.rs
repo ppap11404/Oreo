@@ -271,6 +271,75 @@ fn a_moving_member_takes_its_probe_ray_from_its_head() {
 }
 
 #[test]
+fn distant_jumpjet_squads_converge_on_the_clicked_cell() {
+    use crate::sim::command::CommandEnvelope;
+    use crate::sim::components::NavTargetRef;
+
+    let (mut sim, rules, registry) = crate::sim::world::entry_test_fixture::fixture();
+    sim.set_playfield_bounds_for_test(Some(crate::sim::arena_fixture::OPEN_PLAYFIELD));
+    let owner = sim.interner.intern("Americans");
+    sim.houses
+        .register(crate::sim::house_state::HouseState::new(
+            owner, 0, None, true, 0, 10,
+        ));
+    sim.session.set_current_house_for_test(Some(owner));
+    let clicked = (16, 16);
+    let commands: Vec<_> = [(4, 5), (5, 5), (26, 25), (27, 25)]
+        .into_iter()
+        .map(|(x, y)| {
+            let entity_id = sim
+                .spawn_object_with_overlay_registry(
+                    "JUMPJET",
+                    "Americans",
+                    x,
+                    y,
+                    0,
+                    &rules,
+                    &registry,
+                )
+                .unwrap();
+            CommandEnvelope::new(
+                owner,
+                0,
+                Command::Move {
+                    entity_id,
+                    target_rx: clicked.0,
+                    target_ry: clicked.1,
+                },
+            )
+        })
+        .collect();
+    let (executed, _) = sim.apply_due_commands(
+        &commands,
+        &rules,
+        0,
+        &mut crate::sim::world::FrameEffects::empty(),
+    );
+    assert_eq!(executed, commands.len());
+
+    let destinations: std::collections::BTreeSet<_> = commands
+        .iter()
+        .map(|command| {
+            let Command::Move { entity_id, .. } = command.payload else {
+                unreachable!();
+            };
+            match sim.entities().get(entity_id).unwrap().navigation.nav_com() {
+                Some(NavTargetRef::Cell { rx, ry }) => (rx, ry),
+                other => panic!("expected a Jumpjet cell destination, got {other:?}"),
+            }
+        })
+        .collect();
+    assert_eq!(destinations.len(), commands.len(), "{destinations:?}");
+    assert!(destinations.contains(&clicked), "{destinations:?}");
+    assert!(
+        destinations
+            .iter()
+            .all(|&(x, y)| x.abs_diff(clicked.0) <= 1 && y.abs_diff(clicked.1) <= 1),
+        "the four units fit in the first ring around {clicked:?}: {destinations:?}"
+    );
+}
+
+#[test]
 fn planning_flags_use_the_production_group_destination_distributor() {
     use crate::sim::command::{CommandEnvelope, MegaMissionRecord};
     let (mut sim, rules, registry) = crate::sim::world::entry_test_fixture::fixture_with_rules(
