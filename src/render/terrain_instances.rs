@@ -45,6 +45,14 @@ fn visible_cell_slice(grid: &TerrainGrid, view_top: f32, view_bottom: f32) -> &[
     &grid.cells[start..end]
 }
 
+fn terrain_z_adjust(draw_offset_y: f32, level: i32, ramp: u8) -> f32 {
+    let height_rows = native_z::TILE_HEIGHT_ROWS;
+    // A ramp is traversable across one elevation step. Its screen-facing
+    // edge should not clip the body of a unit at the lower end of that step.
+    let ramp_allowance = if (1..=20).contains(&ramp) { HEIGHT_STEP } else { 0.0 };
+    draw_offset_y - height_rows as f32 - (height_rows * level / 2) as f32 + ramp_allowance
+}
+
 /// Generate SpriteInstance data for all tiles visible in the current viewport.
 ///
 /// Single-layer rendering: each cell draws exactly one tile. LAT transition
@@ -122,10 +130,11 @@ pub fn build_visible_instances(
             let variant = terrain
                 .tactical_draw_variant(cell.rx, cell.ry)
                 .unwrap_or(live.variant);
-            Some((place(tile_id, sub_tile, variant)?, live.level))
+            Some((place(tile_id, sub_tile, variant)?, live.level, live.slope_type))
         });
-        let Some((p, level)) =
-            live.or_else(|| Some((place(cell.tile_id, cell.sub_tile, cell.variant)?, cell.z)))
+        let Some((p, level, ramp)) = live.or_else(|| {
+            Some((place(cell.tile_id, cell.sub_tile, cell.variant)?, cell.z, 0))
+        })
         else {
             continue;
         };
@@ -150,9 +159,7 @@ pub fn build_visible_instances(
         let iso_row: f32 = cell.screen_y + f32::from(cell.z as i8) * HEIGHT_STEP;
         let screen_y = iso_row - level as f32 * HEIGHT_STEP;
         let depth: f32 = native_z::depth_for_row(iso_row, grid.origin_y, grid.world_height);
-        let z_adjust = p.draw_offset[1]
-            - (native_z::TILE_HEIGHT_ROWS as f32)
-            - ((native_z::TILE_HEIGHT_ROWS * level) / 2) as f32;
+        let z_adjust = terrain_z_adjust(p.draw_offset[1], level, ramp);
 
         let tint = lighting_grid
             .map(|lights| lights.terrain_tile_tint_at((cell.rx, cell.ry)))
@@ -260,6 +267,15 @@ mod pavement_caller_tests;
 #[cfg(all(test, tests_render_s_z))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ramp_depth_recedes_one_step_without_changing_flat_ground_depth() {
+        let flat = terrain_z_adjust(-5.0, 4, 0);
+        assert_eq!(flat, -95.0);
+        assert_eq!(terrain_z_adjust(-5.0, 4, 1), flat + HEIGHT_STEP);
+        assert_eq!(terrain_z_adjust(-5.0, 4, 20), flat + HEIGHT_STEP);
+        assert_eq!(terrain_z_adjust(-5.0, 4, 21), flat);
+    }
 
     /// A draw hands back the list of the draw before; none of it may reach
     /// this draw's tiles.

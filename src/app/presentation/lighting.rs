@@ -355,7 +355,8 @@ pub(crate) fn anim_palette_light(
     retained_intensity: i32,
 ) -> crate::render::palette_light::PaletteLight {
     use crate::render::palette_light::PaletteLight;
-    let brightness = if config.is_some_and(|c| c.use_normal_light) {
+    let full_brightness = config.is_some_and(|c| c.use_normal_light);
+    let brightness = if full_brightness {
         1000
     } else if !cell_drawer && remap.is_some() {
         // AnimDrawIt4232BF reads the retained signed dword+FC, not the
@@ -370,7 +371,9 @@ pub(crate) fn anim_palette_light(
             }
         })
     };
-    if cell_drawer {
+    if cell_drawer && full_brightness {
+        PaletteLight::plain(53, brightness)
+    } else if cell_drawer {
         PaletteLight::cell(grid, cell, false).with_brightness(brightness)
     } else if remap.is_some() {
         // `0x004232A3..0x004232C9` selects the instance Convert and jumps to the
@@ -382,7 +385,8 @@ pub(crate) fn anim_palette_light(
         //474AF2..474AF9 skips the same-name N1 scheme. Original instructions.
         // Invalid-name retained fallback and custom-palette load rebinding
         // are separate reader/load residuals, not encoded by ColorScheme.
-        PaletteLight::color_scheme(grid.color_scheme_rgb(), brightness)
+        let rgb = if full_brightness { [1000; 3] } else { grid.color_scheme_rgb() };
+        PaletteLight::color_scheme(rgb, brightness)
     } else if config.is_some_and(|c| c.alt_palette) {
         // Default AltPalette uses B054D4[0], the neutral N1 ColorScheme.
         //68C710 supplies RGB1000;53AD4D skips default schemes with N<=1.

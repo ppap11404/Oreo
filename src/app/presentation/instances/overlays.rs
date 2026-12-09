@@ -652,7 +652,18 @@ pub(crate) fn build_display_effect_instances(
             && entry.is_some_and(|entry| {
                 crate::render::sprite_atlas::source_palette_indexed(entry.source_palette)
             });
-        let tint = if is_parachute || instance_scheme {
+        let full_brightness = anim.full_bright_weapon_flash()
+            || config.is_some_and(|config| config.use_normal_light);
+        let palette_light = if anim.full_bright_weapon_flash() {
+            if instance_scheme {
+                crate::render::palette_light::PaletteLight::color_scheme([1000; 3], 1000)
+            } else {
+                crate::render::palette_light::PaletteLight::plain(53, 1000)
+            }
+        } else {
+            palette_light
+        };
+        let tint = if is_parachute || instance_scheme || full_brightness {
             [1.0; 3]
         } else {
             input.lighting.anim_tint_at((rx, ry), config)
@@ -676,7 +687,7 @@ pub(crate) fn build_display_effect_instances(
             None => palette_light,
         };
         let (tint, palette_light) = match deploy_unit {
-            Some(unit) if config.is_none_or(|config| !config.use_normal_light) => {
+            Some(unit) if !full_brightness => {
                 let cells = sim
                     .resolved_terrain()
                     .map(crate::map::resolved_terrain::NativeCellQuery::isolated);
