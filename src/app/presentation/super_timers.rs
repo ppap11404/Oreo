@@ -792,6 +792,9 @@ pub(crate) fn update_super_timers(
     let ([view_w, view_h], top_inset) =
         timer_view_box(field, [frame_w, frame_h], touch_rects, fallback_dock_inset);
     let font = &renderer.bit_font;
+    let scale = settings.battle_text_scale();
+    let font_height = (font.cell_height() * scale).ceil() as i32;
+    let text_width = |text: &str| (font.text_width(text) as f32 * scale).ceil() as i32;
     let timer_lines: Vec<_> = lines.iter().map(|(line, _, _)| *line).collect();
     // The grouped lines are few; they replace the compact dock's paging.
     let compact = settings.compact_super_timers() && !grouped;
@@ -801,7 +804,7 @@ pub(crate) fn update_super_timers(
         local,
         [view_w, view_h],
         top_inset,
-        font.cell_height() as i32,
+        font_height,
         compact,
     );
     let mut positions = vec![None; lines.len()];
@@ -840,9 +843,9 @@ pub(crate) fn update_super_timers(
         let (label_at, time_at) = place_line(
             position,
             [view_w, view_h],
-            font.cell_height() as i32,
-            font.text_width(&label) as i32,
-            font.text_width(&time) as i32,
+            font_height,
+            text_width(&label),
+            text_width(&time),
         );
         let time_rgb = if blinking { blink_rgb } else { *rgb };
         if dock.expanded && matches!(line.source, TimerSource::Super(_)) {
@@ -891,7 +894,7 @@ pub(crate) fn build_super_timer_instances(
             FieldPart::Timers,
         )
     };
-    draw_timer_frame(frame, camera, &renderer.bit_font, hud)
+    draw_timer_frame(frame, camera, &renderer.bit_font, settings.battle_text_scale(), hud)
 }
 
 /// [`build_super_timer_instances`] for a given frame and lane camera.
@@ -899,6 +902,7 @@ fn draw_timer_frame(
     frame: &TimerFrame,
     camera: [f32; 2],
     font: &crate::render::bit_font::BitFont,
+    scale: f32,
     hud: &mut TextHud,
 ) -> (Vec<SpriteInstance>, Vec<SpriteInstance>) {
     hud.begin();
@@ -939,7 +943,7 @@ fn draw_timer_frame(
             }
         }
     }
-    hud.finish(font);
+    hud.finish_scaled(font, scale);
     (
         hud.boxes().copied().collect(),
         hud.glyphs().copied().collect(),

@@ -737,10 +737,12 @@ pub(crate) enum LauncherTrackbarId {
     /// sets it up with [`OptionsDialogState::set_in_game_controls`] and
     /// applies it on close.
     GameSpeed,
+    InGameUiScale,
+    InGameTextScale,
 }
 
 impl LauncherTrackbarId {
-    pub(crate) const COUNT: usize = Self::GameSpeed as usize + 1;
+    pub(crate) const COUNT: usize = Self::InGameTextScale as usize + 1;
 
     /// The names a plaque-less slider prints for its positions. The 0x497
     /// init sets each trackbar's range and position; every change sends
@@ -767,7 +769,8 @@ impl LauncherTrackbarId {
 
     const fn maximum(self) -> u8 {
         match self {
-            Self::Score | Self::Sound | Self::Voice => 10,
+            Self::Score | Self::Sound | Self::Voice | Self::InGameUiScale => 10,
+            Self::InGameTextScale => 15,
             Self::GameSpeed => crate::ui::shell::game_speed::MAX_POSITION as u8,
             Self::HouseColorStrength => {
                 crate::rules::house_colors::STRENGTH_MAX - crate::rules::house_colors::STRENGTH_MIN
@@ -792,6 +795,29 @@ impl LauncherTrackbarId {
             Self::Score | Self::Sound | Self::Voice => 50,
             _ => 0,
         }
+    }
+
+    pub(crate) const fn is_in_game_scale(self) -> bool {
+        matches!(self, Self::InGameUiScale | Self::InGameTextScale)
+    }
+
+    const fn scale_range(self) -> (i32, i32) {
+        match self {
+            Self::InGameUiScale => (100, 10),
+            Self::InGameTextScale => (75, 5),
+            _ => panic!("expected an in-game scale slider"),
+        }
+    }
+
+    pub(crate) const fn scale_percent(self, position: u8) -> i32 {
+        let (minimum, step) = self.scale_range();
+        minimum + position as i32 * step
+    }
+
+    pub(crate) fn scale_position(self, percent: i32) -> u8 {
+        let (minimum, step) = self.scale_range();
+        let percent = percent.clamp(minimum, self.scale_percent(self.maximum()));
+        ((percent - minimum) / step) as u8
     }
 
     const fn is_audio(self) -> bool {
@@ -1028,6 +1054,8 @@ pub(crate) const ROWS: &[Row] = {
         row!(General, List(HdLook), "HdLook"),
         row!(General, Checkbox(HdMapPreviews), "HdMapPreviews"),
         row!(GameControls, Checkbox(PerformanceStats), "PerformanceStats"),
+        row!(GameControls, Slider(InGameUiScale), "InGameUiScale"),
+        row!(GameControls, Slider(InGameTextScale), "InGameTextScale"),
         // The caption is the in-game menu's own; the help retail's for the Game
         // Options speed slider.
         row!(
@@ -1041,7 +1069,7 @@ pub(crate) const ROWS: &[Row] = {
 
 /// The in-game menu's Game Controls page: gamemd's `0xBBB` settings and the
 /// three volumes of its Sound child.
-const GAME_CONTROLS: [Setting; 12] = {
+const GAME_CONTROLS: [Setting; 15] = {
     use LauncherCheckboxId as Check;
     use LauncherTrackbarId as Slider;
     [
@@ -1050,12 +1078,15 @@ const GAME_CONTROLS: [Setting; 12] = {
         Setting::Slider(Slider::Score),
         Setting::Slider(Slider::Sound),
         Setting::Slider(Slider::Voice),
+        Setting::Slider(Slider::InGameUiScale),
+        Setting::Slider(Slider::InGameTextScale),
         Setting::Checkbox(Check::TargetLines),
         Setting::Checkbox(Check::ShowHidden),
         Setting::Checkbox(Check::Tooltips),
         Setting::Checkbox(Check::RightClickOrders),
         Setting::Checkbox(Check::MinimapBeacons),
         Setting::Checkbox(Check::LockCursor),
+        Setting::Checkbox(Check::MouseWheelZoom),
         Setting::Checkbox(Check::PerformanceStats),
     ]
 };
@@ -1153,6 +1184,8 @@ pub(crate) enum LauncherOptionsEvent {
     SetWindowSizeRequested,
     /// VERA's team-colour strength, as the level the profile stores.
     HouseColorStrengthChanged(u8),
+    InGameUiScaleChanged(i32),
+    InGameTextScaleChanged(i32),
     ScorePreview(f32),
     SoundPreview(f32),
     VoicePreview(f32),
@@ -1223,7 +1256,7 @@ impl Default for LauncherOptionsValues {
         }
         Self {
             checks,
-            positions: [1, 1, 3, 4, 7, 7, 0, 0],
+            positions: [1, 1, 3, 4, 7, 7, 0, 0, 0, 5],
             color_vision: ColorVisionMode::default(),
             antialiasing: Default::default(),
             hd_look: HdLook::default(),
@@ -1514,6 +1547,10 @@ impl OptionsDialogState {
             LauncherTrackbarId::Score => LauncherOptionsEvent::ScorePreview(volume),
             LauncherTrackbarId::Sound => LauncherOptionsEvent::SoundPreview(volume),
             LauncherTrackbarId::Voice => LauncherOptionsEvent::VoicePreview(volume),
+            LauncherTrackbarId::InGameTextScale => {
+                self.pending_cues.push(PageCue::ListClick);
+                LauncherOptionsEvent::InGameTextScaleChanged(id.scale_percent(position))
+            }
             // 61E609..61E6DD: a changed position plays the cue. Game Speed
             // applies when the menu closes. The strength is a once-per-drag
             // setting rather than a live preview: the battle it applies to

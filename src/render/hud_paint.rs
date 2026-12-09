@@ -191,7 +191,7 @@ impl HudPaint {
                     let glyphs = font.fitted(node.fit, |font| match node.reveal {
                         Some(count) => {
                             let Rgba(r, g, b, _) = color;
-                            font.build_text_label(key, x, y, node.depth, [0.0; 2], [r, g, b], count)
+                            font.build_text_label(key, x, y, scale, node.depth, [0.0; 2], [r, g, b], count)
                         }
                         None => font.build_text(
                             key,

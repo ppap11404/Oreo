@@ -65,6 +65,8 @@ pub(crate) fn launcher_values_from_profile(
     values[S::Sound] = admitted_volume_position(profile.sound_volume());
     values[S::Voice] = admitted_volume_position(profile.voice_volume());
     values[S::GameSpeed] = 0;
+    values[S::InGameUiScale] = S::InGameUiScale.scale_position(profile.in_game_ui_scale());
+    values[S::InGameTextScale] = S::InGameTextScale.scale_position(profile.in_game_text_scale());
     values
 }
 
@@ -184,6 +186,8 @@ pub(crate) fn dispatch_launcher_preview_event(
         // Baked into a battle's colour tables when it loads, like the sprite
         // atlas that reads them.
         E::HouseColorStrengthChanged(strength) => settings.choose_house_color_strength(strength),
+        E::InGameUiScaleChanged(percent) => settings.choose_in_game_ui_scale(percent),
+        E::InGameTextScaleChanged(percent) => settings.choose_in_game_text_scale(percent),
         E::ScorePreview(volume) => {
             apply_volume(audio, &mut sounds, settings, AudioVolume::Score, volume)
         }

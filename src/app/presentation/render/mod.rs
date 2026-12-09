@@ -1397,6 +1397,8 @@ fn upload_to_gpu(
         &mut state.audio.sfx_player,
         sounds,
     );
+    state.match_state.match_presentation.message_list
+        .set_text_scale(state.settings.battle_text_scale());
     let mut message_hud = std::mem::take(&mut state.match_state.match_presentation.message_hud);
     let (message_fill, message_text) = crate::app::input::messages::build_message_instances(
         &state.platform.ime,
@@ -1447,6 +1449,7 @@ fn upload_to_gpu(
             &state.frontend,
             &state.match_state,
             rules,
+            state.settings.battle_text_scale(),
             &mut tooltip_hud,
         );
     state.match_state.match_presentation.tooltip_hud = tooltip_hud;

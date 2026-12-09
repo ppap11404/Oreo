@@ -1007,6 +1007,7 @@ pub(crate) fn build_tooltip_instances(
     frontend: &FrontendState,
     match_state: &MatchState,
     rules: Option<&crate::rules::ruleset::RuleSet>,
+    scale: f32,
     hud: &mut TextHud,
 ) -> (
     Vec<SpriteInstance>,
@@ -1064,6 +1065,7 @@ pub(crate) fn build_tooltip_instances(
         // 5x7 fallback builds none); the pop-up itself no longer draws with it.
         renderer.bit_font.darken_texture().is_some(),
         crate::app::presentation::field_parts::layout(&match_state.match_presentation).tooltip,
+        scale,
         hud,
     )
 }
@@ -1087,6 +1089,7 @@ pub(crate) fn draw_tooltip(
     camera_offset: [f32; 2],
     with_fill: bool,
     place: crate::ui::field_layout::TooltipPlace,
+    scale: f32,
     hud: &mut TextHud,
 ) -> (
     Vec<SpriteInstance>,
@@ -1096,13 +1099,13 @@ pub(crate) fn draw_tooltip(
     // Region the popup is sized and placed against. gamemd measures with the
     // selected region's width; which region record it picks is UNCHECKED, so
     // the render surface width is used here.
-    let (layout, [placement_w, placement_h]) = size_tip_box(font, text, region[2] as u32);
-    let box_w = layout.width as f32 + TIP_DRAW_PAD[0];
-    let box_h = layout.height as f32 + TIP_DRAW_PAD[1];
+    let (layout, [placement_w, placement_h]) = size_tip_box(font, text, (region[2] / scale) as u32);
+    let box_w = (layout.width as f32 + TIP_DRAW_PAD[0]) * scale;
+    let box_h = (layout.height as f32 + TIP_DRAW_PAD[1]) * scale;
     let bx = place_tip(
         tip_xy[0] as f32,
         place.x as f32,
-        placement_w,
+        placement_w * scale,
         region[0],
         region[2],
     );
@@ -1111,7 +1114,7 @@ pub(crate) fn draw_tooltip(
     let by = place_tip(
         tip_xy[1] as f32,
         place.y as f32,
-        placement_h,
+        placement_h * scale,
         region[1],
         region[3],
     );
@@ -1160,11 +1163,11 @@ pub(crate) fn draw_tooltip(
             Some(tint),
         );
     }
-    let line_advance = font.cell_height();
+    let line_advance = font.cell_height() * scale;
     for (i, span) in layout.lines.iter().enumerate() {
         let line = &text[span.start_byte..span.end_byte];
-        let x = bx + TIP_TEXT_INSET[0];
-        let y = by + TIP_TEXT_INSET[1] + i as f32 * line_advance;
+        let x = bx + TIP_TEXT_INSET[0] * scale;
+        let y = by + TIP_TEXT_INSET[1] * scale + i as f32 * line_advance;
         hud.text_tinted(
             whole(x, y, box_w, line_advance),
             line,
@@ -1175,7 +1178,7 @@ pub(crate) fn draw_tooltip(
             Some(tint),
         );
     }
-    hud.finish(font);
+    hud.finish_scaled(font, scale);
     let mut boxes = hud.boxes().copied();
     let fill = if with_fill {
         boxes.next().into_iter().collect()

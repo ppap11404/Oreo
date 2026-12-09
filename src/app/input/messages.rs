@@ -2387,10 +2387,9 @@ fn sync_view(
     };
     #[cfg(not(target_os = "android"))]
     let y = y.max(tactical_y as i32 + top);
-    match_state
-        .match_presentation
-        .message_list
-        .set_view(x, y, width);
+    let list = &mut match_state.match_presentation.message_list;
+    list.set_text_scale(settings.battle_text_scale());
+    list.set_view(x, y, width);
 }
 
 /// Android: the one-shot "touch here to chat" line, five seconds into the first
@@ -2501,9 +2500,10 @@ pub(crate) fn build_message_instances(
     ) {
         return (Vec::new(), Vec::new());
     }
+    let list = &match_state.match_presentation.message_list;
     let rows = message_rows(
         bit_font,
-        &match_state.match_presentation.message_list,
+        list,
         ime.composition(crate::app::input::ime::ImeTarget::InGameChat)
             .map(|(units, _)| units),
     );
@@ -2511,6 +2511,7 @@ pub(crate) fn build_message_instances(
         bit_font,
         &rows,
         [match_state.input.camera_x, match_state.input.camera_y],
+        list.text_scale(),
         hud,
     )
 }
@@ -2536,6 +2537,7 @@ pub(crate) fn ime_edit_rect(
         .map_or(((x, y), 1.0), |zoom| {
             (zoom.source_to_window(x, y), zoom.scale())
         });
+    let scale = scale * list.text_scale();
     Some(crate::ui::shell::geom::RectPx::new(
         x as i32,
         y as i32,
@@ -2576,19 +2578,36 @@ fn message_rows(
         row.rgb = crate::app::input::ime::COMPOSITION_RGB.map(|c| f32::from(c) / 255.0);
         row
     });
-    let composition_x = edit
-        .as_ref()
-        .map_or(x, |row| x + font.text_width(&row.text) as f32);
+    let scale = list.text_scale();
+    let composition_x = edit.as_ref().map_or(x, |row| {
+        x + font.text_width(&row.text) as f32 * scale
+    });
     edit.iter()
         .map(|row| (x, row))
         .chain(composition.iter().map(|row| (composition_x, row)))
         .chain(list.messages().iter().map(|row| (x, row)))
-        .map(|(x, m)| MessageRow {
-            x,
-            text: m.text.clone(),
-            y: m.y,
-            rgb: m.rgb.map(|channel| (channel * 255.0).round() as u8),
-            reveal: m.reveal_count(),
+        .map(|(row_x, row)| {
+            // Rows already on screen may have been fitted at another size.
+            // Keep their backing text and reveal count so resizing is reversible.
+            let limit = (list.text_width_limit() - ((row_x - x) / scale) as i32).max(0) as u32;
+            let mut text = row.text.as_str();
+            if scale > 1.0 && font.text_width(text) > limit {
+                let layout = font.wrap_layout(text, limit);
+                text = layout.lines.first().map_or("", |line| {
+                    if line.width > limit {
+                        ""
+                    } else {
+                        &text[line.start_byte..line.end_byte]
+                    }
+                });
+            }
+            MessageRow {
+                x: row_x,
+                text: text.to_owned(),
+                y: row.y,
+                rgb: row.rgb.map(|channel| (channel * 255.0).round() as u8),
+                reveal: row.reveal_count(),
+            }
         })
         .collect()
 }
@@ -2600,6 +2619,7 @@ fn draw_message_rows(
     font: &crate::render::bit_font::BitFont,
     rows: &[MessageRow],
     camera_offset: [f32; 2],
+    scale: f32,
     hud: &mut TextHud,
 ) -> (Vec<SpriteInstance>, Vec<SpriteInstance>) {
     hud.begin();
@@ -2607,8 +2627,11 @@ fn draw_message_rows(
         // Message rows are screen-space, but `draw_pooled_ui` binds the
         // live world camera and the shader subtracts it. Add that camera
         // back here so scrolling cannot displace the HUD text.
-        let width = font.text_width(&row.text) as f32;
-        let height = font.cell_height() as f32;
+        if row.text.is_empty() && scale != 1.0 {
+            continue;
+        }
+        let width = font.text_width(&row.text) as f32 * scale;
+        let height = font.cell_height() * scale;
         let corner = [row.x as i32 - 1, row.y - 1];
         hud.fill(
             vera20k_gui::Rect::new(corner[0], corner[1], width as i32 + 2, height as i32 + 2),
@@ -2628,7 +2651,7 @@ fn draw_message_rows(
             Some((0.00022, row.reveal)),
         );
     }
-    hud.finish(font);
+    hud.finish_scaled(font, scale);
     (
         hud.boxes().copied().collect(),
         hud.glyphs().copied().collect(),
@@ -2647,7 +2670,34 @@ mod tests {
         camera_offset: [f32; 2],
     ) -> (Vec<SpriteInstance>, Vec<SpriteInstance>) {
         let rows = message_rows(font, list, composition);
-        draw_message_rows(font, &rows, camera_offset, &mut TextHud::default())
+        draw_message_rows(font, &rows, camera_offset, list.text_scale(), &mut TextHud::default())
+    }
+
+    #[test]
+    fn battle_text_scale_resizes_message_rows_and_revealed_glyphs() {
+        let font = crate::render::bit_font::tests::make_test_font(&[(u16::from(b'a'), 6)], 4);
+        let mut list = crate::ui::messages::MessageList::new(3, 0, 6, 600);
+        for _ in 0..2 {
+            list.add_message(
+                &crate::ui::messages::MessagePost {
+                    prefix: None,
+                    text: "a",
+                    rgb: [1.0; 3],
+                    timeout_ms: None,
+                    silent: true,
+                },
+                0,
+                &|s| font.text_width(s) as i32,
+            );
+        }
+        let (native_boxes, native_text) = message_instances(&font, &list, None, [0.0; 2]);
+        list.set_text_scale(1.5);
+        let (scaled_boxes, scaled_text) = message_instances(&font, &list, None, [0.0; 2]);
+        assert_eq!(list.text_width_limit(), 400);
+        assert_eq!(scaled_text.len(), native_text.len());
+        assert_eq!(scaled_text[0].size, native_text[0].size.map(|side| side * 1.5));
+        assert!(scaled_boxes[1].position[1] > native_boxes[1].position[1]);
+        assert!(scaled_boxes[0].size[0] > native_boxes[0].size[0]);
     }
 
     #[test]

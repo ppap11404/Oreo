@@ -338,6 +338,7 @@ fn page_rows(
                     // as Visual Details' "Medium", half the track.
                     let step_w = match id {
                         LauncherTrackbarId::HouseColorStrength => 20,
+                        id if id.is_in_game_scale() => 28,
                         _ => 60,
                     };
                     out.push((caption, dlu(ROW_X, top, 120 - step_w, 10)));
@@ -523,10 +524,16 @@ impl LauncherOptionsLayout {
                 *setting != Setting::Slider(LauncherTrackbarId::GameSpeed) || (game_speed && !ff_group)
             })
             .partition(|setting| matches!(setting, Setting::Slider(_)));
+        let (display, original): (Vec<_>, Vec<_>) = sliders.into_iter().partition(
+            |setting| matches!(setting, Setting::Slider(id) if id.is_in_game_scale()),
+        );
         let mut controls = Vec::new();
-        page_rows(&mut controls, &sliders, first_row, |rect| px(rect.translate(-32, 0)));
-
-        let mut checkbox_row = first_row;
+        let left_end = page_rows(&mut controls, &original, first_row, |rect| {
+            px(rect.translate(-32, 0))
+        });
+        let mut checkbox_row = page_rows(&mut controls, &display, first_row, |rect| {
+            px(rect.translate(210, 0))
+        });
         for setting in checks {
             let mut rect = px(dlu_rect(BOX_X, checkbox_row, BOX_W, 10).translate(210, 0));
             // In a 640-pixel frame the right column has less room for captions.
@@ -535,7 +542,7 @@ impl LauncherOptionsLayout {
             checkbox_row += BOX_PITCH;
         }
         if keyboard {
-            let rect = dlu_rect(BOX_X, checkbox_row + 6, 83, 15).translate(210, 0);
+            let rect = dlu_rect(ROW_X, left_end + 6, 83, 15).translate(-32, 0);
             controls.push((Control::Button(LauncherButton::InGameKeyboard), px(rect)));
         }
 
@@ -757,6 +764,9 @@ impl OptionsDialogState {
     fn slider_step(&self, id: LauncherTrackbarId) -> Cow<'_, str> {
         let position = usize::from(self.trackbar_position(id));
         Cow::Borrowed(match id {
+            id if id.is_in_game_scale() => {
+                return Cow::Owned(format!("{}%", id.scale_percent(position as u8)));
+            }
             LauncherTrackbarId::GameSpeed => self
                 .game_speed_names
                 .get(position)
@@ -1124,7 +1134,8 @@ impl OptionsDialogState {
         };
         // A slider lets go before the hit test runs again; a button's release
         // still sees its own capture.
-        if self.shell.held_slider().is_some() {
+        let held = self.shell.held_slider();
+        if held.is_some() {
             self.shell.input(up);
             self.shell_pointer_moved(x, y);
         } else {
@@ -1132,6 +1143,13 @@ impl OptionsDialogState {
             self.shell.input(up);
         }
         self.shell_events(layout);
+        // Moving this slider changes the menu's coordinate space. Keep its
+        // geometry fixed until the pointer releases it.
+        if let Some(id @ LauncherTrackbarId::InGameUiScale) = held {
+            let percent = id.scale_percent(self.trackbar_position(id));
+            self.pending_events
+                .push(LauncherOptionsEvent::InGameUiScaleChanged(percent));
+        }
     }
 
     /// What the tree's widgets did, in order ([`page::page_events`]): their
@@ -1489,20 +1507,21 @@ mod tests {
             for id in [
                 LauncherTrackbarId::Scroll, LauncherTrackbarId::Score,
                 LauncherTrackbarId::Sound, LauncherTrackbarId::Voice,
+                LauncherTrackbarId::InGameUiScale, LauncherTrackbarId::InGameTextScale,
             ] {
                 assert!(layout.trackbar_rect(id).is_some(), "{id:?}");
             }
             for id in [
                 Check::TargetLines, Check::ShowHidden, Check::Tooltips, Check::RightClickOrders,
                 Check::MinimapBeacons, Check::LockCursor, Check::PerformanceStats,
+                Check::MouseWheelZoom,
             ] {
                 assert!(layout.checkbox_rect(id).is_some(), "{id:?}");
             }
-            assert!(layout.checkbox_rect(Check::MouseWheelZoom).is_none());
             for (id, rect) in trackbars(&layout) {
                 assert!(trackbar_frame_slot(id.plaque_reserve() > 0, rect.w, rect.h).is_some());
             }
-            let mut rects: Vec<_> = layout.settings().map(|(_, rect)| rect).collect();
+            let mut rects: Vec<_> = layout.controls.iter().map(|(_, rect)| *rect).collect();
             rects.extend(menu.internet.map(|group| group.group));
             for (index, a) in rects.iter().enumerate() {
                 assert!(a.x >= 0 && a.y >= 0 && a.x + a.w <= width - 168
@@ -1516,6 +1535,40 @@ mod tests {
             assert!(keyboard.y + keyboard.h <= fallback.status_help.y);
             assert!(rects.iter().all(|&r| disjoint(r, keyboard)));
         }
+    }
+
+    #[test]
+    fn esc_display_controls_apply_at_their_own_pointer_events() {
+        use LauncherOptionsEvent as Event;
+        use LauncherTrackbarId as Slider;
+        let layout = LauncherOptionsLayout::in_game((800, 600), false, true, false, (800, 600));
+        let mut dialog = state();
+        dialog.select_category(Category::GameControls);
+        for (id, event) in [
+            (Slider::InGameUiScale, Event::InGameUiScaleChanged(200)),
+            (Slider::InGameTextScale, Event::InGameTextScaleChanged(150)),
+        ] {
+            let rect = layout.trackbar_rect(id).unwrap();
+            let y = rect.y + rect.h - 3;
+            let thumb = dialog.shell_trackbar_thumb_left(id, rect, layout.scale);
+            dialog.shell_mouse_down(rect.x + thumb + 5, y, &layout);
+            dialog.shell_mouse_move(rect.x + rect.w + 10, y, &layout);
+            let drag = dialog.drain_output().events;
+            dialog.shell_mouse_up(rect.x + rect.w + 10, y, &layout);
+            let release = dialog.drain_output().events;
+            if id == Slider::InGameUiScale {
+                assert!(drag.is_empty());
+                assert_eq!(release, [event]);
+            } else {
+                assert_eq!(drag, [event]);
+                assert!(release.is_empty());
+            }
+        }
+        let id = LauncherCheckboxId::MouseWheelZoom;
+        let rect = layout.checkbox_rect(id).unwrap();
+        dialog.shell_mouse_down(rect.x + 5, rect.y + 5, &layout);
+        dialog.shell_mouse_up(rect.x + 5, rect.y + 5, &layout);
+        assert_eq!(dialog.drain_output().events, [Event::Toggled(id, true)]);
     }
 
     fn assert_client_display_controls_absent(layout: &LauncherOptionsLayout) {

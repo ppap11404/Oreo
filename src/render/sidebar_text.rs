@@ -112,7 +112,7 @@ mod tests {
         );
         // Count 10 draws all ten units; the white highlight fades in over
         // the last eight, newest brightest, and the first two keep the base.
-        let instances = font.build_text_label("abcdefghij", 0.0, 0.0, 0.5, [0.0, 0.0], [0; 3], 10);
+        let instances = font.build_text_label("abcdefghij", 0.0, 0.0, 1.0, 0.5, [0.0, 0.0], [0; 3], 10);
         assert_eq!(instances.len(), 10);
         assert_eq!(instances[0].tint, [0.0; 3]);
         assert_eq!(instances[1].tint, [0.0; 3]);

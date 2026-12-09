@@ -262,7 +262,8 @@ fn run_options_page(
             event,
             LauncherOptionsEvent::ZoomSelected(_)
                 | LauncherOptionsEvent::Toggled(LauncherCheckboxId::OriginalShape, _)
-        )
+        ) || matches!(event, LauncherOptionsEvent::InGameUiScaleChanged(percent)
+            if *percent != settings.in_game_ui_scale())
     });
     let language = App::run_launcher_options_events(
         platform,
