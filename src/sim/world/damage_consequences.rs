@@ -535,7 +535,12 @@ pub(crate) fn admit_muzzle_anim(
     let descriptor = crate::sim::components::AnimClassSpawnDescriptor {
         delay: 0,
         loop_count: 1,
-        draw_flags: MUZZLE_ANIM_DRAW_FLAGS,
+        draw_flags: MUZZLE_ANIM_DRAW_FLAGS
+            | if rules.weapon(interner.resolve(event.weapon_id)).is_some_and(|weapon| weapon.bright) {
+                crate::sim::anim_class::AnimObject::FULL_BRIGHT_WEAPON_FLASH
+            } else {
+                0
+            },
         z_adjust: if is_building {
             crate::sim::combat::fire_coord::building_muzzle_z_adjust(
                 event.fire_offset_y,

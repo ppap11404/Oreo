@@ -387,8 +387,16 @@ impl AnimObject {
         self.world_coord
     }
 
+    /// Presentation flag for a weapon flash from a Bright weapon. It lives
+    /// beside the native blit flags so it follows the animation across saves.
+    pub(crate) const FULL_BRIGHT_WEAPON_FLASH: u32 = 1 << 31;
+
     pub const fn draw_flags(&self) -> u32 {
-        self.draw_flags
+        self.draw_flags & !Self::FULL_BRIGHT_WEAPON_FLASH
+    }
+
+    pub fn full_bright_weapon_flash(&self) -> bool {
+        self.draw_flags & Self::FULL_BRIGHT_WEAPON_FLASH != 0
     }
 
     pub const fn z_adjust(&self) -> i32 {

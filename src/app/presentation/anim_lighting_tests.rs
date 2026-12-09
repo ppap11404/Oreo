@@ -149,6 +149,21 @@ fn overlay_sample_flushes_prior_sources_and_survives_later_relight() {
 }
 
 #[test]
+fn bright_art_uses_full_neutral_palette_on_a_dark_colored_cell() {
+    let art = crate::rules::art_data::ArtRegistry::from_ini(
+        &crate::rules::ini_parser::IniFile::from_str("[FLASH]\nBright=yes\n"),
+    );
+    let cfg = art.anim_runtime_config("FLASH").unwrap();
+    assert!(cfg.use_normal_light);
+    let mut grid = crate::map::lighting::CellLightGrid::new();
+    grid.insert_profiled_light((0, 0), [0.5, 0.6, 0.8], 0.35);
+    let shaded = anim_palette_light(&grid, (0, 0), None, true, None, 350);
+    assert_eq!(shaded.brightness(), 350);
+    let light = anim_palette_light(&grid, (0, 0), Some(cfg), true, None, 350);
+    assert_eq!(light, crate::render::palette_light::PaletteLight::plain(53, 1000));
+}
+
+#[test]
 fn save_projects_pending_anim_reads_without_consuming_live_history() {
     let (mut sim, _rules, terrain, events, id, cell) = cell_anim();
     let mut lights = MatchLighting::default();
