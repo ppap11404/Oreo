@@ -30,13 +30,9 @@ use super::{DecodedAudio, decode_archive_clip, decode_index_clip, decode_opus_cl
 use crate::assets::asset_manager::AssetManager;
 use crate::assets::audio_bag::AudioIndex;
 
-/// The decoded bytes the cache keeps: 16 MiB, about 95 seconds of the retail
-/// bag's 22,050 Hz mono sound once decoded to f32 stereo. That is as much
-/// sound as gamemd's cache holds: `SoundSystem__Init @ 0x00403ED0` gives it
-/// 1 MiB of file bytes (`0x00403F33`), and the bag's 4-bit IMA ADPCM packs
-/// about two samples into a byte. Its 200-sample count (`0x00403F2E`) is not
-/// copied; memory is what the bound protects. A larger clip is not kept.
-const MAX_BYTES: usize = 16 << 20;
+/// Decoded sample budget: 64 MiB, about 380 seconds at 22,050 Hz in f32 stereo.
+/// Clips larger than the budget can play without being retained in the cache.
+const MAX_BYTES: usize = 64 << 20;
 
 #[derive(Default)]
 pub(super) struct ClipCache {

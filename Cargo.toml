@@ -234,7 +234,6 @@ webpki-roots = "1.0"
 ring = "0.17"
 
 [target.'cfg(any(windows, target_os = "linux", target_os = "macos"))'.dependencies]
-wgpu = { version = "30.0.1", features = ["spirv"] }
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]

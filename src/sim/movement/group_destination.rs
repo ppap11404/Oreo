@@ -16,6 +16,7 @@ use crate::util::native_x87::{
 };
 
 const MAX_CANDIDATE_PROBES: usize = 6;
+const MAX_AIR_FORMATION_OFFSET: i32 = 6;
 
 /// One resolved FootClass member in its original staged-command order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,9 +64,9 @@ pub struct GroupDestinationAssignment {
     pub destination: (i16, i16),
 }
 
-/// Translate the air group's cell offsets to the click. Reserve undisturbed
-/// positions first, then spread stacked and off-map members into free cells
-/// around the click in stable command order.
+/// Translate nearby formation offsets to the click. Reserve those cells first,
+/// then assign distant, stacked and off-map offsets to unused cells around the
+/// click in stable command order.
 pub(crate) fn distribute_air_move_destinations(
     clicked_target: (i16, i16),
     members: &[GroupDestinationMember],
@@ -88,8 +89,15 @@ pub(crate) fn distribute_air_move_destinations(
     let preferred = members
         .iter()
         .map(|member| {
-            let x = i16::try_from(clicked.0 + i32::from(member.source_cell.0) - center.0).ok()?;
-            let y = i16::try_from(clicked.1 + i32::from(member.source_cell.1) - center.1).ok()?;
+            let dx = i32::from(member.source_cell.0) - center.0;
+            let dy = i32::from(member.source_cell.1) - center.1;
+            // A split selection can span the map. Only carry local spacing to
+            // the destination; use the nearby search for the other units.
+            if dx.abs().max(dy.abs()) > MAX_AIR_FORMATION_OFFSET {
+                return None;
+            }
+            let x = i16::try_from(clicked.0 + dx).ok()?;
+            let y = i16::try_from(clicked.1 + dy).ok()?;
             let cell = (x, y);
             (in_playfield(cell) && reserved.insert(cell)).then_some(cell)
         })

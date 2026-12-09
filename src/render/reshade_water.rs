@@ -6,7 +6,7 @@ use anyhow::Result;
 use super::batch::{BatchRenderer, CameraUniform, SpriteInstance};
 use super::draw_state::{FX_TERRAIN_WATER, FX_TERRAIN_WATER_EDGES};
 use super::gpu::GpuContext;
-use super::reshade::{Effects, compile, create_pipeline, custom_quad, pixel_corner, quad_buffer};
+use super::reshade::{Effects, create_pipeline, custom_quad, pixel_corner, quad_buffer};
 use super::reshade_qgr_water::{INTERMEDIATE_FORMAT, QgrWater};
 use super::tile_atlas::TileAtlas;
 
@@ -41,15 +41,11 @@ struct MaskInputs {
 impl WaterRipples {
     pub(super) fn load(
         gpu: &GpuContext,
-        compiler: &Path,
-        dir: &Path,
         frame_layout: &wgpu::BindGroupLayout,
         vertex: &wgpu::ShaderModule,
     ) -> Result<Self> {
         let device = gpu.device();
         let format = gpu.surface_format();
-        let source = dir.join("water.hlsl");
-        std::fs::write(&source, include_str!("reshade_water.hlsl"))?;
         let mask_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Pure-water mask binding"),
             entries: &[wgpu::BindGroupLayoutEntry {
@@ -64,15 +60,7 @@ impl WaterRipples {
             }],
         });
         if let Some(root) = std::env::var_os("VERA20K_QGR_WATER").filter(|path| !path.is_empty()) {
-            match QgrWater::load(
-                gpu,
-                compiler,
-                dir,
-                Path::new(&root),
-                frame_layout,
-                &mask_layout,
-                vertex,
-            ) {
+            match QgrWater::load(gpu, Path::new(&root), frame_layout, &mask_layout, vertex) {
                 Ok(qgr) => {
                     return Ok(Self {
                         horizontal: qgr.horizontal,
@@ -94,12 +82,15 @@ impl WaterRipples {
             immediate_size: 0,
         });
         let load = |entry| {
-            let code = compile(compiler, dir, &source, entry)?;
-            create_pipeline(device, format, &layout, vertex, &code, entry)
+            let source = concat!(
+                include_str!("reshade_water_mask.wgsl"),
+                include_str!("reshade_water.wgsl"),
+            );
+            create_pipeline(device, format, &layout, vertex, source, entry)
         };
         let horizontal = load("WaterRippleHorizontal")?;
         let vertical = load("WaterRippleVertical")?;
-        log::info!("ReShade HLSL: loaded WaterRippleHorizontal and WaterRippleVertical");
+        log::info!("ReShade WGSL: loaded WaterRippleHorizontal and WaterRippleVertical");
         Ok(Self {
             horizontal,
             vertical,
