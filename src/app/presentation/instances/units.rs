@@ -1041,8 +1041,9 @@ pub(crate) fn unit_visitor<'a>(
                 let model = *models
                     .entry((smol_str::SmolStr::new(type_str), turret_index))
                     .or_insert_with(|| {
+                        let image = model_object.map_or(type_str, |object| object.image.as_str());
                         let turret_offset = art_reg
-                            .and_then(|art| art.get(type_str))
+                            .and_then(|art| art.resolve_metadata_entry(type_str, image))
                             .map_or(0, |entry| entry.turret_offset);
                         let voxel = hd_voxels.and_then(|_| rules?.loaded_voxel_model(type_str));
                         ModelFacts {
