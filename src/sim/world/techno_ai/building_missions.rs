@@ -1983,16 +1983,16 @@ pub(super) fn gattling_idle(
     substrate: &mut ObjectSubstrate,
     id: u64,
     rules: &RuleSet,
-) {
+) -> Option<i32> {
     if !super::ai_alive(&*substrate, id) {
-        return;
+        return None;
     }
     let Some(obj) = substrate
         .entities
         .get(id)
         .and_then(|entity| interner.object_type(entity.type_ref(), rules))
     else {
-        return;
+        return None;
     };
     let now = session.binary_frame() as i32;
     let refills = !obj.hospital && !obj.armory();
@@ -2002,7 +2002,7 @@ pub(super) fn gattling_idle(
         obj.is_gattling
             || (refills && (rules.ares() || entity.ammo().is_some_and(TechnoAmmo::is_empty)))
     }) else {
-        return;
+        return None;
     };
     if obj.is_gattling && entity.gattling.value() > 0 {
         entity.turret_anim_frame.advance();
@@ -2013,18 +2013,16 @@ pub(super) fn gattling_idle(
     // Ares 3.0 BuildingClass_Update_Reload (100478E0, hook 0x43FE8E) calls
     // TechnoClass::Reload (vt+0x424) there instead, with its clock and
     // `ReloadAmount`.
-    if refills {
-        if rules.ares() {
-            entity.reload_techno_ammo(obj, now, rules.ares());
-        } else if let Some(ammo) = entity.ammo_mut() {
+    let previous_ammo = if refills && rules.ares() {
+        entity.reload_techno_ammo(obj, now, rules.ares())
+    } else {
+        if refills && let Some(ammo) = entity.ammo_mut() {
             ammo.refill_empty_from_type(obj.ammo);
         }
-    }
-    if !obj.is_gattling {
-        return;
-    }
-    if entity.mission.effective() == MissionId::from_known(MissionType::Attack) {
-        return;
+        None
+    };
+    if !obj.is_gattling || entity.mission.effective() == MissionId::from_known(MissionType::Attack) {
+        return previous_ammo;
     }
     let since = now.wrapping_sub(entity.last_fire_frame.frame() as i32);
     if since > rules.general.guard_area_targeting_delay.wrapping_add(5) {
@@ -2034,6 +2032,7 @@ pub(super) fn gattling_idle(
     if entity.gattling.value() > 0 {
         entity.turret_anim_frame.advance();
     }
+    previous_ammo
 }
 
 /// The OK arm (`0x0044B2BC`): an installed slot-0 upgrade first decides
