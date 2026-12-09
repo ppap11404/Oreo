@@ -224,6 +224,14 @@ pub fn run_with_loop_and_entry(
     run_with(launch_mode, app_bundle, event_loop, mod_switch).map(|end| end.status)
 }
 
+/// Prepare the native game worker pool before the game or a CLI mode can simulate.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn start_game_workers() {
+    #[cfg(windows)]
+    crate::app::diagnostics::core_load::enable_multicore();
+    crate::sim::parallel::start_worker_pool();
+}
+
 fn run_with(
     launch_mode: AppLaunchMode,
     app_bundle: bool,

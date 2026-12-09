@@ -388,7 +388,7 @@ pub(crate) fn render_game(
         state.match_state.input.zoom_target = zoom;
     } else if state.renderer.hd_art_zoom.take_first_frame_ease()
         && hd_art_on
-        && state.settings.mouse_wheel_zoom()
+        && crate::app::input::camera::wheel_zoom_enabled(&state.match_state, &state.settings)
         && state.match_state.input.zoom_target < crate::render::hd_switch::EASE_BELOW
     {
         // A match's first frame with HD art on starts zoomed in, so the HD

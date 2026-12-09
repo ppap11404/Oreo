@@ -1424,6 +1424,12 @@ impl RetailOptionsProfile {
         self.convenience_help = false;
     }
 
+    /// Resolve the client's auto choice once for this launch.
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    pub(crate) fn set_default_game_resolution(&mut self, resolution: ScreenSize) {
+        self.game_resolution.get_or_insert(resolution);
+    }
+
     pub(crate) fn game_resolution(&self) -> Option<ScreenSize> {
         self.game_resolution
     }

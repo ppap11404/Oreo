@@ -42,6 +42,12 @@ pub(crate) fn allowed_cores() -> Option<(u32, u32)> {
     None
 }
 
+/// Restore the system mask when a Windows launcher pinned the game to one CPU.
+#[cfg(windows)]
+pub(crate) fn enable_multicore() {
+    platform::enable_multicore();
+}
+
 fn core_loads(previous: &[CoreTicks], now: &[CoreTicks]) -> Option<Vec<f32>> {
     if now.is_empty() || previous.len() != now.len() {
         return None;
@@ -134,19 +140,39 @@ mod platform {
             process_mask: *mut usize,
             system_mask: *mut usize,
         ) -> i32;
+        fn SetProcessAffinityMask(process: isize, process_mask: usize) -> i32;
+    }
+
+    pub(super) fn enable_multicore() {
+        let Some((process, system)) = affinity_masks() else {
+            return;
+        };
+        if process.count_ones() == 1 && system.count_ones() > 1 {
+            // SAFETY: use the current process pseudo-handle and the system's
+            // mask returned by GetProcessAffinityMask for that same process.
+            if unsafe { SetProcessAffinityMask(GetCurrentProcess(), system) } == 0 {
+                log::warn!(
+                    "Could not expand game CPU affinity: {}",
+                    std::io::Error::last_os_error()
+                );
+            }
+        }
     }
 
     /// The set bits of the process's affinity mask and of the system's. A
     /// process in several processor groups reads zero masks: no answer.
     /// https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-getprocessaffinitymask
     pub(super) fn allowed_cores() -> Option<(u32, u32)> {
+        affinity_masks().map(|(process, system)| (process.count_ones(), system.count_ones()))
+    }
+
+    fn affinity_masks() -> Option<(usize, usize)> {
         let (mut process, mut system) = (0usize, 0usize);
         // SAFETY: the pseudo-handle needs no closing, and both out-pointers
         // are live locals of DWORD_PTR's size.
         let read =
             unsafe { GetProcessAffinityMask(GetCurrentProcess(), &mut process, &mut system) };
-        (read != 0 && process != 0 && system != 0)
-            .then(|| (process.count_ones(), system.count_ones()))
+        (read != 0 && process != 0 && system != 0).then_some((process, system))
     }
 
     pub(super) fn core_ticks() -> Option<Vec<super::CoreTicks>> {

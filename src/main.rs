@@ -36,7 +36,7 @@ fn run() -> Result<i32> {
     // Before any switch below simulates: the pool's workers take simulation
     // items and need the game's stack (`sim::parallel::worker_pool`).
     #[cfg(not(target_arch = "wasm32"))]
-    vera20k::sim::parallel::start_worker_pool();
+    vera20k::entry::start_game_workers();
     if let Some(result) =
         vera20k::app::frontend::launch::try_replay_verify(std::env::args_os().skip(1))
     {

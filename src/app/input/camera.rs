@@ -154,12 +154,8 @@ pub(crate) fn restore_tactical_view(
         &match_state.match_presentation,
         settings,
     );
-    restore_camera_input(
-        &mut match_state.input,
-        &saved,
-        viewport,
-        settings.mouse_wheel_zoom(),
-    );
+    let wheel_zoom = wheel_zoom_enabled(match_state, settings);
+    restore_camera_input(&mut match_state.input, &saved, viewport, wheel_zoom);
     let point = clamp_camera_point_for_state(
         platform,
         match_state,
@@ -1879,6 +1875,24 @@ const ZOOM_EASE: f32 = 0.35;
 /// Snap threshold — when zoom_level is this close to zoom_target, jump to it.
 const ZOOM_SNAP: f32 = 0.002;
 
+/// A selected observer seat, a live watcher, and a shell replay can zoom
+/// regardless of the local player's saved preference.
+pub(crate) fn wheel_zoom_enabled(match_state: &MatchState, settings: &RetailOptionsProfile) -> bool {
+    settings.mouse_wheel_zoom()
+        || crate::app::match_runtime::watching::active(match_state)
+        || match_state
+            .sim_runtime
+            .runtime()
+            .is_some_and(|runtime| observer_can_zoom(runtime.simulation.session()))
+}
+
+fn observer_can_zoom(session: &crate::sim::scenario_session::ScenarioSession) -> bool {
+    session.replay_observer()
+        || session
+            .current_house()
+            .is_some_and(|house| session.is_observer_house(house))
+}
+
 /// VERA wheel zoom, live match and replay alike: each notch multiplies the
 /// zoom target by 2^(1/4) (four notches double it), a wheel-up notch
 /// (`lines > 0`) zooming in. Trackpad pixel deltas arrive as fractional
@@ -1891,7 +1905,7 @@ const ZOOM_SNAP: f32 = 0.002;
 /// that world point wherever the layout puts the battlefield.
 ///
 /// Stock YR has no world zoom: in a live match the wheel reaches this only
-/// with `[VERA] MouseWheelZoom=` on and the cursor over the battlefield;
+/// for observers or when `[VERA] MouseWheelZoom=` is on, over the battlefield;
 /// otherwise it is the sidebar strip scroll, as in gamemd. Android's pinch
 /// ([`pinch_zoom`]) reaches it in a battle played with Touch Controls,
 /// whether or not `MouseWheelZoom=` is on.
@@ -1951,12 +1965,8 @@ pub(crate) fn middle_press_resets_view_distance(
         &match_state.match_presentation,
         settings,
     );
-    middle_press_view_reset(
-        &mut match_state.input,
-        battlefield,
-        centring,
-        settings.mouse_wheel_zoom(),
-    )
+    let wheel_zoom = wheel_zoom_enabled(match_state, settings);
+    middle_press_view_reset(&mut match_state.input, battlefield, centring, wheel_zoom)
 }
 
 /// [`middle_press_resets_view_distance`] for a battlefield at `battlefield`
@@ -3344,6 +3354,22 @@ mod fast_scroll_tests;
 #[cfg(all(test, tests_app_input_a_c))]
 #[path = "camera_bounds_tests.rs"]
 mod camera_bounds_tests;
+
+#[cfg(all(test, tests_app_input_a_c))]
+#[test]
+fn only_the_local_observer_seat_gets_wheel_zoom_by_default() {
+    let mut sim = crate::sim::world::Simulation::new();
+    let player = sim.interner_mut_for_test().intern("Player");
+    let observer = sim.interner_mut_for_test().intern("Observer");
+    let session = sim.session_mut_for_test();
+    session.install_observer_houses_for_test(vec![observer]);
+
+    assert!(!RetailOptionsProfile::default().mouse_wheel_zoom());
+    session.set_current_house_for_test(Some(player));
+    assert!(!observer_can_zoom(session));
+    session.set_current_house_for_test(Some(observer));
+    assert!(observer_can_zoom(session));
+}
 
 #[cfg(test)]
 #[test]

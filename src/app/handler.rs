@@ -2244,7 +2244,7 @@ impl App {
                 // zooms the camera continuously, toward the point under the
                 // cursor. Over the sidebar and the bottom strip it keeps
                 // gamemd's native SidebarUp/SidebarDown routing.
-                if state.settings.mouse_wheel_zoom()
+                if crate::app::input::camera::wheel_zoom_enabled(&state.match_state, &state.settings)
                     && crate::app::input::camera::cursor_over_battlefield(
                         &state.platform,
                         &state.renderer,
