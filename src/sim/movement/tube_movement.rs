@@ -234,6 +234,24 @@ impl GameEntity {
             .as_ref()
             .filter(|state| state.tube_id.0 <= i8::MAX as u16)
     }
+
+    /// A map-tube traveller or a fully buried tunnel locomotor is isolated
+    /// from surface combat. The locomotor's display layer changes only during
+    /// the travel state, so it does not cover waiting below either entrance.
+    pub(crate) fn is_in_combat_tunnel(&self) -> bool {
+        use crate::sim::movement::tunnel_movement::TunnelState;
+        self.active_tube().is_some()
+            || self
+                .locomotor
+                .as_ref()
+                .and_then(|locomotor| locomotor.tunnel_runtime())
+                .is_some_and(|runtime| {
+                    matches!(
+                        runtime.state(),
+                        TunnelState::DugIn | TunnelState::Digging | TunnelState::PreDigOut
+                    )
+                })
+    }
 }
 
 /// Walk's fresh-head tube check (`0x0075B302..0x0075B599`), ahead of the
@@ -1883,6 +1901,70 @@ mod tests {
         (sim, rules)
     }
 
+    #[test]
+    fn units_in_tube_cannot_acquire_fire_or_receive_surface_attacks() {
+        use crate::rules::ini_parser::IniFile;
+        use crate::sim::combat::fire_error::FireError;
+        use crate::sim::combat::{ScanMission, TargetKind};
+        use crate::sim::projectile::ProjectileCoord;
+
+        let ini = crate::sim::arena_fixture::clear_ground_ini(
+            "[VehicleTypes]\n0=TANK\n[TANK]\nStrength=100\nSpeed=4\nSight=6\nArmor=light\nPrimary=Gun\n\
+             [Gun]\nDamage=10\nRange=5\nROF=8\nProjectile=Shot\nWarhead=WH\n\
+             [Shot]\nInviso=yes\n[Warheads]\n0=WH\n[WH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+        );
+        let rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &IniFile::from_str("")).unwrap();
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 19);
+        crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
+        sim.resolve_type_handles(&rules);
+        let source = sim
+            .spawn_object("TANK", "Americans", 20, 20, 0, &rules)
+            .unwrap();
+        let target = sim
+            .spawn_object("TANK", "Russians", 21, 20, 0, &rules)
+            .unwrap();
+        let source_house = sim.substrate.entities.get(source).unwrap().owner();
+        let warhead_id = sim.intern("WH");
+        let hit = |sim: &mut Simulation| {
+            crate::sim::combat::world_receiver::apply_area_damage(
+                sim,
+                &rules,
+                None,
+                ProjectileCoord::new(21 * 256 + 128, 20 * 256 + 128, 0),
+                10,
+                rules.warhead("WH").unwrap(),
+                false,
+                (source, Some(source_house), warhead_id),
+                &mut FrameEffects::default(),
+            );
+            sim.substrate.entities.get(target).unwrap().health.current()
+        };
+        let fire = |sim: &Simulation, from, to| {
+            sim.selected_weapon_fire_error(&rules, from, TargetKind::Entity(to), false)
+        };
+        let fire_from_surface = fire(&sim, source, target);
+        let fire_from_target = fire(&sim, target, source);
+        assert!(matches!(fire_from_surface, FireError::Ok | FireError::Facing));
+        assert!(matches!(fire_from_target, FireError::Ok | FireError::Facing));
+
+        sim.substrate.entities.get_mut(target).unwrap().low_bridge_tube_state =
+            LowBridgeTubeMovementState::entered(TubeId(0), DriveCoord::cell(22, 20, 0));
+        assert_eq!(fire(&sim, source, target), FireError::Illegal);
+        assert_eq!(fire(&sim, target, source), FireError::Cant);
+        for scanner in [source, target] {
+            assert_eq!(
+                sim.direct_greatest_threat_for_test(&rules, None, scanner, ScanMission::Guard),
+                None
+            );
+        }
+        assert_eq!(hit(&mut sim), 100);
+
+        sim.substrate.entities.get_mut(target).unwrap().low_bridge_tube_state = None;
+        assert_eq!(fire(&sim, source, target), fire_from_surface);
+        assert_eq!(fire(&sim, target, source), fire_from_target);
+        assert_eq!(hit(&mut sim), 90);
+    }
+
     /// The Unit exit (`0x00735FA1..0x007360AA`): SetLocation at the exit
     /// Cell's centre (`0x00735FEC`), Mark(DOWN) lists it with its raw
     /// vehicle bit (`0x00735FFF`; `+0x6B6` held), the `+0x68B` latch
@@ -1892,6 +1974,7 @@ mod tests {
     #[test]
     fn a_unit_leaves_a_tube_through_mark() {
         let (mut sim, rules) = unit_at_tube_end();
+        assert!(sim.substrate.entities.get(1).unwrap().is_in_combat_tunnel());
         sim.substrate
             .entities
             .get_mut(1)
@@ -1902,7 +1985,7 @@ mod tests {
             .expect("tube turn");
         assert!(turn.per_cell_ran);
         let vehicle = sim.substrate.entities.get(1).unwrap();
-        assert!(vehicle.low_bridge_tube_state.is_none());
+        assert!(!vehicle.is_in_combat_tunnel());
         assert_eq!(
             ground_pose::position_world_coord(&vehicle.position),
             DriveCoord::cell(2, 0, 0)

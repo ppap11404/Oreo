@@ -83,6 +83,10 @@ fn long_trip_digs_travels_underground_and_surfaces() {
         sim.session.set_binary_frame_for_test(frame);
         sim.process_tunnel_locomotor(DIGGER, &rules, None, &mut FrameEffects::default());
         let entity = sim.substrate.entities.get(DIGGER).unwrap();
+        assert_eq!(
+            entity.is_in_combat_tunnel(),
+            matches!(tunnel_state(&sim), Some(TunnelState::DugIn | TunnelState::Digging | TunnelState::PreDigOut)),
+        );
         if entity.movement_layer_or_ground() == MovementLayer::Underground {
             underground_frames += 1;
             let location =

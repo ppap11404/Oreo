@@ -1929,6 +1929,9 @@ pub(super) fn emit_admitted_fire(
     }
     let snap = &snap;
     let weapon = selected.weapon;
+    if world.substrate.entities.get(snap.stable_id).is_some_and(|firer| firer.is_in_combat_tunnel()) {
+        return None;
+    }
     // ObjectCtor5F3B37 sets Abstract flag0x2 (Object, not Foot0x4).
     // FireAt6FDD88..6FDDBE refuses any Object with +81 InLimbo before
     // Suicide or launch work. Cells bypass this gate; missing IDs represent
@@ -1938,7 +1941,7 @@ pub(super) fn emit_admitted_fire(
             .substrate
             .entities
             .get(id)
-            .map(|target| target.lifecycle.in_limbo())
+            .map(|target| target.lifecycle.in_limbo() || target.is_in_combat_tunnel())
             .or_else(|| {
                 world
                     .terrain_objects

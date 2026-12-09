@@ -1312,7 +1312,7 @@ fn push_entity_aoe_damage(
     let Some(entity) = entities.get(entity_id) else {
         return;
     };
-    if entity.health.current() == 0 || entity.death.is_dying() {
+    if entity.health.current() == 0 || entity.death.is_dying() || entity.is_in_combat_tunnel() {
         return;
     }
     // `0x00489710..0x00489759`: while ScenarioFlags bit 0x800 (HarvesterImmune,

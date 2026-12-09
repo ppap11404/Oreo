@@ -156,6 +156,14 @@ impl<'a> FireSubject<'a> {
             "the firer part of {} went stale",
             self.firer.stable_id()
         );
+        if self.firer.is_in_combat_tunnel() {
+            return FireError::Cant;
+        }
+        if let Some(TargetKind::Entity(id)) = self.target
+            && self.entities.get(id).is_some_and(GameEntity::is_in_combat_tunnel)
+        {
+            return FireError::Illegal;
+        }
         let mut query = WorldQuery::new(self);
         let facts = self.facts(firer, query.target);
         super::fire_error::get_fire_error(&facts, &mut query, check_range)

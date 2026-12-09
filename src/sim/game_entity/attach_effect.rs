@@ -1040,6 +1040,7 @@ mod receiver {
                 )
             });
             if victim.lifecycle.in_limbo()
+                || victim.is_in_combat_tunnel()
                 || !victim.lifecycle.object_alive()
                 || victim.health.current() <= 0
                 || !extension.can_affect_house(

@@ -89,6 +89,11 @@ impl AresTunnels {
         &mut self.networks[index].members
     }
 
+    /// Whether the limboed Foot is still stored in a tunnel network.
+    pub(crate) fn contains(&self, foot: u64) -> bool {
+        self.networks.iter().any(|network| network.members.contains(&foot))
+    }
+
     /// `Vector.push_back`.
     fn push(&mut self, house: InternedId, tunnel: usize, foot: u64) {
         self.network_mut(house, tunnel).push(foot);

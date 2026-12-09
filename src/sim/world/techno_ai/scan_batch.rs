@@ -765,13 +765,7 @@ fn scan_ahead(
     rules: &RuleSet,
     overlay_registry: Option<&OverlayTypeRegistry>,
 ) -> Option<(ScanMission, Option<[i32; 3]>)> {
-    if !quiet
-        && (entity.ai_frozen()
-            || (matches!(
-                entity.category(),
-                EntityCategory::Unit | EntityCategory::Infantry
-            ) && entity.active_tube().is_some()))
-    {
+    if entity.is_in_combat_tunnel() || (!quiet && entity.ai_frozen()) {
         return None;
     }
     if let Some(post) = super::mission_handlers::foot_area_guard_scan_ahead(
