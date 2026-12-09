@@ -276,12 +276,23 @@ impl PreparedSavedGame {
             )?;
         let local_view = PreparedSavedLocalView::new(saved_view, &world.simulation, rules)?;
         crate::app::presentation::lighting::validate_saved_lighting(&lighting, &world.simulation)?;
-        // Shared user-load preparation reselected the incoming effects'
-        // lighting before refreshing Anim conversions. The one Cell refresh
-        // is staged below; outgoing process palettes remain unchanged.
-        let scheme_normal_rgb = view
-            .lighting
-            .normal_scheme_for_user_load(view.current_simulation, &theater_name);
+        let incoming = &world.simulation;
+        let scheme_normal_rgb = lighting.normal_scheme_rgb.unwrap_or_else(|| {
+            if incoming
+                .trigger_runtime()
+                .has_retired_timed_tint(incoming.session().binary_frame())
+            {
+                incoming
+                    .session()
+                    .lighting()
+                    .normal()
+                    .alternate_rgb()
+                    .map(|value| value.clamp(0, 2000))
+            } else {
+                view.lighting
+                    .normal_scheme_for_user_load(view.current_simulation, &theater_name)
+            }
+        });
         Ok(PreparedSavedResources {
             world,
             resources,

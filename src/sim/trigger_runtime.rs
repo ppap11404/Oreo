@@ -1153,6 +1153,36 @@ fn count_techtype(
         .count()
 }
 
+impl TriggerRuntime {
+    /// Older saves omit the normal palette. A timed, initially enabled,
+    /// one-shot tint trigger that has retired can account for normal RGB even
+    /// when the trigger wrote the same values as the map's Lighting section.
+    pub fn has_retired_timed_tint(&self, frame: u32) -> bool {
+        self.classified
+            && self.definitions.tag_types.iter().any(|tag| {
+                let Some(index) = tag.trigger.filter(|_| tag.repeat == 0) else {
+                    return false;
+                };
+                let trigger = &self.definitions.trigger_types[index];
+                trigger.enabled
+                    && matches!(trigger.events.as_slice(), [event]
+                        if event.condition.kind == 13
+                            && event.condition.value >= 0
+                            && u64::from(frame) >= event.condition.value as u64
+                                * LOGICAL_FRAMES_PER_SECOND as u64)
+                    && trigger
+                        .actions
+                        .iter()
+                        .any(|action| (142..=144).contains(&action.entry.kind))
+                    && !self
+                        .triggers
+                        .iter()
+                        .flatten()
+                        .any(|live| live.type_index == index)
+            })
+    }
+}
+
 // Observer read surface over the definitions and live instances above. The
 // views are read-only: every mutation keeps its existing owner, and no view
 // reconstructs a reference from a raw authored token — resolved identities
