@@ -278,6 +278,7 @@ impl SavedLocalView {
     /// Optional local metadata follows the audited snapshot body so existing
     /// readers can still open the save and older files need no conversion.
     const NORMAL_RGB_FOOTER: [u8; 8] = *b"VERARGB1";
+    pub(super) const PALETTE_FOOTER_LEN: usize = Self::NORMAL_RGB_FOOTER.len() + 12;
 
     pub(super) fn write_palette_footer(&self, bytes: &mut Vec<u8>) {
         if let Some(rgb) = self
@@ -292,23 +293,24 @@ impl SavedLocalView {
         }
     }
 
-    pub(super) fn read_palette_footer(&mut self, bytes: &[u8]) {
+    pub(super) fn read_palette_footer(&mut self, footer: &[u8]) -> bool {
         let Some(lighting) = self.lighting.as_mut() else {
-            return;
+            return false;
         };
-        let Some(footer) = bytes.last_chunk::<20>() else {
-            return;
-        };
-        if !footer.starts_with(&Self::NORMAL_RGB_FOOTER) {
-            return;
+        if footer.len() != Self::PALETTE_FOOTER_LEN
+            || !footer.starts_with(&Self::NORMAL_RGB_FOOTER)
+        {
+            return false;
         }
         let rgb = std::array::from_fn(|channel| {
-            let start = 8 + 4 * channel;
+            let start = Self::NORMAL_RGB_FOOTER.len() + 4 * channel;
             i32::from_le_bytes(footer[start..start + 4].try_into().unwrap())
         });
-        if rgb.iter().all(|value| (0..=2000).contains(value)) {
-            lighting.normal_scheme_rgb = Some(rgb);
+        if rgb.iter().any(|value| !(0..=2000).contains(value)) {
+            return false;
         }
+        lighting.normal_scheme_rgb = Some(rgb);
+        true
     }
 
     pub fn take_lighting(&mut self) -> Option<crate::map::lighting::SavedCellLighting> {

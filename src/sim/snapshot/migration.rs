@@ -1251,6 +1251,7 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     let mut missing_fields = Vec::new();
     let mut removed_fields = Vec::new();
     let mut snapshot;
+    let body_end;
     {
         let (mut decoded, remainder): (GameSnapshot, _) =
             save_codec::deserialize_previous_with_removals(
@@ -1259,9 +1260,15 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
                 &mut missing_fields,
                 &mut removed_fields,
             )?;
-        if !remainder.is_empty() {
+        if !remainder.is_empty()
+            && !decoded
+                .local_view
+                .as_mut()
+                .is_some_and(|view| view.read_palette_footer(remainder))
+        {
             return Err(MigrationError::TrailingBytes);
         }
+        body_end = bytes.len() - remainder.len();
         if !matches!(
             preamble.layout,
             DERELICT_POWER_LATCH
@@ -1372,8 +1379,9 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
             cursor = offset + width;
         }
     }
-    converted.extend_from_slice(&bytes[cursor..]);
+    converted.extend_from_slice(&bytes[cursor..body_end]);
     converted.extend_from_slice(&manager_block);
+    converted.extend_from_slice(&bytes[body_end..]);
     converted
         .get_mut(..target_preamble.len())
         .ok_or(save_codec::Error::UnexpectedEnd)?
@@ -1561,6 +1569,45 @@ mod tests {
             let migrated = GameSnapshot::read_preamble(&updated).unwrap();
             assert_eq!(migrated.layout, ARES_TEMPORAL_EFFECT_VISIBILITY);
             GameSnapshot::load_with_resources(&updated).unwrap();
+        });
+    }
+
+    #[test]
+    fn migration_preserves_the_normal_palette_footer() {
+        crate::test_fixture::on_game_stack(|| {
+            use crate::map::lighting::SavedCellLighting;
+            use crate::sim::snapshot::SavedLocalView;
+
+            let original = crate::test_fixture::bytes(
+                "tools/save_compatibility/fixtures/current-npatch-side.sav",
+            );
+            let previous = previous_layout(GameSnapshot::read_preamble(&original).unwrap().layout)
+                .unwrap();
+            let (mut snapshot, remainder): (GameSnapshot, _) =
+                save_codec::deserialize_previous(&original, previous, &mut Vec::new()).unwrap();
+            assert!(remainder.is_empty());
+            let mut view =
+                SavedLocalView::new([[0; 2]; 4], Vec::new(), false, None, Default::default())
+                    .unwrap();
+            let rgb = [1200, 800, 600];
+            view.set_lighting(SavedCellLighting {
+                cells: Vec::new(),
+                normal_scheme_rgb: Some(rgb),
+            });
+            snapshot.local_view = Some(view);
+            let mut source = save_codec::serialize_previous(&snapshot, &previous).unwrap();
+            snapshot.local_view.unwrap().write_palette_footer(&mut source);
+
+            let mut invalid = source.clone();
+            invalid.push(0);
+            let original_invalid = invalid.clone();
+            assert!(matches!(migrate(&mut invalid), Err(MigrationError::TrailingBytes)));
+            assert_eq!(invalid, original_invalid);
+
+            migrate(&mut source).unwrap();
+            let mut restored = GameSnapshot::load_with_resources(&source).unwrap();
+            let lighting = restored.local_view.as_mut().unwrap().take_lighting().unwrap();
+            assert_eq!(lighting.normal_scheme_rgb, Some(rgb));
         });
     }
 

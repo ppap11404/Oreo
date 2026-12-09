@@ -1164,8 +1164,10 @@ impl GameSnapshot {
         let _ = Self::read_header(bytes)?;
         crate::sim::game_entity::clear_legacy_bomb_decode();
         let mut snapshot: GameSnapshot = save_codec::deserialize(bytes)?;
-        if let Some(view) = snapshot.local_view.as_mut() {
-            view.read_palette_footer(bytes);
+        if let Some(view) = snapshot.local_view.as_mut()
+            && let Some(footer) = bytes.last_chunk::<{ SavedLocalView::PALETTE_FOOTER_LEN }>()
+        {
+            view.read_palette_footer(footer);
         }
         snapshot.install_manager_stores();
         Ok(snapshot)
@@ -1282,8 +1284,10 @@ impl GameSnapshot {
     fn deserialize_admitted(bytes: &[u8]) -> Result<GameSnapshot, SnapshotError> {
         crate::sim::game_entity::clear_legacy_bomb_decode();
         let mut snapshot: GameSnapshot = save_codec::deserialize(bytes)?;
-        if let Some(view) = snapshot.local_view.as_mut() {
-            view.read_palette_footer(bytes);
+        if let Some(view) = snapshot.local_view.as_mut()
+            && let Some(footer) = bytes.last_chunk::<{ SavedLocalView::PALETTE_FOOTER_LEN }>()
+        {
+            view.read_palette_footer(footer);
         }
         Self::validate_admitted(&mut snapshot)?;
         snapshot.install_manager_stores();
