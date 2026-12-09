@@ -92,7 +92,13 @@ pub(crate) fn render_pause_menu_shell<R>(
             let index = ids.iter().position(|of| *of == id)?;
             Some(InternetSlider::ALL[index])
         };
-        let caption = |(key, fallback): (&str, &str)| strings.label(key, fallback);
+        let caption = |(key, fallback): (&str, &str)| {
+            if key.is_empty() {
+                fallback.to_owned()
+            } else {
+                strings.label(key, fallback)
+            }
+        };
         let text_of = |id: i32| -> Option<String> {
             let id = u16::try_from(id).ok()?;
             if let Some(button) = template.button(id) {

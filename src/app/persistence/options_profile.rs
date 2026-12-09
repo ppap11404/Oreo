@@ -14,8 +14,8 @@ use crate::app::state::CapturePresentation;
 use crate::rules::ini_parser::{IniFile, IniSection};
 use crate::ui::chat_translation::ChatTranslation;
 use crate::ui::main_menu_dialogs::options::{
-    ColorVisionMode, DisplayTarget, HealthBarMode, LauncherCheckboxId, LauncherTrackbarId,
-    SidebarColumns, Zoom,
+    ColorVisionMode, DEFAULT_IN_GAME_UI_SCALE_POSITION, DisplayTarget, HealthBarMode,
+    LauncherCheckboxId, LauncherTrackbarId, SidebarColumns, Zoom,
 };
 use crate::ui::main_menu_shell::MainMenuTypedCode;
 use crate::ui::movies_credits_shell::{MovieCatalog, MovieEntry, MovieProgress};
@@ -228,8 +228,8 @@ pub(crate) struct RetailOptionsProfile {
     /// screen pass, done without the key). VERA-only input preference; off by
     /// default.
     right_click_orders: bool,
-    /// `[VERA] LockCursor=`: keep the pointer inside the game window. Off
-    /// unless the player turns it on, so a new install leaves the pointer free.
+    /// `[VERA] LockCursor=`: keep the pointer inside the active game window.
+    /// Defaults on for a profile without a saved choice.
     lock_cursor: bool,
     /// `[VERA] VeraIcon=`: the window, taskbar and Dock show VERA's artwork
     /// instead of Red Alert 2's red star. Off by default on the desktop, where
@@ -512,11 +512,12 @@ impl Default for RetailOptionsProfile {
             skip_intro: false,
             show_string_keys: false,
             mouse_wheel_zoom: false,
-            in_game_ui_scale: LauncherTrackbarId::InGameUiScale.scale_percent(0),
+            in_game_ui_scale: LauncherTrackbarId::InGameUiScale
+                .scale_percent(DEFAULT_IN_GAME_UI_SCALE_POSITION),
             in_game_text_scale: LauncherTrackbarId::InGameTextScale.scale_percent(0),
             touch_controls: true,
             right_click_orders: false,
-            lock_cursor: false,
+            lock_cursor: true,
             vera_icon: cfg!(target_os = "android"),
             graphics_api: GraphicsApi::Vulkan,
             hd_radar: false,
@@ -2393,17 +2394,17 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         let vera = ini.section(VERA_SECTION).unwrap();
         assert!(!vera.keys().any(|key| key.starts_with("Window")));
         let unset = load_snapshot(&startup, &output).retained_profile;
-        // The lock starts off, its icon is the red star, the radar is native
+        // The lock starts on, the game icon is the red star, the radar is native
         // and the sidebar and online menus sharp, and map previews are VERA's
         // own, and the main menu 4:3 and wide Skirmish's map large; all
         // eight round-trip.
-        assert!(!unset.lock_cursor && !unset.vera_icon);
+        assert!(unset.lock_cursor && !unset.vera_icon);
         assert!(!unset.hd_radar && !unset.smooth_sidebar && unset.hd_map_previews);
         assert!(!unset.smooth_online_menus && !unset.wide_main_menu);
         assert!(!unset.skirmish_panel_map);
         assert_eq!(unset.graphics_api, GraphicsApi::Vulkan);
         let changed = RetailOptionsProfile {
-            lock_cursor: true,
+            lock_cursor: false,
             vera_icon: true,
             graphics_api: GraphicsApi::DirectX12,
             hd_radar: true,
@@ -2416,7 +2417,7 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         }
         .transform_settings(b"");
         let changed = load_snapshot(&startup, &changed).retained_profile;
-        assert!(changed.lock_cursor && changed.vera_icon);
+        assert!(!changed.lock_cursor && changed.vera_icon);
         assert!(changed.hd_radar && changed.smooth_sidebar && !changed.hd_map_previews);
         assert!(changed.smooth_online_menus && changed.wide_main_menu);
         assert!(changed.skirmish_panel_map);
@@ -2693,7 +2694,7 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
     fn in_game_display_preferences_round_trip_and_ui_scale_fits_the_frame() {
         let startup = RetailStartupOptions::default();
         let profile = load_snapshot(&startup, b"").retained_profile;
-        assert_eq!((profile.in_game_ui_scale(), profile.in_game_text_scale()), (150, 150));
+        assert_eq!((profile.in_game_ui_scale(), profile.in_game_text_scale()), (167, 150));
 
         let input = b"[VERA]\nInGameUiScale=300\nInGameTextScale=400\nMouseWheelZoom=yes\n";
         let profile = load_snapshot(&startup, input).retained_profile;

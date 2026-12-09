@@ -32,6 +32,7 @@ use crate::app::renderer_state::RendererState;
 use crate::app::types::ScrollDir;
 use crate::map::terrain;
 use crate::ui::game_screen::GameScreen;
+use crate::ui::shell::in_game_options_state::{SCROLL_RATE_EXTRA_FAST, SCROLL_RATE_NATIVE_MAX};
 
 /// Arrow-key scroll distance in world pixels per scroll step.
 ///
@@ -226,8 +227,26 @@ impl PendingCameraScroll {
     }
 }
 
-pub(crate) fn reset_camera_for_new_scenario(input: &mut MatchInputState) {
+pub(crate) fn reset_camera_for_new_scenario(input: &mut MatchInputState, native_view: bool) {
     input.pending_camera_scroll = PendingCameraScroll::default();
+    let zoom = if native_view {
+        1.0
+    } else {
+        f32::from(crate::ui::field_layout::DEFAULT_BATTLEFIELD_ZOOM_PERCENT) / 100.0
+    };
+    input.zoom_level = zoom;
+    input.zoom_target = zoom;
+}
+
+#[test]
+fn a_fresh_battle_initializes_both_camera_scales() {
+    let mut input = MatchInputState::new(Default::default());
+    input.zoom_level = 3.0;
+    input.zoom_target = 4.0;
+    reset_camera_for_new_scenario(&mut input, false);
+    assert_eq!((input.zoom_level, input.zoom_target), (2.0, 2.0));
+    reset_camera_for_new_scenario(&mut input, true);
+    assert_eq!((input.zoom_level, input.zoom_target), (1.0, 1.0));
 }
 
 /// Tactical+C8..DC. Start and target are native absolute tactical pixels,
@@ -517,8 +536,8 @@ fn whole_window_pixels(carry: &mut (f32, f32), movement: (f32, f32)) -> (f32, f3
 /// Raw per-step scroll distances before the rules multiplier, indexed by
 /// `8 - CoastLevel`. Read verbatim out of the running image this session.
 ///
-/// Index 0 is unreachable in a stock game: the cap below forces the index to at
-/// least `ScrollRate + 1`, and the options slider never reports `ScrollRate` below 0.
+/// The original seven presets cap the index at `ScrollRate + 1`. VERA's
+/// eighth preset reaches index 0.
 const EDGE_SCROLL_SPEED_TABLE: [i32; 9] = [448, 384, 320, 256, 192, 128, 64, 32, 16];
 
 /// Constructor fallback for `[AudioVisual] ScrollMultiplier`.
@@ -793,7 +812,8 @@ pub(crate) fn camera_input_idle(
 /// east band sits at the far right of the screen, past the sidebar — hovering
 /// just left of the sidebar does *not* scroll.
 ///
-/// `scroll_rate` is the internal `[Options] ScrollRate` (0 fastest .. 6 slowest).
+/// `scroll_rate` is the internal `[Options] ScrollRate`, including 7 for the
+/// extra-fast preset.
 ///
 /// `movement_allowed` is the one-pixel preflight through the tactical clamp.
 /// A blocked active edge skips the timer block; a blocked coast still decays.
@@ -816,9 +836,11 @@ fn edge_scroll_step_with_context(
     // Native applies this cap before a blocked active-edge request returns.
     // The array clamp also makes a user-edited value outside the stock slider
     // range safe without changing ordinary 0..=6 behavior.
-    let rate_floor = i32::try_from(scroll_rate)
-        .unwrap_or(i32::MAX)
-        .saturating_add(1);
+    let rate_floor = if scroll_rate == SCROLL_RATE_EXTRA_FAST {
+        0
+    } else {
+        i32::try_from(scroll_rate).unwrap_or(i32::MAX).saturating_add(1)
+    };
     let base_index = ((8 - state.coast_level).max(rate_floor))
         .clamp(0, EDGE_SCROLL_SPEED_TABLE.len() as i32 - 1);
     state.coast_level = 8 - base_index;
@@ -1383,10 +1405,13 @@ fn right_drag_pan_step(
 /// See the native oracle's boundary vectors and bounded derivation; no host FPU
 /// mode or emulated x87 is needed for this presentation-only calculation.
 fn right_drag_axis_distance(displacement: i32, scroll_rate: u32) -> i32 {
-    debug_assert!(
-        scroll_rate <= 6,
-        "the live options owner projects rates to 0..6"
-    );
+    if scroll_rate == SCROLL_RATE_EXTRA_FAST {
+        // Match the edge-scroll speed increase over the original fastest preset.
+        let boosted = i64::from(displacement) * i64::from(EDGE_SCROLL_SPEED_TABLE[0])
+            / i64::from(EDGE_SCROLL_SPEED_TABLE[1]);
+        return boosted.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+    }
+    debug_assert!(scroll_rate <= SCROLL_RATE_NATIVE_MAX);
     let divisor = i64::from(scroll_rate) + i64::from(RIGHT_DRAG_RATE_BIAS);
     let displacement = i64::from(displacement);
     let quotient = displacement / divisor;
@@ -3247,6 +3272,22 @@ mod tests {
             0,
         );
         assert_eq!((dx, dy), (13.0, 0.0));
+    }
+
+    #[test]
+    fn extra_fast_scroll_advances_beyond_the_old_fastest_speed() {
+        let edge_distance = |rate| {
+            let mut st = state();
+            st.coast_level = 8;
+            edge_scroll_step_with_context(
+                &mut st, ((VIEW_W - 1) as f32, 300.0), VIEW_W, VIEW_H,
+                rate, DEFAULT_SCROLL_MULTIPLIER, false, true, 0,
+            ).0
+        };
+        assert_eq!(edge_distance(0), 26.0);
+        assert_eq!(edge_distance(SCROLL_RATE_EXTRA_FAST), 31.0);
+        assert_eq!(right_drag_axis_distance(-60, 0), -60);
+        assert_eq!(right_drag_axis_distance(-60, SCROLL_RATE_EXTRA_FAST), -70);
     }
 
     #[test]

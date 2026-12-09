@@ -6,15 +6,19 @@
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::target_lines::TargetLineState;
 use crate::ui::shell::in_game_options_state::{
-    InGameOptionsState, OPTIONS_DETAIL_MAX, OPTIONS_SPEED_MAX,
+    InGameOptionsState, OPTIONS_DETAIL_MAX, SCROLL_RATE_EXTRA_FAST, SCROLL_RATE_NATIVE_MAX,
 };
 use crate::ui::tooltips::TooltipService;
 
 pub(crate) mod audio;
 pub(crate) mod launcher;
 
-fn project_speed_control(value: i32) -> u32 {
-    value.clamp(0, OPTIONS_SPEED_MAX as i32) as u32
+fn project_scroll_rate(value: i32) -> u32 {
+    if value == SCROLL_RATE_EXTRA_FAST as i32 {
+        SCROLL_RATE_EXTRA_FAST
+    } else {
+        value.clamp(0, SCROLL_RATE_NATIVE_MAX as i32) as u32
+    }
 }
 
 /// Build the bounded dialog/live-consumer projection from the retained signed
@@ -25,7 +29,7 @@ pub(crate) fn in_game_options_from_profile(profile: &RetailOptionsProfile) -> In
         game_speed: u32::from(crate::sim::game_options::clamp_game_speed(
             profile.game_speed(),
         )),
-        scroll_rate: project_speed_control(profile.scroll_rate()),
+        scroll_rate: project_scroll_rate(profile.scroll_rate()),
         detail_level: profile.detail_level().clamp(0, OPTIONS_DETAIL_MAX as i32) as u32,
         unit_action_lines: profile.unit_action_lines(),
         show_hidden: profile.show_hidden(),
@@ -192,7 +196,7 @@ mod tests {
 
         let projected = in_game_options_from_profile(&profile);
         assert_eq!(projected.game_speed, 0);
-        assert_eq!(projected.scroll_rate, OPTIONS_SPEED_MAX);
+        assert_eq!(projected.scroll_rate, SCROLL_RATE_NATIVE_MAX);
         assert_eq!(projected.detail_level, 1);
         assert!(!projected.unit_action_lines);
         assert!(projected.show_hidden);

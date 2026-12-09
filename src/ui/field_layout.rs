@@ -12,6 +12,8 @@
 /// The range shared by the tactical camera and the in-game zoom slider.
 pub(crate) const ZOOM_MIN_PERCENT: u16 = 50;
 pub(crate) const ZOOM_MAX_PERCENT: u16 = 400;
+/// Opening camera scale for a new playable battle.
+pub(crate) const DEFAULT_BATTLEFIELD_ZOOM_PERCENT: u16 = 200;
 
 /// A piece the battlefield holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -4,12 +4,32 @@
 //! (`app::input::pause_menu`), which writes here as it commits.
 //!
 //! Stored native values remain unchanged. GameSpeed adds VERA's value 8 for
-//! 90 ticks/s; ScrollRate stays 0..6. DetailLevel is 0..2 direct.
+//! 90 ticks/s, and ScrollRate adds 7 above the original fastest setting.
+//! DetailLevel is 0..2 direct.
 
 use super::game_speed::SpeedContext;
 
-/// GameSpeed/ScrollRate internal range (0 = fastest .. 6 = slowest).
-pub const OPTIONS_SPEED_MAX: u32 = 6;
+/// The slow end of the original range, where 0 is the fastest preset.
+pub(crate) const SCROLL_RATE_NATIVE_MAX: u32 = 6;
+/// The extra preset above the original range. The original INI values retain
+/// their speeds and positions.
+pub(crate) const SCROLL_RATE_EXTRA_FAST: u32 = 7;
+
+pub(crate) fn scroll_rate_position(stored: i32) -> u8 {
+    match stored {
+        7 => SCROLL_RATE_EXTRA_FAST as u8,
+        0..=6 => (SCROLL_RATE_NATIVE_MAX as i32 - stored) as u8,
+        _ => 0,
+    }
+}
+
+pub(crate) fn scroll_rate_from_position(position: u8) -> i32 {
+    if u32::from(position) == SCROLL_RATE_EXTRA_FAST {
+        SCROLL_RATE_EXTRA_FAST as i32
+    } else {
+        SCROLL_RATE_NATIVE_MAX as i32 - i32::from(position)
+    }
+}
 /// DetailLevel range (0 = low .. 2 = high), direct (not inverted).
 pub const OPTIONS_DETAIL_MAX: u32 = 2;
 
@@ -19,7 +39,7 @@ pub struct InGameOptionsState {
     pub game_speed: u32,
     /// Display ordering only; simulation speed remains owned by GameOptions.
     pub speed_context: SpeedContext,
-    /// Internal ScrollRate 0..6 (0 = fastest).
+    /// Internal ScrollRate, 0..6 for the original range and 7 for extra fast.
     pub scroll_rate: u32,
     /// DetailLevel 0..2 (direct).
     pub detail_level: u32,

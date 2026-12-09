@@ -9,7 +9,8 @@
 
 pub(crate) mod shell;
 
-use crate::ui::field_layout::{ZOOM_MAX_PERCENT, ZOOM_MIN_PERCENT};
+use crate::ui::field_layout::{DEFAULT_BATTLEFIELD_ZOOM_PERCENT, ZOOM_MAX_PERCENT, ZOOM_MIN_PERCENT};
+use crate::ui::shell::in_game_options_state::{SCROLL_RATE_EXTRA_FAST, scroll_rate_from_position};
 use crate::ui::shell::page::PageCue;
 use std::ops::{Index, IndexMut};
 
@@ -744,6 +745,7 @@ pub(crate) enum LauncherTrackbarId {
 }
 
 const BATTLEFIELD_ZOOM_STEP: u16 = 5;
+pub(crate) const DEFAULT_IN_GAME_UI_SCALE_POSITION: u8 = 1;
 
 impl LauncherTrackbarId {
     pub(crate) const COUNT: usize = Self::BattlefieldZoom as usize + 1;
@@ -753,20 +755,10 @@ impl LauncherTrackbarId {
     /// WM_HSCROLL (0x0061E609..0x0061E6AF), whose handler (0x0055FF68) names
     /// the position (tables 0x0082A248, of which Detail shows entries 0 and
     /// 2, 0x0082A254 and 0x0082A260), so the resource captions never show.
-    /// Game Speed's names come from the in-game menu.
     const fn steps(self) -> &'static [&'static str] {
         match self {
             Self::Detail => &["TXT_LOW", "TXT_HIGH"],
             Self::Difficulty => &["TXT_EASY", "TXT_NORMAL", "TXT_HARD"],
-            Self::Scroll => &[
-                "TXT_SLOWEST",
-                "TXT_SLOWER",
-                "TXT_SLOW",
-                "TXT_MEDIUM",
-                "TXT_FAST",
-                "TXT_FASTER",
-                "TXT_FASTEST",
-            ],
             _ => &[],
         }
     }
@@ -774,6 +766,7 @@ impl LauncherTrackbarId {
     const fn maximum(self) -> u8 {
         match self {
             Self::Score | Self::Sound | Self::Voice => 10,
+            Self::Scroll => SCROLL_RATE_EXTRA_FAST as u8,
             Self::InGameUiScale | Self::InGameTextScale => (self.scale_levels().len() - 1) as u8,
             Self::BattlefieldZoom => ((ZOOM_MAX_PERCENT - ZOOM_MIN_PERCENT) / BATTLEFIELD_ZOOM_STEP) as u8,
             Self::GameSpeed => crate::ui::shell::game_speed::MAX_POSITION as u8,
@@ -1256,7 +1249,7 @@ impl Default for LauncherOptionsValues {
             C::TargetLines,
             C::ShowHidden,
             C::VSync,
-
+            C::LockCursor,
             C::HdMapPreviews,
             #[cfg(target_os = "android")]
             C::TouchControls,
@@ -1266,8 +1259,8 @@ impl Default for LauncherOptionsValues {
         Self {
             checks,
             positions: [
-                1, 1, 3, 4, 7, 7, 0, 0, 0, 0,
-                ((100 - ZOOM_MIN_PERCENT) / BATTLEFIELD_ZOOM_STEP) as u8,
+                1, 1, 3, 4, 7, 7, 0, 0, DEFAULT_IN_GAME_UI_SCALE_POSITION, 0,
+                ((DEFAULT_BATTLEFIELD_ZOOM_PERCENT - ZOOM_MIN_PERCENT) / BATTLEFIELD_ZOOM_STEP) as u8,
             ],
             color_vision: ColorVisionMode::default(),
             antialiasing: Default::default(),
@@ -1353,10 +1346,9 @@ pub(crate) struct OptionsDialogState {
     /// The size this launch opened the window at, which the Esc menu's Set
     /// Window Size button names.
     launch_window_size: (u32, u32),
-    /// The in-game menu's Game Speed caption and one value name per
-    /// position.
+    /// The Game Speed caption and fastest position available in this match.
     game_speed_caption: String,
-    game_speed_names: Vec<String>,
+    game_speed_maximum: u8,
     /// The real camera percentage; the rail itself uses five-point steps.
     battlefield_zoom_percent: u16,
     /// Whether the dialog is the in-game menu's: a running match greys what
@@ -1427,8 +1419,8 @@ impl OptionsDialogState {
             language: String::new(),
             launch_window_size: (0, 0),
             game_speed_caption: String::new(),
-            game_speed_names: Vec::new(),
-            battlefield_zoom_percent: 100,
+            game_speed_maximum: LauncherTrackbarId::GameSpeed.maximum(),
+            battlefield_zoom_percent: DEFAULT_BATTLEFIELD_ZOOM_PERCENT,
             in_match: false,
             launcher_audio_available,
             pending_cues: Vec::new(),
@@ -1504,25 +1496,24 @@ impl OptionsDialogState {
             unit_action_lines: v[C::TargetLines],
             show_hidden: v[C::ShowHidden],
             tooltips: v[C::Tooltips],
-            scroll_rate: 6 - i32::from(v[S::Scroll]),
+            scroll_rate: scroll_rate_from_position(v[S::Scroll]),
             score_volume: f32::from(v[S::Score]) * 0.1,
             sound_volume: f32::from(v[S::Sound]) * 0.1,
             voice_volume: f32::from(v[S::Voice]) * 0.1,
         }
     }
 
-    /// Make this the in-game menu's dialog: give its Game Speed slider its
-    /// caption, the name of each position's speed and where it stands.
+    /// Set the Game Speed slider's caption, range and current position.
     /// A position past the end shows as the first.
     pub(crate) fn set_in_game_controls(
         &mut self,
         speed_caption: String,
-        speed_names: Vec<String>,
+        fastest_position: u8,
         speed_position: u8,
     ) {
         let speed = LauncherTrackbarId::GameSpeed;
         self.game_speed_caption = speed_caption;
-        self.game_speed_names = speed_names;
+        self.game_speed_maximum = fastest_position.min(speed.maximum());
         self.values[speed] =
             admitted_initial_position(speed_position.into(), self.trackbar_maximum(speed));
         self.in_match = true;
@@ -1541,10 +1532,7 @@ impl OptionsDialogState {
     /// (`app::input::in_game_options`).
     fn trackbar_maximum(&self, id: LauncherTrackbarId) -> u8 {
         match id {
-            LauncherTrackbarId::GameSpeed if !self.game_speed_names.is_empty() => {
-                u8::try_from(self.game_speed_names.len() - 1)
-                    .map_or(id.maximum(), |last| last.min(id.maximum()))
-            }
+            LauncherTrackbarId::GameSpeed => self.game_speed_maximum,
             _ => id.maximum(),
         }
     }

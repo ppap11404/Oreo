@@ -782,10 +782,9 @@ impl OptionsDialogState {
             id if id.is_in_game_scale() => {
                 return Cow::Owned((position + 1).to_string());
             }
-            LauncherTrackbarId::GameSpeed => self
-                .game_speed_names
-                .get(position)
-                .map_or("", String::as_str),
+            LauncherTrackbarId::GameSpeed | LauncherTrackbarId::Scroll => {
+                crate::ui::shell::game_speed::level_caption(position as i32)
+            }
             LauncherTrackbarId::HouseColorStrength => {
                 return Cow::Owned(self.house_color_strength().to_string());
             }
@@ -1563,12 +1562,12 @@ mod tests {
         let layout = LauncherOptionsLayout::in_game((800, 600), false, true, false, (800, 600));
         let mut dialog = state();
         dialog.select_category(Category::GameControls);
-        for (id, event) in [
-            (Slider::InGameUiScale, Event::InGameUiScaleChanged(300)),
-            (Slider::InGameTextScale, Event::InGameTextScaleChanged(400)),
+        for (id, initial_level, event) in [
+            (Slider::InGameUiScale, "2", Event::InGameUiScaleChanged(300)),
+            (Slider::InGameTextScale, "1", Event::InGameTextScaleChanged(400)),
         ] {
             assert_eq!(dialog.trackbar_maximum(id), 9);
-            assert_eq!(dialog.slider_step(id), "1");
+            assert_eq!(dialog.slider_step(id), initial_level);
             let rect = layout.trackbar_rect(id).unwrap();
             let y = rect.y + rect.h - 3;
             let thumb = dialog.shell_trackbar_thumb_left(id, rect, layout.scale);
@@ -1591,6 +1590,22 @@ mod tests {
         dialog.shell_mouse_down(rect.x + 5, rect.y + 5, &layout);
         dialog.shell_mouse_up(rect.x + 5, rect.y + 5, &layout);
         assert_eq!(dialog.drain_output().events, [Event::Toggled(id, true)]);
+    }
+
+    #[test]
+    fn game_and_scroll_speed_show_eight_levels_and_keep_their_own_values() {
+        use LauncherTrackbarId as Slider;
+        let mut dialog = state();
+        assert!(dialog.shell_checkbox_checked(LauncherCheckboxId::LockCursor));
+        for position in 0..=7 {
+            dialog.set_in_game_controls(String::new(), 7, position);
+            dialog.set_trackbar_position(Slider::Scroll, position);
+            let caption = (position + 1).to_string();
+            assert_eq!(dialog.slider_step(Slider::GameSpeed), caption);
+            assert_eq!(dialog.slider_step(Slider::Scroll), caption);
+            let stored = if position == 7 { 7 } else { 6 - i32::from(position) };
+            assert_eq!(dialog.pack().scroll_rate, stored);
+        }
     }
 
     #[test]

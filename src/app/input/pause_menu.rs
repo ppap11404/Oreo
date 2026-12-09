@@ -610,13 +610,10 @@ pub(crate) fn on_open(
     // reads the speed in effect.
     crate::app::input::in_game_options::on_open(match_state);
     let options = &match_state.match_presentation.in_game_options;
-    let (context, game_speed_shown) = (options.speed_context, !options.game_speed_hidden);
+    let game_speed_shown = !options.game_speed_hidden;
     let speed_position = u8::try_from(options.game_speed_position()).unwrap_or(0);
-    let label = |key: &str, fallback: &str| strings.label(key, fallback);
-    let speed_names = (0..=options.game_speed_fastest as i32)
-        .map(|position| label(context.label_key(context.stored_speed(position)), ""))
-        .collect();
-    let speed_caption = label("GUI:GameSpeed", "Game Speed");
+    let fastest_position = u8::try_from(options.game_speed_fastest).unwrap_or(u8::MAX);
+    let speed_caption = strings.label("GUI:GameSpeed", "Game Speed");
     let mut dialog = App::launcher_options_from_state(
         platform,
         performance_overlay,
@@ -625,7 +622,7 @@ pub(crate) fn on_open(
         launcher_audio_available,
         options_profile,
     );
-    dialog.set_in_game_controls(speed_caption, speed_names, speed_position);
+    dialog.set_in_game_controls(speed_caption, fastest_position, speed_position);
     dialog.sync_battlefield_zoom(match_state.input.zoom_level);
     dialog.select_category(Category::GameControls);
     let opened = dialog.pack();
@@ -882,7 +879,7 @@ fn sync_values(
         set(gui, root, id, Prop::Toggled, Value::Bool(look.highlighted));
     }
     for slider in InternetSlider::ALL {
-        let position = Value::Int(positions[slider as usize]);
+        let position = Value::Int(slider.display_value(positions[slider as usize]));
         set(gui, root, slider.id(), Prop::Pos, position);
     }
 }
@@ -1063,7 +1060,7 @@ pub(super) fn pointer(
                     && match_state
                         .match_presentation
                         .internet_pause
-                        .set(slider, value)
+                        .set(slider, slider.position_from_display(value))
                 {
                     play_ui_sounds(
                         crate::app::shell_rules::active_rules(
@@ -1455,13 +1452,13 @@ mod tests {
 
         // A moved Game Speed applies on close, unless BBB's init hid the row.
         page.dialog
-            .set_in_game_controls(String::new(), Vec::new(), 6);
+            .set_in_game_controls(String::new(), 7, 6);
         assert_eq!(page.moved_speed_position(), Some(6));
         page.game_speed_shown = false;
         assert_eq!(page.moved_speed_position(), None);
         page.game_speed_shown = true;
         page.dialog
-            .set_in_game_controls(String::new(), Vec::new(), 0);
+            .set_in_game_controls(String::new(), 7, 0);
 
         page.dialog.select_category(Category::GameControls);
         assert!(page.untouched(&profile), "a page only shows other controls");
@@ -1553,8 +1550,8 @@ mod tests {
             "TXT_GOOD_CONNECTION"
         );
         assert_eq!(
-            controls.value_caption(InternetSlider::Speed).0,
-            "TXT_MEDIUM"
+            controls.value_caption(InternetSlider::Speed).1,
+            "4"
         );
         // TBM_SETPOS ignores an out-of-range value.
         assert_eq!(InternetPauseControls::open(5, 9).positions, [0, 0]);
@@ -1563,11 +1560,15 @@ mod tests {
     #[test]
     fn a_changed_position_updates_the_right_static() {
         let mut controls = InternetPauseControls::open(1, 3);
+        let speed = InternetSlider::Speed;
+        assert_eq!((speed.display_range().min, speed.display_range().max), (1, 8));
+        assert_eq!(speed.display_value(3), 4);
+        assert_eq!(speed.position_from_display(8), 7);
         assert!(!controls.set(InternetSlider::Speed, 3));
         assert!(controls.set(InternetSlider::Speed, 7));
         assert_eq!(
-            controls.value_caption(InternetSlider::Speed).0,
-            "VERA:GameSpeed90"
+            controls.value_caption(InternetSlider::Speed).1,
+            "8"
         );
         assert!(controls.set(InternetSlider::Connection, 0));
         assert_eq!(

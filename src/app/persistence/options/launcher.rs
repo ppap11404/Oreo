@@ -26,6 +26,7 @@ use crate::ui::main_menu_dialogs::options::{
     Setting, admitted_initial_position, admitted_volume_position,
 };
 use crate::ui::shell::controller::DialogController;
+use crate::ui::shell::in_game_options_state::scroll_rate_position;
 
 /// Project the retained signed profile into the fresh native-shaped controls.
 ///
@@ -55,7 +56,7 @@ pub(crate) fn launcher_values_from_profile(
     // Off at the left end, then 2 at the first notch.
     values[S::Detail] = u8::from(profile.detail_level() != 0);
     values[S::Difficulty] = admitted_initial_position(i64::from(profile.difficulty()), 2);
-    values[S::Scroll] = admitted_initial_position(6_i64 - i64::from(profile.scroll_rate()), 6);
+    values[S::Scroll] = scroll_rate_position(profile.scroll_rate());
     // The slider's position is the stored level less the retail strength,
     // so gamemd's own bands sit at the left end.
     values[S::HouseColorStrength] = profile
@@ -526,7 +527,7 @@ mod tests {
                 "Difficulty={input}"
             );
         }
-        for (input, expected) in [(-1, 0), (0, 6), (6, 0), (7, 0)] {
+        for (input, expected) in [(-1, 0), (0, 6), (6, 0), (7, 7), (8, 0)] {
             let mut profile = RetailOptionsProfile::default();
             profile.choose_scroll_rate(input);
             assert_eq!(

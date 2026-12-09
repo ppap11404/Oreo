@@ -880,6 +880,18 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         &state.match_state.match_presentation,
         &state.settings,
     );
+    // Exact captures and replays retain their opening framing. A new game
+    // positions the whole camera at the default zoom before finding its corner.
+    let native_view = state.platform.capture.running()
+        || matches!(
+            startup,
+            crate::app::match_bootstrap::LoadingStartup::Replay { .. }
+                | crate::app::match_bootstrap::LoadingStartup::AuthoredCampaignReplay { .. }
+        );
+    crate::app::input::camera::reset_camera_for_new_scenario(
+        &mut state.match_state.input,
+        native_view,
+    );
     let (camera_x, camera_y) = crate::app::input::camera::tactical_camera_top_left(
         (
             result.scenario.camera_anchor_x,
@@ -889,7 +901,6 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         centring_height as f32,
         state.match_state.input.zoom_level,
     );
-    crate::app::input::camera::reset_camera_for_new_scenario(&mut state.match_state.input);
     state.match_state.input.cursor_visibility.reset();
     crate::app::input::camera::set_camera_position(
         &mut state.match_state.input,
