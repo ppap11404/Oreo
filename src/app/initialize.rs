@@ -445,11 +445,6 @@ impl App {
         }
         options_profile.apply_display_defaults();
         options_profile.apply_interface_defaults();
-        let profile_screen = options_profile.game_resolution().unwrap_or_else(|| {
-            crate::app::persistence::options_profile::player_launch_window_size(
-                options_load.startup_shell_screen,
-            )
-        });
         personal_rules.set_terrain_deformation(options_profile.terrain_deformation());
         personal_rules.set_superweapon_limit(i32::from(options_profile.superweapon_limit()));
         personal_rules.set_building_production_queue(options_profile.building_production_queue());
@@ -500,21 +495,40 @@ impl App {
         crate::map::source::set_mod_dir(mods.dir().map(std::path::Path::to_owned));
         // HD art can be on only when the mod brings an HD art pack.
         crate::render::hd_art::refresh_pack_available();
+        let capture = capture_dimensions.is_some();
+        let displays = match (capture, host.event_loop()) {
+            (false, Some(event_loop)) => super::display_target::current_displays_for(event_loop),
+            _ => Vec::new(),
+        };
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        if !capture
+            && options_profile.game_resolution().is_none()
+            && let Some(event_loop) = host.event_loop()
+        {
+            let monitor = super::display_target::screen_for(&displays, options_profile.display())
+                .or_else(|| event_loop.primary_monitor());
+            let resolution = super::display_target::default_game_resolution(
+                monitor.as_ref().map(|screen| screen.size()),
+            );
+            log::info!(
+                "Automatic game resolution: {}x{}",
+                resolution.width,
+                resolution.height
+            );
+            options_profile.set_default_game_resolution(resolution);
+        }
+        let profile_screen = options_profile.game_resolution().unwrap_or_else(|| {
+            crate::app::persistence::options_profile::player_launch_window_size(
+                options_load.startup_shell_screen,
+            )
+        });
         let (window_width, window_height, window_visible) =
             startup_window_projection(profile_screen, capture_dimensions);
         let window_visible = window_visible && !hidden_spawn_window;
         let startup_audio =
             StartupAudioDisposition::for_audio_enabled(startup_options.audio_enabled);
-        // The player's window has a title bar and any size they drag it to; it
-        // opens at the frontend size in logical units, so a high-DPI display
-        // shows it as large as a standard one. The menus fit whatever it gets
-        // and the match zoom follows it. A sealed capture keeps its exact,
-        // fixed, hidden physical surface.
-        let capture = capture_dimensions.is_some();
-        // A player window opens at that size on every launch, however large it
-        // was left, as gamemd's shell does (`WinMain` 006BD9B5,
-        // `RetailOptionsLoad`); VERA opens it at 1024x768 where gamemd's shell
-        // is 800x600 (`player_launch_window_size`).
+        // Game resolutions and sealed captures specify physical pixels.
+        // Hosts with no desktop game resolution keep the legacy logical size.
         let inner_size: winit::dpi::Size = if capture || options_profile.game_resolution().is_some() {
             PhysicalSize::new(window_width, window_height).into()
         } else {
@@ -526,12 +540,6 @@ impl App {
         // the surface. The saved screen is resolved here too, so full screen
         // covers it and a windowed launch opens on it; a screen that is no
         // longer attached leaves both to the system.
-        let displays = match (capture, host.event_loop()) {
-            (false, Some(event_loop)) => {
-                crate::app::display_target::current_displays_for(event_loop)
-            }
-            _ => Vec::new(),
-        };
         let fullscreen = (!capture && !hidden_spawn_window && options_profile.full_screen())
             .then(|| super::display_target::fullscreen_for(&displays, options_profile.display()));
         // A hidden run's window has a title of its own, so a second launch's

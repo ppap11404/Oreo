@@ -208,9 +208,8 @@ pub(crate) struct LaunchWindow {
     /// thread, so the choice is re-asserted over the next passes until the
     /// window is really there.
     recenter_windowed: bool,
-    /// The size a launch opens the player's window at, in logical units:
-    /// `player_launch_window_size` of gamemd's startup size
-    /// (`RetailOptionsLoad::startup_shell_screen`), 1024x768 by default. The
+    /// The effective startup width and height, including the desktop's
+    /// automatic resolution when the client leaves it on Auto. The
     /// Esc menu's Set Window Size button and Full Screen going off go back to
     /// it.
     size: ScreenSize,

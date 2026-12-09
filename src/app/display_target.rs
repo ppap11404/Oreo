@@ -109,6 +109,40 @@ pub(crate) fn screen_for(
     Some(displays[index].handle.clone())
 }
 
+/// Default game resolution from the target monitor's physical dimensions.
+#[cfg(any(test, not(any(target_arch = "wasm32", target_os = "android"))))]
+pub(crate) fn default_game_resolution(
+    monitor: Option<PhysicalSize<u32>>,
+) -> crate::app::frontend::startup_options::ScreenSize {
+    use crate::app::frontend::startup_options::ScreenSize;
+    if monitor.is_some_and(|size| size.width >= 2560 && size.height >= 1440) {
+        ScreenSize {
+            width: 2560,
+            height: 1440,
+        }
+    } else {
+        ScreenSize {
+            width: 1920,
+            height: 1080,
+        }
+    }
+}
+
+#[cfg(all(test, tests_app))]
+#[test]
+fn default_game_resolution_requires_both_monitor_dimensions() {
+    for (monitor, expected) in [
+        (Some((2560, 1440)), (2560, 1440)),
+        (Some((3840, 2160)), (2560, 1440)),
+        (Some((3440, 1080)), (1920, 1080)),
+        (Some((1920, 1440)), (1920, 1080)),
+        (None, (1920, 1080)),
+    ] {
+        let size = default_game_resolution(monitor.map(|(w, h)| PhysicalSize::new(w, h)));
+        assert_eq!((size.width, size.height), expected);
+    }
+}
+
 /// The corner that centres a window of `outer` size on the screen at `origin`,
 /// all in the desktop's physical pixels. A window larger than the screen
 /// starts at its corner instead of hanging off it, so the player can still

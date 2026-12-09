@@ -1027,6 +1027,7 @@ pub(crate) const ROWS: &[Row] = {
         // VERA's HD art switch; Display is full at 640x480.
         row!(General, List(HdLook), "HdLook"),
         row!(General, Checkbox(HdMapPreviews), "HdMapPreviews"),
+        row!(GameControls, Checkbox(PerformanceStats), "PerformanceStats"),
         // The caption is the in-game menu's own; the help retail's for the Game
         // Options speed slider.
         row!(
@@ -1054,8 +1055,8 @@ const GAME_CONTROLS: [Setting; 12] = {
         Setting::Checkbox(Check::Tooltips),
         Setting::Checkbox(Check::RightClickOrders),
         Setting::Checkbox(Check::MinimapBeacons),
-        Setting::Checkbox(Check::MouseWheelZoom),
         Setting::Checkbox(Check::LockCursor),
+        Setting::Checkbox(Check::PerformanceStats),
     ]
 };
 

@@ -1494,10 +1494,11 @@ mod tests {
             }
             for id in [
                 Check::TargetLines, Check::ShowHidden, Check::Tooltips, Check::RightClickOrders,
-                Check::MinimapBeacons, Check::MouseWheelZoom, Check::LockCursor,
+                Check::MinimapBeacons, Check::LockCursor, Check::PerformanceStats,
             ] {
                 assert!(layout.checkbox_rect(id).is_some(), "{id:?}");
             }
+            assert!(layout.checkbox_rect(Check::MouseWheelZoom).is_none());
             for (id, rect) in trackbars(&layout) {
                 assert!(trackbar_frame_slot(id.plaque_reserve() > 0, rect.w, rect.h).is_some());
             }
@@ -1528,7 +1529,6 @@ mod tests {
             Check::VSync,
             Check::HighRefreshRateInBattle,
             Check::OriginalShape,
-            Check::PerformanceStats,
         ] {
             assert!(layout.checkbox_rect(id).is_none(), "{id:?}");
         }

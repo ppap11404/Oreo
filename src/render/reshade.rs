@@ -1,9 +1,8 @@
 //! Native battlefield effects inspired by ReShade for Yuri's Revenge.
-//! DXC compiles HLSL once at startup. wgpu validates and translates SPIR-V.
+//! wgpu validates the WGSL and creates the battlefield pipelines at startup.
 
 use std::cell::RefCell;
 use std::path::Path;
-use std::process::Command;
 
 use anyhow::{Context, Result, ensure};
 use bytemuck::{Pod, Zeroable};
@@ -14,6 +13,12 @@ use super::gpu::{GpuContext, block_on};
 use super::laser::LaserDraw;
 use super::reshade_qgr::{Emission, Emitter, QgrEffects};
 use super::reshade_water::WaterRipples;
+
+const COMMON_SHADER: &str = include_str!("reshade_common.wgsl");
+
+fn shader_source(body: &str) -> String {
+    format!("{COMMON_SHADER}\n{body}")
+}
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -50,19 +55,12 @@ pub(crate) enum Stage {
 impl Effects {
     pub(crate) fn load(gpu: &GpuContext) -> Option<Self> {
         let preset = std::env::var_os("VERA20K_RESHADE").is_some_and(|value| value == "1");
-        let custom = std::env::var_os("VERA20K_RESHADE_HLSL").filter(|value| !value.is_empty());
+        let custom = std::env::var_os("VERA20K_RESHADE_WGSL").filter(|value| !value.is_empty());
         let qgr = QgrEffects::requested();
         if !preset && custom.is_none() && !qgr {
             return None;
         }
-        let compiler = std::env::var_os("VERA20K_DXC").unwrap_or_else(|| "dxc".into());
-        match Self::new(
-            gpu,
-            Path::new(&compiler),
-            preset,
-            custom.as_deref().map(Path::new),
-            qgr,
-        ) {
+        match Self::new(gpu, preset, custom.as_deref().map(Path::new), qgr) {
             Ok(effects) => Some(effects),
             Err(error) => {
                 log::warn!("ReShade effects disabled: {error:#}");
@@ -71,23 +69,7 @@ impl Effects {
         }
     }
 
-    fn new(
-        gpu: &GpuContext,
-        compiler: &Path,
-        preset: bool,
-        custom: Option<&Path>,
-        qgr: bool,
-    ) -> Result<Self> {
-        let stage_dir = tempfile::tempdir().context("create HLSL compilation directory")?;
-        let dir = stage_dir.path();
-        std::fs::write(
-            dir.join("vera_reshade.hlsli"),
-            include_str!("reshade.hlsli"),
-        )?;
-        let builtin = dir.join("preset.hlsl");
-        if preset {
-            std::fs::write(&builtin, include_str!("reshade_preset.hlsl"))?;
-        }
+    fn new(gpu: &GpuContext, preset: bool, custom: Option<&Path>, qgr: bool) -> Result<Self> {
         let device = gpu.device();
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("ReShade"),
@@ -127,39 +109,45 @@ impl Effects {
         });
         let vertex = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("ReShade quad"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("reshade_quad.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(
+                shader_source(include_str!("reshade_quad.wgsl")).into(),
+            ),
         });
-        let load =
-            |source: &Path, entry| match compile(compiler, dir, source, entry).and_then(|code| {
-                create_pipeline(
-                    device,
-                    gpu.surface_format(),
-                    &pipeline_layout,
-                    &vertex,
-                    &code,
-                    entry,
-                )
-            }) {
-                Ok(pipeline) => {
-                    log::info!("ReShade HLSL: loaded {} ({entry})", source.display());
-                    Some(pipeline)
-                }
-                Err(error) => {
-                    log::warn!("ReShade HLSL: {} ({entry}): {error:#}", source.display());
-                    None
-                }
-            };
+        let load = |source: &str, entry| {
+            create_pipeline(
+                device,
+                gpu.surface_format(),
+                &pipeline_layout,
+                &vertex,
+                source,
+                entry,
+            )
+        };
         let water = preset
             .then(|| {
-                WaterRipples::load(gpu, compiler, dir, &layout, &vertex)
-                    .map_err(|error| log::warn!("ReShade water ripples disabled: {error:#}"))
+                WaterRipples::load(gpu, &layout, &vertex)
+                    .inspect_err(|error| log::warn!("ReShade water ripples disabled: {error:#}"))
                     .ok()
             })
             .flatten();
-        let laser = preset.then(|| load(&builtin, "BlitLaser")).flatten();
-        let custom = custom.and_then(|source| load(source, "main"));
+        let laser = preset
+            .then(|| {
+                load(include_str!("reshade_preset.wgsl"), "BlitLaser")
+                    .inspect(|_| log::info!("ReShade WGSL: loaded BlitLaser"))
+                    .inspect_err(|error| log::warn!("ReShade WGSL BlitLaser: {error:#}"))
+                    .ok()
+            })
+            .flatten();
+        let custom = custom.and_then(|path| {
+            std::fs::read_to_string(path)
+                .context("read WGSL source")
+                .and_then(|source| load(&source, "main"))
+                .inspect(|_| log::info!("ReShade WGSL: loaded {} (main)", path.display()))
+                .inspect_err(|error| log::warn!("ReShade WGSL: {}: {error:#}", path.display()))
+                .ok()
+        });
         let qgr = qgr
-            .then(|| QgrEffects::load(gpu, compiler, dir, &layout, &vertex))
+            .then(|| QgrEffects::load(gpu, &layout, &vertex))
             .flatten();
         ensure!(
             water.is_some() || laser.is_some() || custom.is_some() || qgr.is_some(),
@@ -346,59 +334,18 @@ pub(super) fn quad_buffer(device: &wgpu::Device, quads: &[Quad]) -> wgpu::Buffer
     })
 }
 
-pub(super) fn compile(compiler: &Path, dir: &Path, source: &Path, entry: &str) -> Result<Vec<u8>> {
-    let artifact = dir.join(format!("{entry}.spv"));
-    let mut command = Command::new(compiler);
-    command
-        .args([
-            "-spirv",
-            "-fspv-target-env=vulkan1.1",
-            "-T",
-            "ps_6_0",
-            "-E",
-            entry,
-            "-I",
-        ])
-        .arg(dir)
-        .arg("-Fo")
-        .arg(&artifact)
-        .arg(source);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    }
-    let output = command
-        .output()
-        .with_context(|| format!("start {}", compiler.display()))?;
-    ensure!(
-        output.status.success(),
-        "DXC returned {}: {}",
-        output.status,
-        String::from_utf8_lossy(&output.stderr).trim()
-    );
-    let code = std::fs::read(artifact)?;
-    ensure!(
-        code.len() >= 20
-            && code.len().is_multiple_of(4)
-            && code.starts_with(&[0x03, 0x02, 0x23, 0x07]),
-        "DXC output is not SPIR-V"
-    );
-    Ok(code)
-}
-
 pub(super) fn create_pipeline(
     device: &wgpu::Device,
     format: wgpu::TextureFormat,
     layout: &wgpu::PipelineLayout,
     vertex: &wgpu::ShaderModule,
-    code: &[u8],
+    source: &str,
     entry: &str,
 ) -> Result<wgpu::RenderPipeline> {
     let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let fragment = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some(entry),
-        source: wgpu::util::make_spirv(code),
+        source: wgpu::ShaderSource::Wgsl(shader_source(source).into()),
     });
     let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(entry),
@@ -478,5 +425,62 @@ pub(crate) fn custom_quad(viewport: [u32; 4]) -> Quad {
         bounds: viewport.map(|value| value as f32),
         args: [0.0; 4],
         params: [0.0; 4],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::shader_source;
+
+    #[test]
+    fn wgsl_battlefield_entries_validate() {
+        let guide = include_str!("../../docs/zh-CN/reshade-wgsl.md");
+        let (_, sample) = guide.split_once("~~~wgsl").expect("WGSL example");
+        let (sample, _) = sample.split_once("~~~").expect("end of WGSL example");
+        for (body, entries) in [
+            (include_str!("reshade_quad.wgsl"), &["main"][..]),
+            (include_str!("reshade_preset.wgsl"), &["BlitLaser"][..]),
+            (
+                concat!(
+                    include_str!("reshade_water_mask.wgsl"),
+                    include_str!("reshade_water.wgsl")
+                ),
+                &["WaterRippleHorizontal", "WaterRippleVertical"][..],
+            ),
+            (
+                include_str!("reshade_qgr.wgsl"),
+                &[
+                    "CloudMapMag",
+                    "IndexedEmit",
+                    "BloomHorizontal",
+                    "BloomVertical",
+                    "IndexedNeoBloom",
+                ][..],
+            ),
+            (
+                concat!(
+                    include_str!("reshade_water_mask.wgsl"),
+                    include_str!("reshade_qgr_water.wgsl")
+                ),
+                &["QgrWaterHorizontal", "QgrWaterVertical"][..],
+            ),
+            (sample, &["main"][..]),
+        ] {
+            let source = shader_source(body);
+            let module = naga::front::wgsl::parse_str(&source)
+                .unwrap_or_else(|error| panic!("{}", error.emit_to_string(&source)));
+            naga::valid::Validator::new(
+                naga::valid::ValidationFlags::all(),
+                naga::valid::Capabilities::empty(),
+            )
+            .validate(&module)
+            .unwrap_or_else(|error| panic!("{}: {error:#}", entries[0]));
+            let actual: Vec<_> = module
+                .entry_points
+                .iter()
+                .map(|entry| entry.name.as_str())
+                .collect();
+            assert_eq!(actual, entries);
+        }
     }
 }

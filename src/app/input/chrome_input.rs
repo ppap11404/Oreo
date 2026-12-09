@@ -1320,7 +1320,7 @@ pub(crate) fn scroll_sidebar(
     let (down, amount) = match input {
         SidebarScroll::Arrow(down) => (down, visible_rows),
         SidebarScroll::ObserverWheel(lines) => {
-            if settings.mouse_wheel_zoom()
+            if crate::app::input::camera::wheel_zoom_enabled(match_state, settings)
                 && crate::app::input::camera::cursor_over_battlefield(
                     platform,
                     renderer,

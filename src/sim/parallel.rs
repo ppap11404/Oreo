@@ -210,7 +210,8 @@ pub fn worker_pool() -> rayon::ThreadPoolBuilder {
 pub fn start_worker_pool() {
     static STARTED: std::sync::Once = std::sync::Once::new();
     STARTED.call_once(|| {
-        if let Err(error) = worker_pool().build_global() {
+        let workers = std::thread::available_parallelism().map_or(1, usize::from);
+        if let Err(error) = worker_pool().num_threads(workers).build_global() {
             log::warn!("The worker pool keeps rayon's default stack: {error}");
         }
     });

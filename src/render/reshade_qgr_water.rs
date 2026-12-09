@@ -5,7 +5,7 @@ use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
 
 use super::gpu::GpuContext;
-use super::reshade::{compile, create_pipeline};
+use super::reshade::create_pipeline;
 use crate::rules::ini_parser::IniFile;
 
 pub(super) const INTERMEDIATE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -65,7 +65,11 @@ impl Preset {
             spec: [
                 scalar("water_reflection_coeff", 0.0, 5.0)?,
                 scalar("water_spec_coeff", 0.0, 3.0)?,
-                if super::shore_depth::enabled() { 1.0 } else { 0.0 },
+                if super::shore_depth::enabled() {
+                    1.0
+                } else {
+                    0.0
+                },
                 0.0,
             ],
         };
@@ -85,8 +89,6 @@ impl Preset {
 impl QgrWater {
     pub(super) fn load(
         gpu: &GpuContext,
-        compiler: &Path,
-        dir: &Path,
         root: &Path,
         frame: &wgpu::BindGroupLayout,
         mask: &wgpu::BindGroupLayout,
@@ -177,15 +179,16 @@ impl QgrWater {
             bind_group_layouts: &[Some(frame), Some(mask), Some(&layout)],
             immediate_size: 0,
         });
-        let source = dir.join("qgr_water.hlsl");
-        std::fs::write(&source, include_str!("reshade_qgr_water.hlsl"))?;
+        let source = concat!(
+            include_str!("reshade_water_mask.wgsl"),
+            include_str!("reshade_qgr_water.wgsl"),
+        );
         let load = |entry, target| {
-            let code = compile(compiler, dir, &source, entry)?;
-            create_pipeline(device, target, &pipeline_layout, vertex, &code, entry)
+            create_pipeline(device, target, &pipeline_layout, vertex, source, entry)
         };
         let horizontal = load("QgrWaterHorizontal", INTERMEDIATE_FORMAT)?;
         let vertical = load("QgrWaterVertical", format)?;
-        log::info!("ReShade HLSL: loaded QgrWaterHorizontal and QgrWaterVertical");
+        log::info!("ReShade WGSL: loaded QgrWaterHorizontal and QgrWaterVertical");
         Ok(Self {
             horizontal,
             vertical,
