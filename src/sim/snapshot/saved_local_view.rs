@@ -115,7 +115,7 @@ pub struct SavedLocalView {
     /// replacing an initialized display with the simulation's wallet balance.
     credits_counter: Option<i32>,
     /// Local Cell104/108/10A value history. Anim+FC remains in its existing
-    /// snapshot envelope, and process ColorScheme cache state is not saved.
+    /// snapshot envelope. The optional palette footer supplies the normal RGB.
     lighting: Option<crate::map::lighting::SavedCellLighting>,
 }
 
@@ -273,6 +273,42 @@ impl SavedLocalView {
 
     pub fn set_lighting(&mut self, lighting: crate::map::lighting::SavedCellLighting) {
         self.lighting = Some(lighting);
+    }
+
+    /// Optional local metadata follows the audited snapshot body so existing
+    /// readers can still open the save and older files need no conversion.
+    const NORMAL_RGB_FOOTER: [u8; 8] = *b"VERARGB1";
+
+    pub(super) fn write_palette_footer(&self, bytes: &mut Vec<u8>) {
+        if let Some(rgb) = self
+            .lighting
+            .as_ref()
+            .and_then(|value| value.normal_scheme_rgb)
+        {
+            bytes.extend(Self::NORMAL_RGB_FOOTER);
+            for channel in rgb {
+                bytes.extend(channel.to_le_bytes());
+            }
+        }
+    }
+
+    pub(super) fn read_palette_footer(&mut self, bytes: &[u8]) {
+        let Some(lighting) = self.lighting.as_mut() else {
+            return;
+        };
+        let Some(footer) = bytes.last_chunk::<20>() else {
+            return;
+        };
+        if !footer.starts_with(&Self::NORMAL_RGB_FOOTER) {
+            return;
+        }
+        let rgb = std::array::from_fn(|channel| {
+            let start = 8 + 4 * channel;
+            i32::from_le_bytes(footer[start..start + 4].try_into().unwrap())
+        });
+        if rgb.iter().all(|value| (0..=2000).contains(value)) {
+            lighting.normal_scheme_rgb = Some(rgb);
+        }
     }
 
     pub fn take_lighting(&mut self) -> Option<crate::map::lighting::SavedCellLighting> {

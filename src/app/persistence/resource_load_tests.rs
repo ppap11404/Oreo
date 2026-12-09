@@ -1095,6 +1095,17 @@ fn saved_local_lighting_projects_pending_history_and_rejects_invalid_cells_body(
         .unwrap();
     assert_eq!(prepared.lighting, saved);
     assert_eq!(prepared.scheme_normal_rgb, [1200, 800, 600]);
+    let cold_lights = MatchLighting::default();
+    let cold_view = SavedGamePreparationView {
+        current_simulation: None,
+        lighting: &cold_lights,
+        ..view
+    };
+    let cold = save
+        .assets
+        .prepare_saved_load(|assets| PreparedSavedGame::prepare_resources(&bytes, &cold_view, assets))
+        .unwrap();
+    assert_eq!(cold.scheme_normal_rgb, [1200, 800, 600]);
     let incoming = &prepared.world.simulation;
     assert_eq!(
         incoming.session().lighting().selected_profile(),

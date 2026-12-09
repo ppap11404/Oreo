@@ -870,7 +870,11 @@ impl GameSnapshot {
             }),
             manager_stores: ManagerStoresRef::capture(sim),
         };
-        save_codec::serialize(&snapshot)
+        let mut bytes = save_codec::serialize(&snapshot)?;
+        if let Some(view) = local_view {
+            view.write_palette_footer(&mut bytes);
+        }
+        Ok(bytes)
     }
 
     /// Serialize a headless save with metadata owned by the active session.
@@ -1160,6 +1164,9 @@ impl GameSnapshot {
         let _ = Self::read_header(bytes)?;
         crate::sim::game_entity::clear_legacy_bomb_decode();
         let mut snapshot: GameSnapshot = save_codec::deserialize(bytes)?;
+        if let Some(view) = snapshot.local_view.as_mut() {
+            view.read_palette_footer(bytes);
+        }
         snapshot.install_manager_stores();
         Ok(snapshot)
     }
@@ -1275,6 +1282,9 @@ impl GameSnapshot {
     fn deserialize_admitted(bytes: &[u8]) -> Result<GameSnapshot, SnapshotError> {
         crate::sim::game_entity::clear_legacy_bomb_decode();
         let mut snapshot: GameSnapshot = save_codec::deserialize(bytes)?;
+        if let Some(view) = snapshot.local_view.as_mut() {
+            view.read_palette_footer(bytes);
+        }
         Self::validate_admitted(&mut snapshot)?;
         snapshot.install_manager_stores();
         Ok(snapshot)

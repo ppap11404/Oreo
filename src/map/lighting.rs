@@ -402,6 +402,9 @@ pub struct SavedCellLighting {
     /// Allocation coordinate, retained104 normalization, signed108 additive,
     /// and10A top. Post-load refresh replaces top only for iterator members.
     pub cells: Vec<((u16, u16), i32, i32, i32)>,
+    /// The normal ColorScheme RGB from the snapshot's optional palette footer.
+    #[serde(skip)]
+    pub normal_scheme_rgb: Option<LightRgbKey>,
 }
 
 impl CellLightGrid {
@@ -449,7 +452,10 @@ impl CellLightGrid {
             })
             .collect();
         cells.sort_by_key(|row| row.0);
-        SavedCellLighting { cells }
+        SavedCellLighting {
+            cells,
+            normal_scheme_rgb: Some(self.color_scheme_normal_rgb()),
+        }
     }
 
     /// The app validates allocation and scalars before staging this on its
