@@ -1632,7 +1632,7 @@ impl GameEntity {
         object: &crate::rules::object_type::ObjectType,
         now: i32,
         ares: bool,
-    ) -> Result<(), String> {
+    ) -> Result<Option<i32>, String> {
         if !object.mobile_fire {
             let moving = crate::sim::movement::motion_query::is_moving(self).ok_or_else(|| {
                 "Unit Reload736CA0 requires ILocomotion+10 (E_POINTER)".to_owned()
@@ -1644,8 +1644,7 @@ impl GameEntity {
                     .start(now, remaining.wrapping_add(1));
             }
         }
-        self.reload_techno_ammo(object, now, ares);
-        Ok(())
+        Ok(self.reload_techno_ammo(object, now, ares))
     }
 
     /// Whether [`Self::reload_unit_ammo`] can change anything at `now`, or
@@ -1684,24 +1683,25 @@ impl GameEntity {
         object: &crate::rules::object_type::ObjectType,
         now: i32,
         ares: bool,
-    ) {
-        if self.techno_ammo_reloads(object, now) {
-            let ammo = self.ammo_mut().unwrap();
-            let before = ammo.current();
-            if ares {
-                ammo.reload_rounds(
-                    object.techno_combat().ammo().reload_amount(ammo.current()),
-                    object.ammo,
-                );
-                let after = ammo.current();
-                self.reset_burst_on_ammo_weapon_change(object, before, after);
-            } else {
-                ammo.reload_round();
-            }
-            // Foot/Unit Mark(2)4D3780 returns immediately, before any
-            // callback or spatial write. No redraw event is synthesized.
-            self.start_reloading_ammo(object, now);
+    ) -> Option<i32> {
+        if !self.techno_ammo_reloads(object, now) {
+            return None;
         }
+        let ammo = self.ammo_mut().unwrap();
+        let before = ammo.current();
+        if ares {
+            ammo.reload_rounds(
+                object.techno_combat().ammo().reload_amount(before),
+                object.ammo,
+            );
+        } else {
+            ammo.reload_round();
+        }
+        let after = ammo.current();
+        // Foot/Unit Mark(2)4D3780 returns immediately, before any
+        // callback or spatial write. No redraw event is synthesized.
+        self.start_reloading_ammo(object, now);
+        self.ammo_at_weapon_threshold_change(object, ares, before, after)
     }
 
     pub(crate) fn spend_weapon_ammo(
@@ -1709,30 +1709,29 @@ impl GameEntity {
         cost: i32,
         object: &crate::rules::object_type::ObjectType,
         ares: bool,
-    ) {
-        let Some(ammo) = self.ammo_mut() else {
-            return;
-        };
+    ) -> Option<i32> {
+        let ammo = self.ammo_mut()?;
         let before = ammo.current();
         ammo.decrease_by(cost);
         let after = ammo.current();
-        if ares {
-            self.reset_burst_on_ammo_weapon_change(object, before, after);
-        }
+        self.ammo_at_weapon_threshold_change(object, ares, before, after)
     }
 
-    fn reset_burst_on_ammo_weapon_change(
-        &mut self,
+    /// Return the earlier ammo count only when the live burst may need to
+    /// restart. The firing owner resolves both weapon slots against the target.
+    fn ammo_at_weapon_threshold_change(
+        &self,
         object: &crate::rules::object_type::ObjectType,
+        ares: bool,
         before: i32,
         after: i32,
-    ) {
+    ) -> Option<i32> {
         let selection = object.techno_combat().ammo();
-        if object.ammo >= 0
-            && selection.no_ammo_weapon(before) != selection.no_ammo_weapon(after)
-        {
-            self.seldom.weapon_burst.reset();
-        }
+        (ares
+            && object.ammo >= 0
+            && self.seldom.weapon_burst.index() != 0
+            && selection.no_ammo_weapon(before) != selection.no_ammo_weapon(after))
+        .then_some(before)
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -3543,7 +3542,7 @@ mod tests {
             let mut ammo = TechnoAmmo::new(5);
             ammo.set_current_for_test(from);
             entity.install_ammo_for_test(Some(ammo));
-            entity.reload_techno_ammo(object, 0, rules.ares());
+            let _ = entity.reload_techno_ammo(object, 0, rules.ares());
             entity.ammo().unwrap().current()
         };
         assert_eq!(
@@ -3554,31 +3553,53 @@ mod tests {
     }
 
     #[test]
-    fn ares_ammo_switch_starts_a_new_burst_in_either_direction() {
+    fn ares_ammo_switch_restarts_a_burst_only_when_the_weapon_slot_changes() {
+        use crate::sim::combat::{TargetKind, world_fire::reconcile_ammo_weapon_burst};
+
         let _ares = crate::rules::ares_switch::read_ares_way(true);
         let rules = crate::rules::ruleset::RuleSet::from_ini(
-            &crate::rules::ini_parser::IniFile::from_str(
-                "[VehicleTypes]\n0=TEST\n[TEST]\nAmmo=2\nReload=15\nNoAmmoWeapon=1\n",
+            &crate::sim::arena_fixture::clear_ground_ini(
+                "[VehicleTypes]\n0=TEST\n1=SOFT\n2=WOOD\n\
+                 [TEST]\nStrength=100\nAmmo=2\nReload=15\nNoAmmoWeapon=1\nPrimary=Gun\nSecondary=Spare\n\
+                 [SOFT]\nStrength=100\nArmor=none\n[WOOD]\nStrength=100\nArmor=wood\n\
+                 [Gun]\nDamage=10\nProjectile=Shell\nWarhead=GunWH\n\
+                 [Spare]\nDamage=10\nProjectile=Shell\nWarhead=SpareWH\n\
+                 [Shell]\nAG=yes\n[Warheads]\n0=GunWH\n1=SpareWH\n\
+                 [GunWH]\nVerses=100%,100%,100%,100%,100%,100%,0%,100%,100%,100%,100%\n\
+                 [SpareWH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
             ),
         )
         .unwrap();
         let kind = rules.object("TEST").unwrap();
-        let mut unit = GameEntity::test_default(1, "TEST", "Americans", 10, 20);
-        unit.install_ammo_for_test(Some(TechnoAmmo::new(2)));
-        unit.seldom.weapon_burst.advance();
+        for (name, firing_slot, remaining_burst) in [("SOFT", 0, 0), ("WOOD", 1, 1)] {
+            let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
+            let id = sim.spawn_object("TEST", "Americans", 6, 6, 0, &rules).unwrap();
+            let target = sim.spawn_object(name, "Russians", 9, 6, 0, &rules).unwrap();
+            let target = TargetKind::Entity(target);
+            let entity = sim.substrate.entities.get_mut(id).unwrap();
+            entity.attack_target.set_for_test(Some(target));
+            entity.install_ammo_for_test(Some(TechnoAmmo::new(2)));
+            entity.seldom.weapon_burst.advance();
 
-        unit.spend_weapon_ammo(1, kind, rules.ares());
-        assert_eq!(unit.seldom.weapon_burst.index(), 1);
-        unit.spend_weapon_ammo(1, kind, rules.ares());
-        assert_eq!(unit.ammo().unwrap().current(), 0);
-        assert_eq!(unit.seldom.weapon_burst.index(), 0);
+            assert_eq!(entity.spend_weapon_ammo(1, kind, rules.ares()), None);
+            let before = entity.spend_weapon_ammo(1, kind, rules.ares()).unwrap();
+            assert_eq!(entity.ammo().unwrap().current(), 0);
+            reconcile_ammo_weapon_burst(&mut sim, &rules, id, before, Some((target, firing_slot)));
+            let entity = sim.substrate.entities.get_mut(id).unwrap();
+            assert_eq!(entity.seldom.weapon_burst.index(), remaining_burst, "after firing at {name}");
+            entity.seldom.weapon_burst.reset();
+            entity.seldom.weapon_burst.advance();
 
-        unit.seldom.weapon_burst.advance();
-        unit.spend_weapon_ammo(0, kind, rules.ares());
-        assert_eq!(unit.seldom.weapon_burst.index(), 1);
-        unit.reload_techno_ammo(kind, 0, rules.ares());
-        assert_eq!(unit.ammo().unwrap().current(), 1);
-        assert_eq!(unit.seldom.weapon_burst.index(), 0);
+            assert_eq!(entity.spend_weapon_ammo(0, kind, rules.ares()), None);
+            let before = entity.reload_techno_ammo(kind, 0, rules.ares()).unwrap();
+            assert_eq!(entity.ammo().unwrap().current(), 1);
+            reconcile_ammo_weapon_burst(&mut sim, &rules, id, before, None);
+            assert_eq!(
+                sim.entities().get(id).unwrap().seldom.weapon_burst.index(),
+                remaining_burst,
+                "after reloading against {name}"
+            );
+        }
     }
 
     /// StartReloading6FB080's `Reload + ReloadIncrement * q * q` with `q` the

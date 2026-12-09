@@ -2403,8 +2403,12 @@ impl Simulation {
                 && entity.is_object_alive()
                 && !entity.lifecycle.in_limbo()
                 && let Some(obj) = sim.interner.object_type(entity.type_ref(), rules)
+                && let Some(previous_ammo) =
+                    entity.reload_techno_ammo(obj, sim.session.binary_frame() as i32, rules.ares())
             {
-                entity.reload_techno_ammo(obj, sim.session.binary_frame() as i32, rules.ares());
+                crate::sim::combat::world_fire::reconcile_ammo_weapon_burst(
+                    sim, rules, stable_id, previous_ammo, None,
+                );
             }
             //51BCA4..51BDCF follows the entire FootAI, including Process and
             // its tails. A successful Scatter invokes Process a second time
@@ -2525,7 +2529,7 @@ impl Simulation {
                         .is_some_and(|obj| entity.reload_unit_ammo_writes(obj, now))
             }) && let Some(obj) = sim.interner.object_type(entity.type_ref(), rules)
             {
-                entity
+                let previous_ammo = entity
                     .reload_unit_ammo(obj, sim.session.binary_frame() as i32, rules.ares())
                     .map_err(|cause| super::FrameAdvanceError {
                         tick: sim.session.tick(),
@@ -2533,6 +2537,11 @@ impl Simulation {
                         entity_id: stable_id,
                         cause,
                     })?;
+                if let Some(previous_ammo) = previous_ammo {
+                    crate::sim::combat::world_fire::reconcile_ammo_weapon_burst(
+                        sim, rules, stable_id, previous_ammo, None,
+                    );
+                }
             }
             object_ai_post_movement_promote_one(
                 &mut sim.substrate,

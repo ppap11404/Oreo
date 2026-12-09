@@ -3514,9 +3514,6 @@ mod mind_control_pip_tests;
 #[cfg(all(test, tests_app_presentation))]
 mod tests {
     /// RA2's PIPS2.SHP lacks the magenta pip YR inserts at frame 12, so the
-    /// filled Ammo magazine sits one slot earlier than in YR. Using YR's 13
-    /// on RA2's strip selects the dark empty magazine and a loaded aircraft
-    /// shows no pips.
     #[test]
     fn wrapped_ammo_keeps_empty_slots_and_stacks_rounds_in_native_frame_order() {
         let frames = |wrap, capacity, ammo| {
@@ -3530,6 +3527,8 @@ mod tests {
         assert!(frames(-1, 9, 7).is_empty());
     }
 
+    /// A filled Ammo magazine sits one slot earlier in RA2 than in YR.
+    /// Using YR's frame 13 selects the empty magazine on the RA2 strip.
     #[test]
     fn stock_ammo_pip_frame_tracks_the_ra2_strip() {
         assert_eq!(

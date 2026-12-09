@@ -71,6 +71,57 @@ use crate::sim::world::{FrameEffects, Simulation};
 #[path = "aircraft_release.rs"]
 mod aircraft_release;
 
+/// Recheck the target's weapon eligibility after crossing NoAmmoAmount.
+/// FireAt knows the actual previous slot. Reload asks the same selector with
+/// the old ammo count and with the newly committed one.
+pub(crate) fn reconcile_ammo_weapon_burst(
+    world: &mut Simulation,
+    rules: &RuleSet,
+    id: u64,
+    previous_ammo: i32,
+    fired: Option<(TargetKind, i32)>,
+) {
+    let Some(entity) = world.substrate.entities.get(id) else {
+        return;
+    };
+    let Some(object) = world.interner.object_type(entity.type_ref(), rules) else {
+        return;
+    };
+    let Some(target) = fired.map(|(target, _)| target).or_else(|| entity.attack_target.target())
+    else {
+        return;
+    };
+    let facts = combat_weapon::attacker_facts(entity, object);
+    let cells = world
+        .map
+        .resolved_terrain
+        .as_ref()
+        .map(crate::map::resolved_terrain::NativeCellQuery::isolated);
+    let select = |ammo| {
+        combat_weapon::select_weapon_index_against_in_query(
+            rules,
+            entity,
+            object,
+            &combat_weapon::AttackerFacts { ammo, ..facts },
+            Some(&target),
+            &world.substrate.entities,
+            &world.terrain_objects,
+            world.map.overlay_grid.as_ref(),
+            world.session.binary_frame(),
+            &world.interner,
+            cells.as_ref(),
+            Some(&world.house_alliances),
+        )
+    };
+    let previous_slot = fired.map(|(_, slot)| slot).or_else(|| select(previous_ammo));
+    if let (Some(previous_slot), Some(next_slot)) = (previous_slot, select(facts.ammo))
+        && previous_slot != next_slot
+        && let Some(entity) = world.substrate.entities.get_mut(id)
+    {
+        entity.seldom.weapon_burst.reset();
+    }
+}
+
 /// FireAt6FF4CC..6FF647 has one exclusive effect ladder. Sonic's earlier
 /// Wave creation is independent; these flags select the later alternative.
 /// Retail's only `IsRadEruption=` key, on `RadEruptionWeapon`, is `no`, so
@@ -3162,8 +3213,15 @@ pub(super) fn emit_admitted_fire(
     // Aircraft's override is RET41B900; release/dock retain their own writes.
     if let Some(entity) = world.substrate.entities.get_mut(snap.stable_id)
         && entity.category() != EntityCategory::Aircraft
+        && let Some(previous_ammo) = entity.spend_weapon_ammo(weapon.ammo_cost(), obj, rules.ares())
     {
-        entity.spend_weapon_ammo(weapon.ammo_cost(), obj, rules.ares());
+        reconcile_ammo_weapon_burst(
+            world,
+            rules,
+            snap.stable_id,
+            previous_ammo,
+            Some((snap.target, selected.index)),
+        );
     }
     // `0x006FF66C`, after DecreaseAmmo (`0x006FF656`): RevealOnFire.
     reveal_on_fire(
