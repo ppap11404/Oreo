@@ -1580,7 +1580,7 @@ pub(crate) fn self_heal_pip(
 // handle from `DAT_00AC147C` (PIPS.SHP) to `DAT_00AC1480` (PIPS2.SHP) at
 // 0x00709AEF for every non-building.
 //
-// * **Wrapped ammo pips**,70A421..4E6: PipWrap!=0 selects signed-division
+// * **Wrapped ammo pips**,70A421..4E6: positive PipWrap selects signed-division
 //   stacks and other frames. Stock ORCA retains PipWrap0 and uses the common
 //   strip below. The wrapped configuration is dormant in the stock Ammo types,
 //   not proven unreachable. Passenger fractional/mixed sizes and other
@@ -2858,6 +2858,19 @@ struct ScalePipRows {
 /// drops its row, as an overfull one does.
 const PIP_ROW_LIMIT: usize = 256;
 
+/// DrawPipScale's wrapped Ammo row (0x70A421..0x70A4E6). Frame 14 is
+/// empty, and frames 15 and up show how many rounds are stacked in a slot.
+fn wrapped_ammo_pips(wrap: i32, capacity: i32, ammo: i32) -> impl Iterator<Item = ScalePipDraw> {
+    let slots = wrap.max(0).min(PIP_ROW_LIMIT as i32);
+    let wrap = i64::from(wrap.max(1));
+    let tiers = i64::from(capacity.max(0)) / wrap;
+    (0..slots).map(move |slot| {
+        let rounds = (i64::from(ammo) - i64::from(slot)).max(0);
+        let layers = ((rounds + wrap - 1) / wrap).min(tiers);
+        ScalePipDraw { slot: slot as usize, frame: 14 + layers as usize, lift: -3 }
+    })
+}
+
 /// PIPS2's infantry/unit filler count: the draw owner loads current Type+380
 /// Size, subtracts 1.0 in x87, then calls FTOL and consumes positive results.
 pub(super) fn passenger_pip_filler_count(size: f64) -> i32 {
@@ -3132,11 +3145,15 @@ fn scale_pip_rows(
         //PIPS2 frame13 arm. Iterate GetPipMax slots but draw only positive
         //fill; depleted Ammo emits no empty outline. Draw flags600/noA/Z
         //are owned by the existing per-parent scale replay.
-        //Nonzero PipWrap70A421..4E6 remains a separate dormant configuration.
         // RESIDUAL (dormant, no retail building has PipScale=Ammo): 0x0070A3E3
         // draws frame 13 from PIPS2 for buildings too; VERA's building row
         // draws it from PIPS.
         if object.pip_wrap() != 0 {
+            pips.extend(wrapped_ammo_pips(
+                object.pip_wrap(),
+                object.pip_max(rules),
+                entity.ammo().map_or(0, |ammo| ammo.current()),
+            ));
             return rows;
         }
         let filled = entity
@@ -3500,6 +3517,19 @@ mod tests {
     /// filled Ammo magazine sits one slot earlier than in YR. Using YR's 13
     /// on RA2's strip selects the dark empty magazine and a loaded aircraft
     /// shows no pips.
+    #[test]
+    fn wrapped_ammo_keeps_empty_slots_and_stacks_rounds_in_native_frame_order() {
+        let frames = |wrap, capacity, ammo| {
+            super::wrapped_ammo_pips(wrap, capacity, ammo)
+                .map(|pip| (pip.slot, pip.frame, pip.lift))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(frames(1, 1, 0), [(0, 14, -3)]);
+        assert_eq!(frames(1, 1, 1), [(0, 15, -3)]);
+        assert_eq!(frames(3, 9, 7), [(0, 17, -3), (1, 16, -3), (2, 16, -3)]);
+        assert!(frames(-1, 9, 7).is_empty());
+    }
+
     #[test]
     fn stock_ammo_pip_frame_tracks_the_ra2_strip() {
         assert_eq!(

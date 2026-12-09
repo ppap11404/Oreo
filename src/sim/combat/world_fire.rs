@@ -3162,9 +3162,8 @@ pub(super) fn emit_admitted_fire(
     // Aircraft's override is RET41B900; release/dock retain their own writes.
     if let Some(entity) = world.substrate.entities.get_mut(snap.stable_id)
         && entity.category() != EntityCategory::Aircraft
-        && let Some(ammo) = entity.ammo_mut()
     {
-        ammo.decrease_by(weapon.ammo_cost());
+        entity.spend_weapon_ammo(weapon.ammo_cost(), obj, rules.ares());
     }
     // `0x006FF66C`, after DecreaseAmmo (`0x006FF656`): RevealOnFire.
     reveal_on_fire(

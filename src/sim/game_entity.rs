@@ -1687,17 +1687,51 @@ impl GameEntity {
     ) {
         if self.techno_ammo_reloads(object, now) {
             let ammo = self.ammo_mut().unwrap();
+            let before = ammo.current();
             if ares {
                 ammo.reload_rounds(
                     object.techno_combat().ammo().reload_amount(ammo.current()),
                     object.ammo,
                 );
+                let after = ammo.current();
+                self.reset_burst_on_ammo_weapon_change(object, before, after);
             } else {
                 ammo.reload_round();
             }
             // Foot/Unit Mark(2)4D3780 returns immediately, before any
             // callback or spatial write. No redraw event is synthesized.
             self.start_reloading_ammo(object, now);
+        }
+    }
+
+    pub(crate) fn spend_weapon_ammo(
+        &mut self,
+        cost: i32,
+        object: &crate::rules::object_type::ObjectType,
+        ares: bool,
+    ) {
+        let Some(ammo) = self.ammo_mut() else {
+            return;
+        };
+        let before = ammo.current();
+        ammo.decrease_by(cost);
+        let after = ammo.current();
+        if ares {
+            self.reset_burst_on_ammo_weapon_change(object, before, after);
+        }
+    }
+
+    fn reset_burst_on_ammo_weapon_change(
+        &mut self,
+        object: &crate::rules::object_type::ObjectType,
+        before: i32,
+        after: i32,
+    ) {
+        let selection = object.techno_combat().ammo();
+        if object.ammo >= 0
+            && selection.no_ammo_weapon(before) != selection.no_ammo_weapon(after)
+        {
+            self.seldom.weapon_burst.reset();
         }
     }
 
@@ -3517,6 +3551,34 @@ mod tests {
             (4, 3, 5)
         );
         assert_eq!((reload("DRAIN", 4), reload("DRAIN", 2)), (1, 0));
+    }
+
+    #[test]
+    fn ares_ammo_switch_starts_a_new_burst_in_either_direction() {
+        let _ares = crate::rules::ares_switch::read_ares_way(true);
+        let rules = crate::rules::ruleset::RuleSet::from_ini(
+            &crate::rules::ini_parser::IniFile::from_str(
+                "[VehicleTypes]\n0=TEST\n[TEST]\nAmmo=2\nReload=15\nNoAmmoWeapon=1\n",
+            ),
+        )
+        .unwrap();
+        let kind = rules.object("TEST").unwrap();
+        let mut unit = GameEntity::test_default(1, "TEST", "Americans", 10, 20);
+        unit.install_ammo_for_test(Some(TechnoAmmo::new(2)));
+        unit.seldom.weapon_burst.advance();
+
+        unit.spend_weapon_ammo(1, kind, rules.ares());
+        assert_eq!(unit.seldom.weapon_burst.index(), 1);
+        unit.spend_weapon_ammo(1, kind, rules.ares());
+        assert_eq!(unit.ammo().unwrap().current(), 0);
+        assert_eq!(unit.seldom.weapon_burst.index(), 0);
+
+        unit.seldom.weapon_burst.advance();
+        unit.spend_weapon_ammo(0, kind, rules.ares());
+        assert_eq!(unit.seldom.weapon_burst.index(), 1);
+        unit.reload_techno_ammo(kind, 0, rules.ares());
+        assert_eq!(unit.ammo().unwrap().current(), 1);
+        assert_eq!(unit.seldom.weapon_burst.index(), 0);
     }
 
     /// StartReloading6FB080's `Reload + ReloadIncrement * q * q` with `q` the
