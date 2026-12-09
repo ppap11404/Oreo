@@ -555,20 +555,13 @@ impl App {
         let mut window_attrs: WindowAttributes = WindowAttributes::default()
             .with_title(title)
             .with_inner_size(inner_size)
-            .with_resizable(!capture)
+            .with_resizable(false)
+            .with_enabled_buttons(
+                winit::window::WindowButtons::CLOSE | winit::window::WindowButtons::MINIMIZE,
+            )
             .with_fullscreen(fullscreen)
             .with_visible(window_visible && !show_when_placed)
             .with_active(window_visible);
-        // A player window shrinks no further than gamemd's smallest mode,
-        // 640x480, the view every zoom step keeps.
-        if !capture {
-            let min_size: winit::dpi::Size = if options_profile.game_resolution().is_some() {
-                PhysicalSize::new(640, 480).into()
-            } else {
-                winit::dpi::LogicalSize::new(640, 480).into()
-            };
-            window_attrs = window_attrs.with_min_inner_size(min_size);
-        }
         // The Wayland app ID and X11 class, which the AppImage's desktop entry
         // names (StartupWMClass), so docks show its icon for the window.
         // Unset, Wayland has none and X11 takes the name the program was
