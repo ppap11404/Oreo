@@ -1071,15 +1071,17 @@ pub(crate) fn dispatch_foot_mission(
                 // `Queue_Mission(10, 0); return 1` at `0x0074092C` /
                 // `0x00740960` — no RNG draw, the Foot body is not reached.
                 MissionHandlerEvaluation::queue(1, MissionType::Harvest)
-            } else if crate::sim::mcv_deploy::guard_queues_unload(
-                &sim.substrate.entities,
-                &sim.interner,
-                &sim.session,
-                &sim.houses,
-                &sim.ext_modules,
-                id,
-                rules,
-            ) {
+            } else if (!rules.ares_form() || sim.team_script_vm.team_of(id).is_none())
+                && crate::sim::mcv_deploy::guard_queues_unload(
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.session,
+                    &sim.houses,
+                    &sim.ext_modules,
+                    id,
+                    rules,
+                )
+            {
                 // `Queue_Mission(0x10, 0)` at `0x00740A19`, then the Guard
                 // epilogue `0x00740A1F`.
                 MissionHandlerEvaluation::queue(
