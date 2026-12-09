@@ -17,6 +17,7 @@ use crate::assets::shp_file::ShpFile;
 use crate::rules::art_data;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::rules::superweapon_type::SuperWeaponKind;
 
 /// Raw and consumer-visible frame counts for one authoritative effect asset.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -378,6 +379,18 @@ pub fn anim_class_roots(rules: &RuleSet) -> Vec<String> {
     if ares_way {
         for sw in rules.super_weapons.values() {
             if let Some(Some(animation)) = &sw.presentation.animation {
+                insert(animation);
+            }
+            // The Missile mission constructs the charge animation directly at
+            // the cannon's muzzle, independently of the weapon's Anim list.
+            if sw.kind == SuperWeaponKind::EMPulse
+                && let Some(emp) = rules
+                    .super_weapon_metadata(&sw.id)
+                    .map(|metadata| metadata.launch().emp_pulse())
+                && !emp.target_self
+                && let Some(animation) = emp.pulse_ball_animation()
+                && rules.anim_type_names.contains(&animation.to_ascii_uppercase())
+            {
                 insert(animation);
             }
         }

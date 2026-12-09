@@ -34,6 +34,7 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::flh::Flh;
 use crate::rules::ruleset::RuleSet;
+use crate::rules::superweapon_type::{DEFAULT_EMP_PULSE_BALL, DEFAULT_EMP_PULSE_DELAY};
 use crate::sim::anim_class::spawn_anim_at_world;
 use crate::sim::building_construction::BuildingBodyMode;
 use crate::sim::combat::fire_coord::{self, FireSource, fire_coordinate};
@@ -274,11 +275,6 @@ fn queue_guard(
     );
 }
 
-/// `PULSBALL`, the pulse's anim type (`0x00819070`, found by index at
-/// `0x0044CE66`; Ares hook 44CE46 looks it up by name, 10036790).
-const PULSE_BALL_ANIM: &str = "PULSBALL";
-/// The pulse ball's wait before the shot (`0x0044CEBD`).
-const PULSE_BALL_DELAY: i32 = 0x20;
 /// The fallback pitch when neither arc reaches the cell (`0x0044D2FA`).
 const EMP_FALLBACK_PITCH: u16 = 0xFA00;
 
@@ -435,16 +431,11 @@ fn emp_cannon(
                     })
                     .map(|metadata| metadata.launch().emp_pulse())
                 {
-                    Some(emp) => (
-                        emp.pulse_ball
-                            .clone()
-                            .unwrap_or_else(|| Some(PULSE_BALL_ANIM.to_owned())),
-                        emp.pulse_delay,
-                    ),
-                    None => (Some(PULSE_BALL_ANIM.to_owned()), PULSE_BALL_DELAY),
+                    Some(emp) => (emp.pulse_ball_animation(), emp.pulse_delay),
+                    None => (Some(DEFAULT_EMP_PULSE_BALL), DEFAULT_EMP_PULSE_DELAY),
                 }
             } else {
-                (Some(PULSE_BALL_ANIM.to_owned()), PULSE_BALL_DELAY)
+                (Some(DEFAULT_EMP_PULSE_BALL), DEFAULT_EMP_PULSE_DELAY)
             };
             let flh = fire_coordinate(
                 &sim.substrate.entities,
@@ -482,7 +473,7 @@ fn emp_cannon(
                     &mut sim.dirty_cells,
                     &mut sim.alpha_shapes,
                     rules,
-                    &ball,
+                    ball,
                     flh,
                     false,
                 );
