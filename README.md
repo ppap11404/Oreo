@@ -1,7 +1,7 @@
 <img src="docs/images/new-conscirpt-hero-image.png" alt="VERA20K hero image" width="100%">
 
 <p align="center" dir="ltr">
-  <a href="README.vi.md" lang="vi">Tiếng Việt</a> · <a href="README.sv.md" lang="sv">Svenska</a> · <a href="README.zh-CN.md" lang="zh-CN">简体中文</a> · <a href="README.zh-TW.md" lang="zh-TW">繁體中文</a> · <a href="README.de.md" lang="de">Deutsch</a> · <a href="README.ar.md" lang="ar" dir="rtl"><img src="docs/images/readme-arabic.svg" height="24" align="top" alt="العربية"></a> · <a href="README.es.md" lang="es">Español</a> · <a href="README.ko.md" lang="ko">한국어</a> · <a href="README.ru.md" lang="ru">Русский</a> · <a href="README.th.md" lang="th">ไทย</a> · <a href="README.tr.md" lang="tr">Türkçe</a> · <strong>English</strong>
+  <strong>English</strong> · <a href="README.zh-CN.md" lang="zh-CN">简体中文</a>
 </p>
 <p align="center" dir="ltr">
   <a href="https://discord.gg/kmjRUn5m5F"><img src="https://img.shields.io/badge/dynamic/xml?url=https://badgen.net/discord/online-members/kmjRUn5m5F&amp;query=substring-after%28/%2A/%40aria-label%2C%20%27%3A%20%27%29&amp;label=VERA20K%20Discord&amp;style=flat&amp;color=5865F2&amp;logo=discord&amp;logoColor=white&amp;cacheSeconds=3600" alt="Join Discord" height="23" align="middle"></a>
@@ -11,9 +11,9 @@
   <a href="https://space.bilibili.com/24957695"><img src="https://img.shields.io/badge/Bilibili-Rust%E7%BA%A2%E8%AD%A6-FB7299?style=flat&amp;labelColor=FB7299&amp;logo=bilibili&amp;logoColor=white" alt="Rust红警 on Bilibili" height="23" align="middle"></a>
 </p>
 
-<!-- Keep all translated READMEs in sync when changing the text below. -->
-
 # VERA20K
+
+This is [ppap11404's fork](https://github.com/ppap11404/vera2mod20k) of [YuriPlanet/vera20k](https://github.com/YuriPlanet/vera20k). See the [Chinese README](README.zh-CN.md) for the fork's current features and setup. The community and support links below refer to the upstream project.
 
 VERA20K is a community-led rewrite of the original engine, `gamemd.exe`. Bring your own copy of
 Red Alert 2: Yuri's Revenge to start developing or gaming.
@@ -25,8 +25,10 @@ VERA20K is made by gamers, for gamers, and gamers have the final say in where it
 ## Download and play
 
 1. Install Red Alert 2: Yuri's Revenge from Steam or the EA app.
-2. Download VERA20K for your system from the [releases page](https://github.com/YuriPlanet/vera20k/releases).
-3. Open the file you downloaded. It finds your game and sets up VERA20K in its own folder.
+2. Download the Windows x64 preview from this fork's [releases page](https://github.com/ppap11404/vera2mod20k/releases) and extract it.
+3. Copy `config.toml.example` to `config.toml`, set `ra2_dir` to your game directory, and launch `vera20k.exe`.
+
+See [upstream releases](https://github.com/YuriPlanet/vera20k/releases) for the official builds.
 
 Stuck? See the [help page](https://vera20k.org/help).
 
@@ -34,7 +36,7 @@ On a Nintendo Switch? Try the unofficial [homebrew port](https://gitee.com/chume
 
 ## Status
 
-Skirmish, LAN and online matches work, and VERA20K already has features the original never had, such as formation orders, terrain deformation and a Red Alert 2 mode. Mods and maps can also add their own code with [Wasm modules](docs/en/wasm-modules/guide.md). The campaigns aren't finished yet. Next we want to finish them, make big battles run well on older PCs and add new game modes and features. We also want to fix bugs, improve the random map generator and make the UI better, especially for multiplayer.
+Skirmish, LAN and online matches work, and VERA20K already has features the original never had, such as formation orders and terrain deformation. Mods and maps can also add their own code with [Wasm modules](docs/en/wasm-modules/guide.md). The campaigns aren't finished yet. Next we want to finish them, make big battles run well on older PCs and add new game modes and features. We also want to fix bugs, improve the random map generator and make the UI better, especially for multiplayer.
 
 ## Contributing
 
@@ -80,8 +82,8 @@ You need:
   `sudo apt install build-essential libasound2-dev libxkbcommon-x11-0 pkg-config`.
 
 ```sh
-git clone https://github.com/YuriPlanet/vera20k.git
-cd vera20k
+git clone https://github.com/ppap11404/vera2mod20k.git
+cd vera2mod20k
 cp config.toml.example config.toml
 # Edit config.toml and set ra2_dir to your game folder before running:
 cargo run --release --bin vera20k
@@ -111,10 +113,9 @@ sound, graphics and controls or turn on VERA features. The game saves your prefe
 - **HD art:** an [HD art pack](docs/en/hd-art.md) is installed and picked like a mod. Then turn on **HD art** in **Options**.
 - **Languages:** a `vera20k.<language>.ini` file adds a language or changes the game's text. See [translating](src/i18n/README.md).
 
-Lobby settings, mods and maps can change the rules for a match. Mods and maps can enable supported
-[Ares](docs/en/ares.md), [Phobos](docs/en/phobos.md) and [Kratos](docs/en/kratos.md) features through their
-INI files. A mod can also enable Ares by including `ares.mix`. Some Phobos features are not in the
-game yet: they still wait to be ported.
+Lobby settings, mods and maps can change the rules for a match. This fork enables its implemented
+[Ares](docs/en/ares.md), [Phobos](docs/en/phobos.md), [Kratos](docs/en/kratos.md) and [NPatch](docs/en/npatch.md)
+compatibility by default. Feature coverage varies by extension.
 
 To create a mod, start with the [modding guide](docs/en/modding.md).
 
