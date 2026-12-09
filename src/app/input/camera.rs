@@ -418,9 +418,9 @@ pub(crate) fn set_camera_position(
 /// The wheel zoom's playable range, continuous between the ends. At 0.5 the
 /// battlefield shows twice the stock view on each axis; `constrain_zoom_to_texture`
 /// can raise the minimum so the view fits one A texture.
-pub(crate) const MIN_ZOOM: f32 = 0.5;
+pub(crate) const MIN_ZOOM: f32 = crate::ui::field_layout::ZOOM_MIN_PERCENT as f32 / 100.0;
 /// The closest wheel zoom: a world pixel four frame pixels wide.
-pub(crate) const MAX_ZOOM: f32 = 4.0;
+pub(crate) const MAX_ZOOM: f32 = crate::ui::field_layout::ZOOM_MAX_PERCENT as f32 / 100.0;
 /// Wheel notches that double (or halve) the zoom: 2^(1/4) per notch.
 const NOTCHES_PER_DOUBLING: f32 = 4.0;
 
@@ -1937,7 +1937,27 @@ pub(crate) fn reset_view_distance(
     match_state: &mut MatchState,
     settings: &RetailOptionsProfile,
 ) {
-    ease_zoom_to_centre(platform, renderer, screen, match_state, settings, 1.0);
+    set_view_distance_to_centre(platform, renderer, screen, match_state, settings, 1.0);
+}
+
+/// Change the camera from the ESC menu, where the paused match may not run
+/// its normal zoom animation.
+pub(crate) fn set_view_distance_to_centre(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    screen: &GameScreen,
+    match_state: &mut MatchState,
+    settings: &RetailOptionsProfile,
+    zoom: f32,
+) {
+    ease_zoom_to_centre(platform, renderer, screen, match_state, settings, zoom);
+    let sw = renderer.render_width(screen) as f32;
+    let sh = renderer.render_height(screen) as f32;
+    let input = &mut match_state.input;
+    input.zoom_level = input.zoom_target;
+    constrain_zoom_to_texture(renderer, input, sw, sh);
+    place_anchored_camera(input);
+    clamp_camera_to_playable_area(platform, renderer, match_state, settings, sw, sh);
 }
 
 /// VERA: a middle-button press over the battlefield puts the wheel zoom back
@@ -2125,21 +2145,21 @@ pub(crate) fn animate_zoom(
     }
 
     match_state.input.zoom_level += diff * ZOOM_EASE;
+    place_anchored_camera(&mut match_state.input);
+    let sw = renderer.render_width(screen) as f32;
+    let sh = renderer.render_height(screen) as f32;
+    clamp_camera_to_playable_area(platform, renderer, match_state, settings, sw, sh);
+}
 
+fn place_anchored_camera(input: &mut MatchInputState) {
     // Adjust camera so the anchor world point stays at the anchor screen position:
     //   anchor_world_x = anchor_screen_x / zoom + camera_x
     //   camera_x = anchor_world_x - anchor_screen_x / zoom
     let point = (
-        match_state.input.zoom_anchor_world[0]
-            - match_state.input.zoom_anchor_screen[0] / match_state.input.zoom_level,
-        match_state.input.zoom_anchor_world[1]
-            - match_state.input.zoom_anchor_screen[1] / match_state.input.zoom_level,
+        input.zoom_anchor_world[0] - input.zoom_anchor_screen[0] / input.zoom_level,
+        input.zoom_anchor_world[1] - input.zoom_anchor_screen[1] / input.zoom_level,
     );
-    set_camera_position(&mut match_state.input, point);
-
-    let sw = renderer.render_width(screen) as f32;
-    let sh = renderer.render_height(screen) as f32;
-    clamp_camera_to_playable_area(platform, renderer, match_state, settings, sw, sh);
+    set_camera_position(input, point);
 }
 
 /// Camera top-left, in world pixels, that puts `world` at the centre of the
@@ -3393,6 +3413,20 @@ fn wheel_zoom_is_continuous_anchored_on_the_cursor_and_clamped_at_the_ends() {
     assert_eq!(input.zoom_target, MIN_ZOOM);
     wheel_zoom(&mut input, 100.0);
     assert_eq!(input.zoom_target, MAX_ZOOM);
+}
+
+#[test]
+fn setting_an_absolute_zoom_keeps_the_anchor_and_the_next_wheel_step() {
+    let mut input = MatchInputState::new(Default::default());
+    (input.camera_x, input.camera_y) = (300.0, 200.0);
+    ease_zoom_around(&mut input, [400.0, 300.0], 2.5);
+    input.zoom_level = input.zoom_target;
+    place_anchored_camera(&mut input);
+    assert_eq!((input.camera_x, input.camera_y), (540.0, 380.0));
+    assert_eq!(input.zoom_level, 2.5);
+    assert!(zoom_settled(&input));
+    wheel_zoom(&mut input, -4.0);
+    assert_eq!(input.zoom_target, 1.25);
 }
 
 /// Half a tile on **both** axes from the tile corner — the Y half is the one

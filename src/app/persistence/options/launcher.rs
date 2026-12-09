@@ -188,6 +188,14 @@ pub(crate) fn dispatch_launcher_preview_event(
         E::HouseColorStrengthChanged(strength) => settings.choose_house_color_strength(strength),
         E::InGameUiScaleChanged(percent) => settings.choose_in_game_ui_scale(percent),
         E::InGameTextScaleChanged(percent) => settings.choose_in_game_text_scale(percent),
+        E::BattlefieldZoomChanged(percent) => crate::app::input::camera::set_view_distance_to_centre(
+            platform,
+            renderer,
+            &frontend.screen,
+            match_state,
+            settings,
+            f32::from(percent) / 100.0,
+        ),
         E::ScorePreview(volume) => {
             apply_volume(audio, &mut sounds, settings, AudioVolume::Score, volume)
         }

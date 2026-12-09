@@ -9,6 +9,10 @@
 //! layout (`ui::match_layout`) moves and sizes them. Numbers are frame
 //! pixels: these pieces do not scale with the Sidebar size.
 
+/// The range shared by the tactical camera and the in-game zoom slider.
+pub(crate) const ZOOM_MIN_PERCENT: u16 = 50;
+pub(crate) const ZOOM_MAX_PERCENT: u16 = 400;
+
 /// A piece the battlefield holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FieldPart {

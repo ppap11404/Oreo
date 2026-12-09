@@ -368,6 +368,7 @@ fn options_page_pointer(
     let Some(page) = match_state.match_presentation.options_page.as_mut() else {
         return false;
     };
+    page.dialog.sync_battlefield_zoom(match_state.input.zoom_level);
     let was_taken = page.dialog.shell_pointer_taken();
     match pressed {
         Some(true) => page.dialog.shell_mouse_down(x, y, &layout),
@@ -625,6 +626,7 @@ pub(crate) fn on_open(
         options_profile,
     );
     dialog.set_in_game_controls(speed_caption, speed_names, speed_position);
+    dialog.sync_battlefield_zoom(match_state.input.zoom_level);
     dialog.select_category(Category::GameControls);
     let opened = dialog.pack();
     let opened_profile = options_profile.clone();
@@ -921,6 +923,7 @@ pub(crate) fn sync(
         &page_layout,
         match_state.match_presentation.options_page.as_mut(),
     ) {
+        page.dialog.sync_battlefield_zoom(match_state.input.zoom_level);
         page.dialog.shell_sync(page_layout);
     }
     let template = layout.template;
