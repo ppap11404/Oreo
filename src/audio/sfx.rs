@@ -1626,7 +1626,7 @@ impl SfxPlayer {
 
     /// `VocClass::PlayAtCoord750E20`: retain an independent coordinate
     /// request, including an initially inaudible one. The 200-node request
-    /// pool is distinct from SoundArbiter's 300 events. Original750EC0 reaps
+    /// pool is distinct from SoundArbiter's event pool. Original750EC0 reaps
     /// it only after its handle has neither a live event nor an uncounted
     /// loop to retry. Actor Stop/destruction does not own this request.
     ///

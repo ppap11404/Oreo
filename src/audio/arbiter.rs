@@ -10,7 +10,7 @@
 //! gamemd-derived: `SoundSystem::UpdateTick @ 0x004041D0`, driven by
 //! `AudioSystem::Pump @ 0x00406F70`. The native object is a `SoundEvent`
 //! (0x280 bytes, pool of 300 — `SoundEventPool::Init @ 0x00403ED0`
-//! `MOV EDX,0x280 ; MOV ECX,0x12c`) that competes for one of the13 ordinary
+//! `MOV EDX,0x280 ; MOV ECX,0x12c`) that competes for one of the 13 ordinary
 //! channels. Startup creates16 DirectSound secondary buffers
 //! (`DSoundChannel::CreateAll @ 0x00403530`, requested as
 //! `MOV EDX,0x10` at `0x00406C25` with `CMP EAX,0x10 ; JNZ` disabling output
@@ -57,14 +57,14 @@ pub(super) fn combine_linear(a: i32, b: i32) -> i32 {
 /// FindAvailable403632 excludes those streams even while idle. Original
 /// startup and saturated-pool controls: tools/input_oracle/unit_voice_playback.
 ///
-/// The app's separate stream outputs retain those reservations until process
-/// shutdown. World replacement clears sound events without recreating them.
-pub const MAX_CHANNELS: usize = 16 - 3;
+/// VERA allows 30 ordinary channels and uses separate streams for Vox, Speech,
+/// and Theme. World replacement clears sound events without recreating the streams.
+pub const MAX_CHANNELS: usize = 30;
 
-/// `SoundEvent` records in the pool: `SoundEventPool::Init @ 0x00403ED0`
-/// allocates `MemPool(count = 0x12c, elem = 0x280)`. Up to 300 cues can be
-/// alive at once; only [`MAX_CHANNELS`] of them hold a channel.
-pub const MAX_SOUND_EVENTS: usize = 300;
+/// Maximum live `SoundEvent` records in VERA. Only [`MAX_CHANNELS`] of them
+/// can hold ordinary channels. The original pool starts with 300 records
+/// (`SoundEventPool::Init @ 0x00403ED0`).
+pub const MAX_SOUND_EVENTS: usize = 1_000;
 
 /// The service period. `AudioSystem::Pump @ 0x00406F70` runs a pass only when
 /// more than `0x21` ms have elapsed since the last admitted one
@@ -1920,6 +1920,22 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn the_event_pool_accepts_one_thousand_and_reuses_a_dead_slot() {
+        let mut arbiter = SoundArbiter::new(0);
+        let cue = request("CUE", facts(2, 0), VOLUME_SCALE);
+        let first = arbiter.submit(&cue, 0).expect("first event slot");
+        for _ in 1..1_000 {
+            assert!(arbiter.submit(&cue, 0).is_some());
+        }
+        assert_eq!(arbiter.live_event_count(), 1_000);
+        assert_eq!(arbiter.submit(&cue, 0), None);
+
+        arbiter.stop(first);
+        assert_eq!(arbiter.submit(&cue, 0), Some(first));
+        assert_eq!(arbiter.live_event_count(), 1_000);
     }
 
     /// `FindAvailable @ 0x004035F0` gives a newcomer the quietest of the
