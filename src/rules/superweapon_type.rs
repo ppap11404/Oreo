@@ -1670,6 +1670,9 @@ impl Default for AresDropPodRules {
     }
 }
 
+pub(crate) const DEFAULT_EMP_PULSE_BALL: &str = "PULSBALL";
+pub(crate) const DEFAULT_EMP_PULSE_DELAY: i32 = 32;
+
 /// SW_EMPulse's SWTypeExt fields: `EMPulse.Linked` and `.TargetSelf`
 /// (Valueable<bool> +0xBC/+0xBD), `.PulseDelay` (Valueable<int> +0xC0, ctor
 /// 32), `.PulseBall` (Nullable<AnimTypeClass*> +0xC4, `Some(None)` an
@@ -1691,7 +1694,7 @@ impl Default for AresEMPulseRules {
         Self {
             linked: false,
             target_self: false,
-            pulse_delay: 32,
+            pulse_delay: DEFAULT_EMP_PULSE_DELAY,
             pulse_ball: None,
             cannons: Vec::new(),
             max_count: -1,
@@ -1700,6 +1703,13 @@ impl Default for AresEMPulseRules {
 }
 
 impl AresEMPulseRules {
+    pub(crate) fn pulse_ball_animation(&self) -> Option<&str> {
+        match &self.pulse_ball {
+            Some(animation) => animation.as_deref(),
+            None => Some(DEFAULT_EMP_PULSE_BALL),
+        }
+    }
+
     /// LoadFromINI10071510's reads, in its order, after the common
     /// `SW.MaxCount`; `pulse_ball` and `cannons` are the processor's Find
     /// lookups (None: key absent or unknown).
