@@ -361,10 +361,10 @@ pub(crate) fn sidebar_frame_for(
     if let Some(percent) = crate::app::mobile_hud::sidebar_percent(platform, width) {
         return crate::ui::sidebar::SidebarFrame::for_layout(width, height, percent, spec);
     }
-    let size = settings.sidebar_size(platform.capture.choices());
+    let percent = settings.sidebar_percent(platform.capture.choices(), width, height);
     // The side's layout decides how wide the column is and where it and
     // the bar sit.
-    crate::ui::sidebar::SidebarFrame::for_layout(width, height, size.percent(width, height), spec)
+    crate::ui::sidebar::SidebarFrame::for_layout(width, height, percent, spec)
 }
 
 /// The app's Main886B88 draws: voices, the theme and the other interface

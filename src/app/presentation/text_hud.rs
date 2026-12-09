@@ -165,7 +165,13 @@ impl TextHud {
     /// End the frame: drop the pieces it no longer has and draw the rest
     /// with `font` at its raster of now.
     pub(crate) fn finish(&mut self, font: &BitFont) {
-        self.nodes.finish(SPACE, Some(font));
+        self.finish_scaled(font, 1.0);
+    }
+
+    /// The overlay positions and boxes are in frame pixels. Its glyphs
+    /// use the chosen text scale at those positions.
+    pub(crate) fn finish_scaled(&mut self, font: &BitFont, scale: f32) {
+        self.nodes.finish(HudSpace { scale, ..SPACE }, Some(font));
     }
 
     /// The boxes, in drawing order.

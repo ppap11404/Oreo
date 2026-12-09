@@ -26,6 +26,7 @@ use crate::ui::main_menu_dialogs::options::{
     Setting, admitted_initial_position, admitted_volume_position,
 };
 use crate::ui::shell::controller::DialogController;
+use crate::ui::shell::in_game_options_state::scroll_rate_position;
 
 /// Project the retained signed profile into the fresh native-shaped controls.
 ///
@@ -55,7 +56,7 @@ pub(crate) fn launcher_values_from_profile(
     // Off at the left end, then 2 at the first notch.
     values[S::Detail] = u8::from(profile.detail_level() != 0);
     values[S::Difficulty] = admitted_initial_position(i64::from(profile.difficulty()), 2);
-    values[S::Scroll] = admitted_initial_position(6_i64 - i64::from(profile.scroll_rate()), 6);
+    values[S::Scroll] = scroll_rate_position(profile.scroll_rate());
     // The slider's position is the stored level less the retail strength,
     // so gamemd's own bands sit at the left end.
     values[S::HouseColorStrength] = profile
@@ -65,6 +66,8 @@ pub(crate) fn launcher_values_from_profile(
     values[S::Sound] = admitted_volume_position(profile.sound_volume());
     values[S::Voice] = admitted_volume_position(profile.voice_volume());
     values[S::GameSpeed] = 0;
+    values[S::InGameUiScale] = S::InGameUiScale.scale_position(profile.in_game_ui_scale());
+    values[S::InGameTextScale] = S::InGameTextScale.scale_position(profile.in_game_text_scale());
     values
 }
 
@@ -184,6 +187,16 @@ pub(crate) fn dispatch_launcher_preview_event(
         // Baked into a battle's colour tables when it loads, like the sprite
         // atlas that reads them.
         E::HouseColorStrengthChanged(strength) => settings.choose_house_color_strength(strength),
+        E::InGameUiScaleChanged(percent) => settings.choose_in_game_ui_scale(percent),
+        E::InGameTextScaleChanged(percent) => settings.choose_in_game_text_scale(percent),
+        E::BattlefieldZoomChanged(percent) => crate::app::input::camera::set_view_distance_to_centre(
+            platform,
+            renderer,
+            &frontend.screen,
+            match_state,
+            settings,
+            f32::from(percent) / 100.0,
+        ),
         E::ScorePreview(volume) => {
             apply_volume(audio, &mut sounds, settings, AudioVolume::Score, volume)
         }
@@ -514,7 +527,7 @@ mod tests {
                 "Difficulty={input}"
             );
         }
-        for (input, expected) in [(-1, 0), (0, 6), (6, 0), (7, 0)] {
+        for (input, expected) in [(-1, 0), (0, 6), (6, 0), (7, 7), (8, 0)] {
             let mut profile = RetailOptionsProfile::default();
             profile.choose_scroll_rate(input);
             assert_eq!(

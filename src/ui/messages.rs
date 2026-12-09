@@ -230,6 +230,7 @@ pub struct MessageList {
     /// The pixels the anchor takes off the tactical width: Init's 14 until
     /// SetWidth leaves 8.
     width_inset: i32,
+    text_scale: f32,
     messages: Vec<Message>,
     edit: Option<MessageEdit>,
     /// Add_Message's per-mode reveal gate: LANScrollText `[0xA8D1F8]` in
@@ -247,6 +248,7 @@ impl MessageList {
             max_visible: max_visible.min(MESSAGE_SLOTS),
             max_width_px,
             width_inset: MESSAGE_INIT_WIDTH_INSET,
+            text_scale: 1.0,
             messages: Vec::with_capacity(MESSAGE_SLOTS),
             edit: None,
             typing: true,
@@ -267,11 +269,15 @@ impl MessageList {
     /// without a message, as Set_View_Dimensions' Init does.
     /// RESIDUAL: that Init also deletes every row; VERA keeps them.
     pub fn set_view(&mut self, tactical_x: i32, tactical_y: i32, tactical_w: i32) {
+        let x = tactical_x + MESSAGE_X_INSET;
         let max_width_px = (tactical_w - self.width_inset).max(0);
+        if (x, tactical_y, max_width_px) == (self.x, self.y, self.max_width_px) {
+            return;
+        }
         if max_width_px != self.max_width_px && self.edit.is_some() {
             self.end_edit();
         }
-        self.x = tactical_x + MESSAGE_X_INSET;
+        self.x = x;
         self.y = tactical_y;
         self.max_width_px = max_width_px;
         self.restack();
@@ -283,6 +289,26 @@ impl MessageList {
     pub fn set_width(&mut self, tactical_w: i32) {
         self.width_inset = MESSAGE_SET_WIDTH_INSET;
         self.max_width_px = (tactical_w - self.width_inset).max(0);
+    }
+
+    pub(crate) fn set_text_scale(&mut self, scale: f32) {
+        if self.text_scale != scale {
+            self.text_scale = scale;
+            self.restack();
+        }
+    }
+
+    pub(crate) fn text_scale(&self) -> f32 {
+        self.text_scale
+    }
+
+    /// The lane's available width in unscaled font units.
+    pub(crate) fn text_width_limit(&self) -> i32 {
+        (self.max_width_px as f32 / self.text_scale) as i32
+    }
+
+    pub(crate) fn line_height(&self) -> i32 {
+        (MESSAGE_LINE_HEIGHT_PX as f32 * self.text_scale).ceil() as i32
     }
 
     /// The mode's reveal gate for later non-silent adds.
@@ -325,7 +351,7 @@ impl MessageList {
             self.x,
             self.y,
             self.max_width_px,
-            self.max_visible as i32 * MESSAGE_LINE_HEIGHT_PX,
+            self.max_visible as i32 * self.line_height(),
         )
     }
 
@@ -366,7 +392,7 @@ impl MessageList {
 
     /// Input `0x005D4510` for one decoded key.
     pub fn input(&mut self, key: EditKey, measure: &dyn Fn(&str) -> i32) -> EditInput {
-        let limit = self.max_width_px - MESSAGE_EDIT_WIDTH_MARGIN_PX;
+        let limit = self.text_width_limit() - MESSAGE_EDIT_WIDTH_MARGIN_PX;
         let Some(edit) = self.edit.as_mut() else {
             return EditInput::Unchanged;
         };
@@ -542,7 +568,7 @@ impl MessageList {
             None => String::new(),
         };
         // Step 3 — pixel budget for the text part.
-        let budget = self.max_width_px - measure(&compose_prefix) - MESSAGE_WIDTH_PAD_PX;
+        let budget = self.text_width_limit() - measure(&compose_prefix) - MESSAGE_WIDTH_PAD_PX;
         if budget <= 0 {
             return;
         }
@@ -653,14 +679,10 @@ impl MessageList {
     }
 
     fn restack(&mut self) {
-        let base = self.y
-            + if self.edit.is_some() {
-                MESSAGE_LINE_HEIGHT_PX
-            } else {
-                0
-            };
+        let line_height = self.line_height();
+        let base = self.y + i32::from(self.edit.is_some()) * line_height;
         for (i, m) in self.messages.iter_mut().enumerate() {
-            m.y = base + i as i32 * MESSAGE_LINE_HEIGHT_PX;
+            m.y = base + i as i32 * line_height;
         }
     }
 }

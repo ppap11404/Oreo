@@ -291,6 +291,32 @@ impl InternetSlider {
         }
     }
 
+    /// Game Speed's plaque numbers are one-based. The session keeps using
+    /// the original zero-based slider positions.
+    pub(crate) const fn display_value(self, position: i32) -> i32 {
+        position + self.display_offset()
+    }
+
+    pub(crate) const fn position_from_display(self, value: i32) -> i32 {
+        value - self.display_offset()
+    }
+
+    pub(crate) const fn display_range(self) -> TrackbarRange {
+        let range = self.range();
+        TrackbarRange {
+            min: self.display_value(range.min),
+            max: self.display_value(range.max),
+            ..range
+        }
+    }
+
+    const fn display_offset(self) -> i32 {
+        match self {
+            Self::Connection => 0,
+            Self::Speed => 1,
+        }
+    }
+
     pub const fn help(self) -> &'static str {
         match self {
             Self::Connection => "STT:OptionInternetLatency",
@@ -316,14 +342,7 @@ impl InternetSlider {
             (Self::Connection, 1) => ("TXT_POOR_CONNECTION", "Poor"),
             (Self::Connection, 2) => ("TXT_GOOD_CONNECTION", "Good"),
             (Self::Connection, _) => ("TXT_BEST_CONNECTION", "Best"),
-            (Self::Speed, 0) => ("TXT_SLOWEST", "Slowest"),
-            (Self::Speed, 1) => ("TXT_SLOWER", "Slower"),
-            (Self::Speed, 2) => ("TXT_SLOW", "Slow"),
-            (Self::Speed, 3) => ("TXT_MEDIUM", "Medium"),
-            (Self::Speed, 4) => ("TXT_FAST", "Fast"),
-            (Self::Speed, 5) => ("TXT_FASTER", "Faster"),
-            (Self::Speed, 6) => ("VERA:GameSpeed60", "60 ticks/s"),
-            (Self::Speed, _) => ("VERA:GameSpeed90", "90 ticks/s"),
+            (Self::Speed, position) => ("", super::game_speed::level_caption(position)),
         }
     }
 }
@@ -477,13 +496,13 @@ pub fn spec(template: PauseMenuTemplate, positions: [i32; 2], keyboard_help: &st
         .into_iter()
         .filter(|_| template == PauseMenuTemplate::Internet)
         .map(|slider| {
-            let range = slider.range();
+            let range = slider.display_range();
             NodeSpec::new(NodeKind::Trackbar)
                 .id(slider.id().into())
                 .tooltip(slider.help())
                 .with(Prop::Min, Value::Int(range.min))
                 .with(Prop::Max, Value::Int(range.max))
-                .with(Prop::Pos, Value::Int(positions[slider as usize]))
+                .with(Prop::Pos, Value::Int(slider.display_value(positions[slider as usize])))
         });
     let text = |id: u16, align: Option<ShellAlign>| {
         let node = NodeSpec::new(NodeKind::Text).id(id.into());

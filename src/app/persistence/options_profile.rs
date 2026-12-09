@@ -14,8 +14,8 @@ use crate::app::state::CapturePresentation;
 use crate::rules::ini_parser::{IniFile, IniSection};
 use crate::ui::chat_translation::ChatTranslation;
 use crate::ui::main_menu_dialogs::options::{
-    ColorVisionMode, DisplayTarget, HealthBarMode, LauncherCheckboxId, SidebarColumns, SidebarSize,
-    Zoom,
+    ColorVisionMode, DEFAULT_IN_GAME_UI_SCALE_POSITION, DisplayTarget, HealthBarMode,
+    LauncherCheckboxId, LauncherTrackbarId, SidebarColumns, Zoom,
 };
 use crate::ui::main_menu_shell::MainMenuTypedCode;
 use crate::ui::movies_credits_shell::{MovieCatalog, MovieEntry, MovieProgress};
@@ -36,6 +36,10 @@ use super::profile_file;
 /// refuses anything beyond its real cap.
 pub(crate) const DEFAULT_SHIFT_QUEUE_COUNT: u32 = 5;
 pub(crate) const SHIFT_QUEUE_COUNT_RANGE: std::ops::RangeInclusive<u32> = 1..=30;
+
+fn display_scale(id: LauncherTrackbarId, percent: i32) -> i32 {
+    id.scale_percent(id.scale_position(percent))
+}
 
 const OPTIONS_SECTION: &str = "Options";
 const VIDEO_SECTION: &str = "Video";
@@ -211,6 +215,8 @@ pub(crate) struct RetailOptionsProfile {
     /// camera, continuously (`app::input::camera::wheel_zoom`). Off by
     /// default; this is a local camera preference.
     mouse_wheel_zoom: bool,
+    in_game_ui_scale: i32,
+    in_game_text_scale: i32,
     /// `[VERA] TouchControls=`: Android's battles play with the touch
     /// overlay (`app::mobile_hud`) in place of the sidebar and the command
     /// bar. Read as each battle begins (`touch_hud::set_enabled`), so a change
@@ -222,8 +228,8 @@ pub(crate) struct RetailOptionsProfile {
     /// screen pass, done without the key). VERA-only input preference; off by
     /// default.
     right_click_orders: bool,
-    /// `[VERA] LockCursor=`: keep the pointer inside the game window. Off
-    /// unless the player turns it on, so a new install leaves the pointer free.
+    /// `[VERA] LockCursor=`: keep the pointer inside the active game window.
+    /// Defaults on for a profile without a saved choice.
     lock_cursor: bool,
     /// `[VERA] VeraIcon=`: the window, taskbar and Dock show VERA's artwork
     /// instead of Red Alert 2's red star. Off by default on the desktop, where
@@ -506,9 +512,12 @@ impl Default for RetailOptionsProfile {
             skip_intro: false,
             show_string_keys: false,
             mouse_wheel_zoom: false,
+            in_game_ui_scale: LauncherTrackbarId::InGameUiScale
+                .scale_percent(DEFAULT_IN_GAME_UI_SCALE_POSITION),
+            in_game_text_scale: LauncherTrackbarId::InGameTextScale.scale_percent(0),
             touch_controls: true,
             right_click_orders: false,
-            lock_cursor: false,
+            lock_cursor: true,
             vera_icon: cfg!(target_os = "android"),
             graphics_api: GraphicsApi::Vulkan,
             hd_radar: false,
@@ -569,7 +578,7 @@ pub(crate) struct FormattedProfileSections {
     pub(crate) audio: [(&'static str, String); 7],
     pub(crate) network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
-    pub(crate) vera: [(&'static str, String); 52],
+    pub(crate) vera: [(&'static str, String); 54],
 }
 
 impl RetailOptionsLoad {
@@ -803,6 +812,8 @@ impl RetailOptionsProfile {
             self.skip_intro = vera.read_bool("SkipIntro", legacy_skip);
             self.show_string_keys = vera.read_bool("ShowStringKeys", self.show_string_keys);
             self.mouse_wheel_zoom = vera.read_bool("MouseWheelZoom", self.mouse_wheel_zoom);
+            self.choose_in_game_ui_scale(vera.read_int("InGameUiScale", self.in_game_ui_scale));
+            self.choose_in_game_text_scale(vera.read_int("InGameTextScale", self.in_game_text_scale));
             self.touch_controls = vera.read_bool("TouchControls", self.touch_controls);
             self.right_click_orders = vera.read_bool("RightClickOrders", self.right_click_orders);
             self.lock_cursor = vera.read_bool("LockCursor", self.lock_cursor);
@@ -1036,6 +1047,8 @@ impl RetailOptionsProfile {
                     "MouseWheelZoom",
                     format_bool(self.mouse_wheel_zoom).to_string(),
                 ),
+                ("InGameUiScale", self.in_game_ui_scale.to_string()),
+                ("InGameTextScale", self.in_game_text_scale.to_string()),
                 (
                     "TouchControls",
                     format_bool(self.touch_controls).to_string(),
@@ -1623,10 +1636,39 @@ impl RetailOptionsProfile {
         capture.map_or(self.smooth_sidebar, |capture| capture.smooth_sidebar)
     }
 
-    /// The Sidebar size the match frame uses; a capture takes its own,
-    /// Normal unless its profile says.
-    pub(crate) fn sidebar_size(&self, capture: Option<&CapturePresentation>) -> SidebarSize {
-        capture.map_or(SidebarSize::Normal, |capture| capture.sidebar)
+    pub(crate) fn in_game_ui_scale(&self) -> i32 {
+        self.in_game_ui_scale
+    }
+
+    pub(crate) fn choose_in_game_ui_scale(&mut self, percent: i32) {
+        self.in_game_ui_scale = display_scale(LauncherTrackbarId::InGameUiScale, percent);
+    }
+
+    pub(crate) fn in_game_text_scale(&self) -> i32 {
+        self.in_game_text_scale
+    }
+
+    pub(crate) fn battle_text_scale(&self) -> f32 {
+        self.in_game_text_scale as f32 / 100.0
+    }
+
+    pub(crate) fn choose_in_game_text_scale(&mut self, percent: i32) {
+        self.in_game_text_scale = display_scale(LauncherTrackbarId::InGameTextScale, percent);
+    }
+
+    /// Leave room for the smallest supported in-game menu at the chosen scale.
+    /// Keep the preferred size so it can take effect on a larger frame.
+    pub(crate) fn sidebar_percent(
+        &self,
+        capture: Option<&CapturePresentation>,
+        width: u32,
+        height: u32,
+    ) -> u32 {
+        if let Some(capture) = capture {
+            return capture.sidebar.percent(width, height);
+        }
+        let fit = (width.saturating_mul(100) / 640).min(height.saturating_mul(100) / 480);
+        (self.in_game_ui_scale as u32).min(fit.max(100))
     }
 
     /// Whether the setup screens show VERA's own map pictures
@@ -2352,17 +2394,17 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         let vera = ini.section(VERA_SECTION).unwrap();
         assert!(!vera.keys().any(|key| key.starts_with("Window")));
         let unset = load_snapshot(&startup, &output).retained_profile;
-        // The lock starts off, its icon is the red star, the radar is native
+        // The lock starts on, the game icon is the red star, the radar is native
         // and the sidebar and online menus sharp, and map previews are VERA's
         // own, and the main menu 4:3 and wide Skirmish's map large; all
         // eight round-trip.
-        assert!(!unset.lock_cursor && !unset.vera_icon);
+        assert!(unset.lock_cursor && !unset.vera_icon);
         assert!(!unset.hd_radar && !unset.smooth_sidebar && unset.hd_map_previews);
         assert!(!unset.smooth_online_menus && !unset.wide_main_menu);
         assert!(!unset.skirmish_panel_map);
         assert_eq!(unset.graphics_api, GraphicsApi::Vulkan);
         let changed = RetailOptionsProfile {
-            lock_cursor: true,
+            lock_cursor: false,
             vera_icon: true,
             graphics_api: GraphicsApi::DirectX12,
             hd_radar: true,
@@ -2375,7 +2417,7 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         }
         .transform_settings(b"");
         let changed = load_snapshot(&startup, &changed).retained_profile;
-        assert!(changed.lock_cursor && changed.vera_icon);
+        assert!(!changed.lock_cursor && changed.vera_icon);
         assert!(changed.hd_radar && changed.smooth_sidebar && !changed.hd_map_previews);
         assert!(changed.smooth_online_menus && changed.wide_main_menu);
         assert!(changed.skirmish_panel_map);
@@ -2473,7 +2515,7 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
                     DetailedEvaText=yes\nConvenienceHelp=yes\n";
         let mut profile = load_snapshot(&startup, old).retained_profile;
         profile.apply_interface_defaults();
-        assert_eq!(profile.sidebar_size(None), SidebarSize::Normal);
+        assert_eq!(profile.sidebar_percent(None, 800, 600), 125);
         let saved = profile.transform_settings(old);
         assert!(!String::from_utf8_lossy(&saved).contains("\nSidebar="));
         assert_eq!(profile.sidebar_columns(), SidebarColumns::Two);
@@ -2646,6 +2688,32 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
                 .retained_profile
                 .touch_controls
         );
+    }
+
+    #[test]
+    fn in_game_display_preferences_round_trip_and_ui_scale_fits_the_frame() {
+        let startup = RetailStartupOptions::default();
+        let profile = load_snapshot(&startup, b"").retained_profile;
+        assert_eq!((profile.in_game_ui_scale(), profile.in_game_text_scale()), (167, 150));
+
+        let input = b"[VERA]\nInGameUiScale=300\nInGameTextScale=400\nMouseWheelZoom=yes\n";
+        let profile = load_snapshot(&startup, input).retained_profile;
+        let written = profile.transform_settings(input);
+        let reloaded = load_snapshot(&startup, &written).retained_profile;
+        assert_eq!((reloaded.in_game_ui_scale(), reloaded.in_game_text_scale()), (300, 400));
+        assert!(reloaded.mouse_wheel_zoom());
+        assert_eq!(reloaded.sidebar_percent(None, 640, 480), 100);
+        assert_eq!(reloaded.sidebar_percent(None, 1280, 720), 150);
+        assert_eq!(reloaded.sidebar_percent(None, 1920, 1080), 225);
+        assert_eq!(reloaded.sidebar_percent(None, 1920, 1440), 300);
+
+        let legacy = b"[VERA]\nInGameUiScale=180\nInGameTextScale=85\n";
+        let profile = load_snapshot(&startup, legacy).retained_profile;
+        assert_eq!((profile.in_game_ui_scale(), profile.in_game_text_scale()), (183, 150));
+
+        let invalid = b"[VERA]\nInGameUiScale=900\nInGameTextScale=garbage\n";
+        let profile = load_snapshot(&startup, invalid).retained_profile;
+        assert_eq!((profile.in_game_ui_scale(), profile.in_game_text_scale()), (300, 150));
     }
 
     #[test]

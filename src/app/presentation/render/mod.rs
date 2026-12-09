@@ -1397,12 +1397,24 @@ fn upload_to_gpu(
         &mut state.audio.sfx_player,
         sounds,
     );
+    let message_bottom = if state.frontend.screen == crate::ui::game_screen::GameScreen::InGame {
+        crate::app::input::messages::sync_view(
+            &state.platform,
+            &state.renderer,
+            &state.frontend,
+            &mut state.match_state,
+            &state.settings,
+        )
+    } else {
+        0
+    };
     let mut message_hud = std::mem::take(&mut state.match_state.match_presentation.message_hud);
     let (message_fill, message_text) = crate::app::input::messages::build_message_instances(
         &state.platform.ime,
         &state.renderer.bit_font,
         &state.frontend.screen,
         &state.match_state,
+        message_bottom,
         &mut message_hud,
     );
     state.match_state.match_presentation.message_hud = message_hud;
@@ -1447,6 +1459,7 @@ fn upload_to_gpu(
             &state.frontend,
             &state.match_state,
             rules,
+            state.settings.battle_text_scale(),
             &mut tooltip_hud,
         );
     state.match_state.match_presentation.tooltip_hud = tooltip_hud;
