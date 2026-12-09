@@ -373,6 +373,9 @@ pub(super) fn targeting_slot(
 
 /// [`targeting_slot`] once the targeting timer has run out.
 fn targeting_slot_when_due(entity: &crate::sim::game_entity::GameEntity) -> TargetingSlot {
+    if entity.is_in_combat_tunnel() {
+        return TargetingSlot::Skip;
+    }
     if entity.seldom.mega_mission.is_attack_move() {
         return TargetingSlot::ArrivalHandler;
     }
@@ -697,7 +700,7 @@ pub(super) fn can_acquire_target(
     let Some(entity) = entities.get(id) else {
         return false;
     };
-    if entity.temporal.is_warping_someone() {
+    if entity.temporal.is_warping_someone() || entity.is_in_combat_tunnel() {
         return false;
     }
     // Ares7091D6 ->10049F70 returns70927D before the remaining passive gates.
@@ -1641,6 +1644,13 @@ fn batched_greatest_threat(
     mask: ScanMission,
     scan_coord: Option<[i32; 3]>,
 ) -> Option<TargetKind> {
+    if substrate
+        .entities
+        .get(id)
+        .is_some_and(|entity| entity.is_in_combat_tunnel())
+    {
+        return None;
+    }
     let result = match take_batched_scan(
         &substrate.occupancy,
         &substrate.entities,

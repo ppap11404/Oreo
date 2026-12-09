@@ -960,6 +960,12 @@ pub(crate) fn commit_receiver(
 ) -> (DeathEffects, i32) {
     match receiver {
         combat_aoe::AreaDamageReceiver::Entity(event) => {
+            if world.substrate.entities.get(event.target_id).is_some_and(|target| {
+                target.is_in_combat_tunnel()
+                    || (target.lifecycle.in_limbo() && world.ares_tunnels.contains(event.target_id))
+            }) {
+                return (DeathEffects::default(), 0);
+            }
             let frame = ReceiverFrame::capture(&world.session, &world.receiver_fixture);
             let mut death = DeathEffects::default();
             let damage = commit_entity(

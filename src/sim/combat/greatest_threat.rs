@@ -1515,7 +1515,10 @@ pub(crate) fn greatest_threat(
 ) -> ThreatScanOutcome {
     // The scan runs on a live scanner: its one caller,
     // `combat_targeting::greatest_threat_for_entity`, resolves it first.
-    let Some(scanner) = entities.get(attacker.stable_id) else {
+    let Some(scanner) = entities
+        .get(attacker.stable_id)
+        .filter(|scanner| !scanner.is_in_combat_tunnel())
+    else {
         return ThreatScanOutcome::default();
     };
     let scan_coord = scan_coord.unwrap_or_else(|| {
@@ -2768,6 +2771,7 @@ fn evaluate_candidate(
     if candidate.health.current() == 0
         || candidate.death.is_dying()
         || candidate.lifecycle.in_limbo()
+        || candidate.is_in_combat_tunnel()
     {
         return None;
     }

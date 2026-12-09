@@ -1070,6 +1070,11 @@ pub fn can_fire_at_target_in_query(
     let Some(attacker) = entities.get(attacker_id) else {
         return false;
     };
+    if attacker.is_in_combat_tunnel()
+        || matches!(target, TargetKind::Entity(id) if entities.get(*id).is_some_and(|entity| entity.is_in_combat_tunnel()))
+    {
+        return false;
+    }
     let Some(attacker_obj) = interner.object_type(attacker.type_ref(), rules) else {
         return false;
     };

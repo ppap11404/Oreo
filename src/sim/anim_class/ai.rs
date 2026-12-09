@@ -711,7 +711,7 @@ impl Simulation {
     /// AnimClass::AI424513..424647, after the stage/timer commit. Debit the
     /// retained fraction before GetCoords/AreaDamage can retire this emitter.
     /// The body adds no RNG request; receiver consequences keep their owners.
-    fn anim_frame_damage(
+    pub(super) fn anim_frame_damage(
         &mut self,
         id: AnimId,
         config: &AnimTypeRuntimeConfig,
@@ -723,7 +723,16 @@ impl Simulation {
         let Some(anim) = self.anim(id) else {
             return false;
         };
-        if !deals_frame_damage(config, anim) {
+        if !deals_frame_damage(config, anim)
+            || anim
+                .owner_entity
+                .and_then(|owner| self.substrate.entities.get(owner))
+                .is_some_and(|owner| {
+                    owner.is_in_combat_tunnel()
+                        || (owner.lifecycle.in_limbo()
+                            && self.ares_tunnels.contains(owner.stable_id()))
+                })
+        {
             return false;
         }
         let damage = f64::from_bits(config.damage.bits());

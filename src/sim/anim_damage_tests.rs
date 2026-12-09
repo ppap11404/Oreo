@@ -455,3 +455,106 @@ fn attached_heal_anim_weapon_never_damages_nearby_objects() {
         assert!(warheads.iter().all(|warhead| warhead == "FALLBACK"));
     }
 }
+
+#[test]
+fn attached_tunnel_anim_damage_stops_until_the_owner_leaves() {
+    use crate::sim::movement::tunnel_movement::TunnelState;
+
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let ini = crate::sim::arena_fixture::clear_ground_ini(
+        "[BuildingTypes]\n0=TUNA\n[TUNA]\nStrength=500\nTunnel=Net\n\
+         [TunnelTypes]\n0=Net\n[Net]\nPassengers=4\n\
+         [VehicleTypes]\n0=EMITTER\n1=TARGET\n\
+         [EMITTER]\nStrength=1000\nSpeed=6\nLocomotor={4A582743-9839-11D1-B709-00A024DDAFD1}\n\
+         [TARGET]\nStrength=1000\nArmor=light\n\
+         [Animations]\n0=AURA\n[WeaponTypes]\n0=AuraGun\n\
+         [AuraGun]\nDamage=10\nWarhead=AuraWH\n\
+         [Warheads]\n0=AuraWH\n[AuraWH]\nCellSpread=6\nPercentAtMax=1\nAffectsAllies=no\n\
+         Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    );
+    let art = IniFile::from_str(
+        "[TUNA]\nFoundation=1x1\n[AURA]\nRate=400\nDamage=10\nWeapon=AuraGun\n",
+    );
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
+    let mut registry = crate::rules::art_data::ArtRegistry::from_ini(&art);
+    registry.bind_anim_frame_count_for_test("AURA", 64);
+    rules.install_art_data(registry);
+
+    for building_network in [false, true] {
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
+        intern_rule_type_ids(&mut sim.interner, &rules);
+        sim.resolve_type_handles(&rules);
+        let owner = sim.spawn_object("EMITTER", "Americans", 20, 20, 0, &rules).unwrap();
+        let target = sim.spawn_object("TARGET", "Russians", 21, 20, 0, &rules).unwrap();
+        let entrance = sim.spawn_object("TUNA", "Americans", 20, 22, 0, &rules).unwrap();
+        let world = AnimWorldCoord { x: 20 * 256 + 128, y: 20 * 256 + 128, z: 0 };
+        let anim_type = sim.intern("AURA");
+        let (rx, ry, sx, sy, z) = world.to_cell_sub_z();
+        let anim = sim.spawn_anim_at_world(
+            &rules,
+            AnimClassSpawnDescriptor::new(anim_type, rx, ry, sx, sy, z),
+            world,
+        ).unwrap();
+        let attach = |sim: &mut Simulation| {
+            assert!(set_anim_owner_object(
+                &mut sim.substrate,
+                &sim.interner,
+                &mut sim.terrain_objects,
+                sim.map.resolved_terrain.as_ref(),
+                anim,
+                Some(owner),
+                &rules,
+            ));
+        };
+        attach(&mut sim);
+        let health = |sim: &Simulation| sim.entities().get(target).unwrap().health.current();
+        let config = rules.art().anim_runtime_config("AURA").unwrap();
+        let advance = |sim: &mut Simulation| {
+            crate::sim::combat::receiver_fixture::trace_area_visits(|| {
+                sim.anim_frame_damage(
+                    anim,
+                    config,
+                    &rules,
+                    Some(rules.overlay_registry()),
+                    &mut crate::sim::world::FrameEffects::default(),
+                );
+            }).1
+        };
+        assert_eq!(advance(&mut sim).len(), 1);
+        let on_surface = health(&sim);
+        assert!(on_surface < 1000, "the surface animation deals damage");
+        if building_network {
+            let house = sim.entities().get(owner).unwrap().owner();
+            let mut effects = crate::sim::world::FrameEffects::default();
+            assert!(sim.ares_enter_tunnel(owner, entrance, house, 0, &rules, None, &mut effects));
+            assert!(sim.ares_tunnels.contains(owner));
+            // Entry invalidates ordinary Anim owner pointers. Exercise a
+            // retained animation explicitly attached to the limboed unit.
+            attach(&mut sim);
+            assert!(advance(&mut sim).is_empty());
+            assert_eq!(health(&sim), on_surface, "Ares tunnel animation damage");
+            assert!(crate::sim::transport_unload::ares_tunnel_unload_one(
+                &mut sim, &rules, entrance, house, 0, owner, &mut effects,
+            ));
+            assert!(!sim.ares_tunnels.contains(owner));
+            assert!(!sim.entities().get(owner).unwrap().lifecycle.in_limbo());
+            if sim.anim(anim).unwrap().owner_entity() != Some(owner) {
+                attach(&mut sim);
+            }
+        } else {
+            let set_state = |sim: &mut Simulation, state| {
+                sim.substrate.entities.get_mut(owner).unwrap().locomotor.as_mut()
+                    .unwrap().tunnel_runtime_mut().unwrap().set_state(state);
+            };
+            set_state(&mut sim, TunnelState::DugIn);
+            assert!(advance(&mut sim).is_empty());
+            assert_eq!(health(&sim), on_surface, "subterranean animation damage");
+            set_state(&mut sim, TunnelState::Idle);
+        }
+        assert_eq!(
+            advance(&mut sim).len(),
+            1,
+            "the animation can detonate again after leaving (building network: {building_network})"
+        );
+    }
+}
