@@ -21,7 +21,7 @@ Each release package corresponds to its tag. The features below describe this re
 
 ## Current features
 
-The fork inherits the upstream foundation for skirmish, LAN and online matches. Campaign and extension compatibility are still in development. For multiplayer tests, use the same engine version and mod data on every client.
+The fork inherits the upstream foundation for skirmish, LAN and online matches. Campaigns and extension compatibility are still in development. For multiplayer tests, use the same engine version and mod data on every client.
 
 - **Terrain and artwork.** DDS images can replace terrain surfaces. Animated terrain supports sprite sheets and sequences of individual frames. Image sprites support partial transparency. The Windows prerelease package also includes a standalone VXL viewer. [Assets and local development notes (Chinese)](docs/zh-CN/local-dev.md)
 - **Battlefield rendering.** Water, laser refraction, cloud shadows and indexed bloom use WGSL. You can also load custom WGSL shaders. On Windows, the engine tries Vulkan first, then DirectX 12, then OpenGL. [Battlefield effects configuration (Chinese)](docs/zh-CN/reshade-wgsl.md)
