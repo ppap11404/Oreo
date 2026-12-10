@@ -1,5 +1,3 @@
-<img src="docs/images/new-conscirpt-hero-image.png" alt="VERA20K artwork" width="100%">
-
 **English** · [简体中文](README.zh-CN.md)
 
 # Oreo
