@@ -177,13 +177,6 @@ pub(crate) fn install_world_presentation(
         match_state.campaign_names = names;
     }
     match_state.map_basic = map.basic;
-    crate::render::reshade::Effects::select_campaign_filter(
-        &mut renderer.reshade,
-        &renderer.gpu,
-        &renderer.batch_renderer,
-        config.game_config().map(|config| config.paths.settings_dir()),
-        match_state.map_basic.name.as_deref(),
-    );
     match_state.map_ranking = map.ranking;
     match_state.loaded_map_source = Some(map.source);
     match_state.loaded_map_hash = map.map_hash;

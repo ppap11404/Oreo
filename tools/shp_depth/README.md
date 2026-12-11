@@ -1,5 +1,7 @@
 # 从建筑 SHP 生成三向深度图
 
+[BuildingDepth.zip](../../RenderAssets/BuildingDepth.zip) 收录了 361 个建筑与工事。用包内的 `index.json` 或 `index.csv` 按建筑 ID 找到三向 16 位深度图、法线、材质索引、置信度蒙版和对齐数据。
+
 输入一组已经选好帧号的建筑 SHP 和对应剧场的调色板，输出一张与 SHP 原画布对齐的游戏视角深度图，以及一对可逐像素配对的东西侧深度图。三张图来自同一份本地 TRELLIS.2 推断几何。示例使用 Oreo 素材库中的盟军天气控制器 `GAWETH`。
 
 ## 运行天气控制器示例
