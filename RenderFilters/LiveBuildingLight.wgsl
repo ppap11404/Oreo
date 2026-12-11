@@ -131,7 +131,7 @@ fn main(input:VeraPixel)->@location(0) vec4f {
         let intensity=energy*(1.-smoothstep(150.,245.,dist))/(1.+dist*dist/6400.);
         rgb+=intensity*vec3f(1.,.46,.14)*((.22+2.6*max(0.,dot(n,l)))*(.05+base)+select(0.,specular(n,l,mat),mat!=0u));
         rgb+=energy*vec3f(1.,.57,.18)*(.30*exp(-dot(d,d)/1050.)+.60*exp(-dot(d,d)/220.));
-        let core=smoothstep(.08,.58,src.r-src.b)*(1.-smoothstep(28.,52.,length(d)));
+        let core=saturate(input.args.z)*smoothstep(.08,.58,src.r-src.b)*(1.-smoothstep(28.,52.,length(d)));
         rgb=mix(rgb,max(rgb,src.rgb),core);
     }
     return vec4f(mix(src.rgb,clamp(rgb,vec3f(0),vec3f(1)),visibility),src.a);

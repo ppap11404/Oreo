@@ -52,6 +52,10 @@ fn decode_patch(input: impl BufRead + Seek, limit: u32) -> anyhow::Result<RgbaIm
         pixels.height() > HEADER_ROWS && *pixels.get_pixel(0, 7) == SIGNATURE,
         "invalid Oreo building geometry header"
     );
+    anyhow::ensure!(
+        pair(*pixels.get_pixel(0, 6))[1] <= 1,
+        "invalid geometry anchor mode"
+    );
     for row in [1, 4] {
         let [x, y] = pair(*pixels.get_pixel(0, row));
         let [width, height] = pair(*pixels.get_pixel(0, row + 1));
@@ -197,11 +201,13 @@ mod tests {
         patch.put_pixel(1, 12, encode_pair(4, 42));
         let mut base = RgbaImage::new(32, 8);
         base.put_pixel(0, 2, encode_pair(2, 1));
-        let paths = [PathBuf::from("broken.png"), PathBuf::from("gaweat.png")];
+        let paths = ["bad-anchor.png", "broken.png", "gaweat.png"].map(PathBuf::from);
         let (atlas, ids) = append_patches(base, paths, 32, |path, limit| {
             let mut pixels = patch.clone();
             if path == Path::new("broken.png") {
                 pixels.put_pixel(0, 4, encode_pair(1, 13));
+            } else if path == Path::new("bad-anchor.png") {
+                pixels.put_pixel(0, 6, encode_pair(42, 2));
             }
             let mut png = Cursor::new(Vec::new());
             pixels.write_to(&mut png, ImageFormat::Png)?;
