@@ -6,7 +6,6 @@ use crate::app::renderer_state::RendererState;
 pub(super) fn update(
     renderer: &RendererState,
     match_state: &MatchState,
-    size: [f32; 2],
     planned_objects: &mut PlannedObjects,
 ) {
     if let Some(effects) = renderer
@@ -14,9 +13,10 @@ pub(super) fn update(
         .as_ref()
         .filter(|effects| effects.live_lighting() && effects.live.ensure_loaded(&renderer.gpu))
     {
-        let zoom = match_state.input.zoom_level;
-        let origin = [match_state.input.camera_x, match_state.input.camera_y];
-        let mut grid = crate::render::live_light::LightGrid::new(origin, size.map(|x| x / zoom));
+        // Use the same projection as vera_world_at, including Options and wheel zoom.
+        let camera = renderer.batch_renderer.camera_uniform();
+        let world_size = camera.screen_size.map(|pixels| pixels / camera.zoom);
+        let mut grid = crate::render::live_light::LightGrid::new(camera.camera_pos, world_size);
         let mut active = crate::util::lookup_hash::LookupSet::default();
         let mut tick = 0;
         if let (Some(runtime), Some(frame)) = (

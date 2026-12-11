@@ -978,7 +978,7 @@ pub(super) fn build_world_instances(
         emitters
     };
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    live_buildings::update(renderer, match_state, [sw, sh], &mut planned_objects);
+    live_buildings::update(renderer, match_state, &mut planned_objects);
     let mut object_layers = super::draw_plan_lowering::lower_object_instances(planned_objects);
     let mut fogged_objects = instances::build_fogged_instances(
         platform,
