@@ -54,13 +54,27 @@ Action=<none>
 def catalog_bytes(original):
     text = original.decode("utf-8-sig")
     newline = "\r\n" if "\r\n" in text else "\n"
-    battles = re.search(r"(?im)^\[Battles\][ \t]*\r?\n([^\[]*)", text)
-    if battles is None:
+    section_pattern = r"^[ \t]*\[([^\]\r\n]+)\][ \t]*(?:;[^\r\n]*)?\r?$"
+    headers = list(re.finditer(section_pattern, text, re.MULTILINE))
+    sections = {header[1].strip().lower() for header in headers}
+    battle_index = next((index for index, header in enumerate(headers)
+                         if header[1].strip().lower() == "battles"), None)
+    if battle_index is None:
         raise ValueError("Missions.ini is missing its [Battles] list")
-    keys = dict(re.findall(r"(?m)^\s*(\d+)\s*=\s*([^\r\n;]+)", battles[1]))
-    registered = {name.strip().lower() for name in keys.values()}
-    sections = {section.lower() for section in re.findall(r"(?m)^\[([^\]\n]+)\]", text)}
-    next_index = max((int(key) for key in keys), default=-1) + 1
+    body_start = headers[battle_index].end()
+    body_end = headers[battle_index + 1].start() if battle_index + 1 < len(headers) else len(text)
+    registered, numeric_keys = set(), []
+    for line in text[body_start:body_end].splitlines():
+        line = line.strip()
+        if line.startswith((";", "#")):
+            continue
+        key, delimiter, value = line.partition("=")
+        if delimiter:
+            registered.add(value.split(";", 1)[0].strip().lower())
+            key = key.strip()
+            if key.isascii() and key.isdecimal():
+                numeric_keys.append(int(key))
+    next_index = max(numeric_keys, default=-1) + 1
     additions, new_sections = [], []
     for identifier, faction, name, side, _, _, _, _ in SCENES:
         if identifier.lower() not in registered:
@@ -81,7 +95,7 @@ def catalog_bytes(original):
     if not additions and not new_sections:
         return original
     if additions:
-        offset = battles.end()
+        offset = body_end
         before = text[:offset].rstrip("\r\n")
         text = before + newline + newline.join(additions) + newline * 2 + text[offset:]
     if new_sections:
