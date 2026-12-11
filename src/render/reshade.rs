@@ -294,6 +294,7 @@ pub(crate) struct Effects {
     pub(crate) preview_ready: bool,
     pub(crate) tuning: Tuning,
     custom: Option<CustomFilter>,
+    pub(crate) live: super::live_light::LivePlane,
     #[cfg(feature = "dev-overlays")]
     custom_layout: wgpu::PipelineLayout,
     #[cfg(feature = "dev-overlays")]
@@ -378,7 +379,7 @@ impl Effects {
         }
         match Self::new(
             gpu, batch, preset, custom, qgr, preview,
-            water_assets, cloud_asset.as_deref(),
+            water_assets, cloud_asset.as_deref(), directory,
         ) {
             Ok(mut effects) => {
                 if let Some(saved) = saved {
@@ -402,6 +403,7 @@ impl Effects {
         preview: bool,
         water_assets: Option<&Path>,
         cloud_asset: Option<&Path>,
+        directory: Option<&Path>,
     ) -> Result<Self> {
         let device = gpu.device();
         let (layout, pipeline_layout, vertex) = pipeline_parts(device);
@@ -416,9 +418,10 @@ impl Effects {
             )
         };
         let water_mask = WaterMask::new(gpu);
+        let live = super::live_light::LivePlane::new(gpu, directory)?;
         let custom_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Oreo WGSL filters"),
-            bind_group_layouts: &[Some(&layout), Some(water_mask.layout()), Some(batch.camera_bind_group_layout())],
+            bind_group_layouts: &[Some(&layout), Some(water_mask.layout()), Some(batch.camera_bind_group_layout()), Some(&live.layout)],
             immediate_size: 0,
         });
         let water = (preset || preview)
@@ -504,6 +507,7 @@ impl Effects {
             preview_ready: preview,
             tuning,
             custom,
+            live,
             #[cfg(feature = "dev-overlays")]
             custom_layout,
             #[cfg(feature = "dev-overlays")]
@@ -522,6 +526,10 @@ impl Effects {
 
     pub(crate) fn custom_uses_water(&self) -> bool {
         self.custom.as_ref().is_some_and(|filter| filter.pipeline.is_some() && filter.options.water)
+    }
+
+    pub(crate) fn live_lighting(&self) -> bool {
+        self.custom.as_ref().is_some_and(|filter| filter.pipeline.is_some() && filter.options.live_lighting)
     }
 
     pub(crate) fn custom_uses_elevation(&self) -> bool {
@@ -750,12 +758,14 @@ impl Effects {
             })],
             ..Default::default()
         });
+        let live = self.live.data.borrow();
         pass.set_pipeline(pipeline);
         pass.set_scissor_rect(x, y, width, height);
         pass.set_bind_group(0, &group, &[]);
         if let Some((water, shroud, _)) = custom_groups {
             pass.set_bind_group(1, water, &[]);
             pass.set_bind_group(2, shroud, &[]);
+            pass.set_bind_group(3, &live.group, &[]);
         }
         pass.set_vertex_buffer(0, instances.slice(..));
         pass.draw(0..6, 0..quads.len() as u32);
@@ -1051,6 +1061,7 @@ mod tests {
             ),
             (sample, &["main"][..]),
             (concat!(include_str!("reshade_filter.wgsl"), "\n", include_str!("../../RenderFilters/rain.wgsl")), &["main"][..]),
+            (concat!(include_str!("reshade_filter.wgsl"), "\n", include_str!("../../RenderFilters/LiveBuildingLight.wgsl")), &["main"][..]),
             (
                 concat!(
                     include_str!("reshade_filter.wgsl"),

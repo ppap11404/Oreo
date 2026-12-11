@@ -32,6 +32,9 @@ use crate::render::batch::SpriteInstance;
 use crate::render::surface_line::SurfaceStroke;
 use crate::ui::game_screen::GameScreen;
 use crate::util::time::{Duration, Instant};
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+#[path = "live_buildings.rs"]
+mod live_buildings;
 #[path = "ferry_lines.rs"]
 mod ferry_lines;
 #[path = "guard_zone_lines.rs"]
@@ -974,6 +977,8 @@ pub(super) fn build_world_instances(
         }
         emitters
     };
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    live_buildings::update(renderer, match_state, &mut planned_objects);
     let mut object_layers = super::draw_plan_lowering::lower_object_instances(planned_objects);
     let mut fogged_objects = instances::build_fogged_instances(
         platform,

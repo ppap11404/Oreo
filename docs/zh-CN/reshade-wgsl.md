@@ -45,3 +45,16 @@ $env:VERA20K_QGR_BLOOM_ART = 'D:\QGR\artmd.ini'
 ## 建筑深度图库
 
 [三向深度烘焙说明](../../tools/shp_depth/README.md)介绍建筑深度图的坐标、编码和生成步骤。
+
+## 动态建筑受光与投影
+
+桌面版使用 [LiveBuildingLight.wgsl](../../RenderFilters/LiveBuildingLight.wgsl) 按当前视野和建筑位置计算日照、投影与爆炸光。将文件放在设置目录的 `RenderFilters` 下，从 WGSL 滤镜菜单选用或在游戏目录指定绝对路径。
+
+~~~powershell
+$env:VERA20K_RESHADE_WGSL = (Resolve-Path .\RenderFilters\LiveBuildingLight.wgsl).Path
+.\vera20k.exe -WIN
+~~~
+
+`hour` 调节起始太阳时刻，`cycle` 调节昼夜周期秒数，设为 0 可固定时间。`blast` 调节爆炸照明和炫光，设为 0 关闭。滤镜使用模拟帧计时。只有接入的可见爆炸动画会提供光源。
+
+内置图集包含 361 种建筑和工事。给新建筑添加或替换受光数据时，将 [导出的单栋 PNG](../../tools/shp_depth/README.md) 放在设置目录的 `RenderAssets\BuildingDepth\<Rules ID>.png` 后重新启动游戏。有效的外部文件优先，未提供或校验失败的文件回退到内置条目。没有匹配几何、建造中、出售中或不符合主体帧条件的建筑保留原投影。效果在战场画面上合成，遮挡区间会近似填充空腔，精细结构、动画帧和复杂坡面的光影可能有偏差。
