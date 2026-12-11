@@ -10,10 +10,10 @@
 
 ## 运行
 
-使用从 Oreo 主线编译的桌面程序和本机游戏数据。从仓库根目录运行，将路径换成实际位置。
+使用从 Oreo 主线编译的桌面程序和本机游戏数据。源码构建输出 `vera20k.exe`，已命名的 Oreo 客户端可指定 `Oreo.exe`。从仓库根目录运行，将路径换成实际位置。
 
 ```powershell
-python tools/preview_oreo_lighting.py allied --game 'C:/Games/Oreo/Oreo.exe' --assets 'C:/Games/RA2' --hour 8.5
+python tools/preview_oreo_lighting.py allied --game 'C:/Games/Oreo/vera20k.exe' --assets 'C:/Games/RA2' --hour 8.5
 ```
 
 把 `allied` 换成 `soviet` 或 `yuri` 可打开另两张图。08:30 与 15:30 适合比较受光和投影方向。用 `--hour 22` 开夜景，进入后点击右侧防御栏的 **Replay Explosions**，查看火球照亮建筑和附近地面时的炫光。开局载入的着色器可能需要片刻编译。
