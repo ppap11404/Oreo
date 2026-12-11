@@ -276,6 +276,7 @@ impl App {
             parts,
             bit_font,
             outcome_banner_art,
+            state.config.game_config().map(|config| config.paths.settings_dir()),
         );
         Self::sync_present_mode(&state.platform, &mut state.renderer.gpu, &state.settings);
         Self::sync_zoom_pass(&state.platform, &mut state.renderer, &state.settings);

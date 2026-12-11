@@ -8,7 +8,7 @@ fn CloudMapMag(input: VeraPixel) -> @location(0) vec4f {
     const map_size = vec2f(512.0, 256.0);
     const magnification = 5.288999f;
     let world = input.position.xy / frame.camera.z + frame.camera.xy;
-    let uv = (world / map_size + direction * (frame.target_time.z / 30.0)) / magnification;
+    let uv = (world / map_size + direction * (frame.target_time.z * input.params.y / 30.0)) / magnification;
     let cloud = textureSampleLevel(qgr_aux, qgr_repeat, uv, 0.0).rgb;
 
     // Pull only the bright side of the cloud image along the sunlight axis.
@@ -19,7 +19,7 @@ fn CloudMapMag(input: VeraPixel) -> @location(0) vec4f {
         let light = textureSampleLevel(qgr_aux, qgr_repeat, uv + ray * (f32(i) * 7.0), 0.0).rgb;
         shafts += max(light - vec3f(0.5), vec3f(0.0)) * ((9.0 - f32(i)) / 36.0);
     }
-    let factor = vec3f(1.0) + (2.0 * cloud - vec3f(1.0) + shafts * 0.55) * 0.361999;
+    let factor = vec3f(1.0) + (2.0 * cloud - vec3f(1.0) + shafts * 0.55) * (0.361999 * input.params.x);
     let scene = vera_sample_color(input.position.xy);
     return vec4f(scene.rgb * factor, scene.a);
 }
@@ -84,5 +84,5 @@ fn IndexedNeoBloom(input: VeraPixel) -> @location(0) vec4f {
     let cycle = 0.5 + 0.5 * cos(frame.target_time.z * (6.2831853 / 1000.0) + 2.0);
     let terrain_light = mix(0.749019, 1.0, cycle);
     let base = scene.rgb * mix(terrain_light, 1.0, saturate(bloom.a * 2.0));
-    return vec4f(base + bloom.rgb * 1.435999, scene.a);
+    return vec4f(mix(scene.rgb, base + bloom.rgb * 1.435999, input.params.z), scene.a);
 }

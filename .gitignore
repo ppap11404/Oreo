@@ -111,3 +111,6 @@ tools/vendor-eval/
 /android/local.properties
 /android/**/build/
 /android/vera-activity/src/main/jniLibs/
+
+# Authored Oreo dynamic lighting preview scenarios.
+!/examples/oreo-lighting/*.map

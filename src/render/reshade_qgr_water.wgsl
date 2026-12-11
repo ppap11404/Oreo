@@ -60,9 +60,9 @@ fn qgr_normal(uv: vec2f) -> vec3f {
     return vec3f(texel.xy * 2.0 - vec2f(1.0), texel.z);
 }
 
-fn qgr_waves(world: vec2f) -> vec3f {
+fn qgr_waves(world: vec2f, speed: f32) -> vec3f {
     let uv = world / vec2f(512.0, 256.0);
-    let time = frame.target_time.z * 1000.0 / qgr_preset.wave.y;
+    let time = frame.target_time.z * speed * 1000.0 / qgr_preset.wave.y;
     let drift = vec2f(1.0, 0.5773502692) * time;
     let scale = qgr_preset.wave.x;
     let normal = qgr_normal((uv + drift) / scale)
@@ -164,14 +164,15 @@ fn QgrWaterVertical(input: VeraPixel) -> @location(0) vec4f {
         shallow = 1.0 - smoothstep(0.0, 1.0, textureLoad(water_mask, pixel, 0).g);
     }
     let world = input.position.xy / frame.camera.z + frame.camera.xy;
-    let normal = qgr_waves(world);
+    let normal = qgr_waves(world, input.params.y);
     let view = normalize(vec3f(1.0, 1.0, 0.8164965809));
     let reflected = reflect(vec3f(0.0, 0.0, -1.0), normal);
     let specular = pow(max(dot(reflected, view), 0.0), qgr_preset.spec.x);
     let field_uv = (input.position.xy - frame.viewport.xy) / frame.viewport.zw;
     let sky = textureSampleLevel(qgr_sky, qgr_repeat, field_uv * vec2f(0.5, 1.0), 0.0).rgb;
 
-    var color = textureLoad(vera_color, pixel, 0).rgb;
+    let base = textureLoad(vera_color, pixel, 0).rgb;
+    var color = base;
     let srgb = qgr_preset.wave.w != 0.0;
     if srgb {
         color = to_encoded_rgb(color);
@@ -189,5 +190,5 @@ fn QgrWaterVertical(input: VeraPixel) -> @location(0) vec4f {
     if srgb {
         color = to_linear_rgb(color);
     }
-    return vec4f(color, 1.0);
+    return vec4f(mix(base, color, input.params.x), 1.0);
 }

@@ -1,0 +1,14 @@
+{
+  "id": "GAWETH",
+  "state": "Temperate, undamaged, idle. Body frame 0 plus SuperAnim GAWETH_E frame 0.",
+  "art": "ra2md.mix::localmd.mix::artmd.ini",
+  "palette": "ra2.mix::cache.mix::unittem.pal",
+  "canvas": [154, 154],
+  "layers": [
+    {"source":"ra2.mix::generic.mix::ggweth.shp", "frame":0},
+    {"source":"ra2.mix::generic.mix::ggweth_e.shp", "frame":0}
+  ],
+  "camera_elevation_deg": 30,
+  "seed": 42,
+  "side_canvas": [384, 384]
+}

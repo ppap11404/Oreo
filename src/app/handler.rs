@@ -984,6 +984,25 @@ impl App {
             | InputLayer::HouseOutcomeWait
             | InputLayer::Page(ModalPage::NetworkFailure | ModalPage::ShellError) => return,
         };
+        #[cfg(all(feature = "dev-overlays", any(windows, target_os = "linux", target_os = "macos")))]
+        if matches!(screen, ScreenPage::Battlefield) {
+            use super::diagnostics::render_tuner;
+            match input {
+                Input::Key(event) if render_tuner::key(state, event) => return,
+                Input::Move if state.diag.render_tuner.open() => {
+                    render_tuner::pointer(state, None);
+                    return;
+                }
+                Input::Button(button, edge) if state.diag.render_tuner.open() => {
+                    render_tuner::pointer(state, Some((button, edge)));
+                    return;
+                }
+                Input::Wheel(_) if state.diag.render_tuner.open() => return,
+                _ => {}
+            }
+        } else {
+            state.diag.render_tuner.close();
+        }
         match input {
             Input::Key(event) => Self::screen_key(state, screen, event),
             Input::Move => Self::screen_pointer(state, screen, None),

@@ -11,7 +11,9 @@ use crate::map::terrain::{
     WaterContacts,
 };
 use crate::render::batch::SpriteInstance;
-use crate::render::draw_state::{DrawState, FX_TERRAIN_WATER, FX_TERRAIN_WATER_EDGES_SHIFT};
+use crate::render::draw_state::{
+    DrawState, FX_TERRAIN_ELEVATION_SHIFT, FX_TERRAIN_WATER, FX_TERRAIN_WATER_EDGES_SHIFT,
+};
 use crate::render::native_z;
 
 /// Cull margin in screen pixels beyond the viewport on every side.
@@ -165,7 +167,7 @@ pub fn build_visible_instances(
             .map(|lights| lights.terrain_tile_tint_at((cell.rx, cell.ry)))
             .unwrap_or(cell.tint);
         let draw_state = DrawState {
-            fx_flags: water_flags,
+            fx_flags: water_flags | ((level + 128) as u32) << FX_TERRAIN_ELEVATION_SHIFT,
             ..Default::default()
         };
         let inst = SpriteInstance {

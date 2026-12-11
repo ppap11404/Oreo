@@ -1,13 +1,13 @@
 //! Derive water coverage from the loaded tiles, in the native diamond's
-//! coordinates. Each texel records which edges of its water component touch
-//! the diamond. The live map supplies the edges actually touching open water.
+//! coordinates. Each texel records the water component's edge links and its
+//! confidence. The live map supplies the edges actually touching open water.
 
 use std::collections::{HashMap, HashSet};
 
 use crate::map::theater::{TileImage, TileKey, TilesetBounds};
 
 pub(super) struct WaterMaterial {
-    pub pixels: Vec<u8>,
+    pub pixels: Vec<[u8; 2]>,
     pub contacts: [[u16; 4]; 4],
 }
 
@@ -23,13 +23,18 @@ pub(super) fn build(
     water: Option<TilesetBounds>,
     mixed: [Option<TilesetBounds>; 4],
 ) -> HashMap<TileKey, WaterMaterial> {
+    let is_mixed = |id| mixed.iter().any(|&set| contains(set, id));
+    if !tiles.keys().any(|key| is_mixed(key.tile_id))
+        || !tiles.keys().any(|key| contains(water, key.tile_id))
+    {
+        return HashMap::new();
+    }
     let mut wet_colors = HashMap::<[u8; 3], u64>::new();
     let mut dry_colors = HashMap::<[u8; 3], u64>::new();
     let mut dry_images = HashSet::new();
     let mut depths = [[0u32; 256]; 30];
     let mut wet_total = 0;
     let mut dry_total = 0;
-    let is_mixed = |id| mixed.iter().any(|&set| contains(set, id));
     for (key, tile) in tiles.iter().filter(|(_, tile)| valid_planes(tile)) {
         let wet = contains(water, key.tile_id);
         if !wet && is_mixed(key.tile_id) {
@@ -100,7 +105,7 @@ fn connected_edges(
     flat: [Option<u8>; 30],
 ) -> Option<WaterMaterial> {
     let width = tile.width as usize;
-    let mut mask = vec![0; tile.rgba.len() / 4];
+    let mut mask = vec![[0; 2]; tile.rgba.len() / 4];
     let mut water_contacts = [[0; 4]; 4];
     let mut confidence = vec![0; mask.len()];
     let mut edges = vec![0; mask.len()];
@@ -127,14 +132,14 @@ fn connected_edges(
             edges[i] |= 2 << row_bits;
         }
     }
-    // Treat a shared color as water only inside a patch of water-like colors
-    // near high-confidence texels. Keep isolated palette collisions dry.
-    let mut candidates: Vec<_> = confidence
+    // Nearby uniquely wet colors increase the score of a shared palette
+    // color. Isolated palette matches still have no water coverage.
+    let scores: Vec<_> = confidence
         .iter()
         .enumerate()
         .map(|(i, &value)| {
             if value == 0 {
-                return false;
+                return 0;
             }
             let (x, y) = (i % width, i / width);
             let mut possible = 0;
@@ -146,9 +151,10 @@ fn connected_edges(
                     certain += u32::from(sample == 2);
                 }
             }
-            certain >= 2 && (value == 2 || possible >= 5)
+            confidence_score(value, possible, certain)
         })
         .collect();
+    let mut candidates: Vec<_> = scores.iter().map(|&score| score > 0).collect();
 
     // Preserve all four possible contacts in atlas space. The same art can
     // appear beside water or land in different cells on the same map.
@@ -192,7 +198,7 @@ fn connected_edges(
             .fold(0, |bits, (edge, &n)| bits | (u8::from(n >= 2) << edge));
         if edge_bits != 0 && component.len() >= 12 {
             for &i in &component {
-                mask[i] = edge_bits;
+                mask[i] = [edge_bits, scores[i]];
             }
             for (entry, connected_edges) in water_contacts.iter_mut().enumerate() {
                 if edge_bits & (1 << entry) != 0 {
@@ -209,4 +215,28 @@ fn connected_edges(
         pixels: mask,
         contacts: water_contacts,
     })
+}
+
+fn confidence_score(palette: u8, possible: u32, certain: u32) -> u8 {
+    if palette == 0 || possible < 3 || certain == 0 {
+        return 0;
+    }
+    let palette_weight = if palette == 2 { 122 } else { 51 };
+    let neighborhood_weight = 133 * (possible + 2 * certain) / 27;
+    (palette_weight + neighborhood_weight) as u8
+}
+
+#[cfg(all(test, tests_render_s_z))]
+mod tests {
+    use super::confidence_score;
+
+    #[test]
+    fn water_confidence_rewards_wet_colors_and_continuous_neighboring_water() {
+        assert_eq!(confidence_score(1, 1, 0), 0);
+        assert_eq!(confidence_score(2, 1, 1), 0);
+        let weak = confidence_score(1, 5, 2);
+        assert!(weak > 0 && weak < confidence_score(2, 5, 2));
+        assert!(weak < confidence_score(1, 9, 7));
+        assert_eq!(confidence_score(2, 9, 9), 255);
+    }
 }

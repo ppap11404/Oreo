@@ -38,3 +38,7 @@ tools/spatial_oracle/ground_transport_deploy.json -text
 tools/rules_oracle/session_country_starting_ownership.json -text
 tools/rules_oracle/country_veterancy.json -text
 tools/spatial_oracle/no_manual_fire.json -text
+
+# Map-specific, generated lighting lookup tables and their test scenarios.
+examples/oreo-lighting/*.wgsl linguist-generated=true
+examples/oreo-lighting/*.map text eol=lf

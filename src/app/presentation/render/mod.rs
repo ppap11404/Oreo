@@ -1019,6 +1019,10 @@ pub(crate) fn render_game(
         || !radials.draws.is_empty();
     // Empty unless the sim emitted Ares bounty text, so this runs in every game.
     let animated = animated || !presentation.flying_credits.get_mut().is_empty();
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    let animated = animated || state.renderer.reshade.as_ref().is_some_and(|effects| {
+        effects.snow_animating() || effects.enabled(crate::render::reshade::Stage::Custom)
+    });
     presentation.tactical_composite.record_contents(animated);
     let bolt_lines = presentation.electric_bolts.shown(viewport.camera);
     // Uploads consume these resolved commands and cannot take further random draws.
@@ -1490,6 +1494,15 @@ fn upload_to_gpu(
         tooltip_fill.extend(fills);
         tooltip_border.extend(borders);
         tooltip_text.extend(texts);
+    }
+
+    #[cfg(all(feature = "dev-overlays", any(windows, target_os = "linux", target_os = "macos")))]
+    if state.diag.render_tuner.open()
+        && state.frontend.screen == crate::ui::game_screen::GameScreen::InGame
+        && !state.match_state.paused()
+    {
+        (tooltip_fill, tooltip_text) = crate::app::diagnostics::render_tuner::instances(state);
+        tooltip_border.clear();
     }
 
     // TacticalClass::Draw's timer lines, which follow the PixelFX sparkles:

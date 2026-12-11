@@ -8,7 +8,7 @@ use anyhow::{Context, Result};
 
 use super::batch::{CameraUniform, SpriteInstance};
 use super::gpu::GpuContext;
-use super::reshade::{Quad, create_pipeline, custom_quad, pixel_corner, quad_buffer};
+use super::reshade::{Quad, Tuning, create_pipeline, custom_quad, pixel_corner, quad_buffer};
 use super::sprite_atlas::SpriteAtlas;
 use crate::rules::ini_parser::IniFile;
 
@@ -91,13 +91,18 @@ fn path_flag(name: &str) -> Option<PathBuf> {
 
 impl QgrEffects {
     pub(super) fn requested() -> bool {
-        path_flag("VERA20K_QGR_CLOUD").is_some() || path_flag("VERA20K_QGR_BLOOM_ART").is_some()
+        Self::cloud_requested() || path_flag("VERA20K_QGR_BLOOM_ART").is_some()
+    }
+
+    pub(super) fn cloud_requested() -> bool {
+        path_flag("VERA20K_QGR_CLOUD").is_some()
     }
 
     pub(super) fn load(
         gpu: &GpuContext,
         frame_layout: &wgpu::BindGroupLayout,
         vertex: &wgpu::ShaderModule,
+        local_cloud: Option<&Path>,
     ) -> Option<Self> {
         let device = gpu.device();
         let texture_binding = |binding, sample_type| wgpu::BindGroupLayoutEntry {
@@ -159,9 +164,10 @@ impl QgrEffects {
             cloud: None,
             bloom: None,
         };
-        if let Some(path) = path_flag("VERA20K_QGR_CLOUD") {
+        let cloud_override = path_flag("VERA20K_QGR_CLOUD");
+        if let Some(path) = cloud_override.as_deref().or(local_cloud) {
             let load = || -> Result<Cloud> {
-                let image = image::open(&path)
+                let image = image::open(path)
                     .context("decode QGR cloud image")?
                     .into_rgba8();
                 let size = wgpu::Extent3d {
@@ -196,7 +202,7 @@ impl QgrEffects {
                     source: effects.aux_group(device, &texture.create_view(&Default::default())),
                 })
             };
-            effects.cloud = loaded("CloudMapMag", &path, load());
+            effects.cloud = loaded("CloudMapMag", path, load());
         }
         if let Some(path) = path_flag("VERA20K_QGR_BLOOM_ART") {
             let load = || -> Result<Bloom> {
@@ -229,6 +235,14 @@ impl QgrEffects {
             effects.bloom = loaded("IndexedNeoBloom", &path, load());
         }
         (effects.cloud.is_some() || effects.bloom.is_some()).then_some(effects)
+    }
+
+    pub(super) fn cloud_enabled(&self) -> bool {
+        self.cloud.is_some()
+    }
+
+    pub(super) fn active(&self, tuning: Tuning) -> bool {
+        (tuning.cloud > 0.0 && self.cloud_enabled()) || (tuning.bloom > 0.0 && self.bloom_enabled())
     }
 
     pub(super) fn bloom_enabled(&self) -> bool {
@@ -271,12 +285,15 @@ impl QgrEffects {
         viewport: [u32; 4],
         atlas: Option<&SpriteAtlas>,
         emitters: &[Emitter],
+        tuning: Tuning,
     ) {
         let size = target.size();
         let device = gpu.device();
         let target_view = target.create_view(&Default::default());
-        let battlefield = quad_buffer(device, &[custom_quad(viewport)]);
-        if let Some(cloud) = &self.cloud {
+        let mut quad = custom_quad(viewport);
+        quad.params = [tuning.cloud, tuning.cloud_speed, tuning.bloom, 0.0];
+        let battlefield = quad_buffer(device, &[quad]);
+        if let Some(cloud) = self.cloud.as_ref().filter(|_| tuning.cloud > 0.0) {
             encoder.copy_texture_to_texture(target.as_image_copy(), scene.as_image_copy(), size);
             screen_pass(
                 encoder,
@@ -288,7 +305,7 @@ impl QgrEffects {
                 &battlefield,
             );
         }
-        let Some(bloom) = &self.bloom else { return };
+        let Some(bloom) = self.bloom.as_ref().filter(|_| tuning.bloom > 0.0) else { return };
         let half = wgpu::Extent3d {
             width: size.width.div_ceil(2),
             height: size.height.div_ceil(2),
