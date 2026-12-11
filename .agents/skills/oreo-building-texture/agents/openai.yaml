@@ -1,0 +1,4 @@
+interface:
+  display_name: "Oreo 建筑数据纹理"
+  short_description: "把建筑 SHP 和三向深度图烘焙成 Oreo 可直接读取的单张 PNG"
+  default_prompt: "用 $oreo-building-texture 从建筑素材和三向深度图导出按 Rules ID 命名的 PNG，校验表面、投影和锚点。"

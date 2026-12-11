@@ -4,6 +4,24 @@
 
 输入一组已经选好帧号的建筑 SHP 和对应剧场的调色板，输出一张与 SHP 原画布对齐的游戏视角深度图，以及一对可逐像素配对的东西侧深度图。三张图来自同一份本地 TRELLIS.2 推断几何。示例使用 Oreo 素材库中的盟军天气控制器 `GAWETH`。
 
+## 导出 Oreo 建筑数据纹理
+
+用 Python、NumPy、Pillow 从仓库自带的索引包导出一张 ORD v1 PNG。以下命令从仓库根目录运行。
+
+```powershell
+$out = Join-Path ([IO.Path]::GetTempPath()) 'oreo-building-texture'
+python -B tools/shp_depth/export_texture.py RenderAssets/BuildingDepth.zip --building GAWEAT --out $out
+python -B tools/shp_depth/export_texture.py (Join-Path $out 'GAWEAT.png')
+```
+
+输入也可以是 `run.py` 的输出目录，缺少的法线和材质将从建筑合成图与正面深度推导。`GAWETH` 是天气控制器素材前缀，`GAWEAT` 是命名成品的 Rules ID。
+
+```powershell
+python -B tools/shp_depth/export_texture.py results/gaweth-shp-depth --source-id GAWETH --building GAWEAT --weather-spheres --out $out
+```
+
+按 [技能文档](../../.agents/skills/oreo-building-texture/SKILL.md) 准备其他建筑或处理裁切锚点。把校验通过的单栋 PNG 放在设置目录下的 `RenderAssets/BuildingDepth/` 并重启，使用 [动态光照滤镜](../../docs/zh-CN/reshade-wgsl.md)。内置图集由 `bake_live_atlas.py` 从完整 ZIP 生成，平时更新单栋素材无需重建图集或编译游戏。
+
 ## 运行天气控制器示例
 
 在 Oreo 仓库根目录的 PowerShell 中运行。首次运行使用 WSL 的 GPU 环境，后续运行复用几何缓存。

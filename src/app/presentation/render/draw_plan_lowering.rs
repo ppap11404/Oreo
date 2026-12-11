@@ -163,6 +163,37 @@ impl PlannedObjects {
         }
     }
 
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    pub(super) fn building_body_origins(&self) -> LookupMap<u64, [f32; 2]> {
+        self.objects.iter().filter_map(|object| {
+            let ParentSprites::Building(span) = object.sprites else { return None; };
+            let body = self.sprites.building_pieces[span.range()].iter()
+                .find(|p| p.kind == BuildingPieceKind::Body)?;
+            Some((object.parent.id, body.instance.position))
+        }).collect()
+    }
+
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    pub(super) fn replace_embedded_shadows(&mut self, active: &LookupSet<u64>) {
+        for object in &mut self.objects {
+            if let ParentSprites::Building(span) = &mut object.sprites
+                && active.contains(&object.parent.id)
+            {
+                // Keep all original draw ordering, including the gaps between parents.
+                let mut next = span.start;
+                for i in span.range() {
+                    if !matches!(self.sprites.building_pieces[i].kind,
+                        BuildingPieceKind::Shadow | BuildingPieceKind::BibShadow)
+                    {
+                        self.sprites.building_pieces.swap(next, i);
+                        next += 1;
+                    }
+                }
+                span.end = next;
+            }
+        }
+    }
+
     /// Plans `parent`, drawing `pieces` in this order, and hands it back for
     /// its other draws.
     pub(crate) fn object(

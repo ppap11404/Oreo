@@ -195,7 +195,20 @@ fn fs_water_mask(input: VertexOutput) -> WaterMaskOutput {
         // Keep the hidden-water class for weather, even when ripples may
         // only sample fully visible water.
         let hidden_class = select(0.0, 0.75, wet && color.a >= 0.999);
-        return WaterMaskOutput(vec4f(select(hidden_class, 0.25, visible), 0.0, elevation, 1.0), tile_depth(input));
+        // For dry land the unused shore-depth lane carries the fractional height of a straight ramp.
+        let ramp = (input.fx_flags >> 24u) & 31u;
+        let dx = (input.diamond.x - 30.0) / 30.0;
+        let dy = input.diamond.y / 15.0;
+        let st = vec2f(dy + dx, dy - dx) * 0.5;
+        var rise = 0.0;
+        switch ramp {
+            case 1u: { rise = 2.0 * st.x; }
+            case 2u: { rise = 2.0 * st.y; }
+            case 3u: { rise = (1.0 - st.x) / 1.5; }
+            case 4u: { rise = (1.0 - st.y) / 1.5; }
+            default: {}
+        }
+        return WaterMaskOutput(vec4f(select(hidden_class, 0.25, visible), saturate(rise), elevation, 1.0), tile_depth(input));
     }
     // Project the source pixel from the TMP canvas onto the isometric cell.
     // Shared corner values interpolate continuously across neighboring tiles.
