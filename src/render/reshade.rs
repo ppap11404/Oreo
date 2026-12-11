@@ -294,9 +294,9 @@ pub(crate) struct Effects {
     pub(crate) preview_ready: bool,
     pub(crate) tuning: Tuning,
     custom: Option<CustomFilter>,
-    // Some(None) means the user turned off the filter for this campaign.
-    campaign_custom: Option<Option<CustomFilter>>,
+    #[cfg(feature = "dev-overlays")]
     custom_layout: wgpu::PipelineLayout,
+    #[cfg(feature = "dev-overlays")]
     custom_vertex: wgpu::ShaderModule,
     qgr: Option<QgrEffects>,
 }
@@ -504,61 +504,12 @@ impl Effects {
             preview_ready: preview,
             tuning,
             custom,
-            campaign_custom: None,
+            #[cfg(feature = "dev-overlays")]
             custom_layout,
+            #[cfg(feature = "dev-overlays")]
             custom_vertex: vertex,
             qgr,
         })
-    }
-
-    pub(crate) fn select_campaign_filter(
-        effects: &mut Option<Self>,
-        gpu: &GpuContext,
-        batch: &BatchRenderer,
-        directory: Option<&Path>,
-        scenario_title: Option<&str>,
-    ) {
-        if let Some(effects) = effects {
-            effects.campaign_custom = None;
-        }
-        let name = match scenario_title {
-            Some("Oreo Allied Lighting Campaign") => "allied-blast-replay.wgsl",
-            Some("Oreo Soviet Lighting Campaign") => "soviet-lighting.wgsl",
-            Some("Oreo Yuri Lighting Campaign") => "yuri-lighting.wgsl",
-            _ => return,
-        };
-        let Some(path) = directory.and_then(|dir| filter_path(dir, name)) else { return };
-        let mut filter = CustomFilter::new(path, Some(name.to_owned()));
-        filter.saved.insert("hour".to_owned(), 8.5);
-        let result = if let Some(effects) = effects {
-            filter.reload(
-                gpu.device(), gpu.surface_format(), &effects.custom_layout, &effects.custom_vertex,
-            ).map(|()| effects.campaign_custom = Some(Some(filter)))
-        } else {
-            Self::new(
-                gpu, batch, false, Some(filter), false, cfg!(feature = "dev-overlays"), None, None,
-            ).map(|mut loaded| {
-                loaded.campaign_custom = Some(loaded.custom.take());
-                *effects = Some(loaded);
-            })
-        };
-        if let Err(error) = result {
-            log::warn!("Could not load campaign lighting filter {name}: {error:#}");
-        }
-    }
-
-    fn active_custom(&self) -> Option<&CustomFilter> {
-        self.campaign_custom.as_ref().unwrap_or(&self.custom).as_ref()
-    }
-
-    #[cfg(feature = "dev-overlays")]
-    fn active_custom_slot(&mut self) -> &mut Option<CustomFilter> {
-        self.campaign_custom.as_mut().unwrap_or(&mut self.custom)
-    }
-
-    #[cfg(feature = "dev-overlays")]
-    pub(crate) fn has_campaign_filter(&self) -> bool {
-        self.campaign_custom.is_some()
     }
 
     pub(crate) fn water(&self) -> Option<&WaterRipples> {
@@ -570,11 +521,11 @@ impl Effects {
     }
 
     pub(crate) fn custom_uses_water(&self) -> bool {
-        self.active_custom().is_some_and(|filter| filter.pipeline.is_some() && filter.options.water)
+        self.custom.as_ref().is_some_and(|filter| filter.pipeline.is_some() && filter.options.water)
     }
 
     pub(crate) fn custom_uses_elevation(&self) -> bool {
-        self.active_custom().is_some_and(|filter| filter.pipeline.is_some() && filter.options.elevation)
+        self.custom.as_ref().is_some_and(|filter| filter.pipeline.is_some() && filter.options.elevation)
     }
 
     #[cfg(feature = "dev-overlays")]
@@ -606,7 +557,7 @@ impl Effects {
 
     #[cfg(feature = "dev-overlays")]
     pub(crate) fn active_wgsl(&self) -> Option<&str> {
-        let filter = self.active_custom()?;
+        let filter = self.custom.as_ref()?;
         filter.pipeline.as_ref()?;
         filter.library_name.as_deref()
     }
@@ -616,44 +567,42 @@ impl Effects {
         &mut self, gpu: &GpuContext, directory: &Path, name: &str,
     ) -> Result<()> {
         let path = filter_path(directory, name).context("Invalid WGSL filename")?;
-        if self.active_custom().is_some_and(|filter| filter.path == path) {
-            self.reload_wgsl(gpu)?;
-            return Ok(());
+        if let Some(filter) = &mut self.custom && filter.path == path {
+            return filter.reload(gpu.device(), gpu.surface_format(), &self.custom_layout, &self.custom_vertex);
         }
         let mut filter = CustomFilter::new(path, Some(name.to_owned()));
         filter.reload(gpu.device(), gpu.surface_format(), &self.custom_layout, &self.custom_vertex)?;
-        *self.active_custom_slot() = Some(filter);
+        self.custom = Some(filter);
         Ok(())
     }
 
     #[cfg(feature = "dev-overlays")]
     pub(crate) fn reload_wgsl(&mut self, gpu: &GpuContext) -> Result<bool> {
-        let slot = self.campaign_custom.as_mut().unwrap_or(&mut self.custom);
-        let Some(filter) = slot else { return Ok(false) };
+        let Some(filter) = &mut self.custom else { return Ok(false) };
         filter.reload(gpu.device(), gpu.surface_format(), &self.custom_layout, &self.custom_vertex)?;
         Ok(true)
     }
 
     #[cfg(feature = "dev-overlays")]
     pub(crate) fn disable_wgsl(&mut self) {
-        *self.active_custom_slot() = None;
+        self.custom = None;
     }
 
     #[cfg(feature = "dev-overlays")]
     pub(crate) fn wgsl_parameters(&self) -> &[super::reshade_wgsl::Parameter] {
-        self.active_custom().map_or(&[], |filter| &filter.options.parameters)
+        self.custom.as_ref().map_or(&[], |filter| &filter.options.parameters)
     }
 
     #[cfg(feature = "dev-overlays")]
     pub(crate) fn set_wgsl_parameter(&mut self, index: usize, fraction: f32) {
-        if let Some(parameter) = self.active_custom_slot().as_mut().and_then(|filter| filter.options.parameters.get_mut(index)) {
+        if let Some(parameter) = self.custom.as_mut().and_then(|filter| filter.options.parameters.get_mut(index)) {
             parameter.set_fraction(fraction);
         }
     }
 
     #[cfg(feature = "dev-overlays")]
     pub(crate) fn reset_wgsl_parameters(&mut self) {
-        if let Some(filter) = self.active_custom_slot() {
+        if let Some(filter) = &mut self.custom {
             for parameter in &mut filter.options.parameters {
                 parameter.value = parameter.default;
             }
@@ -664,7 +613,7 @@ impl Effects {
         &self, gpu: &GpuContext, encoder: &mut wgpu::CommandEncoder, target: &wgpu::Texture,
         viewport: [u32; 4], batch: &BatchRenderer, water: Option<&wgpu::BindGroup>, seconds: f32,
     ) {
-        let Some(filter) = self.active_custom() else { return };
+        let Some(filter) = &self.custom else { return };
         if filter.pipeline.is_none() { return; }
         let mut clock = filter.clock.get();
         let (times, speed) = clock.advance(seconds, filter.options.speed());
@@ -720,7 +669,7 @@ impl Effects {
     fn pipeline(&self, stage: Stage) -> Option<&wgpu::RenderPipeline> {
         match stage {
             Stage::Laser => self.laser.as_ref().filter(|_| self.tuning.laser > 0.0),
-            Stage::Custom => self.active_custom()?.pipeline.as_ref(),
+            Stage::Custom => self.custom.as_ref()?.pipeline.as_ref(),
             Stage::Cloud => self.cloud.as_ref(),
         }
     }

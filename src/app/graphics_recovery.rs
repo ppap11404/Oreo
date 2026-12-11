@@ -287,13 +287,6 @@ impl App {
             Self::refresh_sidebar(state);
             return Ok(None);
         }
-        crate::render::reshade::Effects::select_campaign_filter(
-            &mut state.renderer.reshade,
-            &state.renderer.gpu,
-            &state.renderer.batch_renderer,
-            state.config.game_config().map(|config| config.paths.settings_dir()),
-            state.match_state.map_basic.name.as_deref(),
-        );
         let mut manager = state
             .process_assets
             .lease_for_loading()
