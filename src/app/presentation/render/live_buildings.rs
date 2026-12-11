@@ -33,7 +33,7 @@ pub(super) fn update(
             let bodies = planned_objects.building_body_origins();
             for building in frame.structures() {
                 let id = sim.interner().resolve(building.type_ref());
-                let Some((asset, raw_rect, bounds)) = crate::render::live_light::lookup(id) else {
+                let Some((asset, raw_rect, bounds)) = effects.live.lookup(id) else {
                     continue;
                 };
                 if building.in_limbo()

@@ -1,8 +1,10 @@
 """Build GPU lookup textures from the indexed depth pack. All geometry is object-local."""
+import argparse
 import io
 import json
 import math
-import sys
+import re
+from tempfile import NamedTemporaryFile
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -12,12 +14,13 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parents[2]
 WIDTH = 4096
 CE = np.sqrt(.75)
+EXTERNAL_HEADER_ROWS = 11
 
 
-def bake(z, entry):
+def bake(read_source, entry):
     def read(role):
-        return np.asarray(Image.open(io.BytesIO(z.read(entry["files"][role]))))
-    meta = json.loads(z.read(entry["files"]["depth_metadata"]))
+        return np.asarray(Image.open(io.BytesIO(read_source(entry["files"][role]))))
+    meta = json.loads(read_source(entry["files"]["depth_metadata"]))
     projection = meta["projection"]
     front = projection["front"]
     scale = front["pixels_per_unit"]
@@ -74,7 +77,7 @@ def build(source, dest):
     items=[]
     with ZipFile(source) as archive:
         for key, entry in sorted(json.loads(archive.read("index.json"))["buildings"].items()):
-            items.append((key,*bake(archive,entry)))
+            items.append((key,*bake(archive.read,entry)))
     # Shelf-pack both front and volume patches; eight header rows are indexed by type.
     patches=sorted([(i,j,p) for i,item in enumerate(items) for j,p in enumerate(item[1:3])],key=lambda v:-v[2].shape[0])
     positions={};x,y,row_h=0,8,0
@@ -90,19 +93,9 @@ def build(source, dest):
         for j,patch in enumerate([surface,field]):
             x,y=positions[i,j];h,w=patch.shape[:2]
             atlas[y:y+h,x:x+w]=patch
-        def pair(row,values):
-            a,b=map(int,values)
-            assert 0<=a<=65535 and 0<=b<=65535
-            atlas[row,i]=[a&255,a>>8,b&255,b>>8]
-        pair(0,np.array(offset)+32768);pair(1,positions[i,0]);pair(2,surface.shape[:2][::-1])
-        pair(3,np.array(field_origin)+32768);pair(4,positions[i,1]);pair(5,field.shape[:2][::-1])
-        pair(6,[top,0])
+        atlas[:7, i] = headers(surface, field, offset, field_origin, top, positions[i, 0], positions[i, 1])
         rect="None" if body is None else f"Some([{body[0]}, {body[1]}])"
-        vx, vy = field_origin
-        fh, fw = field.shape[:2]
-        sx, sy = offset
-        sh, sw = surface.shape[:2]
-        bounds = list(map(int, [min(sx,vx-435), min(sy,vy//2-170), max(sx+sw,vx+2*fw+435), max(sy+sh,vy//2+fh+170)]))
+        bounds = render_bounds(surface, field, offset, field_origin)
         rust.append(f'        "{key}" => ({i}, {rect}, {bounds}),')
     rust.extend(["        _ => return None,", "    })", "}"])
     (dest/"live_building_ids.rs").write_text("\n".join(rust)+"\n",encoding="utf8")
@@ -110,6 +103,97 @@ def build(source, dest):
     print(f"{len(items)} assets, atlas {atlas.shape[1]} x {atlas.shape[0]}",flush=True)
 
 
-if __name__=="__main__":
-    build(Path(sys.argv[1]) if len(sys.argv)>1 else ROOT/"RenderAssets/BuildingDepth.zip",
-          Path(sys.argv[2]) if len(sys.argv)>2 else ROOT/"src/render")
+def encode_pair(values):
+    a, b = map(int, values)
+    if not (0 <= a <= 65535 and 0 <= b <= 65535):
+        raise ValueError("Geometry offsets and dimensions must fit the 16-bit texture header")
+    return [a & 255, a >> 8, b & 255, b >> 8]
+
+
+def headers(surface, field, offset, field_origin, top, surface_pos, field_pos, use_rect=False):
+    return [encode_pair(values) for values in [
+        np.array(offset) + 32768, surface_pos, surface.shape[:2][::-1],
+        np.array(field_origin) + 32768, field_pos, field.shape[:2][::-1],
+        (top, int(use_rect)),
+    ]]
+
+
+def render_bounds(surface, field, offset, field_origin):
+    vx, vy = field_origin
+    fh, fw = field.shape[:2]
+    sx, sy = offset
+    sh, sw = surface.shape[:2]
+    return list(map(int, [
+        min(sx, vx - 435), min(sy, vy // 2 - 170),
+        max(sx + sw, vx + 2 * fw + 435), max(sy + sh, vy // 2 + fh + 170),
+    ]))
+
+
+def export_building(source, dest, building_id, source_id):
+    if source.is_dir():
+        entry = {
+            "alignment": {"kind": "shp_canvas"},
+            "files": {
+                "depth_metadata": "depth.json",
+                "front_depth": f"{source_id}-front.png",
+                "east_depth": f"{source_id}-east.png",
+                "west_depth": f"{source_id}-west.png",
+                "front_normal": f"{source_id}-normal.png",
+                "material_index": f"{source_id}-material.png",
+            },
+        }
+        data = bake(lambda filename: (source / filename).read_bytes(), entry)
+    else:
+        with ZipFile(source) as archive:
+            entry = json.loads(archive.read("index.json"))["buildings"][source_id]
+            data = bake(archive.read, entry)
+    surface, field, offset, field_origin, top, body = data
+    sh, sw = surface.shape[:2]
+    fh, fw = field.shape[:2]
+    field_y = EXTERNAL_HEADER_ROWS + sh
+    if max(sw, fw, field_y + fh) > WIDTH:
+        raise ValueError(f"{building_id} exceeds the {WIDTH}px geometry texture limit")
+    patch = np.zeros((field_y + fh, max(sw, fw), 4), np.uint8)
+    patch[EXTERNAL_HEADER_ROWS:field_y, :sw] = surface
+    patch[field_y:, :fw] = field
+    patch[:7, 0] = headers(
+        surface, field, offset, field_origin, top,
+        (0, EXTERNAL_HEADER_ROWS), (0, field_y), body is not None,
+    )
+    patch[7, 0] = [ord("O"), ord("R"), ord("D"), 1]
+    if body is not None:
+        patch[8, 0] = encode_pair(np.array(body) + 32768)
+    bounds = np.array(render_bounds(surface, field, offset, field_origin)) + 32768
+    patch[9, 0] = encode_pair(bounds[:2])
+    patch[10, 0] = encode_pair(bounds[2:])
+    dest.mkdir(parents=True, exist_ok=True)
+    output = dest / f"{building_id}.png"
+    with NamedTemporaryFile(dir=dest, suffix=".tmp", delete=False) as file:
+        temporary = Path(file.name)
+    try:
+        Image.fromarray(patch).save(temporary, format="PNG")
+        temporary.replace(output)
+    finally:
+        temporary.unlink(missing_ok=True)
+    print(output)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source", type=Path, nargs="?", default=ROOT / "RenderAssets/BuildingDepth.zip")
+    parser.add_argument("dest", type=Path, nargs="?")
+    parser.add_argument("--building", help="export one drop-in PNG named after this Rules building ID")
+    parser.add_argument("--source-id", help="entry in the depth ZIP or filename prefix in the source folder")
+    args = parser.parse_args()
+    if args.building:
+        building = args.building.upper()
+        if not re.fullmatch(r"[A-Z0-9_-]+", building):
+            parser.error("invalid building ID")
+        source_id = args.source_id or building
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", source_id):
+            parser.error("invalid source ID")
+        export_building(args.source, args.dest or Path("RenderAssets/BuildingDepth"), building, source_id)
+    elif args.source_id:
+        parser.error("--source-id requires --building")
+    else:
+        build(args.source, args.dest or ROOT / "src/render")

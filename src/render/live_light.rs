@@ -1,9 +1,19 @@
 //! Per-view bins of world-space receivers/casters and short-lived explosion lights.
-use std::cell::RefCell;
+mod assets;
+
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
+
+use assets::Geometry;
 
 use super::gpu::GpuContext;
 
-include!("live_building_ids.rs");
+mod built_in {
+    include!("live_building_ids.rs");
+}
 
 const WIDTH: usize = 256;
 const TILE: f32 = 128.0;
@@ -102,9 +112,11 @@ pub(super) struct LiveData {
 pub(crate) struct LivePlane {
     pub(super) layout: wgpu::BindGroupLayout,
     pub(super) data: RefCell<LiveData>,
+    assets: Option<PathBuf>,
+    overrides: RefCell<HashMap<String, Geometry>>,
 }
 impl LivePlane {
-    pub(super) fn new(gpu: &GpuContext) -> anyhow::Result<Self> {
+    pub(super) fn new(gpu: &GpuContext, settings: Option<&Path>) -> anyhow::Result<Self> {
         let entry = |binding, sample_type| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::FRAGMENT,
@@ -127,7 +139,12 @@ impl LivePlane {
         let placeholder = texture(gpu.device(), 1, 1, wgpu::TextureFormat::Rgba8Uint);
         let view = placeholder.create_view(&Default::default());
         let data = RefCell::new(Self::allocate(gpu, &layout, view, 1, None));
-        Ok(Self { layout, data })
+        Ok(Self {
+            layout,
+            data,
+            assets: settings.map(|dir| dir.join("RenderAssets/BuildingDepth")),
+            overrides: RefCell::new(HashMap::new()),
+        })
     }
 
     pub(crate) fn ensure_loaded(&self, gpu: &GpuContext) -> bool {
@@ -136,12 +153,18 @@ impl LivePlane {
             return loaded;
         }
         let load = || -> anyhow::Result<wgpu::TextureView> {
-            let image = image::load_from_memory(include_bytes!("live-buildings.png"))?.into_rgba8();
+            let mut image =
+                image::load_from_memory(include_bytes!("live-buildings.png"))?.into_rgba8();
             let limit = gpu.device().limits().max_texture_dimension_2d;
             anyhow::ensure!(
                 image.width().max(image.height()) <= limit,
                 "GPU texture limit is {limit}"
             );
+            if let Some(path) = &self.assets {
+                let (combined, overrides) = assets::append(image, path, limit)?;
+                image = combined;
+                *self.overrides.borrow_mut() = overrides;
+            }
             let atlas = texture(
                 gpu.device(),
                 image.width(),
@@ -162,6 +185,21 @@ impl LivePlane {
                 false
             }
         }
+    }
+
+    pub(crate) fn lookup(&self, id: &str) -> Option<Geometry> {
+        let overrides = self.overrides.borrow();
+        overrides
+            .get(id)
+            .copied()
+            .or_else(|| {
+                if id.bytes().any(|c| c.is_ascii_lowercase()) {
+                    overrides.get(&id.to_ascii_uppercase()).copied()
+                } else {
+                    None
+                }
+            })
+            .or_else(|| built_in::lookup(id))
     }
 
     fn allocate(

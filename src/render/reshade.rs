@@ -379,7 +379,7 @@ impl Effects {
         }
         match Self::new(
             gpu, batch, preset, custom, qgr, preview,
-            water_assets, cloud_asset.as_deref(),
+            water_assets, cloud_asset.as_deref(), directory,
         ) {
             Ok(mut effects) => {
                 if let Some(saved) = saved {
@@ -403,6 +403,7 @@ impl Effects {
         preview: bool,
         water_assets: Option<&Path>,
         cloud_asset: Option<&Path>,
+        directory: Option<&Path>,
     ) -> Result<Self> {
         let device = gpu.device();
         let (layout, pipeline_layout, vertex) = pipeline_parts(device);
@@ -417,7 +418,7 @@ impl Effects {
             )
         };
         let water_mask = WaterMask::new(gpu);
-        let live = super::live_light::LivePlane::new(gpu)?;
+        let live = super::live_light::LivePlane::new(gpu, directory)?;
         let custom_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Oreo WGSL filters"),
             bind_group_layouts: &[Some(&layout), Some(water_mask.layout()), Some(batch.camera_bind_group_layout()), Some(&live.layout)],
@@ -539,7 +540,7 @@ impl Effects {
             ).map(|()| effects.campaign_custom = Some(Some(filter)))
         } else {
             Self::new(
-                gpu, batch, false, Some(filter), false, cfg!(feature = "dev-overlays"), None, None,
+                gpu, batch, false, Some(filter), false, cfg!(feature = "dev-overlays"), None, None, directory,
             ).map(|mut loaded| {
                 loaded.campaign_custom = Some(loaded.custom.take());
                 *effects = Some(loaded);
