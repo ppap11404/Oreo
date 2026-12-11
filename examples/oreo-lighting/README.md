@@ -22,7 +22,7 @@ python tools/preview_oreo_lighting.py allied --game 'C:/Games/Oreo/vera20k.exe' 
 
 ## 从 Oreo 客户端的战役栏进入
 
-使用包含本次改动的 Oreo 构建，从仓库根目录运行下面的命令。安装脚本会在现有战役列表中加入三张图，并保留已有条目。重启客户端后，在 **战役** 中选择「Oreo 动态光照测试」。进图时自动载入对应 WGSL，默认太阳时刻是 08:30。
+使用包含本次改动的 Oreo 构建，从仓库根目录运行下面的命令。安装脚本会在现有战役列表中加入三张图，并保留已有条目。重启客户端后，在 **战役** 中选择「Oreo 动态光照测试」。进图时自动载入对应 WGSL，默认太阳时刻是 08:30。战役滤镜的调整在该次对局内生效。
 
 ~~~powershell
 python tools/install_oreo_lighting_campaigns.py 'C:/Games/Oreo-CnCNet/Game'
