@@ -20,6 +20,18 @@ python tools/preview_oreo_lighting.py allied --game 'C:/Games/Oreo/vera20k.exe' 
 
 默认桌面开发构建支持 **Ctrl+Shift+F7 → WGSL 滤镜 → 滤镜参数**。可在同一局调 **太阳时刻**、**爆炸照明** 和 **火球炫光**。启动脚本为每次预览建立独立配置，音效、语音和音乐均为 0。
 
+## 从 Oreo 客户端的战役栏进入
+
+使用包含本次改动的 Oreo 构建，从仓库根目录运行下面的命令。安装脚本会在现有战役列表中加入三张图，并保留已有条目。重启客户端后，在 **战役** 中选择「Oreo 动态光照测试」。进图时自动载入对应 WGSL，默认太阳时刻是 08:30。
+
+~~~powershell
+python tools/install_oreo_lighting_campaigns.py 'C:/Games/Oreo-CnCNet/Game'
+~~~
+
+## 建筑深度图资源
+
+[BuildingDepth.zip](../../RenderAssets/BuildingDepth.zip) 收录 361 个建筑与工事。入口 `index.json` 和 `index.csv` 按建筑 ID 索引三向 16 位深度图、法线、材质索引、置信度蒙版和对齐数据。压缩包里的图可供继续烘焙使用。战役预览直接使用各自 WGSL 中已经按场景摆位烘焙的数据。
+
 ## 三向深度
 
 正面深度与静态 SHP 对齐，用于计算可见表面的法线。东西侧使用相同的采样网格，用于估计建筑体积和地面投影。烘焙数据绑定地图坐标，所以卷屏时光照跟随场景。火球着色由预设爆点和火球图像共同驱动。数据纹理格式和单栋建筑的生成方法见 [SHP 深度烘焙](../../tools/shp_depth/README.md)。

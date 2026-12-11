@@ -236,7 +236,9 @@ pub(crate) fn key(state: &mut AppState, event: &KeyEvent) -> bool {
                 && !state.platform.capture.running()
                 && !crate::app::input::layout_edit::active(&state.match_state.match_presentation)
             {
-                if !state.renderer.reshade.as_ref().is_some_and(|effects| effects.preview_ready) {
+                if !state.renderer.reshade.as_ref()
+                    .is_some_and(|effects| effects.preview_ready || effects.has_campaign_filter())
+                {
                     let directory = state.config.game_config().map(|config| config.paths.settings_dir());
                     if let Some(effects) = Effects::load_for_developer(
                         &state.renderer.gpu,
