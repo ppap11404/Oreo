@@ -296,6 +296,7 @@ pub(crate) struct Effects {
     custom: Option<CustomFilter>,
     // Some(None) means the user turned off the filter for this campaign.
     campaign_custom: Option<Option<CustomFilter>>,
+    pub(crate) live: super::live_light::LivePlane,
     custom_layout: wgpu::PipelineLayout,
     custom_vertex: wgpu::ShaderModule,
     qgr: Option<QgrEffects>,
@@ -416,9 +417,10 @@ impl Effects {
             )
         };
         let water_mask = WaterMask::new(gpu);
+        let live = super::live_light::LivePlane::new(gpu)?;
         let custom_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Oreo WGSL filters"),
-            bind_group_layouts: &[Some(&layout), Some(water_mask.layout()), Some(batch.camera_bind_group_layout())],
+            bind_group_layouts: &[Some(&layout), Some(water_mask.layout()), Some(batch.camera_bind_group_layout()), Some(&live.layout)],
             immediate_size: 0,
         });
         let water = (preset || preview)
@@ -505,6 +507,7 @@ impl Effects {
             tuning,
             custom,
             campaign_custom: None,
+            live,
             custom_layout,
             custom_vertex: vertex,
             qgr,
@@ -571,6 +574,10 @@ impl Effects {
 
     pub(crate) fn custom_uses_water(&self) -> bool {
         self.active_custom().is_some_and(|filter| filter.pipeline.is_some() && filter.options.water)
+    }
+
+    pub(crate) fn live_lighting(&self) -> bool {
+        self.active_custom().is_some_and(|filter| filter.pipeline.is_some() && filter.options.live_lighting)
     }
 
     pub(crate) fn custom_uses_elevation(&self) -> bool {
@@ -801,12 +808,14 @@ impl Effects {
             })],
             ..Default::default()
         });
+        let live = self.live.data.borrow();
         pass.set_pipeline(pipeline);
         pass.set_scissor_rect(x, y, width, height);
         pass.set_bind_group(0, &group, &[]);
         if let Some((water, shroud, _)) = custom_groups {
             pass.set_bind_group(1, water, &[]);
             pass.set_bind_group(2, shroud, &[]);
+            pass.set_bind_group(3, &live.group, &[]);
         }
         pass.set_vertex_buffer(0, instances.slice(..));
         pass.draw(0..6, 0..quads.len() as u32);

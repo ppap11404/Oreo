@@ -167,7 +167,7 @@ pub fn build_visible_instances(
             .map(|lights| lights.terrain_tile_tint_at((cell.rx, cell.ry)))
             .unwrap_or(cell.tint);
         let draw_state = DrawState {
-            fx_flags: water_flags | ((level + 128) as u32) << FX_TERRAIN_ELEVATION_SHIFT,
+            fx_flags: water_flags | (((level + 128) as u32) << FX_TERRAIN_ELEVATION_SHIFT) | (u32::from(ramp) << 24),
             ..Default::default()
         };
         let inst = SpriteInstance {

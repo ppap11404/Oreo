@@ -77,6 +77,8 @@ pub mod radar;
 pub(crate) mod radial_indicator;
 pub(crate) mod radiation_beam;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+pub(crate) mod live_light;
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub(crate) mod reshade;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub(crate) mod reshade_qgr;

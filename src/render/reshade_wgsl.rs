@@ -76,6 +76,7 @@ impl Parameter {
 pub(super) struct ShaderOptions {
     pub water: bool,
     pub elevation: bool,
+    pub live_lighting: bool,
     color: bool,
     speed: Option<String>,
     pub parameters: Vec<Parameter>,

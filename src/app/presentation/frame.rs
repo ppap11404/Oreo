@@ -1669,6 +1669,11 @@ impl PresentationFrame {
         self.high_terrain
     }
 
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    pub(crate) fn anim_coords(&self) -> impl Iterator<Item=(u64, crate::sim::anim_class::AnimWorldCoord)> + '_ {
+        self.anim_coords.iter().map(|(&id, &coord)| (id, coord))
+    }
+
     /// `Simulation::anim_absolute_coord` of anim `id`.
     pub(crate) fn anim_coord(&self, id: u64) -> Option<crate::sim::anim_class::AnimWorldCoord> {
         self.anim_coords.get(&id).copied()
