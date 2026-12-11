@@ -247,9 +247,16 @@ pub(super) fn build_world_instances(
     let mark_water = renderer
         .reshade
         .as_ref()
-        .is_some_and(|effects| effects.water().is_some());
+        .is_some_and(|effects| effects.water().is_some() || effects.snow_visible() || effects.custom_uses_water());
     #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     let mark_water = false;
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    let mark_mixed_water = renderer.reshade.as_ref().is_some_and(|effects| {
+        effects.snow_visible() || effects.custom_uses_water()
+            || effects.water().is_some_and(|water| water.mixed_water())
+    });
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+    let mark_mixed_water = false;
     // Terrain tiles use the selected TMP owner exactly. A sparse/null cell in
     // a positive suffix remains absent instead of borrowing pristine UVs.
     let uv_fn_closure;
@@ -265,7 +272,7 @@ pub(super) fn build_world_instances(
                 pixel_size: uv.pixel_size,
                 draw_offset: uv.draw_offset,
                 water_surface: mark_water && atlas.is_water_surface(tile_id),
-                water_contacts: if mark_water {
+                water_contacts: if mark_mixed_water {
                     atlas.water_contacts(TileKey {
                         tile_id,
                         sub_tile,

@@ -322,6 +322,7 @@ impl RendererState {
         parts: RendererParts,
         bit_font: BitFont,
         outcome_banner_art: Option<crate::app::presentation::outcome_banner::OutcomeBannerArt>,
+        _settings_dir: Option<&std::path::Path>,
     ) -> Self {
         let RendererParts {
             batch_renderer,
@@ -335,7 +336,7 @@ impl RendererState {
             shell_surface_presenter,
         } = parts;
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-        let reshade = crate::render::reshade::Effects::load(&gpu);
+        let reshade = crate::render::reshade::Effects::load(&gpu, &batch_renderer, _settings_dir);
         Self {
             gpu,
             batch_renderer,

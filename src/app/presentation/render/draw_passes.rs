@@ -480,18 +480,50 @@ pub(super) fn dispatch_draw_passes(
     let tactical = [tac_x, tac_y, tac_w, tac_h];
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     let water = renderer.reshade.as_ref().and_then(|effects| {
-        let water = effects.water()?;
-        let camera = renderer.batch_renderer.camera_uniform();
-        if camera._pad > 0.5 {
+        let batch = &renderer.batch_renderer;
+        let camera = batch.camera_uniform();
+        let ripples = effects.water().filter(|_| camera._pad <= 0.5);
+        let weather_water = effects.snow_visible() || effects.custom_uses_water();
+        let elevation = effects.custom_uses_elevation();
+        if tac_w == 0 || tac_h == 0 || (ripples.is_none() && !weather_water && !elevation) {
             return None;
         }
         let atlas = match_state.match_presentation.tile_atlas.as_ref()?;
         let tiles = pool.get("terrain")?;
-        let bounds = crate::render::reshade_water::water_bounds(data.terrain, camera, tactical)?;
-        Some((effects, water, atlas, tiles, bounds))
+        let visible_bounds = |include_shores| {
+            crate::render::reshade_water::water_bounds(data.terrain, camera, tactical, include_shores)
+        };
+        let ripple_draw = ripples.and_then(|water| {
+            visible_bounds(water.mixed_water()).map(|bounds| {
+                (water, water.bounds(bounds, tactical, camera.zoom))
+            })
+        });
+        let mask_bounds = if elevation {
+            tactical
+        } else {
+            let weather_bounds = weather_water.then(|| visible_bounds(true)).flatten();
+            match (weather_bounds, ripple_draw) {
+                (Some(bounds), Some((water, _))) => water.bounds(bounds, tactical, camera.zoom),
+                (Some(bounds), None) | (None, Some((_, bounds))) => bounds,
+                (None, None) => return None,
+            }
+        };
+        let mask = effects.water_mask.encode(
+            renderer.gpu.device(),
+            encoder,
+            view.texture().size(),
+            mask_bounds,
+            batch,
+            atlas,
+            tiles,
+            pool.generation("terrain"),
+            match_state.match_presentation.shroud_buffer.as_ref().map_or(0, |shroud| shroud.generation()),
+            effects.tuning.water_threshold,
+        )?;
+        Some((effects, ripple_draw, mask, camera))
     });
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    let ground_only = water.is_some();
+    let ground_only = water.as_ref().is_some_and(|(_, ripples, _, _)| ripples.is_some());
     #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     let ground_only = false;
     let ground = GroundFrame {
@@ -612,23 +644,20 @@ pub(super) fn dispatch_draw_passes(
         }
     );
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    if let Some((effects, water, atlas, tiles, bounds)) = water {
+    if let Some((effects, Some((ripples, bounds)), mask, camera)) = &water {
         drop(pass);
         if keep_layer {
             renderer.terrain_picture.keep(renderer.gpu.device(), encoder);
         }
-        water.encode(
+        ripples.encode(
             effects,
             renderer.gpu.device(),
             encoder,
             view.texture(),
             tactical,
-            bounds,
-            &renderer.batch_renderer,
-            atlas,
-            tiles,
-            pool.generation("terrain"),
-            ground.a_plane.map_or(0, |shroud| shroud.generation()),
+            *bounds,
+            *camera,
+            mask,
             data.reshade_seconds,
         );
         pass = begin_main_load_pass(encoder, view, &world_depth);
@@ -1046,7 +1075,7 @@ pub(super) fn dispatch_draw_passes(
 
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     {
-        use crate::render::reshade::{Stage, custom_quad};
+        use crate::render::reshade::Stage;
         let viewport = [tac_x, tac_y, tac_w, tac_h];
         encode_reshade(
             renderer,
@@ -1068,14 +1097,22 @@ pub(super) fn dispatch_draw_passes(
                 data.qgr_emitters,
             );
         }
-        encode_reshade(
-            renderer,
-            encoder,
-            Stage::Custom,
-            viewport,
-            data.reshade_seconds,
-            &[custom_quad(viewport)],
-        );
+        if let Some(effects) = &renderer.reshade {
+            effects.encode_custom(
+                &renderer.gpu, encoder, renderer.game_frame_texture(), viewport,
+                &renderer.batch_renderer, water.as_ref().map(|(_, _, mask, _)| mask),
+                data.reshade_seconds,
+            );
+            effects.encode_snow(
+                &renderer.gpu,
+                encoder,
+                view,
+                viewport,
+                &renderer.batch_renderer,
+                water.as_ref().map(|(_, _, mask, _)| mask),
+                data.reshade_seconds,
+            );
+        }
     }
 
     // Filter the composed battlefield before the late tactical overlays and UI.
@@ -1768,6 +1805,7 @@ fn encode_reshade(
             renderer.batch_renderer.camera_uniform(),
             seconds,
             quads,
+            None,
         );
     }
 }

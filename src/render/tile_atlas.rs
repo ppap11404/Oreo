@@ -136,16 +136,12 @@ impl TileAtlas {
                     .is_some_and(|offset| offset < bounds.count)
             })
         };
-        let masks = if std::env::var_os("VERA20K_RESHADE_MIXED_WATER").is_some_and(|v| v == "1") {
-            super::water_material::build(images, self.water_surface_tiles, mixed)
-        } else {
-            HashMap::new()
-        };
+        let masks = super::water_material::build(images, self.water_surface_tiles, mixed);
         let size = self.depth_texture_view.texture().size();
-        let view = if masks.is_empty() {
-            create_r8_texture(device, queue, &[0], 1, 1)
+        let (texels, dimensions) = if masks.is_empty() {
+            (vec![[0u8; 2]], [1, 1])
         } else {
-            let mut data = vec![0; (size.width * size.height) as usize];
+            let mut data = vec![[0u8; 2]; (size.width * size.height) as usize];
             for (key, material) in masks {
                 let Some(uv) = self.get_uv(key) else { continue };
                 let tile = &images[&key];
@@ -167,8 +163,12 @@ impl TileAtlas {
                 "ReShade: inferred water in {} mixed tile images",
                 self.mixed_water.len()
             );
-            create_r8_texture(device, queue, &data, size.width, size.height)
+            (data, [size.width, size.height])
         };
+        let view = create_tile_plane(
+            device, queue, bytemuck::cast_slice(&texels), dimensions,
+            "Tile water links and confidence", wgpu::TextureFormat::Rg8Unorm,
+        );
         if super::shore_depth::enabled() && self.water_surface_tiles.is_some() {
             self.shore_depth = super::shore_depth::ShoreDepth::build(
                 grid,
@@ -354,11 +354,22 @@ fn create_r8_texture(
     width: u32,
     height: u32,
 ) -> wgpu::TextureView {
+    create_tile_plane(device, queue, data, [width, height], "Tile Depth Atlas R8", wgpu::TextureFormat::R8Unorm)
+}
+
+fn create_tile_plane(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    data: &[u8],
+    [width, height]: [u32; 2],
+    label: &str,
+    format: wgpu::TextureFormat,
+) -> wgpu::TextureView {
     use wgpu::util::DeviceExt;
     let texture = device.create_texture_with_data(
         queue,
         &wgpu::TextureDescriptor {
-            label: Some("Tile Depth Atlas R8"),
+            label: Some(label),
             size: wgpu::Extent3d {
                 width,
                 height,
@@ -367,7 +378,7 @@ fn create_r8_texture(
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::R8Unorm,
+            format,
             usage: wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         },

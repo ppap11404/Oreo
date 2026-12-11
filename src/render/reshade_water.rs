@@ -6,24 +6,29 @@ use anyhow::Result;
 use super::batch::{BatchRenderer, CameraUniform, SpriteInstance};
 use super::draw_state::{FX_TERRAIN_WATER, FX_TERRAIN_WATER_EDGES};
 use super::gpu::GpuContext;
-use super::reshade::{Effects, create_pipeline, custom_quad, pixel_corner, quad_buffer};
+use super::reshade::{Effects, FilterUniforms, create_pipeline, custom_quad, pixel_corner, quad_buffer};
 use super::reshade_qgr_water::{INTERMEDIATE_FORMAT, QgrWater};
 use super::tile_atlas::TileAtlas;
 
 pub(crate) struct WaterRipples {
     horizontal: wgpu::RenderPipeline,
     vertical: wgpu::RenderPipeline,
-    mask_layout: wgpu::BindGroupLayout,
     qgr_assets: Option<wgpu::BindGroup>,
     shore_reflection: bool,
-    targets: RefCell<Option<WaterTargets>>,
+    mixed_water: bool,
+    intermediate: RefCell<Option<wgpu::Texture>>,
 }
 
-struct WaterTargets {
+pub(crate) struct WaterMask {
+    layout: wgpu::BindGroupLayout,
+    dry: wgpu::BindGroup,
+    targets: RefCell<Option<WaterMaskTargets>>,
+}
+
+struct WaterMaskTargets {
     mask: wgpu::TextureView,
     mask_depth: wgpu::TextureView,
     mask_group: wgpu::BindGroup,
-    horizontal: wgpu::Texture,
     mask_inputs: Option<MaskInputs>,
 }
 
@@ -36,18 +41,14 @@ struct MaskInputs {
     camera_group: wgpu::BindGroup,
     atlas: wgpu::BindGroup,
     hd_generation: u64,
+    threshold: f32,
 }
 
-impl WaterRipples {
-    pub(super) fn load(
-        gpu: &GpuContext,
-        frame_layout: &wgpu::BindGroupLayout,
-        vertex: &wgpu::ShaderModule,
-    ) -> Result<Self> {
+impl WaterMask {
+    pub(super) fn new(gpu: &GpuContext) -> Self {
         let device = gpu.device();
-        let format = gpu.surface_format();
-        let mask_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("Pure-water mask binding"),
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Terrain water mask binding"),
             entries: &[wgpu::BindGroupLayoutEntry {
                 binding: 0,
                 visibility: wgpu::ShaderStages::FRAGMENT,
@@ -59,90 +60,43 @@ impl WaterRipples {
                 count: None,
             }],
         });
-        if let Some(root) = std::env::var_os("VERA20K_QGR_WATER").filter(|path| !path.is_empty()) {
-            match QgrWater::load(gpu, Path::new(&root), frame_layout, &mask_layout, vertex) {
-                Ok(qgr) => {
-                    return Ok(Self {
-                        horizontal: qgr.horizontal,
-                        vertical: qgr.vertical,
-                        mask_layout,
-                        qgr_assets: Some(qgr.assets),
-                        shore_reflection: qgr.shore_reflection,
-                        targets: RefCell::new(None),
-                    });
-                }
-                Err(error) => {
-                    log::warn!("QGR water unavailable, using built-in water ripples: {error:#}");
-                }
-            }
-        }
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("Water ripples layout"),
-            bind_group_layouts: &[Some(frame_layout), Some(&mask_layout)],
-            immediate_size: 0,
-        });
-        let load = |entry| {
-            let source = concat!(
-                include_str!("reshade_water_mask.wgsl"),
-                include_str!("reshade_water.wgsl"),
-            );
-            create_pipeline(device, format, &layout, vertex, source, entry)
-        };
-        let horizontal = load("WaterRippleHorizontal")?;
-        let vertical = load("WaterRippleVertical")?;
-        log::info!("ReShade WGSL: loaded WaterRippleHorizontal and WaterRippleVertical");
-        Ok(Self {
-            horizontal,
-            vertical,
-            mask_layout,
-            qgr_assets: None,
-            shore_reflection: false,
-            targets: RefCell::new(None),
-        })
+        // The empty binding covers frames that do not draw the terrain mask.
+        let dry = target_texture(
+            device, wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 }, "Dry terrain mask",
+            wgpu::TextureFormat::Rgba8Unorm, wgpu::TextureUsages::TEXTURE_BINDING,
+        ).create_view(&Default::default());
+        let dry = mask_group(device, &layout, &dry);
+        Self { layout, dry, targets: RefCell::new(None) }
+    }
+
+    pub(super) fn layout(&self) -> &wgpu::BindGroupLayout {
+        &self.layout
+    }
+
+    pub(super) fn dry(&self) -> &wgpu::BindGroup {
+        &self.dry
     }
 
     pub(crate) fn encode(
         &self,
-        effects: &Effects,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
-        target: &wgpu::Texture,
-        viewport: [u32; 4],
+        extent: wgpu::Extent3d,
         bounds: [u32; 4],
         batch: &BatchRenderer,
         atlas: &TileAtlas,
         terrain: (&wgpu::Buffer, u32),
         tile_generation: u64,
         shroud_generation: u64,
-        seconds: f32,
-    ) {
-        let Some(material) = &atlas.water_mask_group else {
-            return;
-        };
-        let intermediate_format = if self.qgr_assets.is_some() {
-            INTERMEDIATE_FORMAT
-        } else {
-            target.format()
-        };
+        threshold: f32,
+    ) -> Option<wgpu::BindGroup> {
+        let material = atlas.water_mask_group.as_ref()?;
         let mut slot = self.targets.borrow_mut();
-        if slot.as_ref().is_none_or(|targets| {
-            targets.horizontal.size() != target.size()
-                || targets.horizontal.format() != intermediate_format
-        }) {
-            *slot = Some(WaterTargets::new(
-                device,
-                target,
-                &self.mask_layout,
-                intermediate_format,
-            ));
+        if slot.as_ref().is_none_or(|targets| targets.mask.texture().size() != extent) {
+            *slot = Some(WaterMaskTargets::new(device, extent, &self.layout));
         }
         let targets = slot.as_mut().expect("water targets match the composition");
         let camera = batch.camera_uniform();
-        let bounds = if self.shore_reflection {
-            reflection_bounds(bounds, viewport, camera.zoom)
-        } else {
-            bounds
-        };
         let mask_inputs = MaskInputs {
             camera,
             bounds,
@@ -151,6 +105,7 @@ impl WaterRipples {
             camera_group: batch.camera_bind_group().clone(),
             atlas: atlas.zdepth_bind_group.clone(),
             hd_generation: atlas.hd_generation(),
+            threshold,
         };
         let [x, y, width, height] = bounds;
         if targets.mask_inputs.as_ref() != Some(&mask_inputs) {
@@ -172,17 +127,109 @@ impl WaterRipples {
             });
             pass.set_scissor_rect(x, y, width, height);
             batch.draw_water_mask(
+                device,
                 &mut pass,
                 &atlas.zdepth_bind_group,
                 material,
                 terrain.0,
                 terrain.1,
+                threshold,
             );
             targets.mask_inputs = Some(mask_inputs);
         }
+        Some(targets.mask_group.clone())
+    }
+}
 
-        let vertices = quad_buffer(device, &[custom_quad(bounds)]);
-        let intermediate = targets.horizontal.create_view(&Default::default());
+impl WaterRipples {
+    pub(super) fn load(
+        gpu: &GpuContext,
+        frame_layout: &wgpu::BindGroupLayout,
+        mask_layout: &wgpu::BindGroupLayout,
+        vertex: &wgpu::ShaderModule,
+        local_assets: Option<&Path>,
+    ) -> Result<Self> {
+        let device = gpu.device();
+        let format = gpu.surface_format();
+        let mixed_water = std::env::var_os("VERA20K_RESHADE_MIXED_WATER").is_none_or(|value| value != "0");
+        let override_root = std::env::var_os("VERA20K_QGR_WATER").filter(|path| !path.is_empty());
+        if let Some(root) = override_root.as_deref().map(Path::new).or(local_assets) {
+            match QgrWater::load(gpu, root, frame_layout, mask_layout, vertex) {
+                Ok(qgr) => {
+                    return Ok(Self {
+                        horizontal: qgr.horizontal,
+                        vertical: qgr.vertical,
+                        qgr_assets: Some(qgr.assets),
+                        shore_reflection: qgr.shore_reflection,
+                        mixed_water,
+                        intermediate: RefCell::new(None),
+                    });
+                }
+                Err(error) => {
+                    log::warn!("QGR water unavailable, using built-in water ripples: {error:#}");
+                }
+            }
+        }
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("Water ripples layout"),
+            bind_group_layouts: &[Some(frame_layout), Some(mask_layout)],
+            immediate_size: 0,
+        });
+        let load = |entry| {
+            let source = concat!(
+                include_str!("reshade_water_mask.wgsl"),
+                include_str!("reshade_water.wgsl"),
+            );
+            create_pipeline(device, format, &layout, vertex, source, entry)
+        };
+        let horizontal = load("WaterRippleHorizontal")?;
+        let vertical = load("WaterRippleVertical")?;
+        log::info!("ReShade WGSL: loaded WaterRippleHorizontal and WaterRippleVertical");
+        Ok(Self {
+            horizontal,
+            vertical,
+            qgr_assets: None,
+            shore_reflection: false,
+            mixed_water,
+            intermediate: RefCell::new(None),
+        })
+    }
+
+    pub(crate) fn bounds(&self, bounds: [u32; 4], viewport: [u32; 4], zoom: f32) -> [u32; 4] {
+        if self.shore_reflection { reflection_bounds(bounds, viewport, zoom) } else { bounds }
+    }
+
+    pub(crate) fn mixed_water(&self) -> bool {
+        self.mixed_water
+    }
+
+    pub(crate) fn encode(
+        &self,
+        effects: &Effects,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::Texture,
+        viewport: [u32; 4],
+        bounds: [u32; 4],
+        camera: CameraUniform,
+        mask: &wgpu::BindGroup,
+        seconds: f32,
+    ) {
+        let format = if self.qgr_assets.is_some() { INTERMEDIATE_FORMAT } else { target.format() };
+        let mut slot = self.intermediate.borrow_mut();
+        let extent = target.size();
+        if slot.as_ref().is_none_or(|texture| texture.size() != extent || texture.format() != format) {
+            *slot = Some(target_texture(
+                device, extent, "Horizontal water", format, wgpu::TextureUsages::TEXTURE_BINDING,
+            ));
+        }
+        let horizontal = slot.as_ref().expect("intermediate matches the composition");
+        let [x, y, width, height] = bounds;
+
+        let mut quad = custom_quad(bounds);
+        quad.params = [effects.tuning.water, effects.tuning.water_speed, 0.0, 0.0];
+        let vertices = quad_buffer(device, &[quad]);
+        let intermediate = horizontal.create_view(&Default::default());
         let output = target.create_view(&Default::default());
         // The first pass reads the terrain composition into a separate
         // intermediate. The second samples that intermediate back into the
@@ -197,13 +244,13 @@ impl WaterRipples {
             ),
             (
                 &self.vertical,
-                &targets.horizontal,
+                horizontal,
                 &output,
                 wgpu::LoadOp::Load,
                 "Water ripples vertical",
             ),
         ] {
-            let frame = effects.frame_group(device, source, viewport, camera, seconds);
+            let frame = effects.frame_group(device, source, viewport, camera, seconds, self.mixed_water, FilterUniforms::default());
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some(label),
                 color_attachments: &[Some(color_attachment(destination, load))],
@@ -212,7 +259,7 @@ impl WaterRipples {
             pass.set_pipeline(pipeline);
             pass.set_scissor_rect(x, y, width, height);
             pass.set_bind_group(0, &frame, &[]);
-            pass.set_bind_group(1, &targets.mask_group, &[]);
+            pass.set_bind_group(1, mask, &[]);
             if let Some(assets) = &self.qgr_assets {
                 pass.set_bind_group(2, assets, &[]);
             }
@@ -222,58 +269,66 @@ impl WaterRipples {
     }
 }
 
-impl WaterTargets {
+impl WaterMaskTargets {
     fn new(
         device: &wgpu::Device,
-        target: &wgpu::Texture,
+        extent: wgpu::Extent3d,
         mask_layout: &wgpu::BindGroupLayout,
-        intermediate_format: wgpu::TextureFormat,
     ) -> Self {
-        let texture = |label, format, usage| {
-            device.create_texture(&wgpu::TextureDescriptor {
-                label: Some(label),
-                size: target.size(),
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | usage,
-                view_formats: &[],
-            })
-        };
-        let mask = texture(
-            "Water coverage and shore depth",
-            wgpu::TextureFormat::Rg8Unorm,
+        let mask = target_texture(device, extent,
+            "Water coverage, shore depth and terrain elevation",
+            wgpu::TextureFormat::Rgba8Unorm,
             wgpu::TextureUsages::TEXTURE_BINDING,
         )
         .create_view(&Default::default());
-        let mask_depth = texture(
+        let mask_depth = target_texture(device, extent,
             "Pure-water mask depth",
             wgpu::TextureFormat::Depth32Float,
             wgpu::TextureUsages::empty(),
         )
         .create_view(&Default::default());
-        let mask_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Pure-water mask"),
-            layout: mask_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(&mask),
-            }],
-        });
-        let horizontal = texture(
-            "Horizontal water",
-            intermediate_format,
-            wgpu::TextureUsages::TEXTURE_BINDING,
-        );
+        let mask_group = mask_group(device, mask_layout, &mask);
         Self {
             mask,
             mask_depth,
             mask_group,
-            horizontal,
             mask_inputs: None,
         }
     }
+}
+
+fn mask_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    mask: &wgpu::TextureView,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("Terrain water mask"),
+        layout,
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: wgpu::BindingResource::TextureView(mask),
+        }],
+    })
+}
+
+fn target_texture(
+    device: &wgpu::Device,
+    size: wgpu::Extent3d,
+    label: &str,
+    format: wgpu::TextureFormat,
+    usage: wgpu::TextureUsages,
+) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | usage,
+        view_formats: &[],
+    })
 }
 
 fn reflection_bounds(
@@ -309,12 +364,14 @@ pub(crate) fn water_bounds(
     tiles: &[SpriteInstance],
     camera: CameraUniform,
     [x, y, width, height]: [u32; 4],
+    include_shores: bool,
 ) -> Option<[u32; 4]> {
     let mut lo = [x + width, y + height];
     let mut hi = [x, y];
+    let water_flags = FX_TERRAIN_WATER | if include_shores { FX_TERRAIN_WATER_EDGES } else { 0 };
     for tile in tiles
         .iter()
-        .filter(|tile| tile.draw_state.fx_flags & (FX_TERRAIN_WATER | FX_TERRAIN_WATER_EDGES) != 0)
+        .filter(|tile| tile.draw_state.fx_flags & water_flags != 0)
     {
         for axis in 0..2 {
             let pixel = |position| pixel_corner(position, camera.camera_pos[axis], camera.zoom);

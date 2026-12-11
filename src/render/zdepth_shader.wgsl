@@ -166,9 +166,10 @@ fn fs_main(input: VertexOutput) -> FragOutput {
 }
 
 @group(2) @binding(0) var water_material: texture_2d<f32>;
+@group(3) @binding(0) var<uniform> water_recognition_threshold: f32;
 
 struct WaterMaskOutput {
-    @location(0) water: vec2f,
+    @location(0) terrain: vec4f,
     @builtin(frag_depth) depth: f32,
 };
 
@@ -177,20 +178,24 @@ fn fs_water_mask(input: VertexOutput) -> WaterMaskOutput {
     // Replay TMP coverage and Z in tile walk order. A dry cliff can
     // replace the water below it after passing the same depth test.
     let color = covered_color(input);
+    let elevation = f32((input.fx_flags >> 16u) & 255u) / 255.0; // FX_TERRAIN_ELEVATION_SHIFT
     // Keep the stock shroud/fog edge in the terrain composition. A
     // refracted tap must be fully visible as well as belong to WaterSet.
     let edges = (input.fx_flags >> 9u) & 15u; // FX_TERRAIN_WATER_EDGES
-    var wet = (input.fx_flags & 256u) != 0u; // FX_TERRAIN_WATER
-    if edges != 0u {
+    let pure_water = (input.fx_flags & 256u) != 0u; // FX_TERRAIN_WATER
+    var wet = pure_water;
+    if !pure_water && edges != 0u {
         let texel = vec2i(input.uv * vec2f(textureDimensions(water_material)));
-        let material_edges = u32(round(textureLoad(water_material, texel, 0).r * 255.0));
-        wet = wet || (material_edges & edges) != 0u;
+        let material = textureLoad(water_material, texel, 0).rg;
+        let material_edges = u32(round(material.r * 255.0));
+        wet = (material_edges & edges) != 0u && material.g >= water_recognition_threshold;
     }
     let visible = color.a >= 0.999 && tactical_a_at(input.position.xy) >= 127u;
     if !wet || !visible {
-        // Mark visible dry art below the QGR water threshold.
-        // Hidden and undrawn pixels are zero, and water remains above 0.5.
-        return WaterMaskOutput(vec2f(select(0.0, 0.25, visible), 0.0), tile_depth(input));
+        // Keep the hidden-water class for weather, even when ripples may
+        // only sample fully visible water.
+        let hidden_class = select(0.0, 0.75, wet && color.a >= 0.999);
+        return WaterMaskOutput(vec4f(select(hidden_class, 0.25, visible), 0.0, elevation, 1.0), tile_depth(input));
     }
     // Project the source pixel from the TMP canvas onto the isometric cell.
     // Shared corner values interpolate continuously across neighboring tiles.
@@ -199,5 +204,6 @@ fn fs_water_mask(input: VertexOutput) -> WaterMaskOutput {
     let st = saturate(vec2f(dy + dx, dy - dx) * 0.5);
     let near = mix(input.shore_corners.x, input.shore_corners.y, st.x);
     let far = mix(input.shore_corners.z, input.shore_corners.w, st.x);
-    return WaterMaskOutput(vec2f(1.0, mix(near, far, st.y)), tile_depth(input));
+    // Visible shore water uses its own class so ripples can keep their opt-in.
+    return WaterMaskOutput(vec4f(select(0.875, 1.0, pure_water), mix(near, far, st.y), elevation, 1.0), tile_depth(input));
 }

@@ -1162,6 +1162,7 @@ impl App {
                         crate::app::persistence::intro_play::consume(config.paths.settings_dir())
                     });
                 let config = crate::app::config::Config::new(game_config);
+                let settings_dir = config.game_config().map(|config| config.paths.settings_dir().to_path_buf());
                 let high_terrain_lift = config.high_terrain_building_lift();
                 let mut state = AppState {
                     platform: PlatformState::new(
@@ -1445,6 +1446,7 @@ impl App {
                         },
                         bit_font,
                         outcome_banner_art,
+                        settings_dir.as_deref(),
                     ),
                     process_assets,
                     strings,

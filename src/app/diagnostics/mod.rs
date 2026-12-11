@@ -7,6 +7,8 @@ pub(crate) mod debug_overlays;
 #[cfg(feature = "perf")]
 pub(crate) mod perf_recorder;
 pub(crate) mod performance_overlay;
+#[cfg(all(feature = "dev-overlays", any(windows, target_os = "linux", target_os = "macos")))]
+pub(crate) mod render_tuner;
 #[cfg(feature = "video")]
 pub(crate) mod replay_video;
 pub(crate) mod shell_capture;

@@ -801,7 +801,7 @@ pub struct BatchRenderer {
     /// Used for terrain tiles with TMP Z-data.
     zdepth_pipeline: wgpu::RenderPipeline,
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    water_mask_pipeline: Option<(wgpu::RenderPipeline, wgpu::BindGroupLayout)>,
+    water_mask_pipeline: Option<(wgpu::RenderPipeline, wgpu::BindGroupLayout, wgpu::BindGroupLayout)>,
     /// Render pipeline for non-wall overlays (ore, trees): depth compare Always,
     /// depth write OFF. Overlays draw unconditionally over terrain because
     /// tiles without Z-data skip Z-testing entirely.
@@ -1416,8 +1416,7 @@ impl BatchRenderer {
 
         let zdepth_pipeline = device.create_render_pipeline(&terrain_pipeline);
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-        let water_mask_pipeline =
-            (std::env::var_os("VERA20K_RESHADE").is_some_and(|value| value == "1")).then(|| {
+        let water_mask_pipeline = Some({
                 let material = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                     label: Some("Water material atlas"),
                     entries: &[wgpu::BindGroupLayoutEntry {
@@ -1431,12 +1430,26 @@ impl BatchRenderer {
                         count: None,
                     }],
                 });
+                let recognition = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                    label: Some("Mixed water recognition"),
+                    entries: &[wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: wgpu::BufferSize::new(size_of::<f32>() as u64),
+                        },
+                        count: None,
+                    }],
+                });
                 let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                     label: Some("Water mask"),
                     bind_group_layouts: &[
                         Some(&camera_bind_group_layout),
                         Some(&zdepth_texture_bind_group_layout),
                         Some(&material),
+                        Some(&recognition),
                     ],
                     immediate_size: 0,
                 });
@@ -1447,7 +1460,7 @@ impl BatchRenderer {
                         module: &zdepth_shader,
                         entry_point: Some("fs_water_mask"),
                         targets: &[Some(wgpu::ColorTargetState {
-                            format: wgpu::TextureFormat::Rg8Unorm,
+                            format: wgpu::TextureFormat::Rgba8Unorm,
                             blend: None,
                             write_mask: wgpu::ColorWrites::ALL,
                         })],
@@ -1455,7 +1468,7 @@ impl BatchRenderer {
                     }),
                     ..terrain_pipeline
                 });
-                (pipeline, material)
+                (pipeline, material, recognition)
             });
 
         // Z-shape bind group layout (group 2 of the zsprite pipelines): the
@@ -2871,25 +2884,41 @@ impl BatchRenderer {
 
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     pub(super) fn water_material_layout(&self) -> Option<&wgpu::BindGroupLayout> {
-        self.water_mask_pipeline.as_ref().map(|(_, layout)| layout)
+        self.water_mask_pipeline.as_ref().map(|(_, layout, _)| layout)
     }
 
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     pub(super) fn draw_water_mask<'a>(
         &'a self,
+        device: &wgpu::Device,
         pass: &mut wgpu::RenderPass<'a>,
         atlas: &'a wgpu::BindGroup,
         material: &'a wgpu::BindGroup,
         buffer: &'a wgpu::Buffer,
         count: u32,
+        threshold: f32,
     ) {
-        let Some((pipeline, _)) = &self.water_mask_pipeline else {
+        let Some((pipeline, _, recognition_layout)) = &self.water_mask_pipeline else {
             return;
         };
+        let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Water recognition threshold"),
+            contents: bytemuck::bytes_of(&threshold),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let recognition = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Water recognition threshold"),
+            layout: recognition_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniform.as_entire_binding(),
+            }],
+        });
         pass.set_pipeline(pipeline);
         pass.set_bind_group(0, &self.camera_bind_group, &[]);
         pass.set_bind_group(1, atlas, &[]);
         pass.set_bind_group(2, material, &[]);
+        pass.set_bind_group(3, &recognition, &[]);
         pass.set_vertex_buffer(0, buffer.slice(..));
         pass.draw(0..6, 0..count);
     }

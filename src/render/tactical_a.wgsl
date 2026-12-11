@@ -25,13 +25,16 @@ fn block_world(position: vec2f) -> vec2f {
     return select((position - vec2f(ZOOM_BLOCK_SHIFT)) / camera.zoom, position, camera.zoom == 1.0);
 }
 @group(0) @binding(2) var<uniform> tactical_a_source: TacticalASource;
-fn tactical_a_at(position: vec2f) -> u32 {
+fn tactical_a_raw_at(position: vec2f) -> u32 {
     // Fragment @builtin(position) is the rasterization point in framebuffer
     // pixels, even when its user-defined field is named clip_position.
     // https://www.w3.org/TR/WGSL/#builtin-values-position
     if tactical_a_source.enabled == 0u { return 127u; }
     let pixel = vec2i(floor(block_world(position) + camera.camera_pos - tactical_a_source.origin));
     if any(pixel < vec2i(0)) || any(pixel >= vec2i(textureDimensions(tactical_a))) { return 127u; }
-    let a = u32(round(textureLoad(tactical_a, pixel, 0).r * 255.0));
-    return fog_lifted_a(a, tactical_a_source.fog_strength);
+    return u32(round(textureLoad(tactical_a, pixel, 0).r * 255.0));
+}
+
+fn tactical_a_at(position: vec2f) -> u32 {
+    return fog_lifted_a(tactical_a_raw_at(position), tactical_a_source.fog_strength);
 }

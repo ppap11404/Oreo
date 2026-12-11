@@ -9,7 +9,11 @@ fn terrain_class(pixel: vec2i) -> f32 {
     if !in_viewport(pixel) {
         return 0.0;
     }
-    return textureLoad(water_mask, pixel, 0).r;
+    let terrain = textureLoad(water_mask, pixel, 0).r;
+    if terrain > 0.8 && terrain < 0.95 {
+        return select(0.25, 1.0, frame.camera.w > 0.5);
+    }
+    return select(terrain, 0.0, terrain > 0.5 && terrain < 0.8);
 }
 
 fn is_water(pixel: vec2i) -> bool {

@@ -13,9 +13,9 @@ fn refract_axis(pixel: vec2i, axis: vec2i, offset: f32) -> vec4f {
     return mix(water_tap(source, base), water_tap(source + axis, base), fract(offset));
 }
 
-fn water_waves(position: vec2f) -> vec2f {
+fn water_waves(position: vec2f, speed: f32) -> vec2f {
     let world = position / frame.camera.z + frame.camera.xy;
-    let time = frame.target_time.z;
+    let time = frame.target_time.z * speed;
     return sin(vec2f(dot(world, vec2f(0.092, 0.21)) + time * 2.4,
                      dot(world, vec2f(-0.14, 0.073)) - time * 1.7));
 }
@@ -26,8 +26,8 @@ fn WaterRippleHorizontal(input: VeraPixel) -> @location(0) vec4f {
     if !is_water(pixel) {
         discard;
     }
-    let wave = water_waves(input.position.xy).x;
-    return refract_axis(pixel, vec2i(1, 0), wave * frame.camera.z * 1.5);
+    let wave = water_waves(input.position.xy, input.params.y).x;
+    return refract_axis(pixel, vec2i(1, 0), wave * frame.camera.z * 1.5 * input.params.x);
 }
 
 @fragment
@@ -36,8 +36,8 @@ fn WaterRippleVertical(input: VeraPixel) -> @location(0) vec4f {
     if !is_water(pixel) {
         discard;
     }
-    let waves = water_waves(input.position.xy);
-    let refracted = refract_axis(pixel, vec2i(0, 1), waves.y * frame.camera.z * 1.5);
+    let waves = water_waves(input.position.xy, input.params.y);
+    let refracted = refract_axis(pixel, vec2i(0, 1), waves.y * frame.camera.z * 1.5 * input.params.x);
 
     // Soften the gain near the shore using the same terrain mask.
     let reach = max(1, i32(round(6.0 * frame.camera.z)));
@@ -49,6 +49,6 @@ fn WaterRippleVertical(input: VeraPixel) -> @location(0) vec4f {
                         select(0.0, 1.0, is_water(pixel + dy)));
     let tint = mix(vec3f(0.055, 0.15, 0.19), vec3f(0.025, 0.057, 0.16), depth);
     let highlight = pow(saturate(0.5 + 0.25 * (waves.x + waves.y)), 6.0) * 0.095 * depth;
-    return vec4f(mix(refracted.rgb, tint, 0.24 * depth)
-                 + highlight * vec3f(0.6, 0.85, 1.0), refracted.a);
+    return vec4f(mix(refracted.rgb, tint, saturate(0.24 * depth * input.params.x))
+                 + highlight * input.params.x * vec3f(0.6, 0.85, 1.0), refracted.a);
 }
