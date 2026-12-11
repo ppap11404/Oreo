@@ -21,7 +21,7 @@ pub(crate) struct Emission {
 }
 
 pub(crate) struct Emitter {
-    page: usize,
+    page: Option<usize>,
     quad: Quad,
 }
 
@@ -35,7 +35,7 @@ impl Emitter {
         let [x, y] = sprite.position;
         let [cx, cy] = camera.camera_pos;
         Self {
-            page,
+            page: Some(page),
             quad: Quad {
                 bounds: [
                     pixel_corner(x, cx, camera.zoom),
@@ -55,6 +55,130 @@ impl Emitter {
     }
 }
 
+impl Emission {
+    pub(crate) const FIRE: Self = Self {
+        strength: 112,
+        filter: 8,
+    };
+
+    // Animation families only. Art aliases are checked separately, so a mod can
+    // reuse a stock effect under another name. Never classify by brightness alone.
+    fn stock(name: &str) -> Option<Self> {
+        let strength = match name {
+            "NATSLA_B" | "NATSLA_BD" | "GAPRIS_A" | "GAPRIS_AD" => 106,
+            "NATSLA_A" | "NATSLA_AD" | "GAPRIS_B" | "GAPRIS_BD" | "YAPSYT_A" | "YAPSYT_AD"
+            | "YAPSYT_B" | "YAPSYT_BD" => 56,
+            "ELECTRO" | "UCELEC" | "TSTIMPCT" | "KTSTLEXP" | "EMP_FX01" | "PULSBALL"
+            | "DISKRAY" | "IONBEAM" | "CHRONOBM" | "UCFLASH" | "UCINIT" | "UCCONS" | "GUNFIRE"
+            | "PIFF" | "PIFFPIFF" | "GCMUZZLE" | "VTMUZZLE" | "INITFIRE" => 135,
+            "YURIDIE" | "NUKEDIE" | "VIRUSD" | "GENDEATH" | "RING" | "RING1" | "FORCSHLD"
+            | "IRONFX" | "IRONBLST" | "FSAIR" | "FSGRND" | "FSIDLE" | "MINDANIM" | "MINDANIMR"
+            | "YURICNTL" | "PDFXLOC" | "PDFXCLD" | "NUKEANIM" | "NUKEBALL" | "NUKETO"
+            | "MININUKE" | "V3TAKOFF" | "FLAMEGUY" | "METSTRAL" | "METLTRAL" | "TWNK1" => 82,
+            "CRIVEXP" | "CRIVEXP2" | "APOCEXP" | "VTEXPLOD" | "DEMTEXP" | "DROPEXP" | "PODRING" => {
+                100
+            }
+            _ if [
+                "TWLT",
+                "S_BANG",
+                "S_CLSN",
+                "S_BRNL",
+                "S_TUMU",
+                "EXPLO",
+                "BRRLEXP",
+                "FIRE0",
+                "BURN-",
+                "FLAME",
+                "H2O_EXP",
+                "MGUN-",
+                "WCLBOLT",
+                "PULSEFX",
+                "TWINKLE",
+                "WARP",
+                "CHRONO",
+                "SPARK",
+                "MUZZLE",
+                "LIGHTNING",
+                "PLASMA",
+                "EBOLT",
+                "TESLABOLT",
+            ]
+            .iter()
+            .any(|prefix| name.starts_with(prefix)) =>
+            {
+                104
+            }
+            "FIRE" | "FIRE1" | "FIRE2" | "FIRE3" | "FIRE4" => 112,
+            _ => return None,
+        };
+        let filter =
+            if name.starts_with("WCLBOLT") || matches!(name, "ELECTRO" | "UCELEC" | "TSTIMPCT") {
+                7
+            } else if name.starts_with("FIRE")
+                || name.starts_with("BURN-")
+                || name.starts_with("TWLT")
+                || name.starts_with("S_B")
+                || name.starts_with("EXPLO")
+                || name.starts_with("FLAME")
+            {
+                8
+            } else {
+                0
+            };
+        Some(Self { strength, filter })
+    }
+}
+
+impl Emitter {
+    pub(crate) fn segment(a: [f32; 2], b: [f32; 2], rgb: [u8; 3], radius: f32, power: f32) -> Self {
+        let [r, g, blue] = rgb.map(|c| (c as f32 / 255.).powi(2) * power);
+        Self {
+            page: None,
+            quad: Quad {
+                bounds: [
+                    a[0].min(b[0]) - radius,
+                    a[1].min(b[1]) - radius,
+                    (a[0] - b[0]).abs() + 2. * radius,
+                    (a[1] - b[1]).abs() + 2. * radius,
+                ],
+                args: [a[0], a[1], b[0], b[1]],
+                params: [r, g, blue, radius],
+            },
+        }
+    }
+
+    pub(crate) fn line(line: &super::surface_line::SurfaceLine, zoom: f32) -> Option<Self> {
+        use super::surface_line::SurfaceLineBlend;
+        let rgb = match line.blend {
+            SurfaceLineBlend::Replace(word) => {
+                super::native_surface_format::RGB565.unpack_rgb8(word)
+            }
+            SurfaceLineBlend::AddAtPixel(rgb) | SurfaceLineBlend::Add(rgb) => rgb,
+            _ => return None,
+        };
+        let project = |p: [i32; 2]| p.map(|v| (v as f32 + 0.5) * zoom);
+        Some(Self::segment(
+            project(line.from),
+            project(line.to),
+            rgb,
+            (3.2 * zoom).max(2.),
+            1.25,
+        ))
+    }
+
+    pub(crate) fn laser(draw: super::laser::LaserDraw, camera: CameraUniform) -> Option<Self> {
+        let quad = super::reshade::laser_quad(draw, camera)?;
+        let [x, y, u, v] = quad.args;
+        Some(Self::segment(
+            [x, y],
+            [u, v],
+            draw.color.inner(),
+            quad.params[0] * 0.72,
+            quad.params[1] * 1.5,
+        ))
+    }
+}
+
 struct Cloud {
     pipeline: wgpu::RenderPipeline,
     source: wgpu::BindGroup,
@@ -64,11 +188,17 @@ struct BloomTargets {
     extent: wgpu::Extent3d,
     extracted: wgpu::TextureView,
     horizontal: wgpu::TextureView,
+    spill_x: wgpu::TextureView,
+    spill: wgpu::TextureView,
 }
 
 struct Bloom {
     art: HashMap<String, Emission>,
     extract: wgpu::RenderPipeline,
+    beam: wgpu::RenderPipeline,
+    spill_x: wgpu::RenderPipeline,
+    spill_y: wgpu::RenderPipeline,
+    compose_layout: wgpu::BindGroupLayout,
     horizontal: wgpu::RenderPipeline,
     vertical: wgpu::RenderPipeline,
     composite: wgpu::RenderPipeline,
@@ -90,10 +220,6 @@ fn path_flag(name: &str) -> Option<PathBuf> {
 }
 
 impl QgrEffects {
-    pub(super) fn requested() -> bool {
-        Self::cloud_requested() || path_flag("VERA20K_QGR_BLOOM_ART").is_some()
-    }
-
     pub(super) fn cloud_requested() -> bool {
         path_flag("VERA20K_QGR_CLOUD").is_some()
     }
@@ -103,6 +229,8 @@ impl QgrEffects {
         frame_layout: &wgpu::BindGroupLayout,
         vertex: &wgpu::ShaderModule,
         local_cloud: Option<&Path>,
+        camera_layout: &wgpu::BindGroupLayout,
+        live_layout: &wgpu::BindGroupLayout,
     ) -> Option<Self> {
         let device = gpu.device();
         let texture_binding = |binding, sample_type| wgpu::BindGroupLayoutEntry {
@@ -204,35 +332,93 @@ impl QgrEffects {
             };
             effects.cloud = loaded("CloudMapMag", path, load());
         }
-        if let Some(path) = path_flag("VERA20K_QGR_BLOOM_ART") {
+        {
+            let path = path_flag("VERA20K_QGR_BLOOM_ART");
             let load = || -> Result<Bloom> {
-                let art = IniFile::from_bytes(&std::fs::read(&path)?)?;
-                let art: HashMap<_, _> = art
-                    .section_names()
-                    .into_iter()
-                    .filter_map(|name| {
-                        let section = art.section(name)?;
-                        if !section.read_bool("FXLightEnable", false) {
-                            return None;
+                let mut art = HashMap::new();
+                if let Some(path) = &path {
+                    match std::fs::read(path)
+                        .map_err(anyhow::Error::from)
+                        .and_then(|bytes| Ok(IniFile::from_bytes(&bytes)?))
+                    {
+                        Ok(ini) => {
+                            for name in ini.section_names() {
+                                let Some(section) = ini.section(name) else {
+                                    continue;
+                                };
+                                if section.read_string("FXLightEnable", "", 16).is_empty() {
+                                    continue;
+                                }
+                                let strength = if section.read_bool("FXLightEnable", false) {
+                                    section.read_int("FXLightMaskValue", 94).clamp(0, 255) as u8
+                                } else {
+                                    0
+                                };
+                                let filter = match section.read_int("FXLightMaskValueHigh", 0) {
+                                    x @ 0..=6 => x as u8,
+                                    _ => 0,
+                                };
+                                art.insert(
+                                    name.to_ascii_uppercase(),
+                                    Emission { strength, filter },
+                                );
+                            }
                         }
-                        let strength = section.read_int("FXLightMaskValue", 94).clamp(0, 255) as u8;
-                        let filter =
-                            section.read_int("FXLightMaskValueHigh", 0).clamp(0, 255) as u8;
-                        (strength != 0)
-                            .then(|| (name.to_ascii_uppercase(), Emission { strength, filter }))
-                    })
-                    .collect();
-                log::info!("QGR IndexedNeoBloom: {} emissive ART sections", art.len());
+                        Err(err) => {
+                            log::warn!("Using built-in animation glow, {}: {err:#}", path.display())
+                        }
+                    }
+                }
+                let float = wgpu::TextureSampleType::Float { filterable: true };
+                let compose_layout =
+                    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                        label: Some("Animation glow and building spill"),
+                        entries: &[texture_binding(0, float), texture_binding(1, float)],
+                    });
+                let compose = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some("Animation lighting"),
+                    bind_group_layouts: &[
+                        Some(frame_layout),
+                        Some(&compose_layout),
+                        Some(camera_layout),
+                        Some(live_layout),
+                    ],
+                    immediate_size: 0,
+                });
+                let beam_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some("Beam glow"),
+                    bind_group_layouts: &[Some(frame_layout)],
+                    immediate_size: 0,
+                });
                 Ok(Bloom {
                     art,
                     extract: pipeline(&atlas_pipeline, BLOOM_FORMAT, "IndexedEmit")?,
                     horizontal: pipeline(&aux_pipeline, BLOOM_FORMAT, "BloomHorizontal")?,
                     vertical: pipeline(&aux_pipeline, BLOOM_FORMAT, "BloomVertical")?,
-                    composite: pipeline(&aux_pipeline, gpu.surface_format(), "IndexedNeoBloom")?,
+                    beam: pipeline(&beam_layout, BLOOM_FORMAT, "BeamEmit")?,
+                    spill_x: pipeline(&aux_pipeline, BLOOM_FORMAT, "SpillHorizontal")?,
+                    spill_y: pipeline(&aux_pipeline, BLOOM_FORMAT, "SpillVertical")?,
+                    composite: create_pipeline(
+                        device,
+                        gpu.surface_format(),
+                        &compose,
+                        vertex,
+                        concat!(
+                            include_str!("reshade_filter.wgsl"),
+                            "\n",
+                            include_str!("animation_spill.wgsl")
+                        ),
+                        "IndexedNeoBloom",
+                    )?,
+                    compose_layout,
                     targets: RefCell::new(None),
                 })
             };
-            effects.bloom = loaded("IndexedNeoBloom", &path, load());
+            effects.bloom = loaded(
+                "IndexedNeoBloom",
+                path.as_deref().unwrap_or(Path::new("built-in")),
+                load(),
+            );
         }
         (effects.cloud.is_some() || effects.bloom.is_some()).then_some(effects)
     }
@@ -241,21 +427,37 @@ impl QgrEffects {
         self.cloud.is_some()
     }
 
-    pub(super) fn active(&self, tuning: Tuning) -> bool {
-        (tuning.cloud > 0.0 && self.cloud_enabled()) || (tuning.bloom > 0.0 && self.bloom_enabled())
+    pub(super) fn active(&self, tuning: Tuning, emitting: bool) -> bool {
+        (tuning.cloud > 0.0 && self.cloud_enabled())
+            || (emitting && tuning.bloom > 0.0 && self.bloom_enabled())
     }
 
     pub(super) fn bloom_enabled(&self) -> bool {
         self.bloom.is_some()
     }
 
-    pub(super) fn emission(&self, name: &str) -> Option<Emission> {
+    pub(super) fn emission(
+        &self,
+        name: &str,
+        registry: &crate::rules::art_data::ArtRegistry,
+    ) -> Option<Emission> {
         let art = &self.bloom.as_ref()?.art;
-        if name.bytes().any(|byte| byte.is_ascii_lowercase()) {
-            art.get(&name.to_ascii_uppercase()).copied()
+        let upper;
+        let name = if name.bytes().any(|c| c.is_ascii_lowercase()) {
+            upper = name.to_ascii_uppercase();
+            &upper
         } else {
-            art.get(name).copied()
-        }
+            name
+        };
+        let lookup = |id: &str| art.get(id).copied().or_else(|| Emission::stock(id));
+        let emission = lookup(name).or_else(|| {
+            let config = registry.anim_runtime_config(name)?;
+            if config.flamer || config.is_flaming_guy {
+                return Some(Emission::FIRE);
+            }
+            lookup(&registry.resolve_anim_image_id(name))
+        })?;
+        (emission.strength > 0).then_some(emission)
     }
 
     fn aux_group(&self, device: &wgpu::Device, view: &wgpu::TextureView) -> wgpu::BindGroup {
@@ -286,6 +488,9 @@ impl QgrEffects {
         atlas: Option<&SpriteAtlas>,
         emitters: &[Emitter],
         tuning: Tuning,
+        shroud: &wgpu::BindGroup,
+        receivers: &wgpu::BindGroup,
+        custom: impl FnOnce(&mut wgpu::CommandEncoder) -> bool,
     ) {
         let size = target.size();
         let device = gpu.device();
@@ -305,7 +510,14 @@ impl QgrEffects {
                 &battlefield,
             );
         }
-        let Some(bloom) = self.bloom.as_ref().filter(|_| tuning.bloom > 0.0) else { return };
+        let Some(bloom) = self
+            .bloom
+            .as_ref()
+            .filter(|_| tuning.bloom > 0.0 && !emitters.is_empty())
+        else {
+            custom(encoder);
+            return;
+        };
         let half = wgpu::Extent3d {
             width: size.width.div_ceil(2),
             height: size.height.div_ceil(2),
@@ -316,11 +528,16 @@ impl QgrEffects {
             .as_ref()
             .is_none_or(|targets| targets.extent != half)
         {
-            let make = || {
+            let small = wgpu::Extent3d {
+                width: half.width.div_ceil(4),
+                height: half.height.div_ceil(4),
+                depth_or_array_layers: 1,
+            };
+            let make = |extent| {
                 texture(
                     device,
-                    "QGR half-resolution bloom",
-                    half,
+                    "Animation glow field",
+                    extent,
                     BLOOM_FORMAT,
                     wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
                 )
@@ -328,8 +545,10 @@ impl QgrEffects {
             };
             *targets = Some(BloomTargets {
                 extent: half,
-                extracted: make(),
-                horizontal: make(),
+                extracted: make(half),
+                horizontal: make(half),
+                spill_x: make(small),
+                spill: make(small),
             });
         }
         let targets = targets.as_ref().expect("allocated for this extent");
@@ -340,20 +559,25 @@ impl QgrEffects {
                 &targets.extracted,
                 wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
             );
-            if let Some(atlas) = atlas
-                && !emitters.is_empty()
-            {
-                let quads: Vec<_> = emitters.iter().map(|emitter| emitter.quad).collect();
-                let instances = quad_buffer(device, &quads);
+            // Draw all the short arc segments and sparks in a single instanced call.
+            let mut quads: Vec<_> = emitters
+                .iter()
+                .filter(|e| e.page.is_some())
+                .map(|e| e.quad)
+                .collect();
+            let first_beam = quads.len() as u32;
+            quads.extend(emitters.iter().filter(|e| e.page.is_none()).map(|e| e.quad));
+            let instances = quad_buffer(device, &quads);
+            pass.set_vertex_buffer(0, instances.slice(..));
+            if let Some(atlas) = atlas {
                 let mut groups = HashMap::new();
                 pass.set_pipeline(&bloom.extract);
                 pass.set_bind_group(0, frame, &[]);
-                pass.set_vertex_buffer(0, instances.slice(..));
-                for (i, emitter) in emitters.iter().enumerate() {
-                    let Some(page) = atlas.page(emitter.page) else {
+                for (i, index) in emitters.iter().filter_map(|e| e.page).enumerate() {
+                    let Some(page) = atlas.page(index) else {
                         continue;
                     };
-                    let group = groups.entry(emitter.page).or_insert_with(|| {
+                    let group = groups.entry(index).or_insert_with(|| {
                         device.create_bind_group(&wgpu::BindGroupDescriptor {
                             label: Some("QGR indexed animation"),
                             layout: &self.atlas_layout,
@@ -367,9 +591,14 @@ impl QgrEffects {
                     pass.draw(0..6, i as u32..i as u32 + 1);
                 }
             }
+            if first_beam < quads.len() as u32 {
+                pass.set_pipeline(&bloom.beam);
+                pass.set_bind_group(0, frame, &[]);
+                pass.draw(0..6, first_beam..quads.len() as u32);
+            }
         }
         let extracted = self.aux_group(device, &targets.extracted);
-        if !emitters.is_empty() {
+        {
             let whole = quad_buffer(device, &[custom_quad([0, 0, size.width, size.height])]);
             let horizontal = self.aux_group(device, &targets.horizontal);
             screen_pass(
@@ -390,16 +619,53 @@ impl QgrEffects {
                 &horizontal,
                 &whole,
             );
+            screen_pass(
+                encoder,
+                &targets.spill_x,
+                wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                &bloom.spill_x,
+                frame,
+                &extracted,
+                &whole,
+            );
+            let spill_x = self.aux_group(device, &targets.spill_x);
+            screen_pass(
+                encoder,
+                &targets.spill,
+                wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                &bloom.spill_y,
+                frame,
+                &spill_x,
+                &whole,
+            );
         }
-        screen_pass(
-            encoder,
-            &target_view,
-            wgpu::LoadOp::Load,
-            &bloom.composite,
-            frame,
-            &extracted,
-            &battlefield,
-        );
+        // Extract before the night filter dims the scene. Add emitted light
+        // afterwards, while keeping the custom filter's view of terrain intact.
+        if custom(encoder) {
+            encoder.copy_texture_to_texture(target.as_image_copy(), scene.as_image_copy(), size);
+        }
+        let textures = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Glow field"),
+            layout: &bloom.compose_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&targets.extracted),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&targets.spill),
+                },
+            ],
+        });
+        let mut pass = color_pass(encoder, &target_view, wgpu::LoadOp::Load);
+        pass.set_pipeline(&bloom.composite);
+        pass.set_bind_group(0, frame, &[]);
+        pass.set_bind_group(1, &textures, &[]);
+        pass.set_bind_group(2, shroud, &[]);
+        pass.set_bind_group(3, receivers, &[]);
+        pass.set_vertex_buffer(0, battlefield.slice(..));
+        pass.draw(0..6, 0..1);
     }
 }
 

@@ -95,6 +95,8 @@ impl Tuning {
 
 #[derive(serde::Deserialize, serde::Serialize)]
 struct RenderPreset {
+    #[serde(default = "default_bloom")]
+    bloom: f32,
     water: f32,
     water_speed: f32,
     #[serde(default = "default_water_threshold")]
@@ -121,6 +123,8 @@ struct RenderPreset {
     wgsl_values: BTreeMap<String, f32>,
 }
 
+fn default_bloom() -> f32 { 1.0 }
+
 impl RenderPreset {
     fn read(directory: &Path) -> Option<Self> {
         let path = directory.join(PRESET_NAME);
@@ -145,6 +149,7 @@ impl RenderPreset {
     }
 
     fn apply(self, tuning: &mut Tuning) {
+        tuning.bloom = self.bloom.clamp(0.0, 2.0);
         tuning.water = self.water.clamp(0.0, 2.0);
         tuning.water_speed = self.water_speed.clamp(0.0, 3.0);
         tuning.water_threshold = self.water_threshold.clamp(0.0, 1.0);
@@ -323,6 +328,7 @@ impl Effects {
     pub(crate) fn save_preset(&self, directory: &Path) -> Result<()> {
         let tuning = self.tuning;
         let preset = RenderPreset {
+            bloom: tuning.bloom,
             water: tuning.water,
             water_speed: tuning.water_speed,
             water_threshold: tuning.water_threshold,
@@ -373,12 +379,8 @@ impl Effects {
                 filter.saved.clone_from(&preset.wgsl_values);
                 Some(filter)
             });
-        let qgr = QgrEffects::requested() || cloud_asset.is_some();
-        if !preview && !preset && custom.is_none() && !qgr {
-            return None;
-        }
         match Self::new(
-            gpu, batch, preset, custom, qgr, preview,
+            gpu, batch, preset, custom, preview,
             water_assets, cloud_asset.as_deref(), directory,
         ) {
             Ok(mut effects) => {
@@ -399,7 +401,6 @@ impl Effects {
         batch: &BatchRenderer,
         preset: bool,
         mut custom: Option<CustomFilter>,
-        qgr: bool,
         preview: bool,
         water_assets: Option<&Path>,
         cloud_asset: Option<&Path>,
@@ -444,9 +445,8 @@ impl Effects {
         {
             log::warn!("ReShade WGSL: {error:#}");
         }
-        let qgr = qgr
-            .then(|| QgrEffects::load(gpu, &layout, &vertex, cloud_asset))
-            .flatten();
+        let qgr = QgrEffects::load(gpu, &layout, &vertex, cloud_asset,
+            batch.camera_bind_group_layout(), &live.layout);
         let cloud = (preview && !qgr.as_ref().is_some_and(QgrEffects::cloud_enabled))
             .then(|| {
                 load(include_str!("reshade_cloud.wgsl"), "PreviewCloud")
@@ -551,8 +551,8 @@ impl Effects {
         self.snow.is_some()
     }
 
-    pub(crate) fn bloom_emission(&self, name: &str) -> Option<Emission> {
-        self.qgr.as_ref().filter(|_| self.tuning.bloom > 0.0)?.emission(name)
+    pub(crate) fn bloom_emission(&self, name: &str, art: &crate::rules::art_data::ArtRegistry) -> Option<Emission> {
+        self.qgr.as_ref().filter(|_| self.tuning.bloom > 0.0)?.emission(name, art)
     }
 
     pub(crate) fn indexed_bloom_enabled(&self) -> bool {
@@ -617,7 +617,7 @@ impl Effects {
         }
     }
 
-    pub(crate) fn encode_custom(
+    fn encode_custom(
         &self, gpu: &GpuContext, encoder: &mut wgpu::CommandEncoder, target: &wgpu::Texture,
         viewport: [u32; 4], batch: &BatchRenderer, water: Option<&wgpu::BindGroup>, seconds: f32,
     ) {
@@ -646,31 +646,39 @@ impl Effects {
         );
     }
 
-    pub(crate) fn encode_qgr(
+    pub(crate) fn encode_battlefield(
         &self,
         gpu: &GpuContext,
         encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::Texture,
         viewport: [u32; 4],
-        camera: CameraUniform,
+        water: Option<&wgpu::BindGroup>,
         seconds: f32,
         atlas: Option<&super::sprite_atlas::SpriteAtlas>,
         emitters: &[Emitter],
+        batch: &BatchRenderer,
     ) {
+        let camera = batch.camera_uniform();
+        let custom = |encoder: &mut wgpu::CommandEncoder| {
+            self.encode_custom(gpu, encoder, target, viewport, batch, water, seconds);
+            self.enabled(Stage::Custom)
+        };
         if self.cloud.is_some() && self.tuning.cloud > 0.0 {
             let mut quad = custom_quad(viewport);
             quad.params = [self.tuning.cloud, self.tuning.cloud_speed, 0.0, 0.0];
             self.encode(Stage::Cloud, gpu, encoder, target, viewport, camera, seconds, &[quad], None);
         }
-        let Some(qgr) = &self.qgr else { return };
-        if viewport[2] == 0 || viewport[3] == 0 || !qgr.active(self.tuning) {
+        if viewport[2] == 0 || viewport[3] == 0 { return; }
+        let Some(qgr) = self.qgr.as_ref().filter(|qgr| qgr.active(self.tuning, !emitters.is_empty())) else {
+            custom(encoder);
             return;
-        }
+        };
         let device = gpu.device();
         let scratch = self.scratch(device, target);
         let group = self.frame_group(device, &scratch, viewport, camera, seconds, false, FilterUniforms::default());
         qgr.encode(
             gpu, encoder, target, &scratch, &group, viewport, atlas, emitters, self.tuning,
+            batch.camera_bind_group(), &self.live.data.borrow().group, custom,
         );
     }
 
@@ -949,6 +957,7 @@ mod tests {
             "water": 0.5, "water_speed": 1.0, "water_edge": 1.0,
             "cloud": 0.5, "cloud_speed": 1.0, "snow_density": 1.2, "snow_speed": 0.8,
         })).unwrap();
+        assert_eq!(preset.bloom, 1.0);
         assert_eq!(preset.snow_density, 1.2);
         assert_eq!(preset.snow_speed, 0.8);
         assert_eq!(preset.snow_direction, 0.0);
@@ -1047,8 +1056,16 @@ mod tests {
                 &[
                     "CloudMapMag",
                     "IndexedEmit",
+                    "BeamEmit",
                     "BloomHorizontal",
                     "BloomVertical",
+                    "SpillHorizontal",
+                    "SpillVertical",
+                ][..],
+            ),
+            (
+                concat!(include_str!("reshade_filter.wgsl"), "\n", include_str!("animation_spill.wgsl")),
+                &[
                     "IndexedNeoBloom",
                 ][..],
             ),

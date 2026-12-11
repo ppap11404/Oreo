@@ -1057,6 +1057,29 @@ pub(crate) fn render_game(
     } else {
         Vec::new()
     };
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    if state
+        .renderer
+        .reshade
+        .as_ref()
+        .is_some_and(|effects| effects.indexed_bloom_enabled())
+    {
+        use crate::render::reshade_qgr::Emitter;
+        use crate::render::surface_line::SurfaceDraw;
+        world
+            .qgr_emitters
+            .extend(laser_draws().filter_map(|draw| Emitter::laser(draw, world_camera)));
+        let beams = beam_draws.iter().filter_map(|draw| match draw {
+            SurfaceDraw::Line(line) => Some(line),
+            _ => None,
+        });
+        world.qgr_emitters.extend(
+            bolt_lines
+                .iter()
+                .chain(beams)
+                .filter_map(|line| Emitter::line(line, viewport.zoom)),
+        );
+    }
     let surface_effects = terrain.prepare_surface_lines(
         gpu.device(),
         gpu.queue(),

@@ -41,13 +41,30 @@ fn IndexedEmit(input: VeraPixel) -> @location(0) vec4f {
     const filters = array(
         vec3f(1, 1, 1), vec3f(3, 0, 0), vec3f(0, 1, 0), vec3f(0, 0, 1.15),
         vec3f(1, 0, 0), vec3f(0.2, 1, 1), vec3f(1, 0.2, 1),
+        vec3f(.33, .69, 1.35), vec3f(1.12, .66, .32),
     );
     let index = u32(input.params.y);
     let color = vera_sample_color(pixel).rgb;
     let luma = dot(color, vec3f(0.2126, 0.7152, 0.0722));
-    let emission = saturate(mix(vec3f(luma), color, 3.0)) *
-                   filters[select(0u, index, index < 7u)] * (input.params.x / 93.632995);
+    // Reject the grey smoke tail and dark debris inside a bright animation.
+    let peak = max(color.r, max(color.g, color.b));
+    let chroma = peak - min(color.r, min(color.g, color.b));
+    let hot = max(smoothstep(0.12, 0.58, chroma), smoothstep(0.42, 0.92, luma));
+    if hot <= 0.001 { discard; }
+    let emission = color * filters[select(0u, index, index < 9u)] * (hot * input.params.x / 94.);
     return vec4f(emission, 1.0);
+}
+
+@fragment
+fn BeamEmit(input: VeraPixel) -> @location(0) vec4f {
+    let pixel = input.position.xy * frame.target_time.xy / ceil(frame.target_time.xy * .5);
+    if any(pixel < frame.viewport.xy) || any(pixel >= frame.viewport.xy + frame.viewport.zw) { discard; }
+    let v = input.args.zw - input.args.xy;
+    let q = pixel - input.args.xy;
+    let d = length(q - v * saturate(dot(q,v) / max(dot(v,v),.0001)));
+    let falloff = 1. - smoothstep(0., input.params.w, d);
+    if falloff <= .001 { discard; }
+    return vec4f(input.params.rgb * falloff, 1.);
 }
 
 fn blur(pixel: vec2f, direction: vec2f) -> vec4f {
@@ -76,13 +93,30 @@ fn BloomVertical(input: VeraPixel) -> @location(0) vec4f {
     return blur(input.position.xy, vec2f(0, 1));
 }
 
+// Low-frequency irradiance from the same visible pixels as the tight halo.
+// Separable sampling at 1/8 resolution keeps the radius in battlefield units.
+fn spread(pixel: vec2f, axis: vec2f) -> vec4f {
+    let uv = pixel / ceil(frame.target_time.xy / 8.);
+    let step = axis * (10. * clamp(frame.camera.z, .6, 3.)) / frame.target_time.xy;
+    var light = vec3f(0.);
+    var total = 0.;
+    for (var i = -10; i <= 10; i++) {
+        let weight = exp(-.035 * f32(i*i));
+        let pos = uv + f32(i) * step;
+        if all(pos >= vec2f(0.)) && all(pos < vec2f(1.)) {
+            light += textureSampleLevel(qgr_aux, vera_linear_clamp, pos, 0.).rgb * weight;
+        }
+        total += weight;
+    }
+    return vec4f(light / total, 1.);
+}
+
 @fragment
-fn IndexedNeoBloom(input: VeraPixel) -> @location(0) vec4f {
-    let pixel = input.position.xy;
-    let scene = vera_sample_color(pixel);
-    let bloom = textureSampleLevel(qgr_aux, vera_linear_clamp, pixel / frame.target_time.xy, 0.0);
-    let cycle = 0.5 + 0.5 * cos(frame.target_time.z * (6.2831853 / 1000.0) + 2.0);
-    let terrain_light = mix(0.749019, 1.0, cycle);
-    let base = scene.rgb * mix(terrain_light, 1.0, saturate(bloom.a * 2.0));
-    return vec4f(mix(scene.rgb, base + bloom.rgb * 1.435999, input.params.z), scene.a);
+fn SpillHorizontal(input: VeraPixel) -> @location(0) vec4f {
+    return spread(input.position.xy, vec2f(1., 0.));
+}
+
+@fragment
+fn SpillVertical(input: VeraPixel) -> @location(0) vec4f {
+    return spread(input.position.xy, vec2f(0., 1.));
 }

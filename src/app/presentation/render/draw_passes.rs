@@ -1086,22 +1086,16 @@ pub(super) fn dispatch_draw_passes(
             data.reshade_lasers,
         );
         if let Some(effects) = &renderer.reshade {
-            effects.encode_qgr(
+            effects.encode_battlefield(
                 &renderer.gpu,
                 encoder,
                 renderer.game_frame_texture(),
                 viewport,
-                renderer.batch_renderer.camera_uniform(),
+                water.as_ref().map(|(_, _, mask, _)| mask),
                 data.reshade_seconds,
                 match_state.match_presentation.sprite_atlas.as_ref(),
                 data.qgr_emitters,
-            );
-        }
-        if let Some(effects) = &renderer.reshade {
-            effects.encode_custom(
-                &renderer.gpu, encoder, renderer.game_frame_texture(), viewport,
-                &renderer.batch_renderer, water.as_ref().map(|(_, _, mask, _)| mask),
-                data.reshade_seconds,
+                &renderer.batch_renderer,
             );
             effects.encode_snow(
                 &renderer.gpu,
