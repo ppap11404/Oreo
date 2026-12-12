@@ -121,31 +121,89 @@ fn spaced_joins(path: &[Join], spacing: u16) -> Vec<Join> {
     result
 }
 
-/// Scale only the perpendicular component of each local turn, never the
-/// whole bolt's displacement from its endpoints. Always use the original
-/// neighbors so one enlarged turn cannot propagate down the path.
-fn local_turn(prev: Knot, mut here: Knot, next: Knot, percent: u16) -> Knot {
+/// Derive variation from the already sampled geometry. Relative positions
+/// keep the pattern independent of camera position and of the shared Main RNG.
+fn turn_seed(path: &[Join]) -> u32 {
+    let origin = path[0][0].point;
+    let mut seed = 0x811c9dc5u32;
+    for join in path {
+        for (p, base) in join[0].point.into_iter().zip(origin) {
+            seed = (seed ^ p.wrapping_sub(base) as u32).wrapping_mul(0x01000193);
+        }
+    }
+    seed.max(1)
+}
+
+/// Keep the original head, tail, height and depth. Move each interior join
+/// perpendicular to its original neighbors, never to a previously moved join.
+fn local_turn(
+    prev: Knot,
+    mut here: Knot,
+    next: Knot,
+    percent: u16,
+    noise: u32,
+    side: &mut f64,
+) -> Knot {
     let [ax, ay] = prev.point.map(f64::from);
     let [bx, by] = next.point.map(f64::from);
     let [x, y] = here.point.map(f64::from);
-    let (nx, ny) = (ay - by, bx - ax);
-    let norm_sq = nx * nx + ny * ny;
-    if norm_sq > 0. {
-        let scale = (f64::from(percent) - 100.) / 100.;
-        let delta = ((x - ax) * nx + (y - ay) * ny) * scale / norm_sq;
-        here.point = [
-            (x + delta * nx).round() as i32,
-            (y + delta * ny).round() as i32,
-        ];
+    let chord = (bx - ax).hypot(by - ay);
+    if chord == 0. || percent == 100 {
+        return here;
     }
+    let (nx, ny) = ((ay - by) / chord, (bx - ax) / chord);
+    let bend = (x - ax) * nx + (y - ay) * ny;
+    let gain = (f64::from(percent) - 100.) / 100.;
+    let offset = if percent < 100 {
+        bend * gain
+    } else {
+        // Keep the direction of distinct corners. On straight runs favor
+        // changing sides, with occasional same-side steps to avoid a sawtooth.
+        let span = distance(prev, here)
+            .min(distance(here, next))
+            .min(chord * 0.5)
+            .min(32.);
+        if span == 0. {
+            return here;
+        }
+        *side = if bend.abs() > 0.16 * span {
+            bend.signum()
+        } else if *side == 0. {
+            if noise & 1 == 0 { -1. } else { 1. }
+        } else if noise & 255 < 184 {
+            -*side
+        } else {
+            *side
+        };
+        let weight = 0.10 + 0.23 * f64::from(noise >> 16) / 65535.;
+        let amplitude = bend.abs().min(0.26 * span).max(weight * span);
+        *side * (gain * amplitude).min(0.42 * span)
+    };
+    here.point = [
+        (x + offset * nx).round() as i32,
+        (y + offset * ny).round() as i32,
+    ];
     here
 }
 
 fn emit_turns(path: &[Join], percent: u16, mut emit: impl FnMut(Join, Join)) {
     let mut last = path[0];
+    let mut seed = turn_seed(path);
+    let mut sides = [0.; 3];
     for triple in path.windows(3) {
-        let join =
-            std::array::from_fn(|i| local_turn(triple[0][i], triple[1][i], triple[2][i], percent));
+        let join = std::array::from_fn(|i| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            local_turn(
+                triple[0][i],
+                triple[1][i],
+                triple[2][i],
+                percent,
+                seed,
+                &mut sides[i],
+            )
+        });
         emit(last, join);
         last = join;
     }
@@ -218,6 +276,7 @@ impl ElectricBoltDraw {
     /// Reports only manager clip admission. Rejection and zero-length draws
     /// still age in the registry; clipped screen endpoints never replace raw
     /// coordinates passed to the subdivision body.
+    #[cfg(test)]
     pub(crate) fn lines(
         self,
         viewport: SurfaceLineViewport,
@@ -423,14 +482,68 @@ mod tests {
             lift: 23,
             z: 42,
         };
-        let turn = |percent| local_turn(knot(2, 3), knot(7, 7), knot(14, 3), percent);
+        let turn = |percent| local_turn(knot(2, 3), knot(7, 7), knot(14, 3), percent, 0, &mut 0.);
         assert_eq!(turn(100).point, [7, 7]);
-        assert_eq!(turn(150).point, [7, 9]);
+        assert_eq!(turn(150).point, [7, 8]);
         assert_eq!(turn(0).point, [7, 3]);
         assert_eq!(turn(150).z, 42);
         assert_eq!(
-            local_turn(knot(0, 0), knot(4, 6), knot(8, 12), 300).point,
+            local_turn(knot(0, 0), knot(4, 6), knot(0, 0), 300, 1, &mut 0.).point,
             [4, 6]
+        );
+    }
+
+    #[test]
+    fn straight_runs_gain_irregular_bends_without_camera_drift_or_extra_segments() {
+        let render = |camera: i32, percent| {
+            let path: Vec<_> = (0..=32)
+                .map(|i| {
+                    [Knot {
+                        point: [i * 16 - camera, 60 - camera],
+                        z: -i,
+                        lift: 64 - i * 2,
+                    }; 3]
+                })
+                .collect();
+            let mut knots = vec![path[0]];
+            emit_turns(&path, percent, |a, b| {
+                for strand in 0..3 {
+                    assert_eq!(knots.last().unwrap()[strand].point, a[strand].point);
+                }
+                knots.push(b);
+            });
+            assert_eq!(knots.len(), path.len());
+            let mut offsets = Vec::new();
+            for (i, join) in knots.iter().enumerate() {
+                for knot in join {
+                    assert_eq!(knot.point[0], path[i][0].point[0]);
+                    assert_eq!(knot.lift, path[i][0].lift);
+                    assert_eq!(knot.z, path[i][0].z);
+                }
+                offsets.push(join.map(|k| k.point[1] - path[i][0].point[1]));
+            }
+            assert_eq!(offsets[0], [0; 3]);
+            assert_eq!(offsets[32], [0; 3]);
+            offsets
+        };
+        assert_eq!(render(0, 100), vec![[0; 3]; 33]);
+        let bends = render(0, 230);
+        assert_eq!(bends, render(257, 230));
+        assert!(
+            bends[1..32]
+                .iter()
+                .flatten()
+                .all(|y| (1..=7).contains(&y.abs()))
+        );
+        assert!(bends.iter().any(|k| k[0] != k[1] && k[0] != k[2]));
+        let flips = bends.windows(2).filter(|w| w[0][0] * w[1][0] < 0).count();
+        assert!((16..30).contains(&flips));
+        let mild = render(0, 165);
+        assert!(
+            mild.iter()
+                .flatten()
+                .zip(bends.iter().flatten())
+                .all(|(m, b)| m.abs() <= b.abs())
         );
     }
 
