@@ -949,7 +949,7 @@ pub(super) fn build_world_instances(
             &rt.simulation,
         );
     }
-    planned_objects.resolve_effect_occlusion(match_state);
+    planned_objects.resolve_effect_occlusion(match_state, renderer);
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     let qgr_emitters = {
         use super::draw_plan_lowering::ObjectTexture;

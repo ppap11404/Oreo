@@ -1,5 +1,6 @@
 //! Per-view bins of world-space receivers/casters and short-lived explosion lights.
 mod assets;
+mod roof;
 
 use std::{
     cell::RefCell,
@@ -114,6 +115,7 @@ pub(crate) struct LivePlane {
     pub(super) data: RefCell<LiveData>,
     assets: Option<PathBuf>,
     overrides: RefCell<HashMap<String, Geometry>>,
+    roofs: RefCell<Vec<roof::Roof>>,
 }
 impl LivePlane {
     pub(super) fn new(gpu: &GpuContext, settings: Option<&Path>) -> anyhow::Result<Self> {
@@ -144,6 +146,7 @@ impl LivePlane {
             data,
             assets: settings.map(|dir| dir.join("RenderAssets/BuildingDepth")),
             overrides: RefCell::new(HashMap::new()),
+            roofs: RefCell::new(Vec::new()),
         })
     }
 
@@ -165,6 +168,7 @@ impl LivePlane {
                 image = combined;
                 *self.overrides.borrow_mut() = overrides;
             }
+            *self.roofs.borrow_mut() = roof::Roof::decode(&image);
             let atlas = texture(
                 gpu.device(),
                 image.width(),
@@ -185,6 +189,21 @@ impl LivePlane {
                 false
             }
         }
+    }
+
+    pub(crate) fn roof_covers(&self, id: &str, back: [f32; 2], body: Option<[f32; 2]>,
+        blast: &super::batch::SpriteInstance, camera_depth: f32) -> Option<bool> {
+        let (index, raw, _) = self.lookup(id)?;
+        let [x, y] = if let Some([dx, dy]) = raw {
+            let p = body?;
+            [p[0] - f32::from(dx), p[1] - f32::from(dy)]
+        } else {
+            back
+        };
+        let left = blast.position[0] - x;
+        let top = blast.position[1] - y;
+        self.roofs.borrow().get(usize::from(index))?.covers(
+            [left, top, left + blast.size[0], top + blast.size[1]], camera_depth - y)
     }
 
     pub(crate) fn lookup(&self, id: &str) -> Option<Geometry> {

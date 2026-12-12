@@ -45,7 +45,11 @@ fn behind(foundation: &Foundation, [x, y]: [i32; 2], lift: f32, roof: f32) -> bo
 }
 
 impl PlannedObjects {
-    pub(crate) fn resolve_effect_occlusion(&mut self, state: &MatchState) {
+    pub(crate) fn resolve_effect_occlusion(
+        &mut self,
+        state: &MatchState,
+        _renderer: &crate::app::renderer_state::RendererState,
+    ) {
         let (Some(runtime), Some(frame)) =
             (state.sim_runtime.presentation(), state.sim_runtime.frame())
         else {
@@ -84,7 +88,22 @@ impl PlannedObjects {
                     max[axis] = max[axis].max(p.instance.position[axis] + p.instance.size[axis]);
                 }
             }
-            buildings.push((i, span, &kind.foundation, base, elevation, row, min, max));
+            let body_origin = self.sprites.building_pieces[span.range()]
+                .iter()
+                .find(|p| p.kind == BuildingPieceKind::Body)
+                .map(|p| p.instance.position);
+            buildings.push((
+                i,
+                span,
+                &kind.foundation,
+                base,
+                elevation,
+                row,
+                min,
+                max,
+                entity.type_ref(),
+                body_origin,
+            ));
         }
         if buildings.is_empty() {
             return;
@@ -108,7 +127,9 @@ impl PlannedObjects {
             let mut before = None;
             let mut after = None;
             let source_height = crate::util::native_x87::adjust_for_z_standard(z) as f32;
-            for &(j, pieces, foundation, base, elevation, row, min, max) in &buildings {
+            for &(j, pieces, foundation, base, elevation, row, min, max, _kind, _origin) in
+                &buildings
+            {
                 if (0..2).any(|axis| {
                     body.instance.position[axis] >= max[axis]
                         || body.instance.position[axis] + body.instance.size[axis] <= min[axis]
@@ -124,12 +145,37 @@ impl PlannedObjects {
                 }
                 let key = slot(&self.objects[j]);
                 let lift = source_height - elevation;
-                if behind(
-                    foundation,
-                    [x.saturating_sub(base[0]), y.saturating_sub(base[1])],
-                    lift,
-                    roof,
-                ) {
+                let local = [x.saturating_sub(base[0]), y.saturating_sub(base[1])];
+                // Keep direct hits and near-side blasts in front. A far-side
+                // source can clear one roof while a second, taller one is
+                // still in front of it. The depth field is independent of
+                // whether the user has enabled post-processing.
+                let far_side = behind(foundation, local, 0., roof);
+                #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+                let measured = if far_side && lift > 0. {
+                    _renderer.reshade.as_ref().and_then(|effects| {
+                        let live = &effects.live;
+                        if !live.ensure_loaded(&_renderer.gpu) {
+                            return None;
+                        }
+                        let col = (base[0] - base[1]) as f32 * (30. / 256.);
+                        let (_, sy) = crate::util::lepton::absolute_leptons_to_screen(x, y, z);
+                        // Both depth values are expressed relative to the
+                        // building's floor, even on hills.
+                        live.roof_covers(
+                            runtime.simulation.interner().resolve(_kind),
+                            [col, row],
+                            _origin,
+                            &body.instance,
+                            sy + lift * (4. / 3.),
+                        )
+                    })
+                } else {
+                    None
+                };
+                #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+                let measured: Option<bool> = None;
+                if far_side && measured.unwrap_or(lift <= 0. || lift < roof) {
                     before = Some(before.map_or(key, |v| std::cmp::min(v, key)));
                     masks.push(j);
                 } else {
@@ -146,7 +192,10 @@ impl PlannedObjects {
             }
             // When two building slots conflict, prefer hiding the effect
             // behind the nearer facade over drawing through it.
-            if let Some(front) = before.filter(|&s| s <= target.0) {
+            // Building hulls render in a separate pass before Display.
+            // Insert immediately ahead of the first covering hull, after
+            // farther buildings, even if this effect originated in Air.
+            if let Some(front) = before {
                 target = (front, -1);
             }
             edits.push((i, target, span));
@@ -168,11 +217,14 @@ impl PlannedObjects {
             .collect();
         for (i, target, span) in edits {
             order[i].0 = target;
-            if let Some(body) = self.sprites.pieces[span.range()]
-                .iter_mut()
-                .find(|p| matches!(p.target, ObjectTexture::ShpPage(_)))
+            if let Some(index) = span
+                .range()
+                .find(|&idx| matches!(self.sprites.pieces[idx].target, ObjectTexture::ShpPage(_)))
             {
-                body.render_z = RenderZPolicy::None;
+                self.sprites.pieces[index].render_z = RenderZPolicy::None;
+                if target.1 == -1 && target.0.0.0 == 2 {
+                    self.sprites.before_base.insert(index);
+                }
             }
         }
         order.sort_unstable();
