@@ -113,7 +113,7 @@ fn moving_light_swaps_the_bright_face_in_both_blitters() {
         contents: bytemuck::bytes_of(&sprite),
         usage: wgpu::BufferUsages::VERTEX,
     });
-    let render = |model, code, x, clear| {
+    let sample = |model, code, x, clear, lift: Option<Option<[i32; 2]>>| {
         crate::render::atlas_growth::write_texels(
             gpu.queue(),
             page.texture(),
@@ -144,6 +144,10 @@ fn moving_light_swaps_the_bright_face_in_both_blitters() {
             ..Default::default()
         }));
         let light = Emitter::segment([x, 44.], [x, 84.], [255, 80, 10], 12., 1.);
+        let light = match lift {
+            Some(z) => light.spatial(z, Default::default(), 1.),
+            None => light,
+        };
         let draw = SurfaceDraw {
             page: &page,
             buffer: &buffer,
@@ -182,8 +186,22 @@ fn moving_light_swaps_the_bright_face_in_both_blitters() {
             .unwrap();
         bytes[4 * (64 * 160 + 80) + 2]
     };
+    let render = |model, code, x, clear| sample(model, code, x, clear, None);
     for model in [false, true] {
         for (x, normal) in [(40., Vec3::NEG_X), (120., Vec3::X)] {
+            let beam = |n, z| sample(model, vxl_raster::pack_surface_normal(n), x, 1., Some(Some(z)));
+            let low = beam(normal, [0, 0]);
+            let high = beam(normal, [160, 160]);
+            let behind = beam(-normal, [0, 0]);
+            let slope = beam(normal, [160, 0]);
+            println!("GLB={model} x={x} low={low} high={high} behind={behind} slope={slope}");
+            assert!(low > high.saturating_add(5) && low > behind);
+            assert!(slope > high && slope <= low);
+            // Both controls retain the tight halo, which can contribute
+            // a pixel even where the segment is well outside light range.
+            let halo = sample(model, vxl_raster::pack_surface_normal(normal), x, 1., Some(None));
+            assert_eq!(high, halo);
+            assert_eq!(sample(model, 255, x, 1., Some(Some([0, 0]))), halo);
             let lit = render(model, vxl_raster::pack_surface_normal(normal), x, 1.);
             let away = render(model, vxl_raster::pack_surface_normal(-normal), x, 1.);
             let blocked = render(model, vxl_raster::pack_surface_normal(normal), x, 0.);
@@ -191,8 +209,13 @@ fn moving_light_swaps_the_bright_face_in_both_blitters() {
             println!(
                 "GLB={model}, source x={x}, facing={lit}, away={away}, occluded={blocked}, unlit={unlit}"
             );
-            assert!(lit > away.saturating_add(5) && away >= unlit);
+            // A visible back face attenuates animation spill (transmission
+            // 0.36). Missing and unlit normals pass through the full halo.
+            // Test the beam-only floor separately from this screen-space glow.
+            assert!(lit > unlit.saturating_add(5));
+            assert!(away > 0 && away < unlit);
             assert_eq!(blocked, unlit);
+            assert!(behind >= halo);
         }
     }
 }

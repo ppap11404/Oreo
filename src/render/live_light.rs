@@ -16,7 +16,7 @@ mod built_in {
     include!("live_building_ids.rs");
 }
 
-const WIDTH: usize = 256;
+pub(super) const WIDTH: usize = 256;
 const TILE: f32 = 128.0;
 
 pub(crate) struct LightGrid {
@@ -48,7 +48,7 @@ impl LightGrid {
         }
     }
 
-    fn pack(self, tick: u32) -> Vec<[f32; 4]> {
+    pub(super) fn pack(self, tick: u32) -> Vec<[f32; 4]> {
         let mut records = vec![[0.; 4]; self.bins.len() + 2];
         records[0] = [
             self.origin[0],
@@ -65,7 +65,7 @@ impl LightGrid {
     }
 }
 
-fn texture(
+pub(super) fn texture(
     device: &wgpu::Device,
     width: u32,
     height: u32,
@@ -87,7 +87,7 @@ fn texture(
     })
 }
 
-fn upload(gpu: &GpuContext, texture: &wgpu::Texture, bytes: &[u8], height: u32, stride: u32) {
+pub(super) fn upload(gpu: &GpuContext, texture: &wgpu::Texture, bytes: &[u8], height: u32, stride: u32) {
     gpu.queue().write_texture(
         texture.as_image_copy(),
         bytes,

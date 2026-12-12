@@ -68,6 +68,7 @@ fn laser(row: &Value) -> Option<LaserDraw> {
         .map(|laser| LaserDraw {
             from: coord(&laser["source"]),
             to: coord(&laser["target"]),
+            beam_light: Default::default(),
             z_adjust: integer(&laser["z_adjust"]),
             width: integer(&laser["width"]),
             supported: laser["supported"] == 1,
@@ -195,6 +196,14 @@ fn bolt_random_range_ini_defaults_units_and_limits() {
         WeaponType::from_ini_section("BoltProbe", &section).bolt_random_range
     };
     let mut section = IniSection::new("BoltProbe".into());
+    let beam = |s: &IniSection| WeaponType::from_ini_section("BoltProbe", s).beam_light;
+    assert_eq!(beam(&section).radius, 150);
+    section.set("Bolt.LightRadius", "2.25");
+    section.set("Bolt.LightIntensity", "0");
+    assert_eq!(beam(&section).radius, 225);
+    assert_eq!(beam(&section).intensity, 0);
+    section.set("Bolt.LightIntensity", "9.0");
+    assert_eq!(beam(&section).intensity, 400);
     let spacing = |s: &IniSection| WeaponType::from_ini_section("BoltProbe", s).bolt_segment_length;
     assert_eq!(spacing(&section), 0);
     section.set("DrawBoltAsLaser", "yes");

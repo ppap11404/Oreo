@@ -52,6 +52,7 @@ impl Surfaces {
         let voxel = shader(
             tactical_shader::world_source(batch::VOXEL_SPRITE_SHADER),
             r#"
+            fn surface_rect(v: VertexOutput) -> vec2f { return v.rect_top_height; }
             fn normal_uv(v: VertexOutput) -> vec2f {
                 if (v.fx_flags & 128u) != 0u && v.world_pos.y >= v.sinking_row { discard; }
                 return v.atlas_uv;
@@ -60,7 +61,8 @@ impl Surfaces {
         );
         let model = shader(
             tactical_shader::sprite_source(batch::ZSPRITE_SHADER),
-            "fn normal_uv(v: VertexOutput) -> vec2f { return v.uv; }",
+            "fn surface_rect(v: VertexOutput) -> vec2f { return v.rect.yw; }
+             fn normal_uv(v: VertexOutput) -> vec2f { return v.uv; }",
         );
         use wgpu::CompareFunction::{Always, Less, LessEqual};
         let pipeline = |module: &wgpu::ShaderModule, compare| {
@@ -85,7 +87,7 @@ impl Surfaces {
                         "fs_surface"
                     }),
                     targets: &[Some(wgpu::ColorTargetState {
-                        format: wgpu::TextureFormat::R8Uint,
+                        format: wgpu::TextureFormat::Rgba8Uint,
                         blend: None,
                         write_mask: wgpu::ColorWrites::ALL,
                     })],

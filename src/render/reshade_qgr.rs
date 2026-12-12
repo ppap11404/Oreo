@@ -1,5 +1,6 @@
 //! The two QGR stages that need resources beyond the battlefield color.
 
+mod beams;
 mod surfaces;
 pub(crate) use surfaces::SurfaceDraw;
 
@@ -30,6 +31,7 @@ enum EmissionPage {
 }
 
 pub(crate) struct Emitter {
+    beam: Option<beams::Segment>,
     page: Option<EmissionPage>,
     quad: Quad,
 }
@@ -64,6 +66,7 @@ impl Emitter {
         let [x, y] = sprite.position;
         let [cx, cy] = camera.camera_pos;
         Self {
+            beam: None,
             page: Some(page),
             quad: Quad {
                 bounds: [
@@ -162,6 +165,7 @@ impl Emitter {
     pub(crate) fn segment(a: [f32; 2], b: [f32; 2], rgb: [u8; 3], radius: f32, power: f32) -> Self {
         let [r, g, blue] = rgb.map(|c| (c as f32 / 255.).powi(2) * power);
         Self {
+            beam: None,
             page: None,
             quad: Quad {
                 bounds: [
@@ -213,6 +217,10 @@ impl Emitter {
             draw.color.inner(),
             quad.params[0] * 0.72,
             quad.params[1] * 1.5,
+        ).spatial(
+            Some([draw.from.z, draw.to.z].map(crate::util::native_x87::adjust_for_z_standard)),
+            draw.beam_light,
+            camera.zoom,
         ))
     }
 }
@@ -223,6 +231,8 @@ struct Cloud {
 }
 
 struct BloomTargets {
+    beams: wgpu::Texture,
+    raw: wgpu::TextureView,
     normals: wgpu::TextureView,
     extent: wgpu::Extent3d,
     extracted: wgpu::TextureView,
@@ -417,6 +427,7 @@ impl QgrEffects {
                             texture_binding(0, float),
                             texture_binding(1, float),
                             texture_binding(2, wgpu::TextureSampleType::Uint),
+                            texture_binding(3, wgpu::TextureSampleType::Float { filterable: false }),
                         ],
                     });
                 let compose = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -592,14 +603,23 @@ impl QgrEffects {
             };
             *targets = Some(BloomTargets {
                 extent: size,
-                normals: super::batch::surface_page(device, size.width, size.height),
+                normals: texture(
+                    device,
+                    "Visible model normals and lift",
+                    size,
+                    wgpu::TextureFormat::Rgba8Uint,
+                    wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                ).create_view(&Default::default()),
+                beams: beams::texture(device, 1),
+                raw: make(half),
                 extracted: make(half),
                 horizontal: make(half),
                 spill_x: make(small),
                 spill: make(small),
             });
         }
-        let targets = targets.as_ref().expect("allocated for this extent");
+        let targets = targets.as_mut().expect("allocated for this extent");
+        let beam_view = beams::upload(gpu, size, emitters, &mut targets.beams);
         bloom.surfaces.encode(
             device,
             encoder,
@@ -610,21 +630,17 @@ impl QgrEffects {
             surfaces,
         );
         encoder.copy_texture_to_texture(target.as_image_copy(), scene.as_image_copy(), size);
+        // Preserve the unblurred sources until the wide animation spill has
+        // been resolved. Spatial beams contribute only to the tight halo.
+        let mut quads: Vec<_> = emitters.iter().filter(|e| e.page.is_some()).map(|e| e.quad).collect();
+        let first_beam = quads.len() as u32;
+        quads.extend(emitters.iter().filter(|e| e.page.is_none() && e.beam.is_none()).map(|e| e.quad));
+        let first_spatial = quads.len() as u32;
+        quads.extend(emitters.iter().filter(|e| e.beam.is_some()).map(|e| e.quad));
+        let instances = quad_buffer(device, &quads);
+        let clear = wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT);
         {
-            let mut pass = color_pass(
-                encoder,
-                &targets.extracted,
-                wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-            );
-            // Draw all the short arc segments and sparks in a single instanced call.
-            let mut quads: Vec<_> = emitters
-                .iter()
-                .filter(|e| e.page.is_some())
-                .map(|e| e.quad)
-                .collect();
-            let first_beam = quads.len() as u32;
-            quads.extend(emitters.iter().filter(|e| e.page.is_none()).map(|e| e.quad));
-            let instances = quad_buffer(device, &quads);
+            let mut pass = color_pass(encoder, &targets.raw, clear);
             pass.set_vertex_buffer(0, instances.slice(..));
             if let Some(atlas) = atlas {
                 let mut groups = HashMap::new();
@@ -652,53 +668,38 @@ impl QgrEffects {
                     pass.draw(0..6, i as u32..i as u32 + 1);
                 }
             }
-            if first_beam < quads.len() as u32 {
+            if first_beam < first_spatial {
                 pass.set_pipeline(&bloom.beam);
                 pass.set_bind_group(0, frame, &[]);
-                pass.draw(0..6, first_beam..quads.len() as u32);
+                pass.draw(0..6, first_beam..first_spatial);
             }
         }
         let extracted = self.aux_group(device, &targets.extracted);
         {
             let whole = quad_buffer(device, &[custom_quad([0, 0, size.width, size.height])]);
             let horizontal = self.aux_group(device, &targets.horizontal);
-            screen_pass(
-                encoder,
-                &targets.horizontal,
-                wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                &bloom.horizontal,
-                frame,
-                &extracted,
-                &whole,
-            );
-            screen_pass(
-                encoder,
-                &targets.extracted,
-                wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                &bloom.vertical,
-                frame,
-                &horizontal,
-                &whole,
-            );
-            screen_pass(
-                encoder,
-                &targets.spill_x,
-                wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                &bloom.spill_x,
-                frame,
-                &extracted,
-                &whole,
-            );
-            let spill_x = self.aux_group(device, &targets.spill_x);
-            screen_pass(
-                encoder,
-                &targets.spill,
-                wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                &bloom.spill_y,
-                frame,
-                &spill_x,
-                &whole,
-            );
+            let raw = self.aux_group(device, &targets.raw);
+            let blur = |enc: &mut wgpu::CommandEncoder| {
+                screen_pass(enc, &targets.horizontal, clear, &bloom.horizontal, frame, &raw, &whole);
+                screen_pass(enc, &targets.extracted, clear, &bloom.vertical, frame, &horizontal, &whole);
+            };
+            if first_spatial > 0 {
+                blur(encoder);
+                let spill_x = self.aux_group(device, &targets.spill_x);
+                screen_pass(encoder, &targets.spill_x, clear, &bloom.spill_x, frame, &extracted, &whole);
+                screen_pass(encoder, &targets.spill, clear, &bloom.spill_y, frame, &spill_x, &whole);
+            } else {
+                drop(color_pass(encoder, &targets.spill, clear));
+            }
+            if first_spatial < quads.len() as u32 {
+                let mut pass = color_pass(encoder, &targets.raw, wgpu::LoadOp::Load);
+                pass.set_vertex_buffer(0, instances.slice(..));
+                pass.set_pipeline(&bloom.beam);
+                pass.set_bind_group(0, frame, &[]);
+                pass.draw(0..6, first_spatial..quads.len() as u32);
+                drop(pass);
+                blur(encoder);
+            }
         }
         // Extract before the night filter dims the scene. Add emitted light
         // afterwards, while keeping the custom filter's view of terrain intact.
@@ -720,6 +721,10 @@ impl QgrEffects {
                 wgpu::BindGroupEntry {
                     binding: 2,
                     resource: wgpu::BindingResource::TextureView(&targets.normals),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&beam_view),
                 },
             ],
         });

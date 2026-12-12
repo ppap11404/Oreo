@@ -1024,7 +1024,7 @@ pub(crate) fn render_game(
         effects.snow_animating() || effects.enabled(crate::render::reshade::Stage::Custom)
     });
     presentation.tactical_composite.record_contents(animated);
-    let (bolt_lines, bolt_targets) = presentation.electric_bolts.shown_with_targets(viewport.camera);
+    let (bolt_lines, bolt_targets, bolt_lights) = presentation.electric_bolts.shown_with_targets(viewport.camera);
     // Uploads consume these resolved commands and cannot take further random draws.
     let tactical_draws = crate::app::presentation::airstrike_lines::composite(
         &ui.tactical_line_calls,
@@ -1089,8 +1089,11 @@ pub(crate) fn render_game(
             bolt_lines
                 .iter()
                 .zip(bolt_targets)
-                .filter_map(|(line, &to)| {
-                    Emitter::line(line, viewport.zoom)?.masked(mask_for(to), viewport.zoom)
+                .zip(bolt_lights)
+                .filter_map(|((line, &to), &(lift, settings))| {
+                    Emitter::line(line, viewport.zoom)?
+                        .spatial(lift, settings, viewport.zoom)
+                        .masked(mask_for(to), viewport.zoom)
                 })
                 .chain(beams.filter_map(|line| Emitter::line(line, viewport.zoom))),
         );

@@ -72,6 +72,7 @@ struct Piece {
 /// screen pixels before camera zoom, with the original depth for each strand.
 #[derive(Clone, Copy)]
 struct Knot {
+    lift: i32,
     point: [i32; 2],
     z: i32,
 }
@@ -88,6 +89,7 @@ fn interpolate(a: Join, b: Join, t: f64) -> Join {
     let mix = |x, y| (f64::from(x) + (f64::from(y) - f64::from(x)) * t).round() as i32;
     std::array::from_fn(|i| Knot {
         point: std::array::from_fn(|j| mix(a[i].point[j], b[i].point[j])),
+        lift: mix(a[i].lift, b[i].lift),
         z: mix(a[i].z, b[i].z),
     })
 }
@@ -223,6 +225,16 @@ impl ElectricBoltDraw {
         main: &mut MainRngDraws,
         mut emit: impl FnMut(SurfaceLine),
     ) -> bool {
+        self.lines_with_heights(viewport, palette, main, |line, _| emit(line))
+    }
+
+    pub(crate) fn lines_with_heights(
+        self,
+        viewport: SurfaceLineViewport,
+        palette: ElectricBoltPalette,
+        main: &mut MainRngDraws,
+        mut emit: impl FnMut(SurfaceLine, Option<[i32; 2]>),
+    ) -> bool {
         let Some(length) = self.visible_length(viewport) else {
             return false;
         };
@@ -271,6 +283,7 @@ impl ElectricBoltDraw {
         let mut path = Vec::new();
         let join = |points: [[i32; 3]; 3], z: i32| {
             points.map(|p| Knot {
+                lift: adjust_for_z_standard(p[2]),
                 point: project(p, viewport.camera),
                 z: z.wrapping_sub(adjust_for_z_standard(p[2])).wrapping_sub(2),
             })
@@ -297,10 +310,10 @@ impl ElectricBoltDraw {
                         flank.from[axis] = flank.from[axis].wrapping_add(step);
                         flank.to[axis] = flank.to[axis].wrapping_add(step);
                         flank.blend = SurfaceLineBlend::AddAtPixel(rgb);
-                        emit(flank);
+                        emit(flank, None);
                     }
                 }
-                emit(line);
+                emit(line, Some([a[strand].lift, b[strand].lift]));
             }
         };
         loop {
@@ -407,6 +420,7 @@ mod tests {
     fn local_turn_only_moves_transversely_and_preserves_depth() {
         let knot = |x, y| Knot {
             point: [x, y],
+            lift: 23,
             z: 42,
         };
         let turn = |percent| local_turn(knot(2, 3), knot(7, 7), knot(14, 3), percent);
@@ -425,6 +439,7 @@ mod tests {
         let path = [[0, 0], [0, 0], [30, 0], [30, 30]].map(|[x, y]| {
             std::array::from_fn(|i| Knot {
                 point: [x + i as i32, y],
+                lift: 60 - x - y,
                 z: x + y,
             })
         });
@@ -433,6 +448,7 @@ mod tests {
         assert_eq!(spaced[3][0].point, [30, 0]);
         for (k, join) in spaced.iter().enumerate() {
             assert_eq!(join[2].point[0], join[0].point[0] + 2);
+            assert_eq!(join[2].lift, 60 - k as i32 * 10);
             assert_eq!(join[2].z, k as i32 * 10);
         }
         let mut joins = Vec::new();
