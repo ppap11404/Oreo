@@ -222,7 +222,7 @@ libc = "0.2"
 # Native binary64 test values must survive their JSON decimal transport exactly.
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 bytemuck = { version = "1", default-features = false, features = ["derive", "extern_crate_alloc", "min_const_generics"] }
-half = { version = "2", default-features = false, features = ["num-traits"] }
+half = { version = "2", features = ["num-traits"] }
 hashbrown = { version = "0.16", default-features = false, features = ["default-hasher", "inline-more"] }
 num-traits = { version = "0.2", features = ["libm"] }
 unicode-ident = "1"
@@ -266,7 +266,7 @@ rustix = { version = "1", features = ["event", "net", "pipe", "process", "shm", 
 # Core's tempfile and zip use windows-sys; the client's window code, arboard and
 # rustls-platform-verifier enable more of it.
 [target.'cfg(windows)'.dev-dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Graphics_Gdi", "Win32_Security_Cryptography", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Graphics_Gdi", "Win32_Security_Cryptography", "Win32_System_DataExchange", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Ole", "Win32_UI_Controls_Dialogs", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 # Not used by core's build script: like the dev-dependencies above, this
 # aligns features with the workspace build. Proc macros and their dependencies
