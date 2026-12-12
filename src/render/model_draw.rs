@@ -72,6 +72,9 @@ use crate::render::shroud_buffer::{layout_entry, texture_entry};
 use crate::render::sprite_atlas::SpriteAtlas;
 use crate::rules::voxel_asset_catalog::DeclaredModel;
 
+#[path = "model_resolve.rs"]
+mod resolve;
+
 /// The first model page's side in game pixels; a frame whose images do not
 /// fit doubles it for the next frame, up to the device's texture limit.
 const PAGE_START: u32 = 1024;
@@ -568,6 +571,7 @@ fn page_scale(side: u32, zoom: f32, limit: u32) -> (u32, f32) {
 /// never touched, while no type declares a model.
 #[derive(Default)]
 pub struct ModelFrame {
+    resolve: resolve::ModelResolve,
     page: Option<Page>,
     /// The game-pixel side the next page takes; doubled after a frame
     /// overflowed, halved after [`SHRINK_FRAMES`] sparse ones.
@@ -902,10 +906,12 @@ impl ModelFrame {
             .get_or_insert_with(|| vpl_page_brightness(assets));
         // One uniform block per primitive drawn.
         let mut blocks: Vec<u8> = Vec::new();
+        let aa = self.resolve.prepare(device, &self.placed, page.scale);
+        let (target, factor) = aa.map_or((page.size, 1), |scratch| (scratch.size, 2));
         let draws = page_draws(
             &self.placed,
             &self.models,
-            (page.size, page.scale),
+            (target, page.scale, factor),
             gpu.stride,
             (light, &vpl_curve),
             &mut blocks,
@@ -919,9 +925,14 @@ impl ModelFrame {
             encoder,
             gpu,
             &self.models,
-            [&page.color, &page.indices, &page.depth],
+            aa.map_or([&page.color, &page.indices, &page.depth], |scratch| {
+                scratch.views()
+            }),
             draws,
         );
+        if let Some(scratch) = aa {
+            scratch.resolve(encoder, page, &self.placed);
+        }
     }
 }
 
@@ -941,7 +952,7 @@ type PageDraw = (usize, usize, usize, [u32; 4], bool);
 fn page_draws(
     placed: &[Placed],
     models: &HashMap<usize, GpuModel>,
-    (size, scale): ([u32; 2], f32),
+    (size, scale, factor): ([u32; 2], f32, u32),
     stride: u64,
     (light, vpl_curve): (Vec3, &[f32; 32]),
     blocks: &mut Vec<u8>,
@@ -952,13 +963,13 @@ fn page_draws(
         let Some(model) = models.get(&key) else {
             continue;
         };
-        let corner = placed.corner;
-        let clip = page_clip(size, corner, placed.rect, scale);
+        let corner = placed.corner.map(|c| c * factor);
+        let clip = page_clip(size, corner, placed.rect, scale * factor as f32);
         let [width, height] = scaled_slot(
             [placed.rect[2], placed.rect[3]].map(|side| side.max(0) as u32),
             scale,
         );
-        let scissor = [corner[0], corner[1], width, height];
+        let scissor = [corner[0], corner[1], width * factor, height * factor];
         let ramp = placed
             .ramp
             .map(|ramp| ramp.map(|color| color.map(srgb_to_linear)));

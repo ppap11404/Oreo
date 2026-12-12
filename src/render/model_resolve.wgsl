@@ -1,0 +1,52 @@
+// Resolve the double-density colour and integer light planes together.
+// Slots have one empty atlas pixel (two samples) between them. The filter
+// visits at most one sample outside the slot. Never blend palette indices.
+@group(0) @binding(0) var color_plane: texture_2d<f32>;
+@group(0) @binding(1) var light_plane: texture_2d<u32>;
+
+struct Screen {
+    @builtin(position) pos: vec4f,
+    @location(0) @interpolate(flat) mode: u32,
+}
+
+@vertex
+fn vs_main(@builtin(vertex_index) i: u32, @builtin(instance_index) mode: u32) -> Screen {
+    let xy = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
+    return Screen(vec4f(xy * 2.0 - 1.0, 0.0, 1.0), mode);
+}
+
+struct Resolved {
+    @location(0) color: vec4f,
+    @location(1) light: u32,
+}
+
+@fragment
+fn fs_main(in: Screen) -> Resolved {
+    let origin = vec2i(in.pos.xy) * 2;
+    let dims = vec2i(textureDimensions(light_plane));
+    // Keep shadows binary. The two other kernels differ in shoulder weight.
+    let shoulder = select(select(0.18, 0.64, in.mode == 2u), 0.0, in.mode == 0u);
+    let kernel = vec4f(shoulder, 1.0, 1.0, shoulder);
+    var sum = vec3f(0.0);
+    var cover = 0.0;
+    var unlit = 0.0;
+    var core = 0u;
+    for (var y = 0; y < 4; y++) {
+        for (var x = 0; x < 4; x++) {
+            let p = origin + vec2i(x-1, y-1);
+            if any(p < vec2i(0)) || any(p >= dims) { continue; }
+            let idx = textureLoad(light_plane, p, 0).r;
+            if idx == 0u { continue; }
+            let w = kernel[x] * kernel[y];
+            if x > 0 && x < 3 && y > 0 && y < 3 { core++; }
+            let c = textureLoad(color_plane, p, 0).rgb;
+            // Average near perceptual space to keep small specular glints local.
+            sum += sqrt(c) * w;
+            cover += w;
+            unlit += select(0.0, w, idx == 240u);
+        }
+    }
+    if core < 2u { return Resolved(vec4f(0.0), 0u); }
+    let rgb = sum / cover;
+    return Resolved(vec4f(rgb * rgb, 1.0), select(1u, 240u, unlit * 2.0 >= cover));
+}
