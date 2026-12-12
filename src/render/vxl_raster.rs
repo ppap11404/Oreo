@@ -640,6 +640,13 @@ impl VxlLightOverride {
         (config != Default::default()).then(|| Self::from_base(config, vxl_normals::world_light()))
     }
 
+    pub(crate) fn tiberian_sun(config: crate::util::config::VoxelLightConfig) -> Self {
+        // OpenTS _voxel.cpp/_voxel.h: rotate (-1, 0, 0) about Y by its default
+        // 45 degrees (truncated pi). Ordinary Techno draws use only diffuse.
+        const TS_LIGHT: Vec3 = Vec3::new(-0.707_123_16, 0.0, 0.707_090_4);
+        Self::from_base(config, TS_LIGHT)
+    }
+
     fn from_base(config: crate::util::config::VoxelLightConfig, mut direction: Vec3) -> Self {
         if config.azimuth_offset_deg != 0 || config.elevation_offset_deg != 0 {
             let azimuth =
@@ -665,13 +672,10 @@ struct GameVxlLight {
 
 impl GameVxlLight {
     fn from_config(config: &crate::util::config::GraphicsConfig) -> Self {
-        // OpenTS _voxel.cpp/_voxel.h: rotate (-1, 0, 0) about Y by its default
-        // 45 degrees (truncated pi). Ordinary Techno draws use only diffuse.
-        const TS_LIGHT: Vec3 = Vec3::new(-0.707_123_16, 0.0, 0.707_090_4);
         Self {
             ts_diffuse: config.ts_voxel_lighting,
             light: if config.ts_voxel_lighting {
-                Some(VxlLightOverride::from_base(config.voxel_lighting, TS_LIGHT))
+                Some(VxlLightOverride::tiberian_sun(config.voxel_lighting))
             } else {
                 VxlLightOverride::from_config(config.voxel_lighting)
             },

@@ -248,11 +248,15 @@ pub struct UnitAtlas {
     /// pictures drawn from now on also make their [`vxl_raster::VxlHd`]
     /// picture.
     hd_voxels: bool,
+    surface_mode: bool,
 }
 
 /// [`UnitAtlas::resident`]: the CPU side of every picture.
 #[derive(Default)]
 struct Resident {
+    // Stable pictures made before the surface switch. Upgrade only visible
+    // keys and keep their original UV, footprint, shadow and cache lifetime.
+    missing_detail: HashSet<UnitSpriteKey>,
     /// Lookup: (type_id, facing, frame) → UV rectangle + offset data. Every
     /// drawn unit piece looks its sprite up here.
     entries: LookupMap<UnitSpriteKey, UnitSpriteEntry>,
@@ -489,7 +493,10 @@ impl UnitAtlas {
     /// next [`Self::upload`].
     pub fn get(&self, key: &UnitSpriteKey) -> Option<UnitSpriteEntry> {
         let resident = self.resident.borrow().entries.get(key).copied();
-        if resident.is_some() {
+        if let Some(entry) = resident {
+            if self.surface_mode && self.resident.borrow_mut().missing_detail.remove(key) {
+                self.upgrade_detail(key, entry);
+            }
             return resident;
         }
         self.draw_first_use(key)
@@ -533,8 +540,34 @@ impl UnitAtlas {
     /// frame's first draws, on once the camera has zoomed in during this run
     /// (it is not part of the HD art switch), so they show at once when it
     /// zooms in again; pictures drawn before it was on stay native.
-    pub(crate) fn set_hd_voxels(&mut self, on: bool) {
+    pub(crate) fn set_hd_voxels(&mut self, on: bool, surface: bool) {
+        if on != self.hd_voxels {
+            self.resident.get_mut().poses.clear();
+        }
         self.hd_voxels = on;
+        self.surface_mode = surface;
+    }
+
+    fn upgrade_detail(&self, key: &UnitSpriteKey, entry: UnitSpriteEntry) {
+        let Some(model) = self.models.get(&key.type_id) else { return };
+        let mut resident = self.resident.borrow_mut();
+        let pose = resident.poses.entry(key.type_id.clone()).or_default();
+        let Some((sprite, _)) = model.render(key, self.vpl.as_ref(), None, pose, true) else { return };
+        let Some(hd) = sprite.hd else { return };
+        let [width, height] = entry.pixel_size.map(|n| n as u32);
+        if [width, height] != [sprite.width, sprite.height]
+            || hd.palette_indices.len() != (width * height * 4) as usize
+        {
+            return;
+        }
+        let [w, h] = resident.page_sizes[entry.page];
+        resident.hd_uploads.push(PendingTexels {
+            page: entry.page,
+            origin: [(entry.uv_origin[0] * w as f32).round() as u32 * 2,
+                     (entry.uv_origin[1] * h as f32).round() as u32 * 2],
+            size: [width * 2, height * 2],
+            texels: StagedTexels::Written(hd.palette_indices.clone()),
+        });
     }
 
     /// Create the pages first-use draws opened and write the pictures drawn
@@ -714,6 +747,7 @@ impl UnitAtlas {
             max_texture_dim,
             hd_pages: Vec::new(),
             hd_voxels: false,
+            surface_mode: false,
         }
     }
 }
@@ -783,6 +817,9 @@ impl Resident {
             size: [width, height],
             texels: StagedTexels::Placed(self.rendered_cache.len()),
         });
+        if sprite.hd.is_none() && sprite.key.layer != VxlLayer::Shadow {
+            self.missing_detail.insert(sprite.key.clone());
+        }
         if let Some(hd) = sprite.hd.take()
             && hd.palette_indices.len() == 4 * sprite.pixels.len()
         {
@@ -808,6 +845,10 @@ impl Resident {
         let Some(&[page_width, page_height]) = self.page_sizes.get(entry.page) else {
             return;
         };
+        // Never backfill over an explicitly modified picture.
+        if let Some(&index) = self.rendered_index.by_place.get(&sprite_place(entry)) {
+            self.missing_detail.remove(&self.rendered_cache[index].key);
+        }
         // The HD picture no longer matches: clear it, so the native one shows
         // (`UnitAtlas::upload` skips the clear on a page with no HD page).
         let origin = [

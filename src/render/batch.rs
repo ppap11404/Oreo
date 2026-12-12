@@ -866,6 +866,8 @@ pub struct BatchRenderer {
     /// Layout for the unit-atlas R8Uint texture (binding 0). Used by the voxel
     /// sprite pipeline; tiles store palette indices, not RGB.
     unit_atlas_bind_group_layout: wgpu::BindGroupLayout,
+    vxl_surface: bool,
+    vxl_settings: wgpu::Buffer,
     /// Layout for the PaletteSet bind group (palette + house_ramp + sampler).
     /// Stored here so the voxel sprite pipeline can be created at BatchRenderer
     /// init time, before the actual PaletteSet exists. PaletteSet creates a
@@ -1666,7 +1668,21 @@ impl BatchRenderer {
         let unit_atlas_bind_group_layout: wgpu::BindGroupLayout =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("unit_atlas_bgl"),
-                entries: &[unit_atlas_page_entry(0), unit_atlas_page_entry(1)],
+                entries: &[
+                    unit_atlas_page_entry(0),
+                    unit_atlas_page_entry(1),
+                    unit_atlas_page_entry(2),
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 3,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                ],
             });
 
         // Bind group layout for the PaletteSet (palette texture + house_ramp
@@ -1812,6 +1828,13 @@ impl BatchRenderer {
             picture_ramps_view,
             zdepth_texture_bind_group_layout,
             unit_atlas_bind_group_layout,
+            vxl_surface: false,
+            vxl_settings: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("VXL rendering preset"),
+                size: 16,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
             voxel_palette_bind_group_layout,
             voxel_sprite_pipeline,
             voxel_passthrough_pipeline,
@@ -1954,15 +1977,24 @@ impl BatchRenderer {
         });
 
         let view: wgpu::TextureView = texture.create_view(&Default::default());
-        let bind_group = self.unit_atlas_bind_group(device, &view, &self.default_source_indices);
+        let normals = surface_page(device, width, height);
+        let bind_group = self.unit_atlas_bind_group(device, &view, &self.default_source_indices, &normals);
 
         BatchTexture {
             bind_group,
             view,
-            surface_normals: Some(surface_page(device, width, height)),
+            surface_normals: Some(normals),
             source_indices: self.default_source_indices.clone(),
             width,
             height,
+        }
+    }
+
+    pub(crate) fn set_vxl_surface(&mut self, queue: &wgpu::Queue, enabled: bool) {
+        if self.vxl_surface != enabled {
+            self.vxl_surface = enabled;
+            queue.write_buffer(&self.vxl_settings, 0, &u32::from(enabled).to_le_bytes());
+            log::info!("VXL surface rendering 2x = {enabled}");
         }
     }
 
@@ -1971,6 +2003,7 @@ impl BatchRenderer {
         device: &wgpu::Device,
         view: &wgpu::TextureView,
         hd: &wgpu::TextureView,
+        normals: &wgpu::TextureView,
     ) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("unit_atlas_bg"),
@@ -1983,6 +2016,14 @@ impl BatchRenderer {
                 wgpu::BindGroupEntry {
                     binding: 1,
                     resource: wgpu::BindingResource::TextureView(hd),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(normals),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: self.vxl_settings.as_entire_binding(),
                 },
             ],
         })
@@ -1998,7 +2039,8 @@ impl BatchRenderer {
         page: &mut BatchTexture,
         hd: &wgpu::TextureView,
     ) {
-        page.bind_group = self.unit_atlas_bind_group(device, &page.view, hd);
+        let normals = page.surface_normals.as_ref().unwrap_or(&self.default_source_indices);
+        page.bind_group = self.unit_atlas_bind_group(device, &page.view, hd, normals);
     }
 
     /// Upload RGBA pixel data to the GPU as a batch-renderable texture.

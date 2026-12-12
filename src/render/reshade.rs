@@ -68,6 +68,7 @@ pub(crate) struct Tuning {
     pub(crate) snow_color: ColorAdjustment,
     pub(crate) laser: f32,
     pub(crate) bloom: f32,
+    pub(crate) vxl_surface: bool,
 }
 
 const PRESET_NAME: &str = "oreo-render-preset.json";
@@ -95,6 +96,8 @@ impl Tuning {
 
 #[derive(serde::Deserialize, serde::Serialize)]
 struct RenderPreset {
+    #[serde(default)]
+    vxl_surface: bool,
     #[serde(default = "default_bloom")]
     bloom: f32,
     water: f32,
@@ -194,6 +197,7 @@ impl RenderPreset {
     }
 
     fn apply(self, tuning: &mut Tuning) {
+        tuning.vxl_surface = self.vxl_surface;
         tuning.bloom = self.bloom.clamp(0.0, 2.0);
         tuning.water = self.water.clamp(0.0, 2.0);
         tuning.water_speed = self.water_speed.clamp(0.0, 3.0);
@@ -397,6 +401,7 @@ impl Effects {
             BTreeMap::new()
         };
         let preset = RenderPreset {
+            vxl_surface: tuning.vxl_surface,
             bloom: tuning.bloom,
             water: tuning.water,
             water_speed: tuning.water_speed,
@@ -546,6 +551,7 @@ impl Effects {
             ..Default::default()
         });
         let tuning = Tuning {
+            vxl_surface: false,
             water: if preset && water.is_some() { 1.0 } else { 0.0 },
             water_speed: 1.0,
             water_threshold: default_water_threshold(),
@@ -1070,6 +1076,7 @@ mod tests {
         assert_eq!(preset.snow_fade_seconds, 0.5);
         assert_eq!(preset.snow_color.lanes(), [1.0, 0.0, 1.0]);
         assert_eq!(preset.water_threshold, 0.35);
+        assert!(!preset.vxl_surface);
         assert_eq!(preset.wgsl_filter, None);
         assert!(preset.wgsl_values.is_empty());
     }
@@ -1094,11 +1101,13 @@ mod tests {
         preset.wgsl_filter = Some(moon.into());
         preset.wgsl_values.insert("speed".into(), 0.31);
         preset.bloom = 0.73;
+        preset.vxl_surface = true;
         write_preset(dir, &preset).unwrap();
         write_filter_values(dir, rain, &adjusted).unwrap();
         let mut preset = RenderPreset::read(dir).unwrap();
         assert_eq!(preset.wgsl_filter.as_deref(), Some(moon));
         assert_eq!(preset.bloom, 0.73);
+        assert!(preset.vxl_surface);
         let history = preset.take_history();
         let restored = CustomFilter::library(dir.join(rain), rain, &history);
         let options = ShaderOptions::read(rain_source, &restored.saved).unwrap();

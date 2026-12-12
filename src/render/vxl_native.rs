@@ -1024,37 +1024,22 @@ impl PreparedDraw {
     /// order on a 512-square buffer, each two by two pixels at its half
     /// pixel, cropped to twice this draw's crop.
     fn render_hd(&self) -> super::VxlHd {
-        const SIDE: usize = 512;
-        let mut visibility = vec![0u8; SIDE * SIDE];
-        let mut depth = vec![f32::NEG_INFINITY; SIDE * SIDE];
+        // Clip stores directly to the occupied rectangle. A live pose needs
+        // only its own texels, not two full 512x512 scratch planes.
+        let [_, _, x, y, width, height] = self.rect.map(|v| v.max(0) as usize * 2);
+        let mut palette_indices = vec![0u8; width * height];
+        let mut cropped_depth = vec![f32::NEG_INFINITY; width * height];
         for write in &self.writes {
-            let x = usize::from(write.address & 0xff) * 2 + usize::from(write.half & 1);
-            let y = usize::from(write.address >> 8) * 2 + usize::from(write.half >> 1);
-            let z = if write.color == 0 {
-                f32::NEG_INFINITY
-            } else {
-                write.depth
-            };
-            for (px, py) in [(x, y), (x + 1, y), (x, y + 1), (x + 1, y + 1)] {
-                if px < SIDE && py < SIDE {
-                    visibility[py * SIDE + px] = write.color;
-                    depth[py * SIDE + px] = z;
+            let left = usize::from(write.address & 0xff) * 2 + usize::from(write.half & 1);
+            let top = usize::from(write.address >> 8) * 2 + usize::from(write.half >> 1);
+            let z = if write.color == 0 { f32::NEG_INFINITY } else { write.depth };
+            for py in top.max(y)..(top + 2).min(y + height).min(512) {
+                for px in left.max(x)..(left + 2).min(x + width).min(512) {
+                    let at = (py - y) * width + (px - x);
+                    palette_indices[at] = write.color;
+                    cropped_depth[at] = z;
                 }
             }
-        }
-        let [_, _, x, y, width, height] = self.rect.map(|v| v.max(0) as usize);
-        let mut palette_indices = Vec::with_capacity(4 * width * height);
-        let mut cropped_depth = Vec::with_capacity(4 * width * height);
-        for row in 2 * y..2 * (y + height) {
-            let start = (row * SIDE + 2 * x).min(SIDE * SIDE);
-            let end = (start + 2 * width).min((row + 1) * SIDE).min(SIDE * SIDE);
-            palette_indices.extend_from_slice(&visibility[start..end]);
-            cropped_depth.extend_from_slice(&depth[start..end]);
-            palette_indices.resize(palette_indices.len() + (2 * width - (end - start)), 0);
-            cropped_depth.resize(
-                cropped_depth.len() + (2 * width - (end - start)),
-                f32::NEG_INFINITY,
-            );
         }
         super::VxlHd {
             palette_indices,
@@ -1090,6 +1075,13 @@ mod tests {
             depth_map: None,
         };
         let hd = draw.render_hd();
+        // A half pixel crossing the crop boundary must still contribute.
+        let clipped = PreparedDraw { rect: [0, 0, 2, 2, 2, 2], ..draw };
+        let small = clipped.render_hd();
+        assert_eq!(small.palette_indices[0], 5);
+        assert_eq!(small.depth[0], 0.0);
+        assert_eq!(small.palette_indices.iter().filter(|&&c| c != 0).count(), 1);
+        assert_eq!(small.depth[10], f32::NEG_INFINITY);
         assert_eq!(hd.palette_indices.len(), 64);
         let at = |x: usize, y: usize| hd.palette_indices[y * 8 + x];
         for (x, y) in [(3, 3), (4, 3), (3, 4), (4, 4)] {

@@ -148,7 +148,7 @@ impl ImpactMask {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_render_a_r))]
 mod tests {
     use super::*;
     #[test]
