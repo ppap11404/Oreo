@@ -2930,10 +2930,14 @@ fn evaluate_candidate(
     // already-computed whole-lepton cutoff distance with the type's
     // `GuardRange=` (TechnoType+0x5B8) and passes on `<=`. With no
     // `GuardRange=` only a same-position candidate passes.
+    let cutoff_point = || super::in_range::points::nearest(
+        ctx.scanner, super::in_range::RangeTarget::Techno(candidate),
+        ctx.rules, ctx.interner, ctx.terrain,
+    ).unwrap_or_else(|| object_get_coords(candidate, ctx.terrain));
     let unarmed_range_ok = || {
         cutoff_distance(
             object_get_coords(ctx.scanner, ctx.terrain),
-            object_get_coords(candidate, ctx.terrain),
+            cutoff_point(),
             crate::sim::movement::air_movement::is_high_flying(
                 candidate,
                 ctx.terrain,
@@ -2949,7 +2953,7 @@ fn evaluate_candidate(
         // line-of-fire walk either: the distance alone decides.
         ScanRange::Hard(range) => !candidate_beyond_cutoff(
             object_get_coords(ctx.scanner, ctx.terrain),
-            object_get_coords(candidate, ctx.terrain),
+            cutoff_point(),
             crate::sim::movement::air_movement::is_high_flying(
                 candidate,
                 ctx.terrain,

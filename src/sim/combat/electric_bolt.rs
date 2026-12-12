@@ -139,6 +139,7 @@ pub(crate) fn fired(
     source_id: u64,
     target: super::TargetKind,
     fired_weapon: &crate::rules::weapon_type::WeaponType,
+    point: Option<crate::sim::projectile::ProjectileCoord>,
 ) {
     if super::world_fire::fire_at_effect(fired_weapon)
         != super::world_fire::FireAtEffect::ElectricBolt
@@ -213,6 +214,7 @@ pub(crate) fn fired(
         selected.weapon,
         from,
         owner,
+        point,
     );
 }
 
@@ -241,6 +243,7 @@ pub(crate) fn create(
     weapon: &crate::rules::weapon_type::WeaponType,
     from: ProjectileCoord,
     owner: Option<ElectricBoltOwner>,
+    point: Option<crate::sim::projectile::ProjectileCoord>,
 ) {
     let Some(source) = substrate.entities.get(source_id) else {
         return;
@@ -251,7 +254,7 @@ pub(crate) fn create(
         from,
         super::fire_coord::EffectDepthProjection::ClampedBuilding,
     );
-    let Some(to) = super::fire_coord::effect_target_coordinate(
+    let Some(to) = point.or_else(|| super::fire_coord::effect_target_coordinate(
         &substrate.entities,
         interner,
         &*terrain_objects,
@@ -259,7 +262,7 @@ pub(crate) fn create(
         shared_cell_dummy,
         rules,
         target,
-    ) else {
+    )) else {
         return;
     };
     // Ares TechnoClass_FireEBolt (Ares.dll 10056350, hook 0x6FD469) creates

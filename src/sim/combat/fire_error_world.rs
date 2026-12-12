@@ -1195,7 +1195,23 @@ impl WorldQuery<'_, '_> {
                 .unwrap_or(0)
             });
         }
-        subject.target_point().map_or(0, |(rx, ry, sub_x, sub_y)| {
+        let point = subject.target.and_then(|target| {
+            let TargetKind::Entity(id) = target else { return None };
+            let entity = subject.entities.get(id)?;
+            in_range::points::offsets(in_range::RangeTarget::Techno(entity), subject.rules, subject.interner)?;
+            in_range::points::for_shot(
+                firer, target, subject.weapon_at(subject.weapon_index)?, subject.rules,
+                subject.interner, subject.entities, subject.terrain(),
+                &line_of_fire::LineOfFireInputs {
+                    overlay_grid: subject.overlays,
+                    overlay_registry: Some(subject.rules.overlay_registry()),
+                    alliances: subject.fog.map(|fog| fog.alliances),
+                    buildings: Some(line_of_fire::CellBuildings::of(subject.occupancy, subject.entities)),
+                },
+            )
+        });
+        point.map(|p| super::attack_target::target_xy_coords([p.x, p.y]))
+            .or_else(|| subject.target_point()).map_or(0, |(rx, ry, sub_x, sub_y)| {
             crate::sim::movement::turret::facing_toward_lepton(
                 firer.position.rx(),
                 firer.position.ry(),

@@ -532,6 +532,8 @@ pub struct ObjectType {
     /// Constructor45DEBC..45DEC8 clears it; ReadINI460F87 uses ReadCoord529CA0
     /// with the current triple as default. Other type classes do not read it.
     target_coord_offset: [i32; 3],
+    /// Opt-in hit locations relative to the foundation centre in world leptons.
+    pub(crate) target_points: Box<[[i32; 3]]>,
     /// `HalfDamageSmokeLocation1/2=`: BuildingTypeClass constructor initializes
     /// both triples to zero; `BuildingTypeClass::ReadINI @ 0x0045FE50` reads
     /// them in order through `Read3Int @ 0x00529CA0` at `0x0045FF13` and

@@ -575,6 +575,7 @@ fn a_voxel_turrets_laser_birth_uses_the_original_get_flh_coordinate() {
             weapon_index,
             rules.weapon("BLDLaser").unwrap(),
             0,
+            None,
         );
         let birth = sim
             .lifecycle_outputs

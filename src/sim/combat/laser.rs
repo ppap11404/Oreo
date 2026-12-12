@@ -69,6 +69,7 @@ pub(crate) fn fired(
     weapon_index: i32,
     weapon: &WeaponType,
     prism_support_count: i32,
+    point: Option<crate::sim::projectile::ProjectileCoord>,
 ) {
     if super::world_fire::fire_at_effect(weapon) != super::world_fire::FireAtEffect::Laser {
         return;
@@ -153,6 +154,7 @@ pub(crate) fn fired(
     ) {
         // FireAt6FF50A..6FF571 changes the returned LaserDraw after the
         // shared SpawnLaser constructor. Direct shrapnel calls omit this.
+        if let Some(to) = point { laser.to = to; }
         laser.width = width;
         laser.supported = supported;
     }

@@ -994,6 +994,10 @@ pub fn projectile_special_detonation_action(
 /// Built by [`Self::new`]; the private multiplier keeps struct literals out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ProjectilePayload {
+    /// Only the building this shot was assigned can use its frozen launch
+    /// point. Retargeting and target expiry revert to normal coordinates.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    point_target: Option<u64>,
     /// Damage after firing-side modifiers, before target/warhead resolution.
     pub base_damage: i32,
     pub warhead: InternedId,
@@ -1056,6 +1060,7 @@ impl ProjectilePayload {
             warhead,
             projectile_type,
             installed_weapon: None,
+            point_target: None,
             bright,
             damage_multiplier: Self::UNSCALED,
             #[cfg(feature = "phobos")]
@@ -1068,6 +1073,11 @@ impl ProjectilePayload {
 
     pub fn projectile_type(&self) -> Option<InternedId> {
         self.projectile_type
+    }
+
+    pub(crate) fn with_building_point(mut self, target: Option<u64>) -> Self {
+        self.point_target = target;
+        self
     }
 
     pub fn installed_weapon(&self) -> Option<InternedId> {
@@ -1407,6 +1417,13 @@ impl Projectile {
 
     pub const fn launch_origin(&self) -> ProjectileCoord {
         self.launch_origin
+    }
+
+    pub(crate) fn building_point(&self) -> Option<ProjectileCoord> {
+        match self.target {
+            ProjectileTarget::Entity(id) if self.payload.point_target == Some(id) => Some(self.launch_target),
+            _ => None,
+        }
     }
 
     pub const fn launch_target(&self) -> ProjectileCoord {
@@ -2512,6 +2529,12 @@ impl ProjectileStore {
             ProjectileAiPhase::Flight(_) => {}
         }
 
+        // Preserve the live object existence check before overriding the
+        // position used for guidance and final snapping.
+        let building_point = projectile.building_point();
+        let mut resolve_target_position = |target, query| {
+            resolve_target_position(target, query).map(|raw| building_point.unwrap_or(raw))
+        };
         let target_position = match projectile.target {
             ProjectileTarget::Cell { rx, ry } => cell_target_coord(terrain, rx, ry),
             // BulletClass::AI resolves a null AbstractClass target through

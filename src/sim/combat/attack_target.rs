@@ -187,7 +187,7 @@ pub(super) fn target_coords(entity: &GameEntity) -> (u16, u16, SimFixed, SimFixe
     target_xy_coords(crate::sim::movement::ground_pose::object_center_xy(entity))
 }
 
-fn target_xy_coords([x, y]: [i32; 2]) -> (u16, u16, SimFixed, SimFixed) {
+pub(super) fn target_xy_coords([x, y]: [i32; 2]) -> (u16, u16, SimFixed, SimFixed) {
     (
         (x / 256) as u16,
         (y / 256) as u16,

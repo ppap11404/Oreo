@@ -485,6 +485,8 @@ pub(crate) fn cell_target_in_range(
     ))
 }
 
+pub(crate) mod points;
+
 pub(crate) fn compute_range_target(
     attacker: &GameEntity,
     src: (i64, i64, i64),
@@ -496,6 +498,20 @@ pub(crate) fn compute_range_target(
     los: &LineOfFireInputs<'_>,
     entities: Option<&crate::sim::entity_store::EntityStore>,
 ) -> bool {
+    evaluate_range(attacker, src, target, weapon, rules, interner, cells, los, entities).0
+}
+
+fn evaluate_range(
+    attacker: &GameEntity,
+    src: (i64, i64, i64),
+    target: RangeTarget<'_>,
+    weapon: &WeaponType,
+    rules: &RuleSet,
+    interner: &StringInterner,
+    cells: &NativeCellQuery<'_>,
+    los: &LineOfFireInputs<'_>,
+    entities: Option<&crate::sim::entity_store::EntityStore>,
+) -> (bool, Option<DriveCoord>) {
     let source =
         crate::sim::attach_effect::range_modifier_source(attacker, entities, rules, interner);
     let weapon_range_lep: i64 = i64::from(crate::sim::attach_effect::range_with_attach_effects(
@@ -508,7 +524,7 @@ pub(crate) fn compute_range_target(
     // Sentinel — always-in-range short-circuit (`CMP EDI,0xFFFFFE00` at
     // 0x006F724E, before every other read).
     if weapon_range_lep == WEAPON_RANGE_ALWAYS_IN_RANGE_LEPTONS {
-        return true;
+        return (true, points::nearest(attacker, target, rules, interner, Some(cells.terrain())));
     }
 
     let target_flies_high = match target {
@@ -542,51 +558,84 @@ pub(crate) fn compute_range_target(
 
     let coords = range_target_coords_3d(target, rules, interner, cells);
     let Some((tx, ty, tz)) = coords else {
-        return false;
+        return (false, None);
     };
 
-    // MinimumRange, 0x006F737F–0x006F73E8, before the arcing split.
-    if minimum_range_blocks(weapon, src, (tx, ty, tz)) {
-        return false;
-    }
+    let accepts = |(tx, ty, tz): (i64,i64,i64), explicit: bool| {
+        // MinimumRange, 0x006F737F–0x006F73E8, before the arcing split.
+        if minimum_range_blocks(weapon, src, (tx, ty, tz)) {
+            return false;
+        }
 
-    // The arcing arm, `0x006F7404..0x006F7519`: every cannon tank's shot
-    // (`Cannon`, `Ballistic`, `FlakTProj`, `GrandCannonBall`, `Lobbed`,
-    // `Lobbed2` and `DogShard` are the stock arcing projectiles). It measures
-    // the 2-D distance through Sqrt_Approx and ftol, and against the range
-    // without the direct bonus or a building's foundation (`EBX = EDI` at
-    // `0x006F7457`), plus the arcing bonus.
-    if let Some(projectile) = projectile.filter(|p| p.arcing) {
-        let range = initial_range_lep + elevation_bonus(ElevationArm::Arcing);
-        if !arcing_reaches(src, (tx, ty, tz), range, projectile, rules) {
+        // The arcing arm, `0x006F7404..0x006F7519`: every cannon tank's shot
+        // (`Cannon`, `Ballistic`, `FlakTProj`, `GrandCannonBall`, `Lobbed`,
+        // `Lobbed2` and `DogShard` are the stock arcing projectiles). It measures
+        // the 2-D distance through Sqrt_Approx and ftol, and against the range
+        // without the direct bonus or a building's foundation (`EBX = EDI` at
+        // `0x006F7457`), plus the arcing bonus.
+        if let Some(projectile) = projectile.filter(|p| p.arcing) {
+            let range = initial_range_lep + elevation_bonus(ElevationArm::Arcing);
+            if !arcing_reaches(src, (tx, ty, tz), range, projectile, rules) {
+                return false;
+            }
+            // The bridge ceiling, `0x006F74D7..0x006F7504`: a target whose cell
+            // (`0x00565730` at the target point) carries the structural bridge
+            // bit and sits three or more levels above the source is refused. A
+            // target on the deck stands at deck height, and the target snap
+            // (`0x006F7336`) lifts a marked target under the deck there too, so a
+            // cannon at the bridge's ground level can shell neither.
+            let rise = (tz as i32).wrapping_sub(src.2 as i32);
+            let cell = cells.lookup_world(tx as i32, ty as i32);
+            // NPatch (NPExt bug-fix changelog item 84, issue #2948): the ceiling
+            // consults the projectile's SubjectToCliffs=. A projectile that
+            // ignores cliffs (the retail Ballistic, Lobbed and GrandCannonBall
+            // shells, not the V3's InvisibleHigh) may shell a deck three or more
+            // levels up; native (0x006F74D7..0x006F7504) refuses regardless of
+            // any flag.
+            if !(rules.npatch_fixes() && !projectile.subject_to_cliffs)
+                && cells.flags(cell) & 0x100 != 0
+                && i64::from(rise) >= 3 * LEPTONS_PER_LEVEL
+            {
+                return false;
+            }
+            // The arcing arm is NOT exempt from the line-of-fire walk: 0x006F7519
+            // pushes the same two arguments and jumps straight to 0x006F763C, so
+            // both arms share the `CALL 0x004CC310`. This matters on stock data —
+            // `[Cannon]`, the projectile behind every cannon tank, is
+            // `Arcing=true` AND `SubjectToWalls=yes`/`SubjectToCliffs=yes`.
+            return line_of_fire_clear(
+                attacker,
+                target,
+                src,
+                (tx, ty, tz),
+                weapon,
+                rules,
+                interner,
+                cells,
+                los,
+            );
+        }
+
+        let mut max_range_lep = direct_range_lep;
+        if !explicit && let RangeTarget::Techno(entity) = target {
+            max_range_lep += foundation_reach_leptons(entity, rules, interner);
+        }
+        if !direct_reaches(
+            src,
+            (tx, ty, tz),
+            max_range_lep,
+            direct_reach_is_planar(attacker, rules.ares()),
+        ) {
             return false;
         }
-        // The bridge ceiling, `0x006F74D7..0x006F7504`: a target whose cell
-        // (`0x00565730` at the target point) carries the structural bridge
-        // bit and sits three or more levels above the source is refused. A
-        // target on the deck stands at deck height, and the target snap
-        // (`0x006F7336`) lifts a marked target under the deck there too, so a
-        // cannon at the bridge's ground level can shell neither.
-        let rise = (tz as i32).wrapping_sub(src.2 as i32);
-        let cell = cells.lookup_world(tx as i32, ty as i32);
-        // NPatch (NPExt bug-fix changelog item 84, issue #2948): the ceiling
-        // consults the projectile's SubjectToCliffs=. A projectile that
-        // ignores cliffs (the retail Ballistic, Lobbed and GrandCannonBall
-        // shells, not the V3's InvisibleHigh) may shell a deck three or more
-        // levels up; native (0x006F74D7..0x006F7504) refuses regardless of
-        // any flag.
-        if !(rules.npatch_fixes() && !projectile.subject_to_cliffs)
-            && cells.flags(cell) & 0x100 != 0
-            && i64::from(rise) >= 3 * LEPTONS_PER_LEVEL
-        {
+
+        if native_source_under_bridge(src, tz, cells) {
             return false;
         }
-        // The arcing arm is NOT exempt from the line-of-fire walk: 0x006F7519
-        // pushes the same two arguments and jumps straight to 0x006F763C, so
-        // both arms share the `CALL 0x004CC310`. This matters on stock data —
-        // `[Cannon]`, the projectile behind every cannon tank, is
-        // `Arcing=true` AND `SubjectToWalls=yes`/`SubjectToCliffs=yes`.
-        return line_of_fire_clear(
+
+        // 0x006F7642 — the last thing `InRange` does. `TEST EAX,EAX; SETZ AL`
+        // means a blocking cell is a refusal, not a warning.
+        line_of_fire_clear(
             attacker,
             target,
             src,
@@ -596,39 +645,15 @@ pub(crate) fn compute_range_target(
             interner,
             cells,
             los,
-        );
+        )
+    };
+    if let Some(points) = points::offsets(target, rules, interner) {
+        let center = DriveCoord { x: tx as i32, y: ty as i32, z: tz as i32 };
+        return points::select(points, center, src, attacker.stable_id(), |p| {
+            accepts((p.x.into(), p.y.into(), p.z.into()), true)
+        });
     }
-
-    let mut max_range_lep = direct_range_lep;
-    if let RangeTarget::Techno(entity) = target {
-        max_range_lep += foundation_reach_leptons(entity, rules, interner);
-    }
-    if !direct_reaches(
-        src,
-        (tx, ty, tz),
-        max_range_lep,
-        direct_reach_is_planar(attacker, rules.ares()),
-    ) {
-        return false;
-    }
-
-    if native_source_under_bridge(src, tz, cells) {
-        return false;
-    }
-
-    // 0x006F7642 — the last thing `InRange` does. `TEST EAX,EAX; SETZ AL`
-    // means a blocking cell is a refusal, not a warning.
-    line_of_fire_clear(
-        attacker,
-        target,
-        src,
-        (tx, ty, tz),
-        weapon,
-        rules,
-        interner,
-        cells,
-        los,
-    )
+    (accepts((tx, ty, tz), false), None)
 }
 
 /// `CALL 0x004CC310` at 0x006F7642 with `InRange`'s own source and target
@@ -1174,6 +1199,13 @@ pub fn mapless_in_range(
         i64::from(source.y),
         i64::from(source.z),
     );
+    if let Some(entity) = techno
+        && let Some(offsets) = points::offsets(RangeTarget::Techno(entity), rules, interner)
+    {
+        return points::select(offsets, point, src, attacker.stable_id(), |p| {
+            mapless_in_range(attacker, MaplessTarget::Point(p), weapon, rules, interner, entities)
+        }).0;
+    }
     let target = (i64::from(point.x), i64::from(point.y), i64::from(point.z));
     if minimum_range_blocks(weapon, src, target) {
         return false;
@@ -1697,6 +1729,73 @@ mod tests {
             ry as i64 * 256 + 128,
             level as i64 * LEPTONS_PER_LEVEL,
         )
+    }
+
+    fn point_rules(tags: &str) -> RuleSet {
+        RuleSet::from_ini_with_fixed_art_for_test(
+            &IniFile::from_str(&format!(
+                "[VehicleTypes]\n0=ATKR\n[BuildingTypes]\n0=BLDG\n1=WALL\n\
+                 [ATKR]\nPrimary=GUN\n[BLDG]\nStrength=300\n{tags}\n[WALL]\nStrength=300\n\
+                 [GUN]\nDamage=1\nROF=20\nRange=4\nWarhead=WH\nProjectile=SHOT\n\
+                 [SHOT]\nSubjectToBuildings=yes\n[WH]\nVerses=100%\n"
+            )),
+            &IniFile::from_str("[BLDG]\nFoundation=5x3\n[WALL]\nSolidHeight=3\n"),
+        ).unwrap()
+    }
+
+    #[test]
+    fn building_points_compile_perimeter_spacing_custom_and_legacy() {
+        let read = |ini: &str| point_rules(ini).object("BLDG").unwrap().target_points.to_vec();
+        assert!(read("TargetCoordOffset=0,0,20").is_empty());
+        let all = read("TargetPoints.Mode=Foundation\nTargetPoints.Height=96");
+        assert_eq!(all.len(), 12);
+        assert!(all.contains(&[-512, 0, 96]) && all.contains(&[512, 256, 96]));
+        assert!(!all.contains(&[0, 0, 96]));
+        assert_eq!(read("TargetPoints.Mode=Foundation\nTargetPoints.Spacing=2").len(), 6);
+        assert_eq!(read("TargetPoints.Mode=Custom\nTargetPoints.Count=4\nTargetPoints.0=-256,10,20\nTargetPoints.1=bad\nTargetPoints.2=-256,10,20\nTargetPoints.3=128,20,80"),
+            vec![[-256,10,20], [128,20,80]]);
+        assert!(read("TargetPoints.Mode=Custom\nTargetPoints.Count=1\nTargetPoints.0=bad").is_empty());
+    }
+
+    #[test]
+    fn building_points_range_no_double_bonus_and_opposite_sides() {
+        let rules = point_rules("TargetPoints.Mode=Foundation");
+        let weapon = rules.weapon("GUN").unwrap();
+        let mut target = GameEntity::test_default_of_category(300, "BLDG", "Defenders", 8, 7, EntityCategory::Structure);
+        target.seldom.type_facts.set_foundation_for_test(rules.object("BLDG").unwrap().foundation.clone().into());
+        let mut sim = Simulation::new();
+        sim.substrate.entities.insert(target);
+        let interner = test_interner();
+        let terrain = flat_terrain(24, 24);
+        let entities = &sim.substrate.entities;
+        let target = entities.get(300).unwrap();
+        let los = LineOfFireInputs::default();
+        let query = |x| {
+            let actor = ground_attacker(x, 8, 0, "ATKR");
+            let result = evaluate_range(&actor, src_at_cell(x,8,0), RangeTarget::Techno(target), weapon,
+                &rules, &interner, &NativeCellQuery::canonical(&terrain), &los, Some(entities));
+            assert_eq!(result.0, mapless_in_range(&actor, MaplessTarget::Techno(target), weapon, &rules, &interner, Some(entities)));
+            result
+        };
+        assert!(!query(3).0);
+        assert!(query(4).0 && query(16).0);
+        assert_eq!(query(4).1.unwrap().x, 8*256+128);
+        assert_eq!(query(16).1.unwrap().x, 12*256+128);
+        assert!(!query(17).0);
+    }
+
+    #[test]
+    fn building_points_keep_identity_spread_ties_and_retry_blocked_points() {
+        let center = DriveCoord { x: 4096, y: 4096, z: 0 };
+        let src = (3072,4096,0);
+        let offsets = [[-384,-128,32],[-384,128,32],[384,0,32]];
+        let choose = |id| points::select(&offsets, center, src, id, |_| true).1.unwrap();
+        assert_eq!(choose(1), choose(1));
+        assert!((2..32).any(|id| choose(id) != choose(1)));
+        assert!((1..32).all(|id| choose(id).x == 3712));
+        let (ok, next) = points::select(&offsets, center, src, 1, |p| p != choose(1));
+        assert!(ok && next.unwrap().x == 3712 && next.unwrap() != choose(1));
+        assert!(!points::select(&offsets, center, src, 1, |_| false).0);
     }
 
     #[test]

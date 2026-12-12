@@ -521,6 +521,7 @@ fn ares_beam_keys_and_weapon_index_shape_the_copied_beam() {
             ProjectileTarget::Entity(target),
             CopiedBeamMode::Radiation,
             Some((index, rules.weapon(weapon).unwrap())),
+            None,
         );
         let [LifecycleOutput::RadiationBeamCreated(birth)] = sim.lifecycle_outputs.as_slice()
         else {
@@ -590,6 +591,7 @@ fn npatch_radiation_beam_anchor_reads_the_firing_index() {
         ProjectileTarget::Cell { rx: 14, ry: 10 },
         CopiedBeamMode::Radiation,
         Some((1, weapon)),
+        None,
     );
     let birth = sim
         .lifecycle_outputs
