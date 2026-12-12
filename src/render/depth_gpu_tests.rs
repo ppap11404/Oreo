@@ -68,6 +68,7 @@ struct Layer {
     /// byte per frame row, read when `fx_params.w` is 1. Empty binds no rows.
     skip_rows: Vec<u8>,
     palette_override: Option<Vec<u8>>,
+    vxl_surface: Option<(Vec<u8>, Vec<u8>)>,
     /// A palette-indexed SHP page: these palette rows take the colour binding
     /// in place of `rgba`, and the instance's `source_palette` picks the row.
     palette_rows: Option<Vec<u8>>,
@@ -94,6 +95,7 @@ impl Layer {
             indices: vec![33; (SIDE * SIDE) as usize],
             skip_rows: Vec::new(),
             palette_override: None,
+            vxl_surface: None,
             palette_rows: None,
         }
     }
@@ -316,7 +318,16 @@ impl Gpu {
             );
             // A voxel page's HD indices (`sprite_voxel_shader.wgsl`): none,
             // the 1x1 placeholder production binds where a page has no HD.
-            let voxel_hd = self.texture(wgpu::TextureFormat::R8Uint, &[0], [1, 1]);
+            let (voxel_hd, normals) = match &layer.vxl_surface {
+                Some((hd, surface)) => (
+                    self.texture(wgpu::TextureFormat::R8Uint, hd, layer.source_size.map(|n| n * 2)),
+                    self.texture(wgpu::TextureFormat::R8Uint, surface, layer.source_size),
+                ),
+                None => {
+                    let empty = self.texture(wgpu::TextureFormat::R8Uint, &[0], [1, 1]);
+                    (empty.clone(), empty)
+                }
+            };
             let mut texture_entries = vec![wgpu::BindGroupEntry {
                 binding: 0,
                 resource: wgpu::BindingResource::TextureView(&color_source),
@@ -332,6 +343,21 @@ impl Gpu {
                     resource: wgpu::BindingResource::Sampler(&sampler),
                 }
             });
+            let settings = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("VXL test mode"),
+                contents: bytemuck::cast_slice(&[u32::from(layer.vxl_surface.is_some()), 0, 0, 0]),
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+            if voxel {
+                texture_entries.push(wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&normals),
+                });
+                texture_entries.push(wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: settings.as_entire_binding(),
+                });
+            }
             if matches!(layer.shader, Shader::Terrain) {
                 texture_entries.push(wgpu::BindGroupEntry {
                     binding: 2,
@@ -924,6 +950,7 @@ pub(crate) fn render_terrain_lighting_probe(
         source_size: [tile.width, tile.height],
         indices: Vec::new(),
         skip_rows: Vec::new(),
+        vxl_surface: None,
         palette_override: None,
         palette_rows: None,
     };
@@ -1006,4 +1033,30 @@ fn bunker_front_wall_interleaves_with_indexed_voxel_without_writing_z() {
         wrong.iter().all(|pixel| *pixel == BLUE),
         "negative control: submitting both walls before the tank reproduces the uncovered hull"
     );
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn vxl_surface_resolves_palette_colours_and_respects_normals() {
+    let gpu = Gpu::new();
+    let mut layer = Layer::solid(Shader::Voxel, RED, -24.0);
+    let mut palette = vec![0; 1024];
+    palette[132..136].copy_from_slice(&RED);
+    palette[136..140].copy_from_slice(&BLUE);
+    layer.palette_override = Some(palette);
+    let native = gpu.render(&[layer.clone()]);
+    assert_eq!(native[0], RED);
+    let mut hd = vec![33; (SIDE * SIDE * 4) as usize];
+    for pair in hd.chunks_exact_mut(2) {
+        pair[1] = 34;
+    }
+    let normal = super::vxl_raster::pack_surface_normal;
+    let lit = normal(glam::Vec3::new(-0.55, 0.78, 0.48));
+    let dark = normal(glam::Vec3::new(0.7, -0.7, 0.1));
+    let mut normals = vec![lit; (SIDE * SIDE) as usize];
+    normals[(SIDE * SIDE / 2) as usize..].fill(dark);
+    layer.vxl_surface = Some((hd, normals));
+    let pixels = gpu.render(&[layer]);
+    assert!(pixels[0][0] > 0 && pixels[0][2] > 0 && pixels[0][1] < 20, "{pixels:?}");
+    assert!(pixels[0][0] > pixels[pixels.len() - 1][0]);
 }

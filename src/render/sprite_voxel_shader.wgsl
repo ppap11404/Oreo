@@ -36,6 +36,8 @@ struct Camera {
 // twice the resolution (`vxl_raster::VxlHd`, `UnitAtlas::upload`), 0 where a
 // picture has none; a 1x1 placeholder on a page without any.
 @group(1) @binding(1) var atlas_hd: texture_2d<u32>;
+@group(1) @binding(2) var vxl_normals: texture_2d<u32>;
+@group(1) @binding(3) var<uniform> vxl_mode: vec4u;
 
 @group(2) @binding(0) var palette: texture_2d<f32>;
 @group(2) @binding(1) var house_ramp: texture_2d<f32>;
@@ -81,6 +83,7 @@ struct VertexOutput {
     @location(10) @interpolate(flat) z_gradient: u32,
     @location(11) @interpolate(flat) palette_light: vec4u,
     @location(12) @interpolate(flat) source_palette: u32,
+    @location(13) @interpolate(flat) vxl_bounds: vec4f,
 };
 
 @vertex
@@ -129,6 +132,7 @@ fn vs_main(
     out.z_gradient = instance.z_gradient;
     out.palette_light = instance.palette_light;
     out.source_palette = instance.source_palette;
+    out.vxl_bounds = vec4f(instance.uv_origin, instance.uv_origin + instance.uv_size);
     return out;
 }
 
@@ -185,6 +189,108 @@ fn voxel_byte_at(uv: vec2f) -> u32 {
     return select(byte, hd, hd != 0u);
 }
 
+// A native atlas pixel covers four half-pixel stores. Sample colour only
+// after house remapping. The native byte remains the material/light selector.
+fn vxl_normal(code: u32) -> vec3f {
+    if code == 0u || code > 225u { return vec3f(0.0); }
+    let i = code - 1u;
+    let p = vec2f(f32(i % 15u), f32(i / 15u)) / 7.0 - 1.0;
+    let z = 1.0 - abs(p.x) - abs(p.y);
+    let folded = (1.0 - abs(p.yx)) * select(vec2f(-1.), vec2f(1.), p >= vec2f(0.));
+    return normalize(vec3f(select(p, folded, z < 0.), z));
+}
+
+fn vxl_material(index: u32) -> u32 {
+    if index >= 240u { return 2u; }
+    return select(0u, 1u, index >= 16u && index < 32u);
+}
+
+fn vxl_sample(input: VertexOutput, index: u32) -> vec4f {
+    let native = voxel_source_rgb(index, input.remap_row, input.source_palette);
+    if vxl_mode.x == 0u || (input.fx_flags & 64u) != 0u || index >= 240u {
+        return vec4f(native, 1.0);
+    }
+    let dims = vec2f(textureDimensions(atlas));
+    let coord = input.atlas_uv * dims;
+    let pixel = vec2i(coord);
+    var rgb = native;
+    var coverage = 1.0;
+    let occupied = textureLoad(atlas, pixel, 0).r != 0u;
+    if textureDimensions(atlas_hd).x > 1u {
+        // At high zoom keep individual stores, at 1:1 resolve a 2x2 box.
+        let detail = smoothstep(1.0, 2.0, camera.zoom);
+        let phase = fract(coord) * 2.0;
+        var sum = vec3f(0.0);
+        var weight = 0.0;
+        var hits = 0.0;
+        var covered = 0.0;
+        var total = 0.0;
+        for (var i = 0; i < 4; i++) {
+            let offset = vec2i(i & 1, i >> 1);
+            let tap = textureLoad(atlas_hd, pixel * 2 + offset, 0).r;
+            let distance = abs(phase - (vec2f(offset) + 0.5));
+            let bilinear = max(vec2f(0.0), vec2f(1.0) - distance);
+            let w = mix(0.25, bilinear.x * bilinear.y, detail);
+            total += w;
+            if tap == 0u { continue; }
+            hits += 1.0;
+            covered += w;
+            if vxl_material(tap) != vxl_material(index) { continue; }
+            sum += voxel_source_rgb(tap, input.remap_row, input.source_palette) * w;
+            weight += w;
+        }
+        if weight > 0.0 {
+            rgb = mix(native, sum / weight, mix(0.86, 1.0, detail));
+        }
+        if hits > 0.0 {
+            // A thin cable can fall on just one of the four subsamples.
+            // Keep a small native contribution as the view zooms through it.
+            let fraction = covered / max(total, 0.001);
+            coverage = select(fraction * 0.74, 0.34 + 0.66 * fraction, occupied);
+        }
+    }
+
+    let normal = vxl_normal(textureLoad(vxl_normals, pixel, 0).r);
+    if dot(normal,normal) < 0.5 { return vec4f(rgb, coverage); }
+    // Smooth normal quantisation only across connected, similarly facing
+    // surfaces. Restrict the kernel to this sprite, including at atlas seams.
+    let lo = vec2i(round(input.vxl_bounds.xy * dims));
+    let hi = vec2i(round(input.vxl_bounds.zw * dims));
+    var n = normal * 2.0;
+    var diffuse = rgb * 4.2;
+    var count = 4.2;
+    var crease = 0.0;
+    for (var j = 0; j < 4; j++) {
+        let delta = array<vec2i,4>(vec2i(-1,0),vec2i(1,0),vec2i(0,-1),vec2i(0,1))[j];
+        let q = pixel + delta;
+        if any(q < lo) || any(q >= hi) { continue; }
+        let b = textureLoad(atlas,q,0).r;
+        if b == 0u || vxl_material(b) != vxl_material(index) { continue; }
+        let adjacent = vxl_normal(textureLoad(vxl_normals,q,0).r);
+        let alignment = dot(adjacent,normal);
+        let w = smoothstep(0.32,0.96,alignment);
+        n += adjacent * w;
+        let neighbour = voxel_source_rgb(b, input.remap_row, input.source_palette);
+        diffuse += neighbour * w;
+        count += w;
+        crease += max(0.0, dot(normal - adjacent, vec3f(f32(delta.x), -f32(delta.y), 0.0)));
+    }
+    n = normalize(n);
+    // Soft upper-left studio light in camera space. The VPL already lit
+    // the palette once, so compress its brightest steps before adding gloss.
+    let key = normalize(vec3f(-0.55,0.78,0.48));
+    let wrap = smoothstep(-0.44,0.94,dot(n,key));
+    let gloss = pow(max(0.0,dot(n,normalize(key + vec3f(0.,0.,1.)))),24.);
+    let ao = 1.0 - min(0.17,0.052 * crease);
+    let base = diffuse / count;
+    let peak = max(base.r,max(base.g,base.b));
+    let remap = vxl_material(index) == 1u;
+    let shoulder = select(1.0 - 0.22 * smoothstep(0.49,1.0,peak), 1.0, remap);
+    let light = select(0.69 + 0.33 * wrap, 0.82 + 0.22 * wrap, remap);
+    let shine = select(0.085 * gloss * smoothstep(0.17,0.68,peak), 0.0, remap);
+    return vec4f(clamp(ao * (base * shoulder * light + shine), vec3f(0.), vec3f(1.)), coverage);
+}
+
 fn apply_fx(color: vec4f, _flags: u32, params: vec4f) -> vec4f {
     // Original location: `RA2-GAME.EXE-IDB` canon,
     // `rendering.drawStateEffects.ra2yr.json`; the same branch exists in the
@@ -217,7 +323,17 @@ struct FragOutput {
 };
 
 fn voxel_byte(in: VertexOutput) -> u32 {
-    return voxel_byte_at(in.atlas_uv);
+    let byte = voxel_byte_at(in.atlas_uv);
+    if byte != 0u || vxl_mode.x == 0u || (in.fx_flags & 64u) != 0u ||
+        textureDimensions(atlas_hd).x <= 1u { return byte; }
+    // Only the alpha-blended path admits fractional edge coverage beyond
+    // a native store. Test the same world depth as the rest of the sprite.
+    let origin = vec2i(in.atlas_uv * vec2f(textureDimensions(atlas))) * 2;
+    for (var i = 0; i < 4; i++) {
+        let tap = textureLoad(atlas_hd, origin + vec2i(i & 1, i >> 1), 0).r;
+        if tap > 0u && tap < 240u { return tap; }
+    }
+    return 0u;
 }
 
 // The Z-read pipeline. A candidate above 65535 never draws and a negative
@@ -273,13 +389,14 @@ fn voxel_pixel(in: VertexOutput, byte: u32, z: i32) -> FragOutput {
         return out;
     }
 
-    let rgb = voxel_source_rgb(byte, in.remap_row, in.source_palette);
+    let sample = vxl_sample(in, byte);
 
     // The waterline changes geometry admission only. It must not opt an
     // otherwise opaque body out of the native packed-palette conversion.
     let color_flags = in.fx_flags & ~128u;
-    var color: vec4f = vec4f(resolve_palette(rgb, in.tint, opaque_palette(in.palette_light, in.alpha, color_flags), byte, tactical_a_at(in.clip_position.xy)), in.alpha);
+    var color: vec4f = vec4f(resolve_palette(sample.rgb, in.tint, opaque_palette(in.palette_light, in.alpha, color_flags), byte, tactical_a_at(in.clip_position.xy)), in.alpha);
     color = apply_fx(color, in.fx_flags, in.fx_params);
+    color.a *= sample.a;
     out.color = color;
     if (camera.pad1 > 0.5) {
         out.color = debug_depth_color(out.depth);

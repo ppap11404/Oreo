@@ -112,6 +112,7 @@ impl Page {
 enum Button {
     Close,
     Save,
+    Vxl,
     Snow,
     Wgsl,
     Settings,
@@ -200,14 +201,9 @@ impl Layout {
         match button {
             Button::Close => Rect::new(self.x + self.width - 40, self.y + 8, 28, 22),
             Button::Save => Rect::new(self.x + 140, self.reset().y, 96, 24),
-            Button::Snow | Button::Wgsl => {
-                let half = (self.width - 30) / 2;
-                let offset = if matches!(button, Button::Wgsl) { half + 6 } else { 0 };
-                Rect::new(self.x + 12 + offset, navigation_y, half, 24)
-            }
-            Button::Back => Rect::new(self.x + 12, navigation_y, third, 24),
-            Button::Refresh => Rect::new(self.x + 18 + third, navigation_y, third, 24),
-            Button::Disable => Rect::new(self.x + 24 + third * 2, navigation_y, third, 24),
+            Button::Snow | Button::Back => Rect::new(self.x + 12, navigation_y, third, 24),
+            Button::Wgsl | Button::Refresh => Rect::new(self.x + 18 + third, navigation_y, third, 24),
+            Button::Vxl | Button::Disable => Rect::new(self.x + 24 + third * 2, navigation_y, third, 24),
             Button::Previous => Rect::new(self.x + 12, self.reset().y, 54, 24),
             Button::Next => Rect::new(self.x + 72, self.reset().y, 54, 24),
             Button::Settings => Rect::new(self.x + 244, self.reset().y, (self.width - 256).max(0), 24),
@@ -363,6 +359,12 @@ fn activate_button(state: &mut AppState, button: Button, rows: usize) {
     match button {
         Button::Close => tuner.close(),
         Button::Snow => tuner.navigate(Page::Snow),
+        Button::Vxl => {
+            if let Some(effects) = &mut state.renderer.reshade {
+                effects.tuning.vxl_surface = !effects.tuning.vxl_surface;
+                tuner.save_status = None;
+            }
+        }
         Button::Wgsl => {
             tuner.navigate(Page::Wgsl);
             refresh_wgsl(state, false);
@@ -463,7 +465,7 @@ pub(crate) fn pointer(state: &mut AppState, button: Option<(MouseButton, Element
             let contains = |&button: &Button| layout.button(button).contains(x, y);
             tuner.pressed = [Button::Close, Button::Save].into_iter().find(contains).or_else(|| {
                 match page {
-                    Page::Effects => [Button::Snow, Button::Wgsl].into_iter().find(contains),
+                    Page::Effects => [Button::Snow, Button::Wgsl, Button::Vxl].into_iter().find(contains),
                     Page::Snow | Page::WgslSettings => Some(Button::Back).filter(contains),
                     Page::Wgsl => tuner.wgsl_buttons(layout.rows, parameter_count > 0).find(contains),
                 }
@@ -478,6 +480,9 @@ pub(crate) fn pointer(state: &mut AppState, button: Option<(MouseButton, Element
                         tuner.save_status = None;
                         save_filter_edit(state);
                     } else if let Some(mut initial) = tuner.initial {
+                        if page == Page::Effects {
+                            effects.tuning.vxl_surface = initial.vxl_surface;
+                        }
                         for &(_, _, _, field) in page.controls() {
                             *field(&mut effects.tuning) = *field(&mut initial);
                         }
@@ -555,7 +560,7 @@ pub(crate) fn instances(state: &mut AppState) -> (Vec<SpriteInstance>, Vec<Sprit
     let active_wgsl = options.and_then(Effects::active_wgsl);
     let wgsl_on = options.is_some_and(|effects| effects.enabled(Stage::Custom));
     let buttons = match page {
-        Page::Effects => vec![Button::Snow, Button::Wgsl],
+        Page::Effects => vec![Button::Snow, Button::Wgsl, Button::Vxl],
         Page::Snow | Page::WgslSettings => vec![Button::Back],
         Page::Wgsl => tuner.wgsl_buttons(layout.rows, !parameters.is_empty()).collect(),
     };
@@ -577,7 +582,8 @@ pub(crate) fn instances(state: &mut AppState) -> (Vec<SpriteInstance>, Vec<Sprit
         fill(layout.reset(), [39, 64, 82], 0.00017);
     }
     for &button in &buttons {
-        let selected = matches!(button, Button::Filter(row) if active_wgsl == Some(files[row].as_str()));
+        let selected = matches!(button, Button::Filter(row) if active_wgsl == Some(files[row].as_str()))
+            || (matches!(button, Button::Vxl) && options.is_some_and(|e| e.tuning.vxl_surface));
         fill(
             layout.button(button),
             if selected { [33, 104, 112] } else { [39, 64, 82] },
@@ -632,6 +638,8 @@ pub(crate) fn instances(state: &mut AppState) -> (Vec<SpriteInstance>, Vec<Sprit
     for &button in &buttons {
         let rect = layout.button(button);
         let label = match (button, chinese) {
+            (Button::Vxl, true) => if options.is_some_and(|e| e.tuning.vxl_surface) { "VXL 精细 2x" } else { "VXL 原版" },
+            (Button::Vxl, false) => if options.is_some_and(|e| e.tuning.vxl_surface) { "VXL Surface 2x" } else { "VXL Native" },
             (Button::Snow, true) => "下雪滤镜 >",
             (Button::Snow, false) => "Snow filter >",
             (Button::Wgsl, true) => "WGSL 滤镜 >",
@@ -784,6 +792,18 @@ mod tests {
         let restored = start();
         for (row, expected) in [(0, 0.85), (1, 3.0), (2, -1.0), (5, 0.7)] {
             assert!((restored.wgsl_parameters()[row].value - expected).abs() < 0.00001);
+        }
+    }
+
+    #[test]
+    fn vxl_switch_has_its_own_slot_above_the_feedback_row() {
+        for screen in [(640, 360), (1024, 720)] {
+            let layout = Layout::new(screen, Page::Effects, 0);
+            let switch = layout.button(Button::Vxl);
+            let filters = layout.button(Button::Wgsl);
+            assert!(switch.x >= filters.x + filters.w);
+            assert!(switch.y + switch.h <= layout.button(Button::Save).y);
+            assert!(switch.w >= 120);
         }
     }
 

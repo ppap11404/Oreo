@@ -379,9 +379,11 @@ pub(crate) fn render_game(
     let zooms_in = state.match_state.input.zoom_level
         * state.renderer.frame_scale(&state.frontend.screen)
         > 1.0;
-    let hd_voxels = state.renderer.hd_art_zoom.note_camera_zoom(zooms_in);
+    let surface = state.renderer.reshade.as_ref().is_some_and(|fx| fx.tuning.vxl_surface);
+    state.renderer.batch_renderer.set_vxl_surface(state.renderer.gpu.queue(), surface);
+    let hd_voxels = state.renderer.hd_art_zoom.note_camera_zoom(zooms_in) || surface;
     if let Some(atlas) = state.match_state.match_presentation.unit_atlas.as_mut() {
-        atlas.set_hd_voxels(hd_voxels);
+        atlas.set_hd_voxels(hd_voxels, surface);
     }
     if let Some(zoom) = crate::render::hd_switch::capture_zoom() {
         state.match_state.input.zoom_level = zoom;
@@ -410,7 +412,7 @@ pub(crate) fn render_game(
         > 1.0;
     let hd = crate::render::unit_pose_cache::HdSwitches {
         voxels: hd_voxels,
-        poses: zooms_in,
+        poses: zooms_in || surface,
     };
     state.renderer.unit_frame.set_hd_switches(hd);
     crate::app::input::camera::clamp_camera_to_playable_area(

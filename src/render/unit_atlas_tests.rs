@@ -877,3 +877,31 @@ fn phobos_art_image_swap_names_vehicle_voxel_from_art() {
     let model = UnitModel::load(&assets, "SAPCX", Some(&rules)).expect("SAPC.VXL loads");
     assert_eq!(model.body.unwrap().identity().0, "SAPC");
 }
+
+#[test]
+fn enabling_surface_upgrades_a_resident_body_only_once() {
+    use crate::rules::retail_ini_fixture::retail_assets;
+    let Some((_, assets)) = retail_assets() else { return };
+    let mut atlas = UnitAtlas::new(8192);
+    let key = UnitSpriteKey {
+        type_id: "HTNK".into(),
+        layer: VxlLayer::Body,
+        turret_index: 0,
+        facing: 32,
+        frame: 0,
+        slope_type: 0,
+        barrel_pitch: 0,
+    };
+    let model = UnitModel::load(&assets, &key.type_id, None).unwrap();
+    atlas.models.insert(key.type_id.clone(), model);
+    atlas.resident.get_mut().undrawn.insert(key.clone());
+    let native = atlas.get(&key).unwrap();
+    assert!(atlas.resident.borrow().hd_uploads.is_empty());
+    for enabled in [true, false, true] {
+        atlas.set_hd_voxels(enabled, enabled);
+        assert_eq!(atlas.get(&key), Some(native));
+        let resident = atlas.resident.borrow();
+        assert_eq!(resident.hd_uploads.len(), 1);
+        assert_eq!(resident.hd_uploads[0].size, native.pixel_size.map(|n| n as u32 * 2));
+    }
+}
