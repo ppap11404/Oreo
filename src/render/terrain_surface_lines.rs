@@ -924,8 +924,8 @@ impl TerrainDrawRenderer {
                     )
                 });
         // Tactical6D4669..6D4673 draws LaserDraw, EBolt, then LineTrail.
-        // Only LaserDraw composites in the foreground. Keep the original
-        // three-axis raster walk so the beam and its edges stay aligned.
+        // Only LaserDraw composites in the foreground. Native beams retain
+        // their three-axis walk. Sustained explicit beams use screen coverage.
         // Laser colors and Bolt subdivision consumed Main for this composite;
         // rasterization, upload chunks and readback cannot request more draws.
         let store = |gpu: &mut SurfaceLineGpu, operations: &[([i32; 2], Operation)]| {
@@ -1000,7 +1000,26 @@ impl TerrainDrawRenderer {
         for laser in lasers {
             if laser.duration > 0 {
                 let mask = crate::render::impact::nearest(masks, laser.to);
-                laser.lines(viewport.camera, high_detail(laser.color), |line| {
+                let detailed = high_detail(laser.color);
+                if laser.tracking && detailed
+                    && matches!(laser.color, crate::render::laser::LaserDrawColor::Explicit { .. })
+                {
+                    laser.tracking_pixels(viewport, |point, rgb| {
+                        let coverage = mask.map_or(0, |m| m.at(point));
+                        if coverage < 255 {
+                            store(&mut self.surface_lines, &[(point, Operation {
+                                z: FOREGROUND_LINE_Z,
+                                rgb: packed_rgb(rgb),
+                                a_sample: a_sample(point),
+                                mode: 1,
+                                destination_weight: coverage,
+                                ..Default::default()
+                            })]);
+                        }
+                    });
+                    continue;
+                }
+                laser.lines(viewport.camera, detailed, |line| {
                     beam(&mut self.surface_lines, line, true, mask);
                 });
             }

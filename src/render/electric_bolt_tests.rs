@@ -66,6 +66,7 @@ fn laser(row: &Value) -> Option<LaserDraw> {
     row.get("laser")
         .filter(|laser| !laser.is_null())
         .map(|laser| LaserDraw {
+            tracking: false,
             from: coord(&laser["source"]),
             to: coord(&laser["target"]),
             beam_light: Default::default(),
