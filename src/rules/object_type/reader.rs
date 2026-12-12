@@ -146,6 +146,7 @@ impl ObjectType {
             // The process-resident Building reader publishes this below the
             // projection; merged text must not perform a second coordinate read.
             target_coord_offset: [0; 3],
+            target_points: Box::default(),
             half_damage_smoke_location1: [0; 3],
             half_damage_smoke_location2: [0; 3],
             name: section.read_name("Name", 0x31).map(str::to_owned),

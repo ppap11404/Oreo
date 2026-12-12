@@ -238,6 +238,7 @@ pub mod error;
 mod extension_switch_tests;
 pub mod flh;
 pub mod foundation;
+mod target_points;
 pub mod gattling_type;
 pub mod gunner_turrets;
 pub mod house_colors;

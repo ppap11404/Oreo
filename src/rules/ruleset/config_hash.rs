@@ -839,6 +839,13 @@ impl RuleSet {
             .map(|object| (object.id.to_ascii_uppercase(), object.target_coord_offset()))
             .collect::<BTreeMap<_, _>>()
             .hash(&mut hasher);
+        // No extra hash input for legacy maps. Point order is part of the
+        // deterministic tie break when several exposed cells are in range.
+        for object in &self.object_list {
+            if !object.target_points.is_empty() {
+                ("TargetPoints", &object.id, &object.target_points).hash(&mut hasher);
+            }
+        }
         // Process-resident Gravity and Weapon postpass results can differ for
         // identical current source stacks because earlier passes retained them.
         self.general.gravity.hash(&mut hasher);

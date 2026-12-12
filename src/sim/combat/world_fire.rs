@@ -166,6 +166,7 @@ pub(super) struct FireReach {
     /// The hull turn a turretless Unit's FACING refusal asked for
     /// (`0x0073701C`), which its Facing_Update applies first.
     pub(super) hull_destination: Option<u16>,
+    pub(super) point_facing: Option<u16>,
 }
 
 pub(super) fn resolve_attacker_fire(
@@ -221,6 +222,26 @@ pub(crate) fn per_shot_report(
         return None;
     }
     weapon.report_item(usize::from(sequence) % count as usize)
+}
+
+fn building_hit_point(
+    world: &Simulation,
+    rules: &RuleSet,
+    snap: &AttackerSnapshot,
+    weapon: &crate::rules::weapon_type::WeaponType,
+) -> Option<ProjectileCoord> {
+    let actor = world.substrate.entities.get(snap.stable_id)?;
+    super::in_range::points::for_shot(
+        actor, snap.target, weapon, rules, &world.interner, &world.substrate.entities,
+        world.map.resolved_terrain.as_ref(), &super::line_of_fire::LineOfFireInputs {
+            overlay_grid: world.map.overlay_grid.as_ref(),
+            overlay_registry: Some(rules.overlay_registry()),
+            alliances: fog_enabled_in(&world.receiver_fixture).then_some(&world.house_alliances),
+            buildings: Some(super::line_of_fire::CellBuildings::of(
+                &world.substrate.occupancy, &world.substrate.entities,
+            )),
+        },
+    ).map(|p| ProjectileCoord::new(p.x, p.y, p.z))
 }
 
 fn admit_attacker_fire<'r>(
@@ -479,6 +500,12 @@ fn admit_attacker_fire<'r>(
         );
         return None;
     }
+    let point = selected.as_ref().and_then(|selected| {
+        building_hit_point(world, rules, snap, selected.weapon)
+    });
+    let (target_rx, target_ry, target_sub_x, target_sub_y) = point
+        .map(|p| super::attack_target::target_xy_coords([p.x, p.y]))
+        .unwrap_or((target_rx, target_ry, target_sub_x, target_sub_y));
     // DirectionToTarget, a pure read, asked only by the arms below that turn
     // toward the target (VERA-only order, results unchanged).
     let direction = || {
@@ -493,6 +520,7 @@ fn admit_attacker_fire<'r>(
             target_sub_y,
         )
     };
+    reach.point_facing = point.map(|_| direction());
     // Wasm module `FireAllowed` (veto) on a shot the class would fire: a
     // refusal answers Rearm, as `DisableWeapons` does (`ext_modules::control`).
     let code = if code == fire_error::FireError::Ok
@@ -978,6 +1006,7 @@ fn unit_fire_tail(
     id: u64,
     fire_error: Option<fire_error::FireError>,
     fire_hull: Option<u16>,
+    point_facing: Option<u16>,
     rules: &RuleSet,
     effects: &mut FrameEffects<'_>,
 ) {
@@ -1016,6 +1045,10 @@ fn unit_fire_tail(
                 binary_frame,
             ),
         );
+        if point_facing.is_some() && facing.turret_destination.is_some()
+            && !facing.turret_destination_is_idle_return {
+            facing.turret_destination = point_facing;
+        }
         if fire_hull.is_some() {
             facing.hull_destination = fire_hull;
         }
@@ -1084,6 +1117,7 @@ pub(crate) fn visit_without_target(
                     terrain,
                     super_weapons,
                     id,
+                    None,
                     None,
                     None,
                     rules,
@@ -2206,6 +2240,11 @@ pub(super) fn emit_admitted_fire(
         None => (snap, (target_rx, target_ry, target_sub_x, target_sub_y)),
     };
 
+    // Resolve once for this FireAt, after any area-fire redirection.
+    let building_point = building_hit_point(world, rules, snap, weapon);
+    let (target_rx, target_ry, target_sub_x, target_sub_y) = building_point
+        .map(|p| super::attack_target::target_xy_coords([p.x, p.y]))
+        .unwrap_or((target_rx, target_ry, target_sub_x, target_sub_y));
     // Fire one shot!
     //
     // The burst index is needed twice — the fire coordinate mirrors its lateral
@@ -2359,6 +2398,7 @@ pub(super) fn emit_admitted_fire(
             i32::from(target_ry) * 256 + target_sub_y.to_num::<i32>(),
             impact_world_z_leptons,
         );
+        let impact = building_point.unwrap_or(impact);
         let target = snap
             .target
             .projectile_target(&world.terrain_objects, world.map.resolved_terrain.as_ref());
@@ -2387,6 +2427,7 @@ pub(super) fn emit_admitted_fire(
                     rx,
                     ry,
                 ),
+                None if building_point.is_some() => impact,
                 None => super::fire_coord::effect_target_coordinate(
                     &world.substrate.entities,
                     &world.interner,
@@ -2412,7 +2453,7 @@ pub(super) fn emit_admitted_fire(
         // gate. `BulletClass::Fire` keeps the target's own
         // unled coordinate as the bullet's (`0x00468700..0x0046872B`).
         let frozen_target_position = impact;
-        let aim = launch_geometry.aim;
+        let aim = building_point.unwrap_or(launch_geometry.aim);
         let delta = ProjectileCoord::new(aim.x - origin.x, aim.y - origin.y, aim.z - origin.z);
         let delta = match launch_scatter_is_flak {
             Some(flak) => {
@@ -2469,6 +2510,7 @@ pub(super) fn emit_admitted_fire(
         // the FireAt parameter and the scattered launch delta.
         let current_target = tarcom;
         let target_location = |target: TargetKind| -> Option<ProjectileCoord> {
+            if target == snap.target && building_point.is_some() { return building_point; }
             match target {
                 TargetKind::Entity(id) => object_get_coords(
                     &world.substrate.entities,
@@ -2650,6 +2692,10 @@ pub(super) fn emit_admitted_fire(
             let payload =
                 ProjectilePayload::new(base_damage, warhead_id, projectile_id, weapon.bright)
                     .with_installed_weapon(Some(weapon_id))
+                    .with_building_point(match (building_point, snap.target) {
+                        (Some(_), TargetKind::Entity(id)) => Some(id),
+                        _ => None,
+                    })
                     .with_damage_multiplier(damage_multiplier);
             // Ares TechnoClass_Fire_CreateBullet (1001ADE0, hook 0x6FE53F):
             // the bullet's Range is the weapon's ProjectileRange, which only
@@ -3098,6 +3144,7 @@ pub(super) fn emit_admitted_fire(
         selected.index,
         weapon,
         prism_support_count,
+        building_point,
     );
     super::electric_bolt::fired(
         &mut world.substrate,
@@ -3121,6 +3168,7 @@ pub(super) fn emit_admitted_fire(
         snap.stable_id,
         snap.target,
         weapon,
+        building_point,
     );
     super::radiation_beam::fired(
         &world.substrate.entities,
@@ -3135,6 +3183,7 @@ pub(super) fn emit_admitted_fire(
         snap.target,
         weapon,
         selected.index,
+        building_point,
     );
     super::radiation_beam::erupted(
         &world.substrate.entities,
@@ -4008,7 +4057,7 @@ pub(crate) fn visit_fire(
                     emit,
                     run.effects(),
                 );
-                unit_tail = Some((id, reach.code, reach.hull_destination));
+                unit_tail = Some((id, reach.code, reach.hull_destination, reach.point_facing));
             }
         }
         // An Infantryman that holds a target, likewise.
@@ -4114,7 +4163,7 @@ pub(crate) fn visit_fire(
         );
         world.apply_call_follow_ups(rules, run.effects());
     }
-    if let Some((id, fire_error, fire_hull)) = unit_tail {
+    if let Some((id, fire_error, fire_hull, point_facing)) = unit_tail {
         unit_fire_tail(
             &mut world.substrate.entities,
             &world.interner,
@@ -4130,6 +4179,7 @@ pub(crate) fn visit_fire(
             id,
             fire_error,
             fire_hull,
+            point_facing,
             rules,
             run.effects(),
         );

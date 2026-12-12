@@ -679,6 +679,9 @@ impl RuleSet {
             if let Some(handle) = rules.object_handle_by_id(ObjectCategory::Building, name) {
                 let building = &mut rules.object_list[handle.0 as usize];
                 building.foundation = foundation_id.clone();
+                if let Some(section) = processed.ini().section(name) {
+                    building.target_points = crate::rules::target_points::read(section, &building.foundation);
+                }
                 building.base_reservation_spacing = building
                     .base_reservation_writer_eligible()
                     .then_some(rules.ai_base_spacing);

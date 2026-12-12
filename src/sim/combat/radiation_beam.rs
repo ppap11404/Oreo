@@ -69,6 +69,7 @@ pub(crate) fn fired(
     target: super::TargetKind,
     weapon: &crate::rules::weapon_type::WeaponType,
     weapon_index: i32,
+    point: Option<crate::sim::projectile::ProjectileCoord>,
 ) {
     if super::world_fire::fire_at_effect(weapon) != super::world_fire::FireAtEffect::RadiationBeam {
         return;
@@ -94,6 +95,7 @@ pub(crate) fn fired(
         target.projectile_target(terrain_objects, terrain),
         mode,
         Some((weapon_index, weapon)),
+        point,
     );
 }
 
@@ -117,6 +119,7 @@ pub(crate) fn create(
     target: crate::sim::projectile::ProjectileTarget,
     mode: CopiedBeamMode,
     fired_weapon: Option<(i32, &crate::rules::weapon_type::WeaponType)>,
+    point: Option<crate::sim::projectile::ProjectileCoord>,
 ) {
     // Ares TechnoClass_FireRadBeam1 (Ares.dll 10056010, hook 0x6FD64A)
     // replaces the pushed GetFLH index0 with FireAt's weapon index. NPatch
@@ -153,7 +156,7 @@ pub(crate) fn create(
         from,
         super::fire_coord::EffectDepthProjection::ChangedY,
     );
-    let Some(to) = super::fire_coord::effect_target_coordinate(
+    let Some(to) = point.or_else(|| super::fire_coord::effect_target_coordinate(
         entities,
         interner,
         terrain_objects,
@@ -161,7 +164,7 @@ pub(crate) fn create(
         shared_cell_dummy,
         rules,
         target,
-    ) else {
+    )) else {
         return;
     };
     // Ares TechnoClass_FireRadBeam2 (Ares.dll 10056080, hook 0x6FD79C)

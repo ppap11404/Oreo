@@ -245,6 +245,7 @@ fn direct_bolt_uses_explicit_weapon_source_and_existing_rng_constructor() {
         rules.weapon("CoilBolt").unwrap(),
         from,
         None,
+        None,
     );
     let births: Vec<_> = sim
         .lifecycle_outputs
@@ -903,6 +904,7 @@ fn a_tesla_tank_bolt_names_its_firer_and_follows_its_flh() {
         tank,
         TargetKind::Entity(target),
         rules.weapon("TankBolt").unwrap(),
+        None,
     );
     let birth = sim
         .lifecycle_outputs
@@ -1078,6 +1080,7 @@ fn ares_bolt_keys_choose_colors_and_spark_system() {
             crate::sim::projectile::ProjectileTarget::Entity(target),
             rules.weapon(weapon).unwrap(),
             ProjectileCoord::new(4096, 4096, 0),
+            None,
             None,
         );
         let [LifecycleOutput::ElectricBoltCreated(birth)] = sim.lifecycle_outputs.as_slice() else {
