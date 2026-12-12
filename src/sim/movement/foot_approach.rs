@@ -1178,7 +1178,21 @@ impl Simulation {
         let terrain = self.map.resolved_terrain.as_ref().unwrap();
         let cells = NativeCellQuery::canonical(terrain);
 
+        let point = weapon.and_then(|weapon| {
+            in_range::points::for_shot(
+                actor, target, weapon, rules, &self.interner, &self.substrate.entities,
+                Some(terrain), &combat::line_of_fire::LineOfFireInputs {
+                    overlay_grid: self.map.overlay_grid.as_ref(),
+                    overlay_registry: registry,
+                    alliances: Some(&self.house_alliances),
+                    buildings: Some(combat::line_of_fire::CellBuildings::of(
+                        &self.substrate.occupancy, &self.substrate.entities,
+                    )),
+                },
+            )
+        });
         let foundation = match target {
+            _ if point.is_some() => None,
             TargetKind::Entity(id) => self
                 .substrate
                 .entities
@@ -1198,6 +1212,7 @@ impl Simulation {
             target_reference,
             &cells,
         )?;
+        let own = point.unwrap_or(own);
         let target_cell = ((own.x / 256) as i16, (own.y / 256) as i16);
         let source = super::ground_pose::position_world_coord(&actor.position);
         let facing = facing16_between([own.x, own.y], [source.x, source.y]);

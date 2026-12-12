@@ -191,6 +191,15 @@ impl ProjectileCollisionWorld<'_> {
             .is_some_and(|warhead| warhead.em_effect);
         let target = match projectile.target() {
             ProjectileTarget::Entity(id) => self.entities.get(id).map(|target| {
+                if let Some(point) = projectile.building_point() {
+                    return ImpactLadderTarget {
+                        coords: point, aim: point, offset_coords: point,
+                        in_air: false, ground_layer: true, building_offset: false,
+                        distance: crate::util::native_x87::object_distance(
+                            [location.x, location.y, location.z], [point.x, point.y, point.z], None,
+                        ),
+                    };
+                }
                 let coords = self.location(target);
                 let object_type = self.interner.object_type(target.type_ref(), self.rules);
                 let offset_coords = crate::sim::movement::ground_pose::object_target_coords(

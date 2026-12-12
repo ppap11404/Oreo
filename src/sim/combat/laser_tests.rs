@@ -258,6 +258,7 @@ fn admitted_laser_births_match_original_building_and_unit_callers() {
                 input["selected_slot"].as_i64().unwrap_or(0) as i32,
                 rules.weapon("LaserProbe").unwrap(),
                 count,
+                None,
             );
         }
         let births = sim
@@ -323,6 +324,7 @@ fn an_infantry_house_color_laser_is_two_wide() {
             0,
             rules.weapon("LaserProbe").unwrap(),
             0,
+            None,
         );
         let widths = sim
             .lifecycle_outputs
@@ -364,6 +366,7 @@ fn ares_laser_thickness_sets_the_fire_at_and_spawn_laser_widths() {
             0,
             rules.weapon("LaserProbe").unwrap(),
             0,
+            None,
         );
         sim.lifecycle_outputs
             .iter()
