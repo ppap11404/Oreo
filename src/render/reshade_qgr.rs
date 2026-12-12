@@ -23,14 +23,40 @@ pub(crate) struct Emission {
     filter: u8,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum EmissionPage {
+    Indexed(usize),
+    VisibleModels,
+}
+
 pub(crate) struct Emitter {
-    page: Option<usize>,
+    page: Option<EmissionPage>,
     quad: Quad,
 }
 
 impl Emitter {
+    pub(crate) fn occluder(
+        page: Option<usize>,
+        sprite: &SpriteInstance,
+        camera: CameraUniform,
+    ) -> Self {
+        let source = page.map_or(EmissionPage::VisibleModels, EmissionPage::Indexed);
+        let mut mask = Self::sprite(source, sprite, camera, Emission { strength: 0, filter: 0 });
+        mask.quad.params[2] = if page.is_some() { 1. } else { 2. };
+        mask
+    }
+
     pub(crate) fn new(
         page: usize,
+        sprite: &SpriteInstance,
+        camera: CameraUniform,
+        emission: Emission,
+    ) -> Self {
+        Self::sprite(EmissionPage::Indexed(page), sprite, camera, emission)
+    }
+
+    fn sprite(
+        page: EmissionPage,
         sprite: &SpriteInstance,
         camera: CameraUniform,
         emission: Emission,
@@ -596,8 +622,12 @@ impl QgrEffects {
                 pass.set_pipeline(&bloom.extract);
                 pass.set_bind_group(0, frame, &[]);
                 for (i, index) in emitters.iter().filter_map(|e| e.page).enumerate() {
-                    let Some(page) = atlas.page(index) else {
-                        continue;
+                    let coverage = match index {
+                        EmissionPage::Indexed(id) => {
+                            let Some(page) = atlas.page(id) else { continue };
+                            &page.texture.source_indices
+                        }
+                        EmissionPage::VisibleModels => &targets.normals,
                     };
                     let group = groups.entry(index).or_insert_with(|| {
                         device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -605,7 +635,7 @@ impl QgrEffects {
                             layout: &self.atlas_layout,
                             entries: &[wgpu::BindGroupEntry {
                                 binding: 2,
-                                resource: wgpu::BindingResource::TextureView(&page.texture.view),
+                                resource: wgpu::BindingResource::TextureView(coverage),
                             }],
                         })
                     });

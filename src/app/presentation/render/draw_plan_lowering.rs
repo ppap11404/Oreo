@@ -3,6 +3,9 @@
 //! The simulation supplies retained Display order. Builders attach pieces to
 //! those parent slots before lowering them to atlas draw runs.
 
+#[path = "effect_occlusion.rs"]
+mod effect_occlusion;
+
 use crate::render::batch::SpriteInstance;
 use crate::render::surface_line::SurfaceDraw;
 use crate::render::tactical_draw_plan::{
@@ -164,6 +167,14 @@ impl PlannedObjects {
     }
 
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    pub(super) fn glow_masks(&self, object: &PlannedObjectInstance) -> &[PlannedBuildingPieceInstance] {
+        match object.sprites {
+            ParentSprites::Building(span) if object.masks_glow => &self.sprites.building_pieces[span.range()],
+            _ => &[],
+        }
+    }
+
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     pub(super) fn building_body_origins(&self) -> LookupMap<u64, [f32; 2]> {
         self.objects.iter().filter_map(|object| {
             let ParentSprites::Building(span) = object.sprites else { return None; };
@@ -240,6 +251,8 @@ impl PlannedObjects {
             parent,
             sprites,
             body_draw: None,
+            effect_anchor: None,
+            masks_glow: false,
             tail_draws: Vec::new(),
             brackets: None,
             status: None,
@@ -391,6 +404,8 @@ pub(crate) struct PlannedObjectInstance {
     pub parent: ObjectDraw,
     sprites: ParentSprites,
     pub body_draw: Option<ObjectBodyDraw>,
+    pub effect_anchor: Option<[i32; 3]>,
+    pub masks_glow: bool,
     /// Destination stores the parent's draw call makes after its sprites, such
     /// as the target laser at the end of `UnitClass::Draw_It` (`0x0073D43A`).
     pub tail_draws: Vec<SurfaceDraw>,

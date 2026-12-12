@@ -31,12 +31,22 @@ fn IndexedEmit(input: VeraPixel) -> @location(0) vec4f {
     if any(pixel < frame.viewport.xy) || any(pixel >= frame.viewport.xy + frame.viewport.zw) {
         discard;
     }
+    // VXL and GLB parts reuse the full-resolution, depth-tested posed
+    // surface pass. A zero code is a hole, including occluded model pixels.
+    if input.params.z > 1.5 {
+        if textureLoad(qgr_indices, vec2i(pixel), 0).r == 0u { discard; }
+        return vec4f(0.);
+    }
     let dimensions = textureDimensions(qgr_indices);
     let uv = input.args.xy + input.local * input.args.zw;
     let texel = min(vec2i(uv * vec2f(dimensions)), vec2i(dimensions) - vec2i(1));
     if textureLoad(qgr_indices, texel, 0).r == 0u {
         discard;
     }
+
+    // Opaque building coverage erases earlier SHP emission, not its
+    // blurred halo. Transparent texels and the later beam pass survive.
+    if input.params.z > 0.5 { return vec4f(0.); }
 
     const filters = array(
         vec3f(1, 1, 1), vec3f(3, 0, 0), vec3f(0, 1, 0), vec3f(0, 0, 1.15),

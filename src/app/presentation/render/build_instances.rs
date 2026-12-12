@@ -949,6 +949,7 @@ pub(super) fn build_world_instances(
             &rt.simulation,
         );
     }
+    planned_objects.resolve_effect_occlusion(match_state);
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     let qgr_emitters = {
         use super::draw_plan_lowering::ObjectTexture;
@@ -984,6 +985,24 @@ pub(super) fn build_world_instances(
                         0.9,
                     ));
                     continue;
+                }
+                // Repeat only overlapping foreground silhouettes in the emission
+                // buffer before blurring. A later explosion can light them again.
+                if object.masks_glow && !emitters.is_empty() {
+                    use crate::render::tactical_draw_plan::SpriteEncoding;
+                    for piece in planned_objects.glow_masks(object) {
+                        if !piece.covers_effects() || piece.instance.alpha < 0.99
+                            || piece.policy.translucent
+                        {
+                            continue;
+                        }
+                        let page = match piece.target {
+                            _ if piece.policy.encoding == SpriteEncoding::Voxel => None,
+                            ObjectTexture::ShpPage(page) => Some(page),
+                            _ => continue,
+                        };
+                        emitters.push(Emitter::occluder(page, &piece.instance, camera));
+                    }
                 }
                 let pieces = planned_objects.object_pieces(object);
                 if pieces.is_empty() {

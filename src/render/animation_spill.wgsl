@@ -67,6 +67,7 @@ fn IndexedNeoBloom(input: VeraPixel) -> @location(0) vec4f {
     if visibility <= .001 { return scene; }
 
     var bounce = vec3f(0.);
+    var transmission = 1.;
     if power > .0001 {
         let code = textureLoad(surface_codes, vec2i(pixel), 0).r;
         var n = surface_normal(code);
@@ -80,11 +81,14 @@ fn IndexedNeoBloom(input: VeraPixel) -> @location(0) vec4f {
             let dir = normalize(vec3f(energy(uv+x) - energy(uv-x),
                 energy(uv-y) - energy(uv+y), .16 * power + .00001));
             let facing = max(0., dot(n,dir));
+            // Let the edge glow wrap around, without washing out a wall
+            // facing away from the visible source.
+            transmission = mix(.36, 1., smoothstep(0., .65, facing));
             let light = spill * (7.5 / (1. + 5. * power));
             let diffuse = select(.28 + 1.65 * facing, .09 + 2.3 * facing, code != 0u);
             bounce = light * diffuse * (.12 + scene.rgb);
         }
     }
-    let add = (halo * 1.12 + spill * .52 + bounce) * (input.params.z * visibility);
+    let add = (halo * 1.12 * mix(.55, 1., transmission) + spill * .52 * transmission + bounce) * (input.params.z * visibility);
     return vec4f(scene.rgb + (1. - scene.rgb) * (1. - exp(-add)), scene.a);
 }

@@ -552,6 +552,7 @@ pub(crate) fn build_display_effect_instances(
             frame_count,
             behind,
             explosion,
+            fire_or_smoke,
         } = anim_types.of(anim.type_id(), type_name);
         if config
             .is_some_and(|config| !config.art_body_read && config.raw_shp_frame_count.is_none())
@@ -653,8 +654,8 @@ pub(crate) fn build_display_effect_instances(
             && entry.is_some_and(|entry| {
                 crate::render::sprite_atlas::source_palette_indexed(entry.source_palette)
             });
-        let full_brightness = anim.full_bright_weapon_flash()
-            || config.is_some_and(|config| config.use_normal_light);
+        let full_brightness =
+            anim.full_bright_weapon_flash() || config.is_some_and(|config| config.use_normal_light);
         let palette_light = if anim.full_bright_weapon_flash() {
             if instance_scheme {
                 crate::render::palette_light::PaletteLight::color_scheme([1000; 3], 1000)
@@ -773,7 +774,7 @@ pub(crate) fn build_display_effect_instances(
             ..Default::default()
         };
         if let Some(parent) = ground_order.object_draw(anim.stable_id(), SpriteEncoding::Plain) {
-            ground_objects.object_with(parent, |pieces| {
+            let planned = ground_objects.object_with(parent, |pieces| {
                 super::anim_draw::anim_draw_pieces(
                     atlas,
                     super::anim_draw::AnimDrawInput {
@@ -786,9 +787,7 @@ pub(crate) fn build_display_effect_instances(
                         lift_px,
                         axis: input.axis,
                         viewport: [cam_x, cam_y, sw, sh],
-                        // A blast straddling a building must not alternate between
-                        // the two stepped Z surfaces. Composite just its body at
-                        // its Display slot, preserving translucency and scene Z.
+                        // Building overlap is resolved after fog culling, before lowering.
                         legacy_policy: if explosion {
                             RenderZPolicy::None
                         } else {
@@ -803,6 +802,12 @@ pub(crate) fn build_display_effect_instances(
                     pieces,
                 )
             });
+            if (explosion || fire_or_smoke)
+                && anim.owner_entity().is_none()
+                && !config.is_some_and(|c| c.tiled || c.flat)
+            {
+                planned.effect_anchor = Some(drawn_coord);
+            }
         }
     }
     // Ares hook 0x6D9427: its particle records after the Air layer.
@@ -884,8 +889,13 @@ pub(super) fn anim_instance_flags(
     result.draw.then_some(result.flags)
 }
 
-// Only the blast itself should cover previously drawn scenery. Persistent
-// fire, smoke and sparks keep their usual occlusion even when they emit light.
+fn fire_or_smoke_art(name: &str) -> bool {
+    ["FIRE", "BURN-", "FLAME", "SMOKE", "SMK"]
+        .iter()
+        .any(|prefix| name.starts_with(prefix))
+}
+
+// Preserve the explosion fallback when there is no visible building.
 fn explosion_art(name: &str) -> bool {
     matches!(
         name,
@@ -912,6 +922,7 @@ pub(super) struct AnimTypeArt<'a> {
     pub(super) frame_count: Option<u16>,
     pub(super) behind: bool,
     explosion: bool,
+    fire_or_smoke: bool,
 }
 
 /// Each Anim type's [`AnimTypeArt`], read once per draw: the free Anims'
@@ -937,16 +948,19 @@ impl<'a> AnimTypeArts<'a> {
     /// The art of type `id`, named `name`.
     pub(super) fn of(&mut self, id: crate::sim::intern::InternedId, name: &str) -> AnimTypeArt<'a> {
         let (rules, frame_counts) = (self.rules, self.frame_counts);
-        *self.types.entry(id).or_insert_with(|| AnimTypeArt {
-            config: rules.art().anim_runtime_config(name),
-            frame_count: presentation_anim_frame_count(frame_counts, name),
-            explosion: explosion_art(name)
-                || explosion_art(&rules.art().resolve_anim_image_id(name)),
-            behind: rules
-                .general
-                .behind
-                .as_deref()
-                .is_some_and(|behind| behind.eq_ignore_ascii_case(name)),
+        *self.types.entry(id).or_insert_with(|| {
+            let image = rules.art().resolve_anim_image_id(name);
+            AnimTypeArt {
+                config: rules.art().anim_runtime_config(name),
+                frame_count: presentation_anim_frame_count(frame_counts, name),
+                explosion: explosion_art(name) || explosion_art(&image),
+                fire_or_smoke: fire_or_smoke_art(name) || fire_or_smoke_art(&image),
+                behind: rules
+                    .general
+                    .behind
+                    .as_deref()
+                    .is_some_and(|behind| behind.eq_ignore_ascii_case(name)),
+            }
         })
     }
 }
