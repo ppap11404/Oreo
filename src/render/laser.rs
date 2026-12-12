@@ -28,6 +28,7 @@ impl LaserDrawColor {
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct LaserDraw {
+    pub tracking: bool,
     pub beam_light: crate::rules::weapon_type::BeamLight,
     pub from: ProjectileCoord,
     pub to: ProjectileCoord,
@@ -60,6 +61,56 @@ impl LaserDraw {
         .map(|value| X::add(value, end))
         .and_then(X::store_f32)
         .unwrap_or(NativeF32Bits::POSITIVE_ZERO)
+    }
+
+    /// Screen-space coverage for a sustained two-color beam. Independent
+    /// integer line walks can overlap or separate when the slope changes.
+    /// Scan only the visible major axis and write each pixel at most once.
+    pub(crate) fn tracking_pixels(
+        self,
+        viewport: super::surface_line::SurfaceLineViewport,
+        mut emit: impl FnMut([i32; 2], [u8; 3]),
+    ) {
+        let LaserDrawColor::Explicit { inner, outer } = self.color else {
+            return;
+        };
+        // The camera is relative to the tactical viewport. Surface operations
+        // use absolute frame pixels, just as clipped_z_line does.
+        let clip = viewport.clip;
+        let project = |p: ProjectileCoord| {
+            let (x, y) = crate::util::lepton::absolute_leptons_to_screen(p.x, p.y, p.z);
+            [
+                x - viewport.camera[0] as f32 + clip[0] as f32,
+                y - viewport.camera[1] as f32 + clip[1] as f32,
+            ]
+        };
+        let a = project(self.from);
+        let b = project(self.to);
+        let u = usize::from((b[1] - a[1]).abs() > (b[0] - a[0]).abs());
+        let v = 1 - u;
+        if a[u] == b[u] {
+            return;
+        }
+        let slope = (b[v] - a[v]) / (b[u] - a[u]);
+        let normal = (1. + slope * slope).sqrt().recip();
+        let start = (a[u].min(b[u]) as i32).max(clip[u]);
+        let end = (a[u].max(b[u]) as i32).min(clip[u] + clip[u + 2] - 1);
+        let edge = outer.unwrap_or_default();
+        for x in start..=end {
+            let center = a[v] + (x as f32 - a[u]) * slope;
+            let mid = center.round() as i32;
+            for y in (mid - 3).max(clip[v])..=(mid + 3).min(clip[v] + clip[v + 2] - 1) {
+                let d = (y as f32 - center).abs() * normal;
+                let core = (1.25 - d).clamp(0., 1.);
+                let rim = (2. - d).clamp(0., 1.) - core;
+                let rgb = std::array::from_fn(|i| {
+                    (inner[i] as f32 * core + edge[i] as f32 * rim).round() as u8
+                });
+                if rgb.iter().any(|&c| c > 7) {
+                    emit(if u == 0 { [x, y] } else { [y, x] }, rgb);
+                }
+            }
+        }
     }
 
     pub(crate) fn lines(

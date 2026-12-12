@@ -40,6 +40,7 @@ fn draws(row: &Value) -> Vec<LaserDraw> {
         frame: integer(&laser["timer_start"]),
         from: coord(&laser["source"]),
         to: coord(&laser["target"]),
+        tracking: None,
         beam_light: Default::default(),
         z_adjust: integer(&laser["z_adjust"]),
         width: integer(&laser["width"]),

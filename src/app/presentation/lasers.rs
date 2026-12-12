@@ -1,6 +1,6 @@
 //! Copied LaserDraw lifetimes, updated by Logic550150 and drawn by Tactical
 //! 550240 in reverse birth order. These are neither AbstractClass objects nor
-//! attached source/target pointers. Source death does not detach a beam.
+//! attached pointers. Only opt-in tracking lasers resolve stable IDs each tick.
 
 use crate::render::laser::{LaserDraw, LaserDrawColor};
 use crate::sim::combat::laser::{LaserBirth, LaserColor};
@@ -74,11 +74,26 @@ impl Lasers {
                 }
             }
         };
+        if let Some(new) = birth.tracking {
+            // A refresh (or target switch) supersedes the previous beam.
+            // Do not stack the segment lights or leave stale impact masks.
+            self.live.retain(|laser| {
+                !laser.birth.tracking.is_some_and(|old| old.same_emitter(new))
+            });
+        }
         self.live.push(Laser {
             birth,
             color,
             age: 0,
             timer: CdTimer::started(birth.frame, 1),
+        });
+    }
+
+    /// Called after all lifecycle events so diagnostics, light, impact masks
+    /// and the line itself consume exactly the same current endpoints.
+    pub(crate) fn follow(&mut self, runtime: &crate::sim::runtime::SimRuntime) {
+        self.live.retain_mut(|laser| {
+            laser.birth.tracking.is_none_or(|t| t.follow(runtime, &mut laser.birth).is_some())
         });
     }
 
@@ -103,6 +118,11 @@ impl Lasers {
                 let amount = i32::from(spread[channel]);
                 (i32::from(outer[channel]) + main.ranged(-amount, amount)).clamp(0, 255) as u8
             });
+            // Preserve the Main stream for later effects, but keep a sustained
+            // beam's edge at its configured color, including across refreshes.
+            if laser.birth.tracking.is_some() {
+                continue;
+            }
             let LaserDrawColor::Explicit { outer, .. } = &mut laser.color else {
                 unreachable!("resolved General birth retains its draw-color arm");
             };
@@ -124,6 +144,7 @@ impl Lasers {
 
     pub(crate) fn draws(&self) -> impl Iterator<Item = LaserDraw> + '_ {
         self.live.iter().rev().map(|laser| LaserDraw {
+            tracking: laser.birth.tracking.is_some(),
             beam_light: laser.birth.beam_light,
             from: laser.birth.from,
             to: laser.birth.to,

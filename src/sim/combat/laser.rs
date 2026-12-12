@@ -16,8 +16,97 @@ use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::{FrameChannel, LifecycleOutput};
 use crate::util::native_x87::NativeF32Bits;
 
+/// Stable identities only. Never hold a simulation reference between frames.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LaserTracking {
+    source_id: u64,
+    target: super::TargetKind,
+    weapon_index: i32,
+    burst: u8,
+    ordered: bool,
+    carrier: Option<u64>,
+}
+
+impl LaserTracking {
+    pub fn same_emitter(self, other: Self) -> bool {
+        self.source_id == other.source_id && self.weapon_index == other.weapon_index
+    }
+
+    /// Reuse the original firing transform, including the barrel selected at
+    /// birth. The live burst counter may already select the *next* barrel.
+    pub fn follow(
+        self,
+        runtime: &crate::sim::runtime::SimRuntime,
+        laser: &mut LaserBirth,
+    ) -> Option<()> {
+        use super::fire_coord::{self, EffectDepthProjection, FireSource};
+        let sim = &runtime.simulation;
+        let rules = &runtime.resources.rules;
+        let entities = sim.entities();
+        let interner = sim.interner();
+        let terrain = sim.resolved_terrain();
+        let source = entities.get(self.source_id)?;
+        if !source.is_alive()
+            || source.passenger_role().open_transport_id() != self.carrier
+            || (self.ordered && source.attack_target.target() != Some(self.target))
+        {
+            return None;
+        }
+        // A firing passenger is in limbo by design. Only retain its beam
+        // while the original live hull still owns the firing port.
+        if let Some(id) = self.carrier {
+            let hull = entities.get(id)?;
+            if !hull.is_alive()
+                || !hull.passenger_role().cargo()?.passengers().contains(&self.source_id)
+            {
+                return None;
+            }
+            if hull.in_limbo() {
+                if !rules.npatch_fixes() {
+                    return None;
+                }
+                let outer = crate::sim::capture_manager::outermost_transporter(entities, id)?;
+                let root = entities.get(outer)?;
+                if !root.is_alive() || root.in_limbo() {
+                    return None;
+                }
+            }
+        } else if source.in_limbo() {
+            return None;
+        }
+        // Ground coordinates and the selected building foundation hit point
+        // are fixed. Only mobile targets require a new world-space position.
+        if let super::TargetKind::Entity(id) = self.target {
+            if let Some(target) = entities.get(id) {
+                if !target.is_alive() || target.in_limbo() {
+                    return None;
+                }
+                if target.category() != EntityCategory::Structure {
+                    let p = crate::sim::movement::ground_pose::object_target_coords(
+                        target, terrain, interner.object_type(target.type_ref(), rules),
+                    );
+                    laser.to = ProjectileCoord::new(p.x, p.y, p.z);
+                }
+            } else {
+                sim.terrain_objects().objects().get(&id).filter(|t| t.is_live())?;
+            }
+        }
+        let object = interner.object_type(source.type_ref(), rules)?;
+        laser.from = fire_coord::fire_coordinate(
+            entities, interner, sim.terrain_objects(), terrain, sim.session().binary_frame(),
+            rules, &FireSource::of_entity(source), object, self.weapon_index, self.burst,
+            Default::default(),
+        ).coord;
+        laser.z_adjust = fire_coord::effect_z_adjust(
+            terrain, source, laser.from, EffectDepthProjection::ClampedBuilding,
+        );
+        Some(())
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LaserBirth {
+    pub tracking: Option<LaserTracking>,
     pub beam_light: crate::rules::weapon_type::BeamLight,
     pub frame: i32,
     pub from: ProjectileCoord,
@@ -76,6 +165,7 @@ pub(crate) fn fired(
     }
     // 100563D0 reads the fired weapon's extension (EBX), not the building
     // arm's re-read below, so it is sampled before the rebind.
+    let tracking = weapon.laser_tracking;
     let thickness = weapon.ares_visuals.laser_thickness;
     let Some(source) = entities.get(source_id) else {
         return;
@@ -155,6 +245,17 @@ pub(crate) fn fired(
         // FireAt6FF50A..6FF571 changes the returned LaserDraw after the
         // shared SpawnLaser constructor. Direct shrapnel calls omit this.
         if let Some(to) = point { laser.to = to; }
+        if tracking && laser.duration > 0 {
+            laser.tracking = Some(LaserTracking {
+                source_id,
+                target,
+                weapon_index,
+                burst: (source.seldom.weapon_burst.index() & 1) as u8,
+                ordered: source.attack_target.target() == Some(target),
+                carrier: source.passenger_role().open_transport_id(),
+            });
+            laser.fade_end = laser.fade_start;
+        }
         laser.width = width;
         laser.supported = supported;
     }
@@ -324,6 +425,7 @@ pub(crate) fn construct<'a>(
     fade_end: NativeF32Bits,
 ) -> &'a mut LaserBirth {
     let birth = lifecycle_outputs.emit_and_finish(LifecycleOutput::LaserCreated(LaserBirth {
+        tracking: None,
         beam_light: Default::default(),
         frame: session.binary_frame() as i32,
         from,

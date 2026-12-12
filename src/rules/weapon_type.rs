@@ -161,6 +161,8 @@ pub struct WeaponType {
     /// Signed byte duration of the laser effect, sign-extended for its timer
     /// consumer (+0x14E; constructor10, ReadInt7727DE, MOVSX6FD21D).
     pub laser_duration: i32,
+    /// Presentation only. Refresh one live beam per emitter and firing slot.
+    pub laser_tracking: bool,
     /// Radiation level emitted on impact (+0x158).
     pub rad_level: i32,
     /// Phobos `RadType=`: the `[RadiationTypes]` entry this weapon's
@@ -586,6 +588,7 @@ impl WeaponType {
             // ReadINI stores only AL; SpawnLaser6FD21D sign-extends the
             // retained byte. ReadInt uses its default only for absent keys,
             // so narrowing after the projected pass history is equivalent.
+            laser_tracking: section.read_bool("Laser.Tracking", false),
             laser_duration: i32::from(section.read_int("LaserDuration", 10) as i8),
             rad_level: section.read_int("RadLevel", 0),
             rad_type,

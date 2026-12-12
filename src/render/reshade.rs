@@ -1042,7 +1042,13 @@ pub(crate) fn laser_quad(draw: LaserDraw, camera: CameraUniform) -> Option<Quad>
         args: [x1, y1, x2, y2],
         params: [
             radius,
-            (1.0 - draw.age as f32 / draw.duration as f32).clamp(0.0, 1.0),
+            // Bloom, 3D spill and distortion all use this envelope. Refreshing
+            // a sustained beam resets its expiry timer, not its brightness.
+            if draw.tracking {
+                1.0
+            } else {
+                (1.0 - draw.age as f32 / draw.duration as f32).clamp(0.0, 1.0)
+            },
             0.0,
             0.0,
         ],
