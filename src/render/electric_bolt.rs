@@ -471,7 +471,7 @@ impl ElectricBoltDraw {
     }
 }
 
-#[cfg(all(test, tests_render_s_z))]
+#[cfg(all(test, any(tests_render_a_r, tests_render_s_z)))]
 mod tests {
     use super::*;
 
