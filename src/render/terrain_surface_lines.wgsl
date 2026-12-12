@@ -131,7 +131,8 @@ fn fs_main(input: Output) -> @location(0) vec4f {
         if op.mode == 3u || op.mode == 5u {
             gate_z = u32(decoded_native_z(textureLoad(old_depth,vec2i(op.gate_x,op.gate_y),0).r));
         }
-        if op.z >= gate_z { continue; }
+        // FOREGROUND_LINE_Z is reserved for LaserDraw, including its edges.
+        if op.z != 0x10000u && op.z >= gate_z { continue; }
         //4BBCA0 never reads A; every other store skips a zero A.
         var alpha = 127u;
         if op.mode != 8u {
