@@ -140,21 +140,19 @@ fn fs_main(in: VertexOut) -> FragmentOut {
         discard;
     }
     var color = base.rgb;
-    var lit = true;
-    if mask.r >= 0.5 {
+    // Independent mask channels: yellow takes the house ramp and skips lighting.
+    let remap = mask.r >= 0.5 && draw.flags.w != 0u;
+    var lit = mask.g < 0.5;
+    if remap {
         // House colour by brightness, as render::picture_atlas takes it:
         // the largest channel picks the ramp step, 255 the lightest, every
         // 17 levels darker one step down.
-        if draw.flags.w != 0u {
-            let brightness = srgb_byte(max(max(color.r, color.g), color.b));
-            let step = min(u32((255.0 - brightness) / 17.0), 15u);
-            color = draw.ramp[step].rgb;
-        }
-    } else if mask.g >= 0.5 {
-        lit = false;
+        let brightness = srgb_byte(max(max(color.r, color.g), color.b));
+        let step = min(u32((255.0 - brightness) / 17.0), 15u);
+        color = draw.ramp[step].rgb;
     }
-    // Emissive parts are unlit.
-    if max(max(emissive.r, emissive.g), emissive.b) >= 0.5 {
+    // Fixed material emission must not overwrite a remapped lamp.
+    if (lit || !remap) && max(max(emissive.r, emissive.g), emissive.b) >= 0.5 {
         color = emissive;
         lit = false;
     }
@@ -195,7 +193,7 @@ fn fs_main(in: VertexOut) -> FragmentOut {
             let halfway = normalize(light + vec3f(0.0,0.0,1.0));
             let shine = smoothstep(0.93,0.995,dot(n,halfway));
             let base_rgb = srgb_encode(color);
-            if mask.r >= 0.5 && draw.flags.w != 0u {
+            if remap {
                 // Light the remap ramp without turning its lit end white.
                 color = srgb_decode(base_rgb * (0.94 + 0.18 * broad));
             } else {
