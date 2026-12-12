@@ -24,6 +24,7 @@ pub struct LaserTracking {
     weapon_index: i32,
     burst: u8,
     ordered: bool,
+    carrier: Option<u64>,
 }
 
 impl LaserTracking {
@@ -45,8 +46,32 @@ impl LaserTracking {
         let interner = sim.interner();
         let terrain = sim.resolved_terrain();
         let source = entities.get(self.source_id)?;
-        if !source.is_alive() || source.in_limbo() ||
-            (self.ordered && source.attack_target.target() != Some(self.target)) {
+        if !source.is_alive()
+            || source.passenger_role().open_transport_id() != self.carrier
+            || (self.ordered && source.attack_target.target() != Some(self.target))
+        {
+            return None;
+        }
+        // A firing passenger is in limbo by design. Only retain its beam
+        // while the original live hull still owns the firing port.
+        if let Some(id) = self.carrier {
+            let hull = entities.get(id)?;
+            if !hull.is_alive()
+                || !hull.passenger_role().cargo()?.passengers().contains(&self.source_id)
+            {
+                return None;
+            }
+            if hull.in_limbo() {
+                if !rules.npatch_fixes() {
+                    return None;
+                }
+                let outer = crate::sim::capture_manager::outermost_transporter(entities, id)?;
+                let root = entities.get(outer)?;
+                if !root.is_alive() || root.in_limbo() {
+                    return None;
+                }
+            }
+        } else if source.in_limbo() {
             return None;
         }
         // Ground coordinates and the selected building foundation hit point
@@ -63,7 +88,7 @@ impl LaserTracking {
                     laser.to = ProjectileCoord::new(p.x, p.y, p.z);
                 }
             } else {
-                sim.terrain_objects().objects().get(&id)?;
+                sim.terrain_objects().objects().get(&id).filter(|t| t.is_live())?;
             }
         }
         let object = interner.object_type(source.type_ref(), rules)?;
@@ -227,6 +252,7 @@ pub(crate) fn fired(
                 weapon_index,
                 burst: (source.seldom.weapon_burst.index() & 1) as u8,
                 ordered: source.attack_target.target() == Some(target),
+                carrier: source.passenger_role().open_transport_id(),
             });
             laser.fade_end = laser.fade_start;
         }
