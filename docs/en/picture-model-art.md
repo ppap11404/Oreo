@@ -370,7 +370,12 @@ read as none.
   a building gun's Blinn-Phong form, a projectile's and a debris piece's
   diffuse form (`753C80`).
 - The house-colour mask: `NAME.mask.png` beside the model, in the base colour
-  texture's UV space, else none.
+  texture's UV space, else none. Red and green are independent flags
+  (128 or higher). Black keeps the lit base colour, red selects lit house
+  colour, green keeps the original colour unlit, and yellow (255, 255, 0)
+  selects unlit house colour. For yellow, the base brightness picks a house
+  ramp step even if the material has fixed emission. Without an owner ramp
+  it behaves like green. This does not cast light on nearby surfaces.
 - Sidecar files beside the model replace embedded images:
   `NAME.texture.png` (base colour), `NAME.normals.png` (normal map, glTF's
   tangent-space convention, +Y up; the tangent frame is taken from the
