@@ -666,7 +666,7 @@ impl BufferedVoxelRaster {
         }
         // Each admitted encoded run consumes at most size_z candidates per
         // column, including a malformed reverse stream. Bound preparation
-        // before accumulating it, leaving room for the entire 256虏 depth.
+        // before accumulating it, leaving room for the entire 256² depth.
         let max_candidates =
             (Self::MAX_BYTES - 65536 - 256 * size_of::<DepthRow>() - size_of::<Self>())
                 / size_of::<BufferedVoxel>();

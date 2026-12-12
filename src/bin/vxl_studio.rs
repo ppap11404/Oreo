@@ -97,7 +97,8 @@ fn step(h: i32) -> i32 {
     ((h - 442) / 3).clamp(44, 67)
 }
 fn y_for(h: i32, i: i32) -> i32 {
-    324 + i * step(h)
+    let first = if h < 578 { 210 } else { 324 };
+    first + i * step(h)
 }
 fn field(w: i32, h: i32, id: u16) -> Box2 {
     if id == NAME_BOX {
@@ -893,14 +894,20 @@ fn render(c: &mut Canvas, v: &Viewer, [w, h]: [i32; 2]) {
         c.hits.push((b, id));
     }
     // Inspector.
-    c.label([x, 67, width, 30], "渲染模式", TEXT, 2, DT_LEFT);
+    // On a short high-DPI desktop omit the two group headings. Keep all
+    // controls, their hit areas and the native edit fields reachable.
+    let compact = h < 578;
+    let row = |normal, short| if compact { short } else { normal };
+    if !compact {
+        c.label([x, 67, width, 30], "渲染模式", TEXT, 2, DT_LEFT);
+    }
     c.segments(
-        [x, 101, width, 36],
+        [x, row(101, 61), width, 36],
         NATIVE,
         &["原版", "精细 2×"],
         if s.fine { SURFACE } else { NATIVE },
     );
-    c.label([x, 147, 60, 30], "炮塔", MUTED, 1, DT_LEFT);
+    c.label([x, row(147, 101), 60, 30], "炮塔", MUTED, 1, DT_LEFT);
     let turret = match v.turret {
         None => "无".into(),
         Some(0) => "默认".into(),
@@ -911,7 +918,7 @@ fn render(c: &mut Canvas, v: &Viewer, [w, h]: [i32; 2]) {
         .as_ref()
         .is_some_and(|m| m.turret_numbers().count() > 1);
     c.button(
-        [x + 77, 147, width - 77, 30],
+        [x + 77, row(147, 101), width - 77, 30],
         if multi { TURRET } else { 0 },
         &if multi {
             format!("{turret}    ▾")
@@ -920,7 +927,7 @@ fn render(c: &mut Canvas, v: &Viewer, [w, h]: [i32; 2]) {
         },
         false,
     );
-    c.label([x, 188, 64, 27], "阵营色", MUTED, 1, DT_LEFT);
+    c.label([x, row(188, 135), 64, 27], "阵营色", MUTED, 1, DT_LEFT);
     let count = v.model.as_ref().map_or(0, VoxelPreview::color_count);
     let swatches = count.min(6);
     let start = v
@@ -930,7 +937,7 @@ fn render(c: &mut Canvas, v: &Viewer, [w, h]: [i32; 2]) {
     for k in start..start + swatches {
         if let Some(col) = v.model.as_ref().and_then(|m| m.swatch(k as u8)) {
             let l = x + 67 + (k - start) as i32 * 25;
-            let b = [l, 190, 22, 22];
+            let b = [l, row(190, 137), 22, 22];
             c.round(
                 b,
                 11,
@@ -940,20 +947,22 @@ fn render(c: &mut Canvas, v: &Viewer, [w, h]: [i32; 2]) {
                     PANEL
                 },
             );
-            c.round([l + 2, 192, 18, 18], 9, PANEL);
-            c.round([l + 4, 194, 14, 14], 7, col);
+            c.round([l + 2, row(192, 139), 18, 18], 9, PANEL);
+            c.round([l + 4, row(194, 141), 14, 14], 7, col);
             c.hits.push((b, PICK + k as u16));
         }
     }
     if count > 0 {
-        c.button([x + 221, 189, 31, 24], HOUSE_COLOR, "···", false);
+        c.button([x + 221, row(189, 136), 31, 24], HOUSE_COLOR, "···", false);
     } else {
-        c.label([x + 77, 188, 160, 27], "原始调色板", MUTED, 1, DT_LEFT);
+        c.label([x + 77, row(188, 135), 160, 27], "原始调色板", MUTED, 1, DT_LEFT);
     }
-    c.fill([x, 225, width, 1], LINE);
-    c.label([x, 234, width, 30], "环境与光照", TEXT, 2, DT_LEFT);
+    if !compact {
+        c.fill([x, 225, width, 1], LINE);
+        c.label([x, 234, width, 30], "环境与光照", TEXT, 2, DT_LEFT);
+    }
     c.segments(
-        [x, 269, width, 36],
+        [x, row(269, 165), width, 36],
         TIME,
         &["白天", "黄昏", "夜晚"],
         TIME + MAP_TIMES

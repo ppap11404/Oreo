@@ -56,7 +56,7 @@ pub struct VxlPoseFrameCache {
     /// retained image-load attempts, unlike the rules type keys in `models`.
     image_models: BTreeMap<String, ImageModel>,
     /// Stable images in an explicit raster style, with their pool bytes.
-    stable_styles: HashMap<(UnitSpriteKey, bool), Option<(UnitSpriteEntry, u32)>>,
+    stable_styles: HashMap<(UnitSpriteKey, bool, bool), Option<(UnitSpriteEntry, u32)>>,
     /// Stable native depth programs use the same immutable models and VPL
     /// as the pose pages. The loader resets them together on asset changes.
     buffered_bodies: BufferedBodies,
@@ -480,7 +480,9 @@ impl VxlPoseFrameCache {
         key: &UnitSpriteKey,
         depth_tested: bool,
     ) -> Option<(UnitSpriteEntry, u32)> {
-        let style_key = (key.clone(), depth_tested);
+        // A retained native style can predate enabling the surface preset.
+        // Keep at most one copy of each sampling mode across toggles.
+        let style_key = (key.clone(), depth_tested, self.hd.voxels);
         if let Some(image) = self.stable_styles.get(&style_key) {
             return *image;
         }

@@ -51,7 +51,7 @@ use studio::*;
 
 const BASE_DPI: u32 = 96;
 const INITIAL_SIZE: [i32; 2] = [1180, 798];
-const MINIMUM_SIZE: [i32; 2] = [850, 656];
+const MINIMUM_SIZE: [i32; 2] = [850, 500];
 const MAP_TIMES: [(MapTime, &str, &str); 3] = [
     (MapTime::Day, "白天", "day"),
     (MapTime::Dusk, "黄昏", "dusk"),
