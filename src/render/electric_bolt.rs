@@ -48,6 +48,8 @@ pub(crate) struct ElectricBoltDraw {
     pub phase: i32,
     pub alternate_color: bool,
     pub draw_as_laser: bool,
+    pub random_range: u16,
+    pub segment_length: u16,
     /// Ares `Bolt.Color1..3` (EBolt_Draw_Colors, Ares.dll 100561F0, hook
     /// 0x4C1F33), packed by PackBoltColor 100560D0 with the surface's shifts
     /// and returned by the colour 1/2/3 hooks (10056190 at 0x4C24BE, 100561B0
@@ -64,6 +66,88 @@ struct Piece {
     length: i32,
     displacement: i32,
     z_adjust: [i32; 2],
+}
+
+/// A shared join for adjacent rendered segments. Coordinates are logical
+/// screen pixels before camera zoom, with the original depth for each strand.
+#[derive(Clone, Copy)]
+struct Knot {
+    point: [i32; 2],
+    z: i32,
+}
+
+type Join = [Knot; 3];
+
+fn distance(a: Knot, b: Knot) -> f64 {
+    let dx = f64::from(b.point[0]) - f64::from(a.point[0]);
+    let dy = f64::from(b.point[1]) - f64::from(a.point[1]);
+    dx.hypot(dy)
+}
+
+fn interpolate(a: Join, b: Join, t: f64) -> Join {
+    let mix = |x, y| (f64::from(x) + (f64::from(y) - f64::from(x)) * t).round() as i32;
+    std::array::from_fn(|i| Knot {
+        point: std::array::from_fn(|j| mix(a[i].point[j], b[i].point[j])),
+        z: mix(a[i].z, b[i].z),
+    })
+}
+
+/// Keep the sampled bolt's overall course. Respace joins by arc length on
+/// the center strand and use the same interpolation on the two side strands.
+fn spaced_joins(path: &[Join], spacing: u16) -> Vec<Join> {
+    let length: f64 = path.windows(2).map(|p| distance(p[0][0], p[1][0])).sum();
+    // Match the native subdivision stack's maximum of 256 pieces.
+    let count = (length / f64::from(spacing)).round().clamp(1., 256.) as usize;
+    let mut result = Vec::with_capacity(count + 1);
+    result.push(path[0]);
+    let mut start = 0.;
+    for pair in path.windows(2) {
+        let span = distance(pair[0][0], pair[1][0]);
+        if span == 0. {
+            continue;
+        }
+        while result.len() < count {
+            let target = length * result.len() as f64 / count as f64;
+            if target > start + span {
+                break;
+            }
+            result.push(interpolate(pair[0], pair[1], (target - start) / span));
+        }
+        start += span;
+    }
+    result.push(*path.last().unwrap());
+    result
+}
+
+/// Scale only the perpendicular component of each local turn, never the
+/// whole bolt's displacement from its endpoints. Always use the original
+/// neighbors so one enlarged turn cannot propagate down the path.
+fn local_turn(prev: Knot, mut here: Knot, next: Knot, percent: u16) -> Knot {
+    let [ax, ay] = prev.point.map(f64::from);
+    let [bx, by] = next.point.map(f64::from);
+    let [x, y] = here.point.map(f64::from);
+    let (nx, ny) = (ay - by, bx - ax);
+    let norm_sq = nx * nx + ny * ny;
+    if norm_sq > 0. {
+        let scale = (f64::from(percent) - 100.) / 100.;
+        let delta = ((x - ax) * nx + (y - ay) * ny) * scale / norm_sq;
+        here.point = [
+            (x + delta * nx).round() as i32,
+            (y + delta * ny).round() as i32,
+        ];
+    }
+    here
+}
+
+fn emit_turns(path: &[Join], percent: u16, mut emit: impl FnMut(Join, Join)) {
+    let mut last = path[0];
+    for triple in path.windows(3) {
+        let join =
+            std::array::from_fn(|i| local_turn(triple[0][i], triple[1][i], triple[2][i], percent));
+        emit(last, join);
+        last = join;
+    }
+    emit(last, *path.last().unwrap());
 }
 
 impl ElectricBoltDraw {
@@ -134,6 +218,45 @@ impl ElectricBoltDraw {
         let halo = match strand_blends[0] {
             SurfaceLineBlend::AddAtPixel(rgb) => Some(rgb.map(|channel| channel / 4)),
             _ => None,
+        };
+        // Always consume exactly the original subdivision requests, even if
+        // the renderer later changes the number of segments. The untuned
+        // path still streams directly, without allocating a vertex buffer.
+        let tuned = self.random_range != 100 || self.segment_length != 0;
+        let mut path = Vec::new();
+        let join = |points: [[i32; 3]; 3], z: i32| {
+            points.map(|p| Knot {
+                point: project(p),
+                z: z.wrapping_sub(adjust_for_z_standard(p[2])).wrapping_sub(2),
+            })
+        };
+        let mut draw_segment = |a: Join, b: Join| {
+            // 4C2512,4C2627,4C270D: both outer strands precede the center.
+            for strand in [1, 2, 0] {
+                let line = SurfaceLine {
+                    from: a[strand].point,
+                    to: b[strand].point,
+                    z_adjust: [a[strand].z, b[strand].z],
+                    blend: strand_blends[strand],
+                };
+                // Add a dim row on either side of the center strand. All rows
+                // share the bolt lifetime and the ordered laser pixel compositor.
+                if let (0, Some(rgb)) = (strand, halo)
+                    && line.from != line.to
+                {
+                    let dx = line.from[0].abs_diff(line.to[0]);
+                    let dy = line.from[1].abs_diff(line.to[1]);
+                    let axis = usize::from(dx >= dy);
+                    for step in [-1, 1] {
+                        let mut flank = line;
+                        flank.from[axis] = flank.from[axis].wrapping_add(step);
+                        flank.to[axis] = flank.to[axis].wrapping_add(step);
+                        flank.blend = SurfaceLineBlend::AddAtPixel(rgb);
+                        emit(flank);
+                    }
+                }
+                emit(line);
+            }
         };
         loop {
             while current.length > 64 && depth < pending.len() {
@@ -213,40 +336,15 @@ impl ElectricBoltDraw {
                 current.to = middle;
                 current.z_adjust[1] = middle_z;
             }
-            // 4C2512,4C2627,4C270D: both outer strands precede the center.
-            for strand in [1, 2, 0] {
-                let from = current.from[strand];
-                let to = current.to[strand];
-                let line = SurfaceLine {
-                    from: project(from),
-                    to: project(to),
-                    z_adjust: [
-                        current.z_adjust[0]
-                            .wrapping_sub(adjust_for_z_standard(from[2]))
-                            .wrapping_sub(2),
-                        current.z_adjust[1]
-                            .wrapping_sub(adjust_for_z_standard(to[2]))
-                            .wrapping_sub(2),
-                    ],
-                    blend: strand_blends[strand],
-                };
-                // Add a dim row on either side of the center strand. All rows
-                // share the bolt lifetime and the ordered laser pixel compositor.
-                if let (0, Some(rgb)) = (strand, halo)
-                    && line.from != line.to
-                {
-                    let dx = line.from[0].abs_diff(line.to[0]);
-                    let dy = line.from[1].abs_diff(line.to[1]);
-                    let axis = usize::from(dx >= dy);
-                    for step in [-1, 1] {
-                        let mut flank = line;
-                        flank.from[axis] = flank.from[axis].wrapping_add(step);
-                        flank.to[axis] = flank.to[axis].wrapping_add(step);
-                        flank.blend = SurfaceLineBlend::AddAtPixel(rgb);
-                        emit(flank);
-                    }
+            let a = join(current.from, current.z_adjust[0]);
+            let b = join(current.to, current.z_adjust[1]);
+            if tuned {
+                if path.is_empty() {
+                    path.push(a);
                 }
-                emit(line);
+                path.push(b);
+            } else {
+                draw_segment(a, b);
             }
             if depth == 0 {
                 break;
@@ -254,6 +352,55 @@ impl ElectricBoltDraw {
             depth -= 1;
             current = pending[depth];
         }
+        if tuned {
+            if self.segment_length != 0 {
+                path = spaced_joins(&path, self.segment_length);
+            }
+            emit_turns(&path, self.random_range, draw_segment);
+        }
         true
+    }
+}
+
+#[cfg(all(test, tests_render_s_z))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn local_turn_only_moves_transversely_and_preserves_depth() {
+        let knot = |x, y| Knot {
+            point: [x, y],
+            z: 42,
+        };
+        let turn = |percent| local_turn(knot(2, 3), knot(7, 7), knot(14, 3), percent);
+        assert_eq!(turn(100).point, [7, 7]);
+        assert_eq!(turn(150).point, [7, 9]);
+        assert_eq!(turn(0).point, [7, 3]);
+        assert_eq!(turn(150).z, 42);
+        assert_eq!(
+            local_turn(knot(0, 0), knot(4, 6), knot(8, 12), 300).point,
+            [4, 6]
+        );
+    }
+
+    #[test]
+    fn spacing_follows_path_length_and_preserves_branch_joins() {
+        let path = [[0, 0], [0, 0], [30, 0], [30, 30]].map(|[x, y]| {
+            std::array::from_fn(|i| Knot {
+                point: [x + i as i32, y],
+                z: x + y,
+            })
+        });
+        let spaced = spaced_joins(&path, 10);
+        assert_eq!(spaced.len(), 7);
+        assert_eq!(spaced[3][0].point, [30, 0]);
+        for (k, join) in spaced.iter().enumerate() {
+            assert_eq!(join[2].point[0], join[0].point[0] + 2);
+            assert_eq!(join[2].z, k as i32 * 10);
+        }
+        let mut joins = Vec::new();
+        emit_turns(&spaced, 130, |a, b| joins.push((a[0].point, b[0].point)));
+        assert_eq!(joins.len(), 6);
+        assert!(joins.windows(2).all(|v| v[0].1 == v[1].0));
     }
 }

@@ -129,6 +129,8 @@ impl ElectricBolts {
                     phase: bolt.phase,
                     alternate_color: bolt.birth.alternate_color,
                     draw_as_laser: bolt.birth.draw_as_laser,
+                    random_range: bolt.birth.random_range,
+                    segment_length: bolt.birth.segment_length,
                     colors: bolt.birth.colors,
                 };
                 // EBoltMgr::UpdateAndDrawAll @ 0x004C2830 calls Draw4C1F20

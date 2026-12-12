@@ -162,6 +162,8 @@ fn visit_lines(row: &Value, index: usize) -> (Vec<SurfaceLine>, Vec<bool>, Vec<u
                 phase: integer(&bolt["phase"]),
                 alternate_color: bolt["alternate"].as_bool().unwrap(),
                 draw_as_laser: false,
+                random_range: 100,
+                segment_length: 0,
                 colors: [None; 3],
             };
             let admitted = draw.lines(
@@ -177,6 +179,86 @@ fn visit_lines(row: &Value, index: usize) -> (Vec<SurfaceLine>, Vec<bool>, Vec<u
         }
     }
     (lines, accepted, drawn, main.native_state_hex())
+}
+
+#[test]
+fn bolt_random_range_ini_defaults_units_and_limits() {
+    use crate::rules::ini_parser::IniSection;
+    use crate::rules::weapon_type::WeaponType;
+
+    let read = |laser, value: Option<&str>| {
+        let mut section = IniSection::new("BoltProbe".into());
+        section.set("DrawBoltAsLaser", if laser { "yes" } else { "no" });
+        if let Some(value) = value {
+            section.set("Bolt.RandomRange", value);
+        }
+        WeaponType::from_ini_section("BoltProbe", &section).bolt_random_range
+    };
+    let mut section = IniSection::new("BoltProbe".into());
+    let spacing = |s: &IniSection| WeaponType::from_ini_section("BoltProbe", s).bolt_segment_length;
+    assert_eq!(spacing(&section), 0);
+    section.set("DrawBoltAsLaser", "yes");
+    assert_eq!(spacing(&section), 14);
+    section.set("Bolt.SegmentLength", "22");
+    assert_eq!(spacing(&section), 22);
+    section.set("Bolt.SegmentLength", "0");
+    assert_eq!(spacing(&section), 0);
+    assert_eq!(read(false, None), 100);
+    assert_eq!(read(true, None), 130);
+    assert_eq!(read(true, Some("100%")), 100);
+    assert_eq!(read(false, Some("130%")), 130);
+    assert_eq!(read(true, Some("1.5")), 150);
+    assert_eq!(read(true, Some("0%")), 0);
+    assert_eq!(read(true, Some("400%")), 300);
+    for invalid in ["-0.2", "bad", "NaN", "inf"] {
+        assert_eq!(read(true, Some(invalid)), 130);
+    }
+}
+
+#[test]
+fn bolt_random_range_changes_bends_without_moving_ends_or_advancing_main() {
+    let input = serde_json::json!({ "camera": [0, 0], "clip": [-10000, -10000, 20000, 20000] });
+    let render = |random_range, segment_length, draw_as_laser| {
+        let main: MainRng = SimRng::from_native_state_hex_for_test(
+            native()["draw_cases"][0]["visits"][0]["rng_before"]["main"]
+                .as_str()
+                .unwrap(),
+        )
+        .into();
+        let draw = ElectricBoltDraw {
+            from: ProjectileCoord::new(16128, 16128, 1566),
+            to: ProjectileCoord::new(16768, 18048, 0),
+            z_adjust: 0,
+            phase: 4,
+            alternate_color: false,
+            draw_as_laser,
+            random_range,
+            segment_length,
+            colors: [None; 3],
+        };
+        let mut lines = Vec::new();
+        assert!(draw.lines(viewport(&input), palette(), &mut main.draws(), |line| {
+            lines.push((line.from, line.to));
+        }));
+        (lines, main.native_state_hex())
+    };
+    for laser in [false, true] {
+        let (original, state) = render(100, 0, laser);
+        let (short, next) = render(130, 8, laser);
+        assert_eq!(next, state);
+        let (long, next) = render(130, 22, laser);
+        assert_eq!(next, state);
+        assert!(short.len() > long.len());
+        assert_eq!(long.first().unwrap().0, original.first().unwrap().0);
+        assert_eq!(long.last().unwrap().1, original.last().unwrap().1);
+        for percent in [0, 130, 150, 300] {
+            let (changed, next) = render(percent, 0, laser);
+            assert_eq!(next, state);
+            assert_eq!(changed.first().unwrap().0, original.first().unwrap().0);
+            assert_eq!(changed.last().unwrap().1, original.last().unwrap().1);
+            assert_ne!(changed, original);
+        }
+    }
 }
 
 #[test]
@@ -479,6 +561,8 @@ fn ares_bolt_colors_replace_their_strand_palette_words() {
         phase: 0,
         alternate_color: false,
         draw_as_laser: false,
+        random_range: 100,
+        segment_length: 0,
         colors: [Some([255, 0, 0]), None, Some([0, 0, 255])],
     };
     let input = serde_json::json!({ "camera": [0, 0], "clip": [-10000, -10000, 20000, 20000] });

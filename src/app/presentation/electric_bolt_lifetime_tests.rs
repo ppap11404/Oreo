@@ -43,6 +43,8 @@ fn lifetime_bolt() -> (ElectricBoltBirth, SurfaceLineViewport, ElectricBoltPalet
         phase: int(&source["phase"]),
         alternate_color: source["alternate"].as_bool().unwrap(),
         draw_as_laser: false,
+        random_range: 100,
+        segment_length: 0,
         colors: [None; 3],
         owner: None,
     };
@@ -181,6 +183,8 @@ fn native_tactical_visits_own_lifetime_reverse_order_and_clear() {
                 phase: int(&birth["phase"]),
                 alternate_color: birth["alternate"].as_bool().unwrap(),
                 draw_as_laser: false,
+                random_range: 100,
+                segment_length: 0,
                 colors: [None; 3],
                 owner: None,
             });
@@ -325,6 +329,8 @@ fn accepted_bolt_composites_preserve_the_next_actual_bullet_identity() {
             phase: int(&birth["phase"]),
             alternate_color: birth["alternate"].as_bool().unwrap(),
             draw_as_laser: false,
+            random_range: 100,
+            segment_length: 0,
             colors: [None; 3],
             owner: None,
         });
@@ -415,6 +421,8 @@ fn a_unit_owns_one_bolt_whose_source_follows_it() {
         phase: 0,
         alternate_color: false,
         draw_as_laser: false,
+        random_range: 100,
+        segment_length: 0,
         colors: [None; 3],
         owner: Some(owner),
     };
