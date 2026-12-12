@@ -349,6 +349,15 @@ fn activate_button(state: &mut AppState, button: Button, rows: usize) {
     }
 }
 
+fn save_filter_edit(state: &mut AppState) {
+    if let (Some(effects), Some(config)) = (&state.renderer.reshade, state.config.game_config())
+        && let Err(error) = effects.save_wgsl_values(config.paths.settings_dir())
+    {
+        state.diag.render_tuner.save_status = Some(false);
+        log::warn!("Could not remember WGSL parameters: {error:#}");
+    }
+}
+
 pub(crate) fn pointer(state: &mut AppState, button: Option<(MouseButton, ElementState)>) {
     let page = state.diag.render_tuner.page;
     let parameter_count = state.renderer.reshade.as_ref().map_or(0, |effects| effects.wgsl_parameters().len());
@@ -379,6 +388,7 @@ pub(crate) fn pointer(state: &mut AppState, button: Option<(MouseButton, Element
                     if page == Page::WgslSettings {
                         effects.reset_wgsl_parameters();
                         tuner.save_status = None;
+                        save_filter_edit(state);
                     } else if let Some(mut initial) = tuner.initial {
                         for &(_, _, _, field) in page.controls() {
                             *field(&mut effects.tuning) = *field(&mut initial);
@@ -395,9 +405,11 @@ pub(crate) fn pointer(state: &mut AppState, button: Option<(MouseButton, Element
             }
         }
         Some((MouseButton::Left, ElementState::Released)) => {
-            tuner.drag = None;
+            let edited = tuner.drag.take().is_some() && page == Page::WgslSettings;
             if let Some(button) = tuner.pressed.take().filter(|&button| layout.button(button).contains(x, y)) {
                 activate_button(state, button, layout.rows);
+            } else if edited {
+                save_filter_edit(state);
             }
         }
         _ => {}
