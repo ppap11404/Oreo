@@ -62,6 +62,7 @@ const CLIENT: &[&str] = &[
     "bin/extract-ini.rs",
     "bin/subtitle-preview.rs",
     "bin/telemetry-serve.rs",
+    "bin/vxl_studio.rs",
     "bin/vxl_viewer.rs",
     "bin/windows_viewer.rs",
     "entry.rs",
