@@ -3914,6 +3914,10 @@ fn finish_simulation_frame(
                 | LifecycleOutput::ClearRedraw { .. } => {}
             }
         }
+        let lasers = &mut state.match_state.match_presentation.lasers;
+        if !lasers.is_empty() && let Some(runtime) = state.match_state.sim_runtime.runtime() {
+            lasers.follow(runtime);
+        }
         // The sidebar's next membership pass reads the House pass's AddCameo
         // attempts from the frame: ask them before it is captured, also when
         // the next tick is lent with it.
