@@ -16,22 +16,21 @@ use vera20k::assets::asset_manager::AssetManager;
 use vera20k::rules::house_colors::DEFAULT_SCHEME_ENTRY;
 use vera20k::util::config::VoxelLightConfig;
 use windows_sys::Win32::{
-    Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
+    Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
     Graphics::Gdi::*,
     System::LibraryLoader::GetModuleHandleW,
     UI::{
-        Controls::{
-            Dialogs::{
-                CommDlgExtendedError, GetOpenFileNameW, GetSaveFileNameW, OFN_FILEMUSTEXIST,
-                OFN_NOCHANGEDIR, OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST, OPENFILENAMEW,
-            },
-            ICC_BAR_CLASSES, INITCOMMONCONTROLSEX, InitCommonControlsEx, TBM_SETPOS,
-            TBM_SETRANGEMAX, TBM_SETRANGEMIN, TBS_NOTICKS,
+        Controls::Dialogs::{
+            CommDlgExtendedError, GetOpenFileNameW, GetSaveFileNameW, OFN_FILEMUSTEXIST,
+            OFN_NOCHANGEDIR, OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST, OPENFILENAMEW,
         },
+        Controls::EM_SETLIMITTEXT,
         HiDpi::{
             DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForSystem, GetDpiForWindow,
-            SetProcessDpiAwarenessContext, SetThreadDpiAwarenessContext, SystemParametersInfoForDpi,
+            SetProcessDpiAwarenessContext, SetThreadDpiAwarenessContext,
+            SystemParametersInfoForDpi,
         },
+        Input::KeyboardAndMouse::{GetFocus, GetKeyState, ReleaseCapture, SetCapture, SetFocus},
         Shell::{DragAcceptFiles, DragFinish, DragQueryFileW, HDROP},
         WindowsAndMessaging::*,
     },
@@ -43,16 +42,16 @@ const PREVIOUS_FRAME: u16 = 103;
 const NEXT_FRAME: u16 = 104;
 const HOUSE_COLOR: u16 = 105;
 const NAME_BOX: u16 = 106;
-const MAP_TIME: u16 = 107;
 const RESET_LIGHT: u16 = 108;
 const TURRET: u16 = 109;
 const EXPORT_LIGHT: u16 = 113;
-const TBM_GETPOS: u32 = WM_USER;
+#[path = "vxl_studio.rs"]
+mod studio;
+use studio::*;
+
 const BASE_DPI: u32 = 96;
-const INITIAL_SIZE: [i32; 2] = [1000, 690];
-const MINIMUM_SIZE: [i32; 2] = [750, 465];
-const PREVIEW_TOP: i32 = 112;
-const BACKGROUND: [u8; 3] = [30, 34, 41];
+const INITIAL_SIZE: [i32; 2] = [1180, 798];
+const MINIMUM_SIZE: [i32; 2] = [850, 656];
 const MAP_TIMES: [(MapTime, &str, &str); 3] = [
     (MapTime::Day, "白天", "day"),
     (MapTime::Dusk, "黄昏", "dusk"),
@@ -65,7 +64,6 @@ struct LightSlider {
     unit: &'static str,
     min: i16,
     max: i16,
-    x: i32,
 }
 
 const LIGHT_SLIDERS: [LightSlider; 3] = [
@@ -75,7 +73,6 @@ const LIGHT_SLIDERS: [LightSlider; 3] = [
         unit: "%",
         min: *VoxelLightConfig::INTENSITY.start(),
         max: *VoxelLightConfig::INTENSITY.end(),
-        x: 137,
     },
     LightSlider {
         id: 111,
@@ -83,7 +80,6 @@ const LIGHT_SLIDERS: [LightSlider; 3] = [
         unit: "°",
         min: *VoxelLightConfig::AZIMUTH.start(),
         max: *VoxelLightConfig::AZIMUTH.end(),
-        x: 289,
     },
     LightSlider {
         id: 112,
@@ -91,7 +87,6 @@ const LIGHT_SLIDERS: [LightSlider; 3] = [
         unit: "°",
         min: *VoxelLightConfig::ELEVATION.start(),
         max: *VoxelLightConfig::ELEVATION.end(),
-        x: 441,
     },
 ];
 
@@ -102,7 +97,7 @@ fn dpi_pixels(value: i32, dpi: u32) -> i32 {
 
 struct ViewerControl {
     window: HWND,
-    bounds: [i32; 4],
+    id: u16,
 }
 
 struct ViewerWindow {
@@ -147,16 +142,6 @@ impl ViewerWindow {
             let old_font = self.font.replace(font);
             if let Some(controls) = self.controls.get() {
                 for control in controls {
-                    let [x, y, width, height] = control.bounds.map(|value| dpi_pixels(value, dpi));
-                    SetWindowPos(
-                        control.window,
-                        null_mut(),
-                        x,
-                        y,
-                        width,
-                        height,
-                        SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW,
-                    );
                     SendMessageW(control.window, WM_SETFONT, self.font() as WPARAM, 0);
                 }
             }
@@ -197,39 +182,14 @@ pub(super) fn show_error(message: &str) {
     }
 }
 
-struct Face {
-    width: i32,
-    height: i32,
-    origin: [i32; 2],
-    bgrx: Vec<u8>,
-}
-
-impl From<FacingImage> for Face {
-    fn from(facing: FacingImage) -> Self {
-        let background = BACKGROUND;
-        let mut bgrx = facing.image.data;
-        for pixel in bgrx.chunks_exact_mut(4) {
-            if pixel[3] == 0 {
-                pixel[..3].copy_from_slice(&background);
-            }
-            pixel.swap(0, 2);
-            pixel[3] = 0;
-        }
-        Self {
-            width: facing.image.w as i32,
-            height: facing.image.h as i32,
-            origin: facing.origin,
-            bgrx,
-        }
-    }
-}
-
 #[derive(Default)]
 struct Viewer {
     assets: Option<AssetManager>,
     name_box: HWND,
     model: Option<VoxelPreview>,
-    faces: Vec<Face>,
+    faces: Vec<FacingImage>,
+    detail: Vec<FacingImage>,
+    studio: Studio,
     frame: u32,
     frame_count: u32,
     turret: Option<u8>,
@@ -262,13 +222,22 @@ impl Viewer {
             (model.color_count() > DEFAULT_SCHEME_ENTRY).then_some(DEFAULT_SCHEME_ENTRY as u8);
         let turret = model.default_turret();
         let frame_count = model.frame_count(turret)?;
-        let faces = model.render(0, house, self.lighting, turret)?;
+        let (faces, detail) = model.render_views(0, house, self.lighting, turret, true)?;
+        if !self.name_box.is_null() {
+            // SAFETY: the input belongs to this viewer on the current thread.
+            unsafe {
+                SetWindowTextW(self.name_box, wide(&model.name).as_ptr());
+            }
+        }
         self.model = Some(model);
         self.frame = 0;
         self.frame_count = frame_count;
         self.turret = turret;
         self.house = house;
-        self.faces = faces.into_iter().map(Face::from).collect();
+        self.faces = faces;
+        self.detail = detail;
+        self.studio.zoom = 0.0;
+        self.studio.play = false;
         self.refresh_status();
         Ok(())
     }
@@ -307,27 +276,16 @@ impl Viewer {
     }
 
     fn update_pose(&mut self, key: u16) -> Result<()> {
-        let Some(model) = &self.model else {
+        if self.model.is_none() {
             return Ok(());
-        };
+        }
         let frame = match key {
             PREVIOUS_FRAME if self.frame == 0 => self.frame_count - 1,
             PREVIOUS_FRAME => self.frame - 1,
             NEXT_FRAME => (self.frame + 1) % self.frame_count,
             _ => self.frame,
         };
-        let house = if key == HOUSE_COLOR && model.color_count() > 0 {
-            match self.house {
-                Some(index) if usize::from(index) + 1 < model.color_count().min(256) => {
-                    Some(index + 1)
-                }
-                Some(_) => None,
-                None => Some(0),
-            }
-        } else {
-            self.house
-        };
-        self.apply_pose(frame, house, self.turret)
+        self.apply_pose(frame, self.house, self.turret)
     }
 
     fn apply_pose(&mut self, frame: u32, house: Option<u8>, turret: Option<u8>) -> Result<()> {
@@ -336,11 +294,8 @@ impl Viewer {
         };
         let frame_count = model.frame_count(turret)?;
         let frame = frame % frame_count;
-        self.faces = model
-            .render(frame, house, self.lighting, turret)?
-            .into_iter()
-            .map(Face::from)
-            .collect();
+        (self.faces, self.detail) =
+            model.render_views(frame, house, self.lighting, turret, true)?;
         self.frame = frame;
         self.frame_count = frame_count;
         self.turret = turret;
@@ -412,289 +367,9 @@ fn export_lighting(window: HWND, lighting: PreviewLighting) -> Result<Option<Pat
         .position(|&c| c == 0)
         .context("导出文件名过长")?;
     let path = PathBuf::from(OsString::from_wide(&file[..count]));
-    std::fs::write(&path, lighting.light_config().to_toml())
+    std::fs::write(&path, lighting.to_toml())
         .with_context(|| format!("写入 {}", path.display()))?;
     Ok(Some(path))
-}
-
-fn paint(window: HWND, viewer: &Viewer, dpi: u32, font: HFONT) {
-    let px = |value| dpi_pixels(value, dpi);
-    // SAFETY: a WM_PAINT call owns the paint DC until EndPaint. GDI pointers
-    // below all describe initialized buffers that remain live through the call.
-    unsafe {
-        let mut paint = PAINTSTRUCT::default();
-        let dc = BeginPaint(window, &mut paint);
-        if dc.is_null() {
-            return;
-        }
-        let mut bounds = RECT::default();
-        GetClientRect(window, &mut bounds);
-        SetDCBrushColor(dc, color([22, 25, 30]));
-        let brush = GetStockObject(DC_BRUSH);
-        FillRect(dc, &bounds, brush.cast());
-        let old_font = SelectObject(dc, font);
-        SetBkMode(dc, TRANSPARENT as i32);
-        SetTextColor(dc, color([232, 235, 241]));
-        SetStretchBltMode(dc, COLORONCOLOR);
-        let text = |value: &str, mut rect: RECT, flags| {
-            DrawTextW(dc, wide(value).as_ptr(), -1, &mut rect, flags);
-        };
-
-        let preview_top = px(PREVIEW_TOP);
-        let usable_width = (bounds.right - px(16)).max(4);
-        let usable_height = (bounds.bottom - preview_top - px(44)).max(2);
-        if viewer.faces.is_empty() {
-            text(
-                "打开或拖入 .vxl 文件，也可以输入游戏档案中的素材名。",
-                RECT {
-                    left: px(20),
-                    top: preview_top,
-                    right: bounds.right - px(20),
-                    bottom: bounds.bottom - px(42),
-                },
-                DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
-            );
-        } else {
-            let min_x = viewer
-                .faces
-                .iter()
-                .map(|face| face.origin[0])
-                .min()
-                .unwrap_or(0);
-            let min_y = viewer
-                .faces
-                .iter()
-                .map(|face| face.origin[1])
-                .min()
-                .unwrap_or(0);
-            let width = viewer
-                .faces
-                .iter()
-                .map(|face| face.origin[0] + face.width)
-                .max()
-                .unwrap_or(1)
-                - min_x;
-            let height = viewer
-                .faces
-                .iter()
-                .map(|face| face.origin[1] + face.height)
-                .max()
-                .unwrap_or(1)
-                - min_y;
-            let fit = ((usable_width / 4 - px(28)).max(1) as f32 / width.max(1) as f32)
-                .min((usable_height / 2 - px(35)).max(1) as f32 / height.max(1) as f32);
-            let scale = if fit >= 1.0 {
-                fit.floor().min(8.0)
-            } else {
-                fit
-            };
-            for (index, (face, (_, label))) in viewer.faces.iter().zip(FACINGS).enumerate() {
-                let col = (index % 4) as i32;
-                let row = (index / 4) as i32;
-                let left = px(8) + usable_width * col / 4;
-                let right = px(8) + usable_width * (col + 1) / 4 - px(5);
-                let top = preview_top + usable_height * row / 2;
-                let bottom = preview_top + usable_height * (row + 1) / 2 - px(5);
-                let tile = RECT {
-                    left,
-                    top,
-                    right,
-                    bottom,
-                };
-                SetDCBrushColor(dc, color(BACKGROUND));
-                FillRect(dc, &tile, brush.cast());
-                text(
-                    label,
-                    RECT {
-                        bottom: top + px(25),
-                        ..tile
-                    },
-                    DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-                );
-                let x = (left + right - (width as f32 * scale).round() as i32) / 2
-                    + ((face.origin[0] - min_x) as f32 * scale).round() as i32;
-                let y = (top + px(24) + bottom - (height as f32 * scale).round() as i32) / 2
-                    + ((face.origin[1] - min_y) as f32 * scale).round() as i32;
-                let bmi = BITMAPINFO {
-                    bmiHeader: BITMAPINFOHEADER {
-                        biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                        biWidth: face.width,
-                        biHeight: -face.height,
-                        biPlanes: 1,
-                        biBitCount: 32,
-                        biCompression: BI_RGB,
-                        ..Default::default()
-                    },
-                    ..Default::default()
-                };
-                StretchDIBits(
-                    dc,
-                    x,
-                    y,
-                    (face.width as f32 * scale).round().max(1.0) as i32,
-                    (face.height as f32 * scale).round().max(1.0) as i32,
-                    0,
-                    0,
-                    face.width,
-                    face.height,
-                    face.bgrx.as_ptr().cast(),
-                    &bmi,
-                    DIB_RGB_COLORS,
-                    SRCCOPY,
-                );
-            }
-        }
-        text(
-            &viewer.status,
-            RECT {
-                left: px(12),
-                top: bounds.bottom - px(35),
-                right: bounds.right - px(12),
-                bottom: bounds.bottom - px(6),
-            },
-            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
-        );
-        if !old_font.is_null() {
-            SelectObject(dc, old_font);
-        }
-        EndPaint(window, &paint);
-    }
-}
-
-fn control_lighting(window: HWND) -> PreviewLighting {
-    // SAFETY: control IDs belong to this viewer window.
-    unsafe {
-        let selected = SendDlgItemMessageW(window, i32::from(MAP_TIME), CB_GETCURSEL, 0, 0);
-        let [intensity, azimuth, elevation] = LIGHT_SLIDERS.each_ref().map(|slider| {
-            SendDlgItemMessageW(window, i32::from(slider.id), TBM_GETPOS, 0, 0) as i16
-        });
-        PreviewLighting {
-            map: MAP_TIMES
-                .get(selected as usize)
-                .map_or(MapTime::Day, |item| item.0),
-            intensity: intensity as u16,
-            azimuth,
-            elevation,
-        }
-    }
-}
-
-fn show_lighting(window: HWND, lighting: PreviewLighting) {
-    let values = [
-        lighting.intensity as i16,
-        lighting.azimuth,
-        lighting.elevation,
-    ];
-    let selected = MAP_TIMES
-        .iter()
-        .position(|item| item.0 == lighting.map)
-        .unwrap_or(0);
-    let selection_changed = control_lighting(window) != lighting;
-    // SAFETY: control IDs belong to this viewer window. The strings passed to
-    // SetWindowTextW are copied during the call.
-    unsafe {
-        if selection_changed {
-            SendDlgItemMessageW(window, i32::from(MAP_TIME), CB_SETCURSEL, selected, 0);
-        }
-        for (slider, value) in LIGHT_SLIDERS.iter().zip(values) {
-            if selection_changed {
-                SendDlgItemMessageW(
-                    window,
-                    i32::from(slider.id),
-                    TBM_SETPOS,
-                    1,
-                    isize::from(value),
-                );
-            }
-            let label = GetDlgItem(window, i32::from(slider.id) + 10);
-            let text = wide(format!("{}  {value}{}", slider.caption, slider.unit));
-            SetWindowTextW(label, text.as_ptr());
-        }
-    }
-}
-
-fn update_lighting(window: HWND, viewer: &mut Viewer, lighting: PreviewLighting) -> Result<()> {
-    let result = viewer.set_lighting(lighting);
-    show_lighting(window, viewer.lighting);
-    result
-}
-
-fn show_turrets(window: HWND, viewer: &Viewer) {
-    // SAFETY: the combo box belongs to this window and copies each label.
-    unsafe {
-        let combo = GetDlgItem(window, i32::from(TURRET));
-        SendMessageW(combo, CB_RESETCONTENT, 0, 0);
-        let mut selection = None;
-        let numbers = viewer.model.iter().flat_map(VoxelPreview::turret_numbers);
-        for (row, number) in numbers.enumerate() {
-            let label = if number == 0 {
-                "默认".to_owned()
-            } else {
-                number.to_string()
-            };
-            SendMessageW(combo, CB_ADDSTRING, 0, wide(label).as_ptr() as LPARAM);
-            if viewer.turret == Some(number) {
-                selection = Some(row);
-            }
-        }
-        if SendMessageW(combo, CB_GETCOUNT, 0, 0) == 0 {
-            SendMessageW(combo, CB_ADDSTRING, 0, wide("无").as_ptr() as LPARAM);
-            selection = Some(0);
-        }
-        SendMessageW(combo, CB_SETCURSEL, selection.unwrap_or(usize::MAX), 0);
-    }
-}
-
-fn command(window: HWND, viewer: &mut Viewer, id: u16, notification: u32) {
-    let result = match id {
-        OPEN_FILE => {
-            let Some(path) = chooser(window) else {
-                return;
-            };
-            viewer.load(Some(&path), "")
-        }
-        OPEN_ARCHIVE => {
-            let mut name = [0u16; 256];
-            // SAFETY: the edit belongs to this window and the buffer has the passed length.
-            let len =
-                unsafe { GetWindowTextW(viewer.name_box, name.as_mut_ptr(), name.len() as i32) };
-            viewer.load(None, &String::from_utf16_lossy(&name[..len as usize]))
-        }
-        PREVIOUS_FRAME | NEXT_FRAME | HOUSE_COLOR => viewer.update_pose(id),
-        TURRET if notification == CBN_SELCHANGE => {
-            // SAFETY: the combo box belongs to this viewer window.
-            let selected =
-                unsafe { SendDlgItemMessageW(window, i32::from(TURRET), CB_GETCURSEL, 0, 0) };
-            match viewer.model.as_ref().and_then(|model| {
-                usize::try_from(selected)
-                    .ok()
-                    .and_then(|row| model.turret_numbers().nth(row))
-            }) {
-                Some(number) => viewer.apply_pose(viewer.frame, viewer.house, Some(number)),
-                None => Ok(()),
-            }
-        }
-        MAP_TIME if notification == CBN_SELCHANGE => {
-            update_lighting(window, viewer, control_lighting(window))
-        }
-        RESET_LIGHT => update_lighting(window, viewer, PreviewLighting::default()),
-        EXPORT_LIGHT => export_lighting(window, viewer.lighting).map(|saved| {
-            if let Some(path) = saved {
-                viewer.status = format!("已导出光照配置  |  {}", path.display());
-            }
-        }),
-        _ => return,
-    };
-    if matches!(id, OPEN_FILE | OPEN_ARCHIVE) || (id == TURRET && result.is_err()) {
-        show_turrets(window, viewer);
-    }
-    if let Err(error) = result {
-        viewer.status = format!("{error:#}");
-    }
-    // SAFETY: window is the HWND supplied by the current Windows callback.
-    unsafe {
-        InvalidateRect(window, null(), 0);
-    }
 }
 
 unsafe extern "system" fn wnd_proc(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -710,12 +385,15 @@ unsafe extern "system" fn wnd_proc(window: HWND, message: u32, w: WPARAM, l: LPA
             PostQuitMessage(0);
             return 0;
         }
-        if message == WM_CTLCOLORSTATIC {
+        if message == WM_CTLCOLOREDIT {
             let dc = w as HDC;
-            SetTextColor(dc, color([232, 235, 241]));
-            SetBkMode(dc, TRANSPARENT as i32);
-            SetDCBrushColor(dc, color([22, 25, 30]));
+            SetTextColor(dc, color([237, 241, 245]));
+            SetBkColor(dc, color(INPUT));
+            SetDCBrushColor(dc, color(INPUT));
             return GetStockObject(DC_BRUSH) as LRESULT;
+        }
+        if message == WM_ERASEBKGND {
+            return 1;
         }
         let state = GetWindowLongPtrW(window, GWLP_USERDATA) as *const ViewerWindow;
         let Some(state) = state.as_ref() else {
@@ -745,7 +423,8 @@ unsafe extern "system" fn wnd_proc(window: HWND, message: u32, w: WPARAM, l: LPA
                 }
             }
         }
-        if matches!(message, WM_DPICHANGED | WM_EXITSIZEMOVE) {
+        if matches!(message, WM_SIZE | WM_DPICHANGED | WM_EXITSIZEMOVE) {
+            layout_controls(window, state);
             RedrawWindow(
                 window,
                 null(),
@@ -759,13 +438,26 @@ unsafe extern "system" fn wnd_proc(window: HWND, message: u32, w: WPARAM, l: LPA
             return DefWindowProcW(window, message, w, l);
         };
         match message {
-            WM_PAINT => paint(window, &viewer, state.dpi.get(), state.font()),
-            WM_COMMAND => command(window, &mut viewer, w as u16, (w >> 16) as u32),
-            WM_HSCROLL if l != 0 => {
-                if let Err(error) = update_lighting(window, &mut viewer, control_lighting(window)) {
-                    viewer.status = format!("{error:#}");
+            WM_PAINT | WM_PRINTCLIENT => paint(window, &mut viewer, state, message, w),
+            WM_COMMAND => {
+                let id = w as u16;
+                let event = (w >> 16) as u32;
+                if (120..123).contains(&id) && event == EN_KILLFOCUS {
+                    commit_number(window, &mut viewer, id);
+                } else if event == 0 && !(120..123).contains(&id) {
+                    action(window, &mut viewer, id);
                 }
-                InvalidateRect(window, null(), 0);
+            }
+            WM_LBUTTONDOWN | WM_MOUSEMOVE | WM_LBUTTONUP | WM_MOUSEWHEEL | WM_CAPTURECHANGED => {
+                pointer(window, &mut viewer, state.dpi.get(), message, w, l)
+            }
+            WM_TIMER if w == 1 => {
+                if viewer.studio.play {
+                    action(window, &mut viewer, NEXT_FRAME);
+                }
+            }
+            WM_KEYDOWN => {
+                shortcut(window, &mut viewer, w);
             }
             WM_DROPFILES => {
                 let dropped = w as HDROP;
@@ -778,8 +470,11 @@ unsafe extern "system" fn wnd_proc(window: HWND, message: u32, w: WPARAM, l: LPA
                         viewer.status = format!("{error:#}");
                     }
                 }
+                if !viewer.studio.play {
+                    KillTimer(window, 1);
+                }
                 DragFinish(dropped);
-                show_turrets(window, &viewer);
+                sync(window, &viewer);
                 InvalidateRect(window, null(), 0);
             }
             _ => return DefWindowProcW(window, message, w, l),
@@ -788,13 +483,20 @@ unsafe extern "system" fn wnd_proc(window: HWND, message: u32, w: WPARAM, l: LPA
     }
 }
 
-fn export_check(model: &VoxelPreview, path: &Path, lighting: PreviewLighting) -> Result<()> {
-    let faces = model.render(
+fn export_check(
+    model: &VoxelPreview,
+    path: &Path,
+    lighting: PreviewLighting,
+    surface: bool,
+) -> Result<()> {
+    let (native, detail) = model.render_views(
         0,
         Some(DEFAULT_SCHEME_ENTRY as u8),
         lighting,
         model.default_turret(),
+        surface,
     )?;
+    let faces = if surface { detail } else { native };
     ensure!(
         faces.len() == FACINGS.len(),
         "Expected all eight compass facings"
@@ -811,13 +513,32 @@ fn export_check(model: &VoxelPreview, path: &Path, lighting: PreviewLighting) ->
     canvas::save_png(path, &sheet).map_err(anyhow::Error::msg)
 }
 
-fn parse_sheet_lighting(mut args: impl Iterator<Item = OsString>) -> Result<PreviewLighting> {
+fn parse_sheet_lighting(
+    mut args: impl Iterator<Item = OsString>,
+) -> Result<(PreviewLighting, bool)> {
+    let mut surface = false;
     let mut light = PreviewLighting::default();
     while let Some(flag) = args.next() {
         let value = args
             .next()
             .with_context(|| format!("{} needs a value", flag.display()))?;
         let value = value.to_str().context("Expected a UTF-8 lighting option")?;
+        if flag == "--style" {
+            surface = match value {
+                "native" => false,
+                "surface" => true,
+                _ => anyhow::bail!("--style expects native or surface"),
+            };
+            continue;
+        }
+        if flag == "--lighting" {
+            light.ts_diffuse = match value {
+                "yr" => false,
+                "ts" => true,
+                _ => anyhow::bail!("--lighting expects yr or ts"),
+            };
+            continue;
+        }
         if flag == "--map" {
             light.map = MAP_TIMES
                 .iter()
@@ -849,7 +570,7 @@ fn parse_sheet_lighting(mut args: impl Iterator<Item = OsString>) -> Result<Prev
             light.intensity = value as u16;
         }
     }
-    Ok(light)
+    Ok((light, surface))
 }
 
 pub(super) fn run() -> Result<()> {
@@ -863,7 +584,7 @@ pub(super) fn run() -> Result<()> {
         let model = args
             .next()
             .context("--sheet needs a VXL filename or archive asset name")?;
-        let lighting = parse_sheet_lighting(args)?;
+        let (lighting, surface) = parse_sheet_lighting(args)?;
         let input = Path::new(&model);
         let assets = open_game_data();
         let preview = if input.is_file() {
@@ -871,12 +592,15 @@ pub(super) fn run() -> Result<()> {
         } else {
             VoxelPreview::from_archive(&model.to_string_lossy(), &assets?)?
         };
-        return export_check(&preview, &output, lighting);
+        return export_check(&preview, &output, lighting, surface);
     }
 
     let mut viewer = Viewer::default();
     let loaded = match first.as_deref().map(Path::new) {
-        Some(path) => viewer.load(Some(path), ""),
+        Some(path) if path.is_file() || path.components().count() > 1 => {
+            viewer.load(Some(path), "")
+        }
+        Some(name) => viewer.load(None, &name.to_string_lossy()),
         None => viewer.load(None, "GTNK"),
     };
     if let Err(error) = loaded {
@@ -888,7 +612,7 @@ pub(super) fn run() -> Result<()> {
         font: Cell::new(null_mut()),
         controls: OnceCell::new(),
     });
-    let title = wide("VXL 查看器 | Vera20K");
+    let title = wide("VXL 查看器   ·   Oreo");
     let class = wide("Vera20kVoxelViewer");
     // SAFETY: the window class and its handles belong to this GUI thread. The
     // class/title strings live through creation, and state outlives the window.
@@ -900,12 +624,7 @@ pub(super) fn run() -> Result<()> {
         }
         let system_dpi = GetDpiForSystem();
         state.dpi.set(system_dpi);
-        let [width, height] = INITIAL_SIZE.map(|value| dpi_pixels(value, system_dpi));
-        let controls = INITCOMMONCONTROLSEX {
-            dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32,
-            dwICC: ICC_BAR_CLASSES,
-        };
-        ensure!(InitCommonControlsEx(&controls) != 0, "初始化光照控件");
+        let [width, height] = initial_size(system_dpi);
         let instance = GetModuleHandleW(null());
         let kind = WNDCLASSW {
             style: CS_HREDRAW | CS_VREDRAW,
@@ -934,7 +653,7 @@ pub(super) fn run() -> Result<()> {
         let dpi = GetDpiForWindow(w);
         state.update_dpi(dpi);
         if dpi != system_dpi {
-            let [width, height] = INITIAL_SIZE.map(|value| dpi_pixels(value, dpi));
+            let [width, height] = initial_size(dpi);
             SetWindowPos(
                 w,
                 null_mut(),
@@ -946,132 +665,47 @@ pub(super) fn run() -> Result<()> {
             );
         }
         let mut controls = Vec::new();
-        let mut create_control =
-            |kind: &str, label: &str, id: u16, bounds: [i32; 4], style: u32| {
-                let [x, y, width, height] = bounds.map(|value| dpi_pixels(value, dpi));
-                let hwnd = CreateWindowExW(
-                    0,
-                    wide(kind).as_ptr(),
-                    wide(label).as_ptr(),
-                    WS_VISIBLE | WS_CHILD | style,
-                    x,
-                    y,
-                    width,
-                    height,
-                    w,
-                    usize::from(id) as HMENU,
-                    instance,
-                    null(),
-                );
-                SendMessageW(hwnd, WM_SETFONT, state.font() as WPARAM, 0);
-                controls.push(ViewerControl { window: hwnd, bounds });
-                hwnd
+        for id in [NAME_BOX, 120, 121, 122] {
+            let name = id == NAME_BOX;
+            let title = if name {
+                state
+                    .viewer
+                    .borrow()
+                    .model
+                    .as_ref()
+                    .map_or("GTNK".to_string(), |m| m.name.clone())
+            } else {
+                String::new()
             };
-        let mut child = |kind, label, id, x, width, style| {
-            create_control(kind, label, id, [x, 12, width, 29], WS_TABSTOP | style)
-        };
-        child(
-            "BUTTON",
-            "打开 VXL…",
-            OPEN_FILE,
-            12,
-            106,
-            BS_PUSHBUTTON as u32,
-        );
-        state.viewer.borrow_mut().name_box = child(
-            "EDIT",
-            "GTNK",
-            NAME_BOX,
-            130,
-            94,
-            WS_BORDER | ES_AUTOHSCROLL as u32,
-        );
-        child(
-            "BUTTON",
-            "打开游戏素材",
-            OPEN_ARCHIVE,
-            232,
-            108,
-            BS_PUSHBUTTON as u32,
-        );
-        child(
-            "BUTTON",
-            "上一帧",
-            PREVIOUS_FRAME,
-            350,
-            82,
-            BS_PUSHBUTTON as u32,
-        );
-        child(
-            "BUTTON",
-            "下一帧",
-            NEXT_FRAME,
-            440,
-            82,
-            BS_PUSHBUTTON as u32,
-        );
-        child(
-            "BUTTON",
-            "阵营色",
-            HOUSE_COLOR,
-            530,
-            80,
-            BS_PUSHBUTTON as u32,
-        );
-        create_control("STATIC", "炮塔", 0, [621, 19, 32, 20], 0);
-        create_control(
-            "COMBOBOX",
-            "",
-            TURRET,
-            [657, 12, 67, 230],
-            WS_TABSTOP | CBS_DROPDOWNLIST as u32 | WS_VSCROLL,
-        );
-        create_control("STATIC", "地图昼夜", 0, [12, 49, 110, 20], 0);
-        let map = create_control(
-            "COMBOBOX",
-            "",
-            MAP_TIME,
-            [12, 71, 110, 110],
-            WS_TABSTOP | CBS_DROPDOWNLIST as u32,
-        );
-        for (_, label, _) in MAP_TIMES {
-            SendMessageW(map, CB_ADDSTRING, 0, wide(label).as_ptr() as LPARAM);
-        }
-        for slider in &LIGHT_SLIDERS {
-            create_control(
-                "STATIC",
-                slider.caption,
-                slider.id + 10,
-                [slider.x, 49, 144, 20],
+            let edit = CreateWindowExW(
                 0,
+                wide("EDIT").as_ptr(),
+                wide(title).as_ptr(),
+                WS_VISIBLE
+                    | WS_CHILD
+                    | WS_TABSTOP
+                    | ES_AUTOHSCROLL as u32
+                    | if name { 0 } else { ES_CENTER as u32 },
+                0,
+                0,
+                1,
+                1,
+                w,
+                usize::from(id) as HMENU,
+                instance,
+                null(),
             );
-            let hwnd = create_control(
-                "msctls_trackbar32",
-                "",
-                slider.id,
-                [slider.x, 71, 144, 28],
-                WS_TABSTOP | TBS_NOTICKS,
-            );
-            SendMessageW(hwnd, TBM_SETRANGEMIN, 0, isize::from(slider.min));
-            SendMessageW(hwnd, TBM_SETRANGEMAX, 0, isize::from(slider.max));
+            ensure!(!edit.is_null(), "Create viewer input");
+            if name {
+                state.viewer.borrow_mut().name_box = edit;
+            }
+            SendMessageW(edit, WM_SETFONT, state.font() as WPARAM, 0);
+            SendMessageW(edit, EM_SETLIMITTEXT, if name { 128 } else { 5 }, 0);
+            controls.push(ViewerControl { window: edit, id });
         }
-        create_control(
-            "BUTTON",
-            "重置",
-            RESET_LIGHT,
-            [593, 71, 50, 27],
-            WS_TABSTOP | BS_PUSHBUTTON as u32,
-        );
-        create_control(
-            "BUTTON",
-            "导出光照…",
-            EXPORT_LIGHT,
-            [651, 71, 73, 27],
-            WS_TABSTOP | BS_PUSHBUTTON as u32,
-        );
-        show_lighting(w, PreviewLighting::default());
         let _ = state.controls.set(controls);
-        show_turrets(w, &state.viewer.borrow());
+        layout_controls(w, &state);
+        sync(w, &state.viewer.borrow());
         DragAcceptFiles(w, 1);
         ShowWindow(w, SW_SHOW);
         let mut message = MSG::default();
@@ -1082,11 +716,18 @@ pub(super) fn run() -> Result<()> {
                 break;
             }
             if message.message == WM_KEYDOWN
-                && message.hwnd == state.viewer.borrow().name_box
-                && message.wParam == 13
+                && message.hwnd != w
+                && (message.wParam == 13 || message.wParam == 27)
             {
-                SendMessageW(w, WM_COMMAND, usize::from(OPEN_ARCHIVE), 0);
-            } else if IsDialogMessageW(w, &message) == 0 {
+                let id = GetDlgCtrlID(message.hwnd) as u16;
+                if message.wParam == 27 {
+                    sync(w, &state.viewer.borrow());
+                }
+                SetFocus(w);
+                if id == NAME_BOX && message.wParam == 13 {
+                    SendMessageW(w, WM_COMMAND, usize::from(OPEN_ARCHIVE), 0);
+                }
+            } else if message.hwnd == w || IsDialogMessageW(w, &message) == 0 {
                 TranslateMessage(&message);
                 DispatchMessageW(&message);
             }

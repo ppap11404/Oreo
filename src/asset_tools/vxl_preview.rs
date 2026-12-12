@@ -14,7 +14,7 @@ use crate::map::lighting::{
 };
 use crate::render::{
     unit_atlas::composite_vxl_layers,
-    vxl_raster::{VxlLightOverride, VxlRenderParams, render_vxl},
+    vxl_raster::{VxlLightOverride, VxlLighting, VxlRenderParams, render_vxl},
 };
 use crate::rules::{
     color_scheme::parse_color_schemes,
@@ -73,8 +73,9 @@ impl MapTime {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PreviewLighting {
     pub map: MapTime,
+    pub ts_diffuse: bool,
     pub intensity: u16,
-    /// Rotation from the game's default direction, in voxel camera space.
+    /// Rotation from the selected game's default direction, in voxel camera space.
     pub azimuth: i16,
     pub elevation: i16,
 }
@@ -83,6 +84,7 @@ impl Default for PreviewLighting {
     fn default() -> Self {
         Self {
             map: MapTime::Day,
+            ts_diffuse: false,
             intensity: 100,
             azimuth: 0,
             elevation: 0,
@@ -92,10 +94,18 @@ impl Default for PreviewLighting {
 
 impl PreviewLighting {
     pub fn changes_source(self) -> bool {
-        self.light_config() != VoxelLightConfig::default()
+        self.ts_diffuse || self.light_config() != VoxelLightConfig::default()
     }
 
-    pub fn light_config(self) -> VoxelLightConfig {
+    pub fn to_toml(self) -> String {
+        format!(
+            "[graphics]\nts_voxel_lighting = {}\n\n{}",
+            self.ts_diffuse,
+            self.light_config().to_toml()
+        )
+    }
+
+    fn light_config(self) -> VoxelLightConfig {
         VoxelLightConfig {
             intensity_percent: self.intensity,
             azimuth_offset_deg: self.azimuth,
@@ -355,13 +365,29 @@ impl VoxelPreview {
             .unwrap_or(1))
     }
 
+    pub fn swatch(&self, index: u8) -> Option<[u8; 3]> {
+        let (ramps, count) = self.colors.as_ref()?;
+        if index as usize >= *count { return None; }
+        let color = ramps.ramp(HouseColorIndex(index))[5];
+        Some([color.r, color.g, color.b])
+    }
+
     pub fn render(
+        &self, frame: u32, house: Option<u8>, lighting: PreviewLighting, turret: Option<u8>,
+    ) -> Result<Vec<FacingImage>> {
+        Ok(self.render_views(frame, house, lighting, turret, false)?.0)
+    }
+
+    /// Both images share one raster and one set of offsets. This keeps the
+    /// comparison registered across facings, HVA frames and gun changes.
+    pub fn render_views(
         &self,
         frame: u32,
         house: Option<u8>,
         lighting: PreviewLighting,
         turret: Option<u8>,
-    ) -> Result<Vec<FacingImage>> {
+        surface: bool,
+    ) -> Result<(Vec<FacingImage>, Vec<FacingImage>)> {
         let parts = self.parts(turret)?;
         let palette = match (house, &self.colors) {
             (Some(index), Some((ramps, _))) => self
@@ -369,7 +395,18 @@ impl VoxelPreview {
                 .with_house_colors(ramps.ramp(HouseColorIndex(index))),
             _ => self.palette.clone(),
         };
-        let preview_light = VxlLightOverride::from_config(lighting.light_config());
+        let light_config = lighting.light_config();
+        let (shading, preview_light) = if lighting.ts_diffuse {
+            (
+                VxlLighting::Diffuse,
+                Some(VxlLightOverride::tiberian_sun(light_config)),
+            )
+        } else {
+            (
+                VxlLighting::BlinnPhong,
+                VxlLightOverride::from_config(light_config),
+            )
+        };
         let fallback = if self.vpl.is_none() && preview_light.is_some() {
             Some(approximate_vpl(&palette)?)
         } else {
@@ -378,6 +415,7 @@ impl VoxelPreview {
         let vpl = self.vpl.as_ref().or(fallback.as_ref());
         let tint = lighting.map.tint();
         let mut has_pixels = false;
+        let mut detail = Vec::new();
         let mut faces = Vec::with_capacity(FACINGS.len());
         for (facing, _) in FACINGS {
             let sprites = parts
@@ -387,15 +425,24 @@ impl VoxelPreview {
                     let params = VxlRenderParams {
                         frame: hva.map_or(0, |hva| frame % hva.frame_count),
                         facing,
+                        lighting: shading,
                         preview_light,
                         ..Default::default()
                     };
-                    render_vxl(&part.vxl, hva, &params, vpl, false)
+                    render_vxl(&part.vxl, hva, &params, vpl, surface)
                 })
                 .collect::<Vec<_>>();
             let sprite = composite_vxl_layers(&sprites);
             let mut image = super::render_vxl::sprite_to_rgba(&sprite, &palette)
                 .context("Voxel renderer returned an invalid sprite")?;
+            if surface {
+                let mut shaded = image.clone();
+                surface_preview::resolve(&sprite, &palette, tint, &mut shaded);
+                detail.push(FacingImage {
+                    image: shaded,
+                    origin: [sprite.offset_x as i32, sprite.offset_y as i32],
+                });
+            }
             if lighting.map != MapTime::Day {
                 for pixel in image.data.chunks_exact_mut(4) {
                     for (channel, scale) in pixel[..3].iter_mut().zip(tint) {
@@ -413,6 +460,9 @@ impl VoxelPreview {
             has_pixels,
             "This model has no visible voxels in the eight preview directions"
         );
-        Ok(faces)
+        Ok((faces, detail))
     }
 }
+
+#[path = "surface_preview.rs"]
+mod surface_preview;
