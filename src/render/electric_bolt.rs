@@ -150,7 +150,69 @@ fn emit_turns(path: &[Join], percent: u16, mut emit: impl FnMut(Join, Join)) {
     emit(last, *path.last().unwrap());
 }
 
+fn project([x, y, z]: [i32; 3], camera: [i32; 2]) -> [i32; 2] {
+    let (x, y) = crate::util::lepton::absolute_leptons_to_screen(x, y, z);
+    [
+        (x as i32).wrapping_sub(camera[0]),
+        (y as i32).wrapping_sub(camera[1]),
+    ]
+}
+
+// Native subdivision takes exactly nine ranged samples per split in this
+// order. Both the initial geometry and cached visits use the same ranges.
+fn split_offsets(main: &MainRngDraws, length: i32, displacement: i32) -> [[i32; 3]; 3] {
+    std::array::from_fn(|strand| {
+        std::array::from_fn(|_| {
+            if strand == 0 && length <= 128 {
+                main.ranged(-1, 1)
+                    .wrapping_mul(displacement)
+                    .wrapping_mul(2)
+            } else {
+                main.ranged(displacement.wrapping_neg(), displacement)
+            }
+        })
+    })
+}
+
 impl ElectricBoltDraw {
+    fn visible_length(self, viewport: SurfaceLineViewport) -> Option<i32> {
+        let from = [self.from.x, self.from.y, self.from.z];
+        let to = [self.to.x, self.to.y, self.to.z];
+        let mut clipped_from = project(from, viewport.camera);
+        let mut clipped_to = project(to, viewport.camera);
+        if viewport.clip[2] <= 0
+            || viewport.clip[3] <= 0
+            || !clip_line(&mut clipped_from, &mut clipped_to, viewport.clip)
+        {
+            return None;
+        }
+
+        // 4C1FAD..4C1FDE sums x²+z²+y² and uses Sqrt_Approx4CAC40.
+        // The existing numeric/table owner preserves that order and conversion.
+        let delta: [i32; 3] = std::array::from_fn(|i| from[i].wrapping_sub(to[i]));
+        Some(crate::util::native_x87::sqrt_approx_length([
+            delta[0], delta[2], delta[1],
+        ]))
+    }
+
+    /// Cached paths skip geometry, but the shared Main stream still has to
+    /// visit the same depth-first split tree, including rejection sampling.
+    /// Use the live source and clip gate even if the trail is now stationary.
+    pub(crate) fn advance_cached(self, viewport: SurfaceLineViewport, main: &MainRngDraws) {
+        fn visit(main: &MainRngDraws, length: i32, displacement: i32, depth: u8) {
+            if length <= 64 || depth == 8 {
+                return;
+            }
+            let _ = split_offsets(main, length, displacement);
+            for _ in 0..2 {
+                visit(main, length >> 1, displacement >> 1, depth + 1);
+            }
+        }
+        if let Some(length) = self.visible_length(viewport) {
+            visit(main, length, length.wrapping_mul(23) >> 8, 0);
+        }
+    }
+
     /// Reports only manager clip admission. Rejection and zero-length draws
     /// still age in the registry; clipped screen endpoints never replace raw
     /// coordinates passed to the subdivision body.
@@ -161,28 +223,11 @@ impl ElectricBoltDraw {
         main: &mut MainRngDraws,
         mut emit: impl FnMut(SurfaceLine),
     ) -> bool {
+        let Some(length) = self.visible_length(viewport) else {
+            return false;
+        };
         let from = [self.from.x, self.from.y, self.from.z];
         let to = [self.to.x, self.to.y, self.to.z];
-        let project = |[x, y, z]: [i32; 3]| {
-            let (x, y) = crate::util::lepton::absolute_leptons_to_screen(x, y, z);
-            [
-                (x as i32).wrapping_sub(viewport.camera[0]),
-                (y as i32).wrapping_sub(viewport.camera[1]),
-            ]
-        };
-        let mut clipped_from = project(from);
-        let mut clipped_to = project(to);
-        if viewport.clip[2] <= 0
-            || viewport.clip[3] <= 0
-            || !clip_line(&mut clipped_from, &mut clipped_to, viewport.clip)
-        {
-            return false;
-        }
-
-        // 4C1FAD..4C1FDE sums x²+z²+y² and uses Sqrt_Approx4CAC40.
-        // The existing numeric/table owner preserves that order and conversion.
-        let delta: [i32; 3] = std::array::from_fn(|i| from[i].wrapping_sub(to[i]));
-        let length = crate::util::native_x87::sqrt_approx_length([delta[0], delta[2], delta[1]]);
         if length == 0 {
             return true;
         }
@@ -226,7 +271,7 @@ impl ElectricBoltDraw {
         let mut path = Vec::new();
         let join = |points: [[i32; 3]; 3], z: i32| {
             points.map(|p| Knot {
-                point: project(p),
+                point: project(p, viewport.camera),
                 z: z.wrapping_sub(adjust_for_z_standard(p[2])).wrapping_sub(2),
             })
         };
@@ -300,23 +345,15 @@ impl ElectricBoltDraw {
                         }
                     }
                 }
-                // Every split makes nine inclusive requests from process
-                // Main. Rejection sampling remains solely in its RNG owner.
-                for coord in &mut middle[0] {
-                    let shift = if current.length <= 128 {
-                        main.ranged(-1, 1)
-                            .wrapping_mul(current.displacement)
-                            .wrapping_mul(2)
-                    } else {
-                        main.ranged(current.displacement.wrapping_neg(), current.displacement)
-                    };
+                let [center_shift, side1, side2] =
+                    split_offsets(main, current.length, current.displacement);
+                for (coord, shift) in middle[0].iter_mut().zip(center_shift) {
                     *coord = coord.wrapping_add(shift);
                 }
                 let center = middle[0];
-                for point in &mut middle[1..3] {
-                    for (coord, center_coord) in point.iter_mut().zip(center) {
-                        let shift =
-                            main.ranged(current.displacement.wrapping_neg(), current.displacement);
+                for (point, offsets) in middle[1..3].iter_mut().zip([side1, side2]) {
+                    for ((coord, center_coord), shift) in point.iter_mut().zip(center).zip(offsets)
+                    {
                         *coord = if current.length > side_threshold {
                             center_coord.wrapping_add(shift >> 1)
                         } else {

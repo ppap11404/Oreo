@@ -6,7 +6,7 @@
 
 use crate::app::match_runtime::sim_host::SimHost;
 use crate::render::electric_bolt::{ElectricBoltDraw, ElectricBoltPalette};
-use crate::render::surface_line::{SurfaceLine, SurfaceLineViewport};
+use crate::render::surface_line::{SurfaceLine, SurfaceLineBlend, SurfaceLineViewport};
 use crate::sim::combat::electric_bolt::{ElectricBoltBirth, owner_source};
 use crate::sim::projectile::ProjectileCoord;
 use crate::sim::rng::MainRngDraws;
@@ -16,6 +16,8 @@ struct Bolt {
     owner_source: Option<ProjectileCoord>,
     phase: i32,
     decay: i32,
+    // Full-bright laser-style lines in world pixels, including both flanks.
+    path: Vec<SurfaceLine>,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -58,6 +60,7 @@ impl ElectricBolts {
             owner_source: birth.owner.map(|_| birth.from),
             birth,
             decay: 0x10000,
+            path: Vec::new(),
         });
     }
 
@@ -138,17 +141,49 @@ impl ElectricBolts {
                 //4C2942. Conceal only emitted pixels: the optional fog style
                 // must not skip geometry's shared Main draws or either update.
                 let emit = visible(&bolt.birth);
-                draw.lines(
-                    viewport,
-                    palette.expect("loaded tactical PALETTE.PAL"),
-                    main,
-                    |line| {
-                        if emit {
-                            self.lines.push(line);
-                            self.targets.push(bolt.birth.to);
+                let mut publish = |line| {
+                    self.lines.push(line);
+                    self.targets.push(bolt.birth.to);
+                };
+                if draw.draw_as_laser {
+                    if bolt.path.is_empty() {
+                        draw.lines(
+                            viewport,
+                            palette.expect("loaded tactical PALETTE.PAL"),
+                            main,
+                            |mut line| {
+                                line.follow_camera(viewport.camera, [0; 2]);
+                                bolt.path.push(line);
+                            },
+                        );
+                    } else {
+                        draw.advance_cached(viewport, main);
+                    }
+                    if emit {
+                        // The native lifetime is a single bit shifting from
+                        // 2^16 to 1. Fade linearly like a laser, from the
+                        // original RGB each time, never from a faded copy.
+                        let remaining = bolt.decay.trailing_zeros() + 1;
+                        for mut line in bolt.path.iter().copied() {
+                            line.follow_camera([0; 2], viewport.camera);
+                            if let SurfaceLineBlend::AddAtPixel(rgb) = &mut line.blend {
+                                *rgb = rgb.map(|c| ((u32::from(c) * remaining + 8) / 17) as u8);
+                            }
+                            publish(line);
                         }
-                    },
-                );
+                    }
+                } else {
+                    draw.lines(
+                        viewport,
+                        palette.expect("loaded tactical PALETTE.PAL"),
+                        main,
+                        |line| {
+                            if emit {
+                                publish(line);
+                            }
+                        },
+                    );
+                }
                 bolt.phase = bolt.phase.wrapping_add(1);
             }
             bolt.decay >>= 1;
@@ -157,7 +192,10 @@ impl ElectricBolts {
         &self.lines
     }
 
-    pub(crate) fn shown_with_targets(&mut self, camera: [i32; 2]) -> (&[SurfaceLine], &[ProjectileCoord]) {
+    pub(crate) fn shown_with_targets(
+        &mut self,
+        camera: [i32; 2],
+    ) -> (&[SurfaceLine], &[ProjectileCoord]) {
         self.shown(camera);
         (&self.lines, &self.targets)
     }
