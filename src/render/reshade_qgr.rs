@@ -1,5 +1,8 @@
 //! The two QGR stages that need resources beyond the battlefield color.
 
+mod surfaces;
+pub(crate) use surfaces::SurfaceDraw;
+
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -185,6 +188,7 @@ struct Cloud {
 }
 
 struct BloomTargets {
+    normals: wgpu::TextureView,
     extent: wgpu::Extent3d,
     extracted: wgpu::TextureView,
     horizontal: wgpu::TextureView,
@@ -193,6 +197,7 @@ struct BloomTargets {
 }
 
 struct Bloom {
+    surfaces: surfaces::Surfaces,
     art: HashMap<String, Emission>,
     extract: wgpu::RenderPipeline,
     beam: wgpu::RenderPipeline,
@@ -229,7 +234,7 @@ impl QgrEffects {
         frame_layout: &wgpu::BindGroupLayout,
         vertex: &wgpu::ShaderModule,
         local_cloud: Option<&Path>,
-        camera_layout: &wgpu::BindGroupLayout,
+        batch: &super::batch::BatchRenderer,
         live_layout: &wgpu::BindGroupLayout,
     ) -> Option<Self> {
         let device = gpu.device();
@@ -373,14 +378,18 @@ impl QgrEffects {
                 let compose_layout =
                     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                         label: Some("Animation glow and building spill"),
-                        entries: &[texture_binding(0, float), texture_binding(1, float)],
+                        entries: &[
+                            texture_binding(0, float),
+                            texture_binding(1, float),
+                            texture_binding(2, wgpu::TextureSampleType::Uint),
+                        ],
                     });
                 let compose = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                     label: Some("Animation lighting"),
                     bind_group_layouts: &[
                         Some(frame_layout),
                         Some(&compose_layout),
-                        Some(camera_layout),
+                        Some(batch.camera_bind_group_layout()),
                         Some(live_layout),
                     ],
                     immediate_size: 0,
@@ -392,6 +401,7 @@ impl QgrEffects {
                 });
                 Ok(Bloom {
                     art,
+                    surfaces: surfaces::Surfaces::new(device, batch),
                     extract: pipeline(&atlas_pipeline, BLOOM_FORMAT, "IndexedEmit")?,
                     horizontal: pipeline(&aux_pipeline, BLOOM_FORMAT, "BloomHorizontal")?,
                     vertical: pipeline(&aux_pipeline, BLOOM_FORMAT, "BloomVertical")?,
@@ -488,7 +498,9 @@ impl QgrEffects {
         atlas: Option<&SpriteAtlas>,
         emitters: &[Emitter],
         tuning: Tuning,
-        shroud: &wgpu::BindGroup,
+        batch: &super::batch::BatchRenderer,
+        depth: &wgpu::TextureView,
+        surfaces: &[SurfaceDraw<'_>],
         receivers: &wgpu::BindGroup,
         custom: impl FnOnce(&mut wgpu::CommandEncoder) -> bool,
     ) {
@@ -526,7 +538,7 @@ impl QgrEffects {
         let mut targets = bloom.targets.borrow_mut();
         if targets
             .as_ref()
-            .is_none_or(|targets| targets.extent != half)
+            .is_none_or(|targets| targets.extent != size)
         {
             let small = wgpu::Extent3d {
                 width: half.width.div_ceil(4),
@@ -544,7 +556,8 @@ impl QgrEffects {
                 .create_view(&Default::default())
             };
             *targets = Some(BloomTargets {
-                extent: half,
+                extent: size,
+                normals: super::batch::surface_page(device, size.width, size.height),
                 extracted: make(half),
                 horizontal: make(half),
                 spill_x: make(small),
@@ -552,6 +565,15 @@ impl QgrEffects {
             });
         }
         let targets = targets.as_ref().expect("allocated for this extent");
+        bloom.surfaces.encode(
+            device,
+            encoder,
+            batch,
+            &targets.normals,
+            depth,
+            viewport,
+            surfaces,
+        );
         encoder.copy_texture_to_texture(target.as_image_copy(), scene.as_image_copy(), size);
         {
             let mut pass = color_pass(
@@ -656,13 +678,17 @@ impl QgrEffects {
                     binding: 1,
                     resource: wgpu::BindingResource::TextureView(&targets.spill),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&targets.normals),
+                },
             ],
         });
         let mut pass = color_pass(encoder, &target_view, wgpu::LoadOp::Load);
         pass.set_pipeline(&bloom.composite);
         pass.set_bind_group(0, frame, &[]);
         pass.set_bind_group(1, &textures, &[]);
-        pass.set_bind_group(2, shroud, &[]);
+        pass.set_bind_group(2, batch.camera_bind_group(), &[]);
         pass.set_bind_group(3, receivers, &[]);
         pass.set_vertex_buffer(0, battlefield.slice(..));
         pass.draw(0..6, 0..1);

@@ -517,7 +517,7 @@ impl Effects {
             log::warn!("ReShade WGSL: {error:#}");
         }
         let qgr = QgrEffects::load(gpu, &layout, &vertex, cloud_asset,
-            batch.camera_bind_group_layout(), &live.layout);
+            batch, &live.layout);
         let cloud = (preview && !qgr.as_ref().is_some_and(QgrEffects::cloud_enabled))
             .then(|| {
                 load(include_str!("reshade_cloud.wgsl"), "PreviewCloud")
@@ -747,6 +747,8 @@ impl Effects {
         atlas: Option<&super::sprite_atlas::SpriteAtlas>,
         emitters: &[Emitter],
         batch: &BatchRenderer,
+        depth: &wgpu::TextureView,
+        surfaces: &[super::reshade_qgr::SurfaceDraw<'_>],
     ) {
         let camera = batch.camera_uniform();
         let custom = |encoder: &mut wgpu::CommandEncoder| {
@@ -768,7 +770,7 @@ impl Effects {
         let group = self.frame_group(device, &scratch, viewport, camera, seconds, false, FilterUniforms::default());
         qgr.encode(
             gpu, encoder, target, &scratch, &group, viewport, atlas, emitters, self.tuning,
-            batch.camera_bind_group(), &self.live.data.borrow().group, custom,
+            batch, depth, surfaces, &self.live.data.borrow().group, custom,
         );
     }
 

@@ -115,6 +115,7 @@ fn jumpjet_native_masks_keep_ground_flight_and_frame_payloads_separate() {
         barrel_pitch: 0,
     };
     let mut cached = vec![CachedUnitSprite {
+        surface_normals: Vec::new(),
         key: body_key.clone(),
         pixels: decode(data["body"].as_str().unwrap()),
         width: 256,
@@ -154,6 +155,7 @@ fn jumpjet_native_masks_keep_ground_flight_and_frame_payloads_separate() {
             let mut key = key.clone();
             key.frame = frame;
             cached.push(CachedUnitSprite {
+                surface_normals: Vec::new(),
                 key,
                 pixels: sprite.palette_indices.clone(),
                 width: sprite.width,
@@ -311,6 +313,7 @@ fn shadow_first_fill_hits_and_later_pictures_keep_payloads() {
         wgpu::TextureFormat::Bgra8UnormSrgb,
     );
     let make = |layer, pixels: Vec<u8>, width, height, offset: [f32; 2]| CachedUnitSprite {
+        surface_normals: Vec::new(),
         key: UnitSpriteKey {
             type_id: "generated".into(),
             turret_index: 0,
@@ -405,6 +408,7 @@ fn shadow_sources_are_found_by_placement_and_key() {
         barrel_pitch: 0,
     };
     let sprite = |layer, pixels: Vec<u8>| CachedUnitSprite {
+        surface_normals: Vec::new(),
         key: key(layer),
         pixels,
         width: 2,

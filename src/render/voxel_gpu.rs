@@ -44,7 +44,7 @@ const LIT: u32 = 8;
 const SEQUENCE_LIMIT: u32 = 1 << 24;
 
 /// The shader's `Draw` block.
-const DRAW_SIZE: usize = 80 + 256;
+const DRAW_SIZE: usize = 80 + 256 + 256;
 
 /// The widest skip texture row; the WebGL2 texture limit.
 const SKIP_ROW: usize = 2048;
@@ -90,7 +90,7 @@ pub(crate) enum GpuImage {
         raster: StencilRaster,
     },
     /// Accepted UseBuffer stores in native order. Each first address occupies
-    /// the low 16 bits and its post-VPL colour the following byte.
+    /// the low 16 bits, followed by its post-VPL colour and surface normal.
     Buffered { crop: [i32; 4], stores: Vec<u32> },
 }
 
@@ -140,6 +140,7 @@ pub(crate) type PlacedImage<'a> = ([u32; 2], &'a GpuImage);
 /// rest of the page.
 pub(crate) struct PagePass<'a> {
     pub target: &'a wgpu::TextureView,
+    pub normals: &'a wgpu::TextureView,
     pub images: Vec<PlacedImage<'a>>,
 }
 
@@ -304,15 +305,26 @@ impl VoxelGpu {
         for page in pages.iter().filter(|page| !page.images.is_empty()) {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Voxel pose page"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: page.target,
-                    resolve_target: None,
-                    depth_slice: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
+                color_attachments: &[
+                    Some(wgpu::RenderPassColorAttachment {
+                        view: page.target,
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Load,
+                            store: wgpu::StoreOp::Store,
+                        },
+                    }),
+                    Some(wgpu::RenderPassColorAttachment {
+                        view: page.normals,
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Load,
+                            store: wgpu::StoreOp::Store,
+                        },
+                    }),
+                ],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &raster.depth,
                     depth_ops: Some(wgpu::Operations {
@@ -465,13 +477,13 @@ fn draw_blocks(
     blocks
 }
 
-/// A `Draw` block: twenty words, then the lighting pages.
+/// A `Draw` block: twenty words, then the lighting and surface tables.
 fn draw_block(words: [u32; 20], pages: &[u8; 256]) -> [u8; DRAW_SIZE] {
     let mut block = [0; DRAW_SIZE];
     for (bytes, word) in block.chunks_exact_mut(4).zip(words) {
         bytes.copy_from_slice(&word.to_le_bytes());
     }
-    block[80..].copy_from_slice(pages);
+    block[80..336].copy_from_slice(pages);
     block
 }
 
@@ -499,7 +511,7 @@ fn paint_draw(
         flags |= LIT;
     }
     let [dx, dy] = params.axis_xy[2].map(|step| i32::from(step) as u32);
-    draw_block(
+    let mut block = draw_block(
         [
             pack(params.origin_xy),
             pack_steps(params.axis_xy[0]),
@@ -523,7 +535,9 @@ fn paint_draw(
             target[3],
         ],
         pages,
-    )
+    );
+    block[336..].copy_from_slice(&params.surface);
+    block
 }
 
 /// The image's clear: its size as the crop's.
@@ -681,11 +695,18 @@ impl Raster {
                 fragment: Some(wgpu::FragmentState {
                     module: &shader,
                     entry_point: Some("fs_store"),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: wgpu::TextureFormat::R8Uint,
-                        blend: None,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
+                    targets: &[
+                        Some(wgpu::ColorTargetState {
+                            format: wgpu::TextureFormat::R8Uint,
+                            blend: None,
+                            write_mask: wgpu::ColorWrites::ALL,
+                        }),
+                        Some(wgpu::ColorTargetState {
+                            format: wgpu::TextureFormat::R8Uint,
+                            blend: None,
+                            write_mask: wgpu::ColorWrites::ALL,
+                        }),
+                    ],
                     compilation_options: Default::default(),
                 }),
                 primitive: wgpu::PrimitiveState {

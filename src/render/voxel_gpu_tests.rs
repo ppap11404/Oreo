@@ -20,12 +20,24 @@ fn draw(
     images: &[(GpuImage, [u32; 2])],
     vpl: Option<&VplFile>,
 ) -> Vec<Vec<u8>> {
+    draw_plane(gpu, batch, raster, images, vpl, false)
+}
+
+fn draw_plane(
+    gpu: &Gpu,
+    batch: &BatchRenderer,
+    raster: &mut VoxelGpu,
+    images: &[(GpuImage, [u32; 2])],
+    vpl: Option<&VplFile>,
+    normals: bool,
+) -> Vec<Vec<u8>> {
     let corner = |index: usize| [(index % 3) as u32 * CELL, (index / 3) as u32 * CELL];
     let mut read = Vec::new();
     for chunk in images.chunks(9) {
         let page = batch.create_unit_page_texture(&gpu.device, PAGE, PAGE);
         let pass = PagePass {
             target: &page.view,
+            normals: page.surface_normals.as_ref().unwrap(),
             images: chunk
                 .iter()
                 .enumerate()
@@ -42,7 +54,12 @@ fn draw(
             vpl,
         );
         gpu.queue.submit([encoder.finish()]);
-        let texels = gpu.read_uint_texels(&page.view, [0, 0], [3 * CELL, 3 * CELL]);
+        let view = if normals {
+            page.surface_normals.as_ref().unwrap()
+        } else {
+            &page.view
+        };
+        let texels = gpu.read_uint_texels(view, [0, 0], [3 * CELL, 3 * CELL]);
         for (index, (_, [width, height])) in chunk.iter().enumerate() {
             let [x, y] = corner(index);
             read.push(
@@ -141,6 +158,17 @@ fn buffered_retail_hull_matches_the_native_raster_on_stale_depth() {
         wgpu::TextureFormat::Rgba8UnormSrgb,
     );
     assert_eq!(
+        draw_plane(
+            &gpu,
+            &batch,
+            &mut VoxelGpu::default(),
+            &[(image.clone(), crop(&expected))],
+            Some(&vpl),
+            true
+        )[0],
+        expected.surface_normals
+    );
+    assert_eq!(
         draw(
             &gpu,
             &batch,
@@ -172,6 +200,7 @@ fn retail_paints_match_the_cpu_raster_in_every_orientation() {
     let mut images = Vec::new();
     let mut expected = Vec::new();
     let mut orientations = BTreeSet::new();
+    let mut normals = Vec::new();
     for name in ["MTNK", "ZEP", "ORCA", "DRED"] {
         let part = VoxelPart::load(&assets, name, false).unwrap();
         for facing in (0..=255u8).step_by(32) {
@@ -206,10 +235,16 @@ fn retail_paints_match_the_cpu_raster_in_every_orientation() {
                     vxl_raster::render_vxl(part.vxl(), part.hva(), &params, Some(&vpl), false);
                 images.push((admitted, crop(&sprite)));
                 expected.push(((name, facing, tilt), sprite.palette_indices));
+                normals.push(sprite.surface_normals);
             }
         }
     }
     assert_eq!(orientations.len(), 8, "{orientations:?}");
+    let surfaces = draw_plane(&gpu, &batch, &mut raster, &images, Some(&vpl), true);
+    assert!(normals.iter().flatten().any(|&code| code != 0));
+    for (index, (cpu, gpu)) in normals.iter().zip(surfaces).enumerate() {
+        assert_eq!(cpu, &gpu, "surface normals {:?}", expected[index].0);
+    }
     let read = draw(&gpu, &batch, &mut raster, &images, Some(&vpl));
     for ((case, pixels), gpu_pixels) in expected.iter().zip(read) {
         assert_eq!(&gpu_pixels, pixels, "{case:?}");

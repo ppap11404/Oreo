@@ -1,5 +1,18 @@
 // Binding 0 of the shared filter layout holds the tight glow in this pass.
 @group(1) @binding(1) var spill_field: texture_2d<f32>;
+@group(1) @binding(2) var surface_codes: texture_2d<u32>;
+
+// Camera +X points right, +Y up and +Z toward the viewer. 255 is
+// explicitly unlit GLB art and must also mask any building behind it.
+fn surface_normal(code: u32) -> vec3f {
+    if code == 0u || code > 225u { return vec3f(0.); }
+    let index = code - 1u;
+    let p = vec2f(f32(index % 15u), f32(index / 15u)) / 7. - 1.;
+    let z = 1. - abs(p.x) - abs(p.y);
+    let fold = (1. - abs(p.yx)) * select(vec2f(-1.), vec2f(1.), p >= vec2f(0.));
+    return normalize(vec3f(select(p, fold, z < 0.), z));
+}
+
 @group(3) @binding(0) var light_grid: texture_2d<f32>;
 @group(3) @binding(1) var building_shapes: texture_2d<u32>;
 
@@ -55,7 +68,9 @@ fn IndexedNeoBloom(input: VeraPixel) -> @location(0) vec4f {
 
     var bounce = vec3f(0.);
     if power > .0001 {
-        let n = receiver(world);
+        let code = textureLoad(surface_codes, vec2i(pixel), 0).r;
+        var n = surface_normal(code);
+        if code == 0u { n = receiver(world); }
         if dot(n,n) > .5 {
             // The gradient points toward the combined luminous area, so
             // multiple moving sources light a wall without fixed point lights.
@@ -66,7 +81,8 @@ fn IndexedNeoBloom(input: VeraPixel) -> @location(0) vec4f {
                 energy(uv-y) - energy(uv+y), .16 * power + .00001));
             let facing = max(0., dot(n,dir));
             let light = spill * (7.5 / (1. + 5. * power));
-            bounce = light * (.28 + 1.65 * facing) * (.12 + scene.rgb);
+            let diffuse = select(.28 + 1.65 * facing, .09 + 2.3 * facing, code != 0u);
+            bounce = light * diffuse * (.12 + scene.rgb);
         }
     }
     let add = (halo * 1.12 + spill * .52 + bounce) * (input.params.z * visibility);

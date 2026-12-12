@@ -374,10 +374,26 @@ pub struct BatchTexture {
     /// page without one). VERA-only, experimental (docs/en/picture-model-art.md):
     /// the zoomed picture draw reads a page's own pixels through it.
     pub source_indices: wgpu::TextureView,
+    /// Posed VXL and GLB pages only. Shared by all instances of the same pose.
+    pub(crate) surface_normals: Option<wgpu::TextureView>,
     /// Texture width in pixels.
     pub width: u32,
     /// Texture height in pixels.
     pub height: u32,
+}
+
+pub(crate) fn surface_page(device: &wgpu::Device, width: u32, height: u32) -> wgpu::TextureView {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("Posed surface normals"),
+        size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::R8Uint,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT
+            | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    }).create_view(&Default::default())
 }
 
 /// A reusable GPU instance buffer entry. Tracks the wgpu buffer and its current
@@ -1943,6 +1959,7 @@ impl BatchRenderer {
         BatchTexture {
             bind_group,
             view,
+            surface_normals: Some(surface_page(device, width, height)),
             source_indices: self.default_source_indices.clone(),
             width,
             height,
@@ -2126,6 +2143,7 @@ impl BatchRenderer {
         (
             BatchTexture {
                 bind_group,
+                surface_normals: None,
                 source_indices: view.clone(),
                 view,
                 width,
@@ -2159,6 +2177,7 @@ impl BatchRenderer {
         BatchTexture {
             bind_group,
             view,
+            surface_normals: None,
             source_indices: source_indices.clone(),
             width,
             height,
@@ -2755,6 +2774,7 @@ impl BatchRenderer {
         let batch_tex = BatchTexture {
             bind_group,
             view,
+            surface_normals: None,
             source_indices: self.default_source_indices.clone(),
             width,
             height,
