@@ -807,6 +807,14 @@ pub(crate) fn build_display_effect_instances(
                 && !config.is_some_and(|c| c.tiled || c.flat)
             {
                 planned.effect_anchor = Some(drawn_coord);
+                if explosion && let Some(entry) = entry {
+                    planned.impact = Some(Box::new(crate::render::impact::Impact {
+                        anchor: drawn_coord,
+                        key,
+                        position: [center_x + entry.offset_x, center_y + entry.offset_y],
+                        alpha: anim_translucency_source_alpha(flags),
+                    }));
+                }
             }
         }
     }

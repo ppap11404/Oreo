@@ -1024,7 +1024,7 @@ pub(crate) fn render_game(
         effects.snow_animating() || effects.enabled(crate::render::reshade::Stage::Custom)
     });
     presentation.tactical_composite.record_contents(animated);
-    let bolt_lines = presentation.electric_bolts.shown(viewport.camera);
+    let (bolt_lines, bolt_targets) = presentation.electric_bolts.shown_with_targets(viewport.camera);
     // Uploads consume these resolved commands and cannot take further random draws.
     let tactical_draws = crate::app::presentation::airstrike_lines::composite(
         &ui.tactical_line_calls,
@@ -1043,6 +1043,16 @@ pub(crate) fn render_game(
             .draws()
             .filter(|draw| !effect_hidden(draw.to.x, draw.to.y))
     };
+    let mut masks = Vec::new();
+    if let Some(atlas) = presentation.sprite_atlas.as_ref() {
+        for impact in &world.impacts {
+            let targets = laser_draws().map(|draw| draw.to).chain(bolt_targets.iter().copied());
+            if let Some(mask) = impact.mask(atlas, viewport.camera, targets) {
+                masks.push(mask);
+            }
+        }
+    }
+    let mask_for = |to| crate::render::impact::nearest(&masks, to);
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     let reshade_lasers = if state
         .renderer
@@ -1051,7 +1061,7 @@ pub(crate) fn render_game(
         .is_some_and(|effects| effects.enabled(crate::render::reshade::Stage::Laser))
     {
         laser_draws()
-            .filter_map(|draw| crate::render::reshade::laser_quad(draw, world_camera))
+            .filter_map(|draw| crate::render::reshade::visible_laser_quad(draw, world_camera, mask_for(draw.to)))
             .take(64)
             .collect::<Vec<_>>()
     } else {
@@ -1068,7 +1078,9 @@ pub(crate) fn render_game(
         use crate::render::surface_line::SurfaceDraw;
         world
             .qgr_emitters
-            .extend(laser_draws().filter_map(|draw| Emitter::laser(draw, world_camera)));
+            .extend(laser_draws().filter_map(|draw| {
+                Emitter::laser(draw, world_camera)?.masked(mask_for(draw.to), viewport.zoom)
+            }));
         let beams = beam_draws.iter().filter_map(|draw| match draw {
             SurfaceDraw::Line(line) => Some(line),
             _ => None,
@@ -1076,11 +1088,16 @@ pub(crate) fn render_game(
         world.qgr_emitters.extend(
             bolt_lines
                 .iter()
-                .chain(beams)
-                .filter_map(|line| Emitter::line(line, viewport.zoom)),
+                .zip(bolt_targets)
+                .filter_map(|(line, &to)| {
+                    Emitter::line(line, viewport.zoom)?.masked(mask_for(to), viewport.zoom)
+                })
+                .chain(beams.filter_map(|line| Emitter::line(line, viewport.zoom))),
         );
     }
-    let surface_effects = terrain.prepare_surface_lines(
+    let surface_effects = terrain.prepare_impact_lines(
+        &masks,
+        bolt_targets,
         gpu.device(),
         gpu.queue(),
         laser_draws(),

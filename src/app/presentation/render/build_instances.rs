@@ -49,6 +49,7 @@ use crate::app::strings::Strings;
 
 /// Game-world sprite instances: terrain tiles, overlays, entities, bridges.
 pub(super) struct WorldInstances {
+    pub impacts: Vec<crate::render::impact::Impact>,
     pub terrain: crate::render::terrain_instances::TerrainInstances,
     /// Every overlay body, high bridge or ordinary, in the cell body sweep's
     /// order, with each instance's draw beside it.
@@ -950,6 +951,9 @@ pub(super) fn build_world_instances(
         );
     }
     planned_objects.resolve_effect_occlusion(match_state, renderer);
+    let impacts = planned_objects.iter_mut()
+        .filter_map(|object| object.impact.take().map(|impact| *impact))
+        .collect();
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     let qgr_emitters = {
         use super::draw_plan_lowering::ObjectTexture;
@@ -1140,6 +1144,7 @@ pub(super) fn build_world_instances(
     };
 
     WorldInstances {
+        impacts,
         module_field,
         terrain,
         cell_bodies,

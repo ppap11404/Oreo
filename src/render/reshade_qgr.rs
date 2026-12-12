@@ -176,6 +176,15 @@ impl Emitter {
         }
     }
 
+    pub(crate) fn masked(mut self, mask: Option<&super::impact::ImpactMask>, zoom: f32) -> Option<Self> {
+        if let Some(mask) = mask {
+            let weight = mask.trim(&mut self.quad.args, zoom);
+            if weight <= 0. { return None; }
+            for c in &mut self.quad.params[..3] { *c *= weight; }
+        }
+        Some(self)
+    }
+
     pub(crate) fn line(line: &super::surface_line::SurfaceLine, zoom: f32) -> Option<Self> {
         use super::surface_line::SurfaceLineBlend;
         let rgb = match line.blend {

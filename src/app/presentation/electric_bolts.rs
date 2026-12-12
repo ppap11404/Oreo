@@ -33,6 +33,9 @@ pub(crate) struct ElectricBoltObservation {
 pub(crate) struct ElectricBolts {
     live: Vec<Bolt>,
     lines: Vec<SurfaceLine>,
+    // Retain the original world target for every fork, including the final
+    // composite after the live bolt has expired.
+    targets: Vec<ProjectileCoord>,
     /// The camera `lines` are projected through.
     camera: [i32; 2],
 }
@@ -115,6 +118,7 @@ impl ElectricBolts {
         mut visible: impl FnMut(&ElectricBoltBirth) -> bool,
     ) -> &[SurfaceLine] {
         self.lines.clear();
+        self.targets.clear();
         self.camera = viewport.camera;
         for bolt in self.live.iter_mut().rev() {
             if bolt.decay != 0 {
@@ -139,6 +143,7 @@ impl ElectricBolts {
                     |line| {
                         if emit {
                             self.lines.push(line);
+                            self.targets.push(bolt.birth.to);
                         }
                     },
                 );
@@ -148,6 +153,11 @@ impl ElectricBolts {
         }
         self.live.retain(|bolt| bolt.decay != 0);
         &self.lines
+    }
+
+    pub(crate) fn shown_with_targets(&mut self, camera: [i32; 2]) -> (&[SurfaceLine], &[ProjectileCoord]) {
+        self.shown(camera);
+        (&self.lines, &self.targets)
     }
 
     /// The last composite's lines under the current camera.
@@ -178,6 +188,7 @@ impl ElectricBolts {
     pub(crate) fn clear_on_load(&mut self) {
         self.live.clear();
         self.lines.clear();
+        self.targets.clear();
     }
 }
 

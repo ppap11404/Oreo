@@ -997,6 +997,18 @@ pub(super) fn pixel_corner(position: f32, camera: f32, zoom: f32) -> f32 {
     (position - camera + 0.5).floor() * zoom + if zoom == 1.0 { 0.0 } else { 0.015625 }
 }
 
+pub(crate) fn visible_laser_quad(
+    draw: LaserDraw,
+    camera: CameraUniform,
+    mask: Option<&super::impact::ImpactMask>,
+) -> Option<Quad> {
+    let mut quad = laser_quad(draw, camera)?;
+    if let Some(mask) = mask {
+        quad.params[1] *= mask.trim(&mut quad.args, camera.zoom);
+    }
+    (quad.params[1] > 0.).then_some(quad)
+}
+
 pub(crate) fn laser_quad(draw: LaserDraw, camera: CameraUniform) -> Option<Quad> {
     if draw.duration <= 0 || draw.age >= draw.duration {
         return None;

@@ -255,6 +255,7 @@ impl PlannedObjects {
             sprites,
             body_draw: None,
             effect_anchor: None,
+            impact: None,
             masks_glow: false,
             tail_draws: Vec::new(),
             brackets: None,
@@ -408,6 +409,7 @@ pub(crate) struct PlannedObjectInstance {
     sprites: ParentSprites,
     pub body_draw: Option<ObjectBodyDraw>,
     pub effect_anchor: Option<[i32; 3]>,
+    pub impact: Option<Box<crate::render::impact::Impact>>,
     pub masks_glow: bool,
     /// Destination stores the parent's draw call makes after its sprites, such
     /// as the target laser at the end of `UnitClass::Draw_It` (`0x0073D43A`).
