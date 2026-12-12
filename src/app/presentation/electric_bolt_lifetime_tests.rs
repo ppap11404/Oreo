@@ -43,6 +43,9 @@ fn lifetime_bolt() -> (ElectricBoltBirth, SurfaceLineViewport, ElectricBoltPalet
         phase: int(&source["phase"]),
         alternate_color: source["alternate"].as_bool().unwrap(),
         draw_as_laser: false,
+        random_range: 100,
+        beam_light: Default::default(),
+        segment_length: 0,
         colors: [None; 3],
         owner: None,
     };
@@ -107,6 +110,97 @@ fn a_bolt_lives_seventeen_composite_ticks_however_often_it_is_drawn() {
         }
     }
     assert_eq!(ticks, 17);
+}
+
+#[test]
+fn laser_bolt_reuses_all_joins_and_fades_without_changing_main() {
+    let (mut birth, mut viewport, palette) = lifetime_bolt();
+    birth.from = ProjectileCoord::new(16128, 16128, 1566);
+    birth.to = ProjectileCoord::new(16768, 18048, 0);
+    birth.draw_as_laser = true;
+    birth.random_range = 165;
+    birth.segment_length = 10;
+    viewport.camera = [0, 0];
+    viewport.clip = [-10000, -10000, 20000, 20000];
+    let mut fixed = ElectricBolts::default();
+    let mut native = ElectricBolts::default();
+    fixed.create(birth);
+    native.create(ElectricBoltBirth {
+        draw_as_laser: false,
+        ..birth
+    });
+    let fixed_main = MainRng::new(9);
+    let native_main = MainRng::new(9);
+    let mut first = Vec::new();
+    for age in 0..17 {
+        viewport.camera = [age * 3, -age];
+        if age == 5 {
+            // A moving owner still changes native RNG admission and ranges,
+            // but the flash should stay where it was first seen.
+            fixed.live[0].birth.from.x += 900;
+            native.live[0].birth.from.x += 900;
+        }
+        let lines = fixed.composite(viewport, Some(palette), &mut fixed_main.draws(), |_| {
+            age != 6
+        });
+        native.composite(viewport, Some(palette), &mut native_main.draws(), |_| true);
+        assert_eq!(
+            fixed_main.native_state_hex(),
+            native_main.native_state_hex()
+        );
+        if age == 6 {
+            assert!(lines.is_empty());
+            continue;
+        }
+        if age == 0 {
+            assert!(lines.len() > 10);
+            first.extend_from_slice(lines);
+        }
+        assert_eq!(lines.len(), first.len());
+        for (line, original) in lines.iter().zip(&first) {
+            let mut actual = *line;
+            actual.follow_camera(viewport.camera, [0; 2]);
+            assert_eq!(actual.from, original.from);
+            assert_eq!(actual.to, original.to);
+            assert_eq!(actual.z_adjust, original.z_adjust);
+            let SurfaceLineBlend::AddAtPixel(rgb) = original.blend else {
+                panic!()
+            };
+            let faded = rgb.map(|c| (f64::from(c) * f64::from(17 - age) / 17.).round() as u8);
+            assert_eq!(actual.blend, SurfaceLineBlend::AddAtPixel(faded));
+        }
+    }
+    assert!(fixed.is_empty());
+    assert!(
+        fixed
+            .composite(viewport, None, &mut fixed_main.draws(), |_| true)
+            .is_empty()
+    );
+}
+
+#[test]
+fn laser_bolt_caches_after_clip_admission_and_resets_for_new_bolts() {
+    let (mut birth, viewport, palette) = lifetime_bolt();
+    birth.draw_as_laser = true;
+    let mut bolts = ElectricBolts::default();
+    let main = MainRng::new(4);
+    bolts.create(birth);
+    let clipped = SurfaceLineViewport {
+        clip: [0; 4],
+        ..viewport
+    };
+    bolts.composite(clipped, Some(palette), &mut main.draws(), |_| true);
+    assert!(bolts.live[0].path.is_empty());
+    bolts.composite(viewport, Some(palette), &mut main.draws(), |_| false);
+    let first = bolts.live[0].path.clone();
+    assert!(!first.is_empty());
+    bolts.create(birth);
+    bolts.composite(viewport, Some(palette), &mut main.draws(), |_| true);
+    assert_eq!(bolts.live[0].path, first);
+    assert_ne!(bolts.live[1].path, first);
+    bolts.clear_on_load();
+    assert!(bolts.is_empty());
+    assert!(bolts.shown(viewport.camera).is_empty());
 }
 
 #[test]
@@ -181,6 +275,9 @@ fn native_tactical_visits_own_lifetime_reverse_order_and_clear() {
                 phase: int(&birth["phase"]),
                 alternate_color: birth["alternate"].as_bool().unwrap(),
                 draw_as_laser: false,
+                random_range: 100,
+                beam_light: Default::default(),
+                segment_length: 0,
                 colors: [None; 3],
                 owner: None,
             });
@@ -325,6 +422,9 @@ fn accepted_bolt_composites_preserve_the_next_actual_bullet_identity() {
             phase: int(&birth["phase"]),
             alternate_color: birth["alternate"].as_bool().unwrap(),
             draw_as_laser: false,
+            random_range: 100,
+            beam_light: Default::default(),
+            segment_length: 0,
             colors: [None; 3],
             owner: None,
         });
@@ -415,6 +515,9 @@ fn a_unit_owns_one_bolt_whose_source_follows_it() {
         phase: 0,
         alternate_color: false,
         draw_as_laser: false,
+        random_range: 100,
+        beam_light: Default::default(),
+        segment_length: 0,
         colors: [None; 3],
         owner: Some(owner),
     };

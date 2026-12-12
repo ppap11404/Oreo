@@ -229,6 +229,7 @@ pub(crate) fn render_raster(vxl: &VxlFile, raster: &StencilRaster) -> Option<Vxl
         pixels.extend_from_slice(&visibility[p..p + w as usize]);
     }
     Some(VxlSprite {
+        surface_normals: Vec::new(),
         palette_indices: pixels,
         depth: Vec::new(),
         width: w as u32,

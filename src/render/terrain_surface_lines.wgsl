@@ -131,7 +131,8 @@ fn fs_main(input: Output) -> @location(0) vec4f {
         if op.mode == 3u || op.mode == 5u {
             gate_z = u32(decoded_native_z(textureLoad(old_depth,vec2i(op.gate_x,op.gate_y),0).r));
         }
-        if op.z >= gate_z { continue; }
+        // FOREGROUND_LINE_Z is reserved for LaserDraw, including its edges.
+        if op.z != 0x10000u && op.z >= gate_z { continue; }
         //4BBCA0 never reads A; every other store skips a zero A.
         var alpha = 127u;
         if op.mode != 8u {
@@ -174,14 +175,20 @@ fn fs_main(input: Output) -> @location(0) vec4f {
                 * i32(alpha)) >> vec3u(15),vec3i(255));
         } else {
             // DSurface4BFD30: alpha127 copies the packed source unchanged.
-            if alpha == 127u {
+            if alpha == 127u && op.destination_weight == 0 {
                 word = op.rgb;
                 touched = true;
                 continue;
             }
             let packed = vec3i(i32((op.rgb >> 11u) & 31u) << 3u,
                 i32((op.rgb >> 5u) & 63u) << 2u, i32(op.rgb & 31u) << 3u);
-            lit = (packed * i32(alpha)) >> vec3u(7);
+            lit = select((packed * i32(alpha)) >> vec3u(7), packed, alpha == 127u);
+        }
+        // Blend the finished store, including additive saturation, back
+        // towards the existing explosion color. Never dim the scene itself.
+        if (op.mode == 1u || op.mode == 2u) && op.destination_weight > 0 {
+            let cover = op.destination_weight;
+            lit = (dst * cover + lit * (255 - cover) + vec3i(127)) / vec3i(255);
         }
         word = u32(((lit.r >> 3u) << 11u) | ((lit.g >> 2u) << 5u) | (lit.b >> 3u)) & 65535u;
         touched = true;

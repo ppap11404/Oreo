@@ -993,6 +993,7 @@ mod tests {
 
     fn sprite(indices: Vec<u8>, w: u32, h: u32) -> VxlSprite {
         VxlSprite {
+            surface_normals: Vec::new(),
             depth: vec![f32::NEG_INFINITY; indices.len()],
             palette_indices: indices,
             width: w,

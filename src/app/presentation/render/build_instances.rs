@@ -49,6 +49,7 @@ use crate::app::strings::Strings;
 
 /// Game-world sprite instances: terrain tiles, overlays, entities, bridges.
 pub(super) struct WorldInstances {
+    pub impacts: Vec<crate::render::impact::Impact>,
     pub terrain: crate::render::terrain_instances::TerrainInstances,
     /// Every overlay body, high bridge or ordinary, in the cell body sweep's
     /// order, with each instance's draw beside it.
@@ -949,6 +950,10 @@ pub(super) fn build_world_instances(
             &rt.simulation,
         );
     }
+    planned_objects.resolve_effect_occlusion(match_state, renderer);
+    let impacts = planned_objects.iter_mut()
+        .filter_map(|object| object.impact.take().map(|impact| *impact))
+        .collect();
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     let qgr_emitters = {
         use super::draw_plan_lowering::ObjectTexture;
@@ -960,15 +965,74 @@ pub(super) fn build_world_instances(
             && let Some(runtime) = match_state.sim_runtime.presentation()
         {
             let sim = &runtime.simulation;
+            let rules = &runtime.resources.rules;
+            let members = match_state
+                .sim_runtime
+                .frame()
+                .map(|frame| frame.display_members(sim));
+            let mut by_type = crate::util::lookup_hash::LookupMap::default();
             for object in planned_objects.iter() {
-                let Some(anim) = sim.anim(object.parent.id) else {
+                let id = object.parent.id;
+                if let Some(super::draw_plan_lowering::ObjectBodyDraw::Surface(
+                    crate::render::surface_line::SurfaceDraw::Point(point),
+                )) = &object.body_draw
+                {
+                    let pos = point
+                        .screen
+                        .to_array()
+                        .map(|v| (v as f32 + 0.5) * camera.zoom);
+                    emitters.push(Emitter::segment(
+                        pos,
+                        pos,
+                        point.rgb.map(|c| c.clamp(0, 255) as u8),
+                        (camera.zoom * 2.3).max(1.6),
+                        0.9,
+                    ));
+                    continue;
+                }
+                // Repeat only overlapping foreground silhouettes in the emission
+                // buffer before blurring. A later explosion can light them again.
+                if object.masks_glow && !emitters.is_empty() {
+                    use crate::render::tactical_draw_plan::SpriteEncoding;
+                    for piece in planned_objects.glow_masks(object) {
+                        if !piece.covers_effects() || piece.instance.alpha < 0.99
+                            || piece.policy.translucent
+                        {
+                            continue;
+                        }
+                        let page = match piece.target {
+                            _ if piece.policy.encoding == SpriteEncoding::Voxel => None,
+                            ObjectTexture::ShpPage(page) => Some(page),
+                            _ => continue,
+                        };
+                        emitters.push(Emitter::occluder(page, &piece.instance, camera));
+                    }
+                }
+                let pieces = planned_objects.object_pieces(object);
+                if pieces.is_empty() {
+                    continue;
+                }
+                let emission = if let Some(anim) = sim.anim(id) {
+                    *by_type.entry(anim.type_id()).or_insert_with(|| {
+                        effects.bloom_emission(sim.interner().resolve(anim.type_id()), rules.art())
+                    })
+                } else if let Some(place) = members.as_ref().and_then(|m| m.particle_place(id))
+                    && let Some((_, particle)) =
+                        sim.particle_systems().display_particle_at(id, place)
+                {
+                    let kind = rules.particle_type(particle.type_id());
+                    if kind.behaves_like == crate::rules::particle_type::ParticleBehavesLike::Fire {
+                        Some(crate::render::reshade_qgr::Emission::FIRE)
+                    } else {
+                        effects.bloom_emission(&kind.image, rules.art())
+                    }
+                } else {
+                    None
+                };
+                let Some(emission) = emission else {
                     continue;
                 };
-                let Some(emission) = effects.bloom_emission(sim.interner().resolve(anim.type_id()))
-                else {
-                    continue;
-                };
-                for piece in planned_objects.object_pieces(object) {
+                for piece in pieces {
                     if let ObjectTexture::ShpPage(page) = piece.target {
                         emitters.push(Emitter::new(page, &piece.instance, camera, emission));
                     }
@@ -978,7 +1042,12 @@ pub(super) fn build_world_instances(
         emitters
     };
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    live_buildings::update(renderer, match_state, &mut planned_objects);
+    live_buildings::update(
+        renderer,
+        match_state,
+        &mut planned_objects,
+        !qgr_emitters.is_empty(),
+    );
     let mut object_layers = super::draw_plan_lowering::lower_object_instances(planned_objects);
     let mut fogged_objects = instances::build_fogged_instances(
         platform,
@@ -1075,6 +1144,7 @@ pub(super) fn build_world_instances(
     };
 
     WorldInstances {
+        impacts,
         module_field,
         terrain,
         cell_bodies,

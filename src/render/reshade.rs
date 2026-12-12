@@ -95,6 +95,8 @@ impl Tuning {
 
 #[derive(serde::Deserialize, serde::Serialize)]
 struct RenderPreset {
+    #[serde(default = "default_bloom")]
+    bloom: f32,
     water: f32,
     water_speed: f32,
     #[serde(default = "default_water_threshold")]
@@ -119,7 +121,45 @@ struct RenderPreset {
     wgsl_filter: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     wgsl_values: BTreeMap<String, f32>,
+    // Keep the startup filter in the original fields for older clients.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    wgsl_history: FilterHistory,
 }
+
+type FilterHistory = BTreeMap<String, BTreeMap<String, f32>>;
+
+#[cfg(feature = "dev-overlays")]
+fn write_preset(directory: &Path, preset: &impl serde::Serialize) -> Result<()> {
+    let bytes = serde_json::to_vec_pretty(preset)?;
+    std::fs::create_dir_all(directory)?;
+    let path = directory.join(PRESET_NAME);
+    crate::util::file_system::write_staged(directory, &bytes, |stage| std::fs::rename(stage, &path))?;
+    Ok(())
+}
+
+// A slider edit must not commit the preview selection or any other unsaved
+// controls. Patch only this file's parameters, preserving unknown preset keys.
+#[cfg(feature = "dev-overlays")]
+fn write_filter_values(directory: &Path, name: &str, values: &BTreeMap<String, f32>) -> Result<()> {
+    let mut preset = match std::fs::read(directory.join(PRESET_NAME)) {
+        Ok(bytes) => serde_json::from_slice::<serde_json::Value>(&bytes)?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => serde_json::json!({
+            "water": 0.0, "water_speed": 1.0, "cloud": 0.0, "cloud_speed": 1.0,
+        }),
+        Err(error) => return Err(error.into()),
+    };
+    let fields = preset.as_object_mut().context("Invalid render preset")?;
+    let values = serde_json::to_value(values)?;
+    if fields.get("wgsl_filter").and_then(|v| v.as_str()) == Some(name) {
+        fields.insert("wgsl_values".into(), values);
+    } else {
+        fields.entry("wgsl_history").or_insert_with(|| serde_json::json!({}))
+            .as_object_mut().context("Invalid WGSL history")?.insert(name.into(), values);
+    }
+    write_preset(directory, &preset)
+}
+
+fn default_bloom() -> f32 { 1.0 }
 
 impl RenderPreset {
     fn read(directory: &Path) -> Option<Self> {
@@ -144,7 +184,17 @@ impl RenderPreset {
         }
     }
 
+    #[cfg(feature = "dev-overlays")]
+    fn take_history(&mut self) -> FilterHistory {
+        let mut history = std::mem::take(&mut self.wgsl_history);
+        if let Some(name) = self.wgsl_filter.take() {
+            history.insert(name, std::mem::take(&mut self.wgsl_values));
+        }
+        history
+    }
+
     fn apply(self, tuning: &mut Tuning) {
+        tuning.bloom = self.bloom.clamp(0.0, 2.0);
         tuning.water = self.water.clamp(0.0, 2.0);
         tuning.water_speed = self.water_speed.clamp(0.0, 3.0);
         tuning.water_threshold = self.water_threshold.clamp(0.0, 1.0);
@@ -203,6 +253,20 @@ impl CustomFilter {
             path, library_name, pipeline: None, options: ShaderOptions::default(),
             saved: BTreeMap::new(), clock: Cell::default(),
         }
+    }
+
+    #[cfg(feature = "dev-overlays")]
+    fn library(path: PathBuf, name: &str, history: &FilterHistory) -> Self {
+        let mut filter = Self::new(path, Some(name.to_owned()));
+        if let Some(values) = history.get(name) {
+            filter.saved.clone_from(values);
+        }
+        filter
+    }
+
+    #[cfg(feature = "dev-overlays")]
+    fn values(&self) -> BTreeMap<String, f32> {
+        if self.pipeline.is_some() { self.options.values() } else { self.saved.clone() }
     }
 
     fn reload(
@@ -294,6 +358,8 @@ pub(crate) struct Effects {
     pub(crate) preview_ready: bool,
     pub(crate) tuning: Tuning,
     custom: Option<CustomFilter>,
+    #[cfg(feature = "dev-overlays")]
+    wgsl_history: FilterHistory,
     pub(crate) live: super::live_light::LivePlane,
     #[cfg(feature = "dev-overlays")]
     custom_layout: wgpu::PipelineLayout,
@@ -322,7 +388,16 @@ impl Effects {
     #[cfg(feature = "dev-overlays")]
     pub(crate) fn save_preset(&self, directory: &Path) -> Result<()> {
         let tuning = self.tuning;
+        let mut wgsl_history = self.wgsl_history.clone();
+        let wgsl_filter = self.custom.as_ref().and_then(|filter| filter.library_name.clone());
+        let wgsl_values = if let (Some(name), Some(filter)) = (&wgsl_filter, &self.custom) {
+            wgsl_history.remove(name);
+            filter.values()
+        } else {
+            BTreeMap::new()
+        };
         let preset = RenderPreset {
+            bloom: tuning.bloom,
             water: tuning.water,
             water_speed: tuning.water_speed,
             water_threshold: tuning.water_threshold,
@@ -335,16 +410,12 @@ impl Effects {
             snow_transparency: tuning.snow_transparency,
             snow_fade_seconds: tuning.snow_fade_seconds,
             snow_color: tuning.snow_color,
-            wgsl_filter: self.custom.as_ref().and_then(|filter| filter.library_name.clone()),
-            wgsl_values: self.custom.as_ref().filter(|filter| filter.library_name.is_some())
-                .map(|filter| if filter.pipeline.is_some() { filter.options.values() } else { filter.saved.clone() })
-                .unwrap_or_default(),
+            wgsl_filter,
+            wgsl_values,
+            wgsl_history,
         };
-        let bytes = serde_json::to_vec_pretty(&preset)?;
-        std::fs::create_dir_all(directory)?;
-        let path = directory.join(PRESET_NAME);
-        crate::util::file_system::write_staged(directory, &bytes, |stage| std::fs::rename(stage, &path))?;
-        log::info!("Saved render preset: {}", path.display());
+        write_preset(directory, &preset)?;
+        log::info!("Saved render preset: {}", directory.join(PRESET_NAME).display());
         Ok(())
     }
 
@@ -373,16 +444,18 @@ impl Effects {
                 filter.saved.clone_from(&preset.wgsl_values);
                 Some(filter)
             });
-        let qgr = QgrEffects::requested() || cloud_asset.is_some();
-        if !preview && !preset && custom.is_none() && !qgr {
-            return None;
-        }
         match Self::new(
-            gpu, batch, preset, custom, qgr, preview,
+            gpu, batch, preset, custom, preview,
             water_assets, cloud_asset.as_deref(), directory,
         ) {
             Ok(mut effects) => {
                 if let Some(saved) = saved {
+                    #[cfg(feature = "dev-overlays")]
+                    let mut saved = saved;
+                    #[cfg(feature = "dev-overlays")]
+                    {
+                        effects.wgsl_history = saved.take_history();
+                    }
                     saved.apply(&mut effects.tuning);
                 }
                 Some(effects)
@@ -399,7 +472,6 @@ impl Effects {
         batch: &BatchRenderer,
         preset: bool,
         mut custom: Option<CustomFilter>,
-        qgr: bool,
         preview: bool,
         water_assets: Option<&Path>,
         cloud_asset: Option<&Path>,
@@ -444,9 +516,8 @@ impl Effects {
         {
             log::warn!("ReShade WGSL: {error:#}");
         }
-        let qgr = qgr
-            .then(|| QgrEffects::load(gpu, &layout, &vertex, cloud_asset))
-            .flatten();
+        let qgr = QgrEffects::load(gpu, &layout, &vertex, cloud_asset,
+            batch, &live.layout);
         let cloud = (preview && !qgr.as_ref().is_some_and(QgrEffects::cloud_enabled))
             .then(|| {
                 load(include_str!("reshade_cloud.wgsl"), "PreviewCloud")
@@ -505,6 +576,8 @@ impl Effects {
             snow,
             #[cfg(feature = "dev-overlays")]
             preview_ready: preview,
+            #[cfg(feature = "dev-overlays")]
+            wgsl_history: FilterHistory::new(),
             tuning,
             custom,
             live,
@@ -551,8 +624,8 @@ impl Effects {
         self.snow.is_some()
     }
 
-    pub(crate) fn bloom_emission(&self, name: &str) -> Option<Emission> {
-        self.qgr.as_ref().filter(|_| self.tuning.bloom > 0.0)?.emission(name)
+    pub(crate) fn bloom_emission(&self, name: &str, art: &crate::rules::art_data::ArtRegistry) -> Option<Emission> {
+        self.qgr.as_ref().filter(|_| self.tuning.bloom > 0.0)?.emission(name, art)
     }
 
     pub(crate) fn indexed_bloom_enabled(&self) -> bool {
@@ -578,8 +651,9 @@ impl Effects {
         if let Some(filter) = &mut self.custom && filter.path == path {
             return filter.reload(gpu.device(), gpu.surface_format(), &self.custom_layout, &self.custom_vertex);
         }
-        let mut filter = CustomFilter::new(path, Some(name.to_owned()));
+        let mut filter = CustomFilter::library(path, name, &self.wgsl_history);
         filter.reload(gpu.device(), gpu.surface_format(), &self.custom_layout, &self.custom_vertex)?;
+        self.remember_wgsl();
         self.custom = Some(filter);
         Ok(())
     }
@@ -592,7 +666,23 @@ impl Effects {
     }
 
     #[cfg(feature = "dev-overlays")]
+    fn remember_wgsl(&mut self) {
+        if let Some(filter) = &self.custom && let Some(name) = &filter.library_name {
+            self.wgsl_history.insert(name.clone(), filter.values());
+        }
+    }
+
+    #[cfg(feature = "dev-overlays")]
+    pub(crate) fn save_wgsl_values(&self, directory: &Path) -> Result<()> {
+        if let Some(name) = self.active_wgsl() && let Some(filter) = &self.custom {
+            write_filter_values(directory, name, &filter.options.values())?;
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "dev-overlays")]
     pub(crate) fn disable_wgsl(&mut self) {
+        self.remember_wgsl();
         self.custom = None;
     }
 
@@ -617,7 +707,7 @@ impl Effects {
         }
     }
 
-    pub(crate) fn encode_custom(
+    fn encode_custom(
         &self, gpu: &GpuContext, encoder: &mut wgpu::CommandEncoder, target: &wgpu::Texture,
         viewport: [u32; 4], batch: &BatchRenderer, water: Option<&wgpu::BindGroup>, seconds: f32,
     ) {
@@ -646,31 +736,41 @@ impl Effects {
         );
     }
 
-    pub(crate) fn encode_qgr(
+    pub(crate) fn encode_battlefield(
         &self,
         gpu: &GpuContext,
         encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::Texture,
         viewport: [u32; 4],
-        camera: CameraUniform,
+        water: Option<&wgpu::BindGroup>,
         seconds: f32,
         atlas: Option<&super::sprite_atlas::SpriteAtlas>,
         emitters: &[Emitter],
+        batch: &BatchRenderer,
+        depth: &wgpu::TextureView,
+        surfaces: &[super::reshade_qgr::SurfaceDraw<'_>],
     ) {
+        let camera = batch.camera_uniform();
+        let custom = |encoder: &mut wgpu::CommandEncoder| {
+            self.encode_custom(gpu, encoder, target, viewport, batch, water, seconds);
+            self.enabled(Stage::Custom)
+        };
         if self.cloud.is_some() && self.tuning.cloud > 0.0 {
             let mut quad = custom_quad(viewport);
             quad.params = [self.tuning.cloud, self.tuning.cloud_speed, 0.0, 0.0];
             self.encode(Stage::Cloud, gpu, encoder, target, viewport, camera, seconds, &[quad], None);
         }
-        let Some(qgr) = &self.qgr else { return };
-        if viewport[2] == 0 || viewport[3] == 0 || !qgr.active(self.tuning) {
+        if viewport[2] == 0 || viewport[3] == 0 { return; }
+        let Some(qgr) = self.qgr.as_ref().filter(|qgr| qgr.active(self.tuning, !emitters.is_empty())) else {
+            custom(encoder);
             return;
-        }
+        };
         let device = gpu.device();
         let scratch = self.scratch(device, target);
         let group = self.frame_group(device, &scratch, viewport, camera, seconds, false, FilterUniforms::default());
         qgr.encode(
             gpu, encoder, target, &scratch, &group, viewport, atlas, emitters, self.tuning,
+            batch, depth, surfaces, &self.live.data.borrow().group, custom,
         );
     }
 
@@ -897,6 +997,18 @@ pub(super) fn pixel_corner(position: f32, camera: f32, zoom: f32) -> f32 {
     (position - camera + 0.5).floor() * zoom + if zoom == 1.0 { 0.0 } else { 0.015625 }
 }
 
+pub(crate) fn visible_laser_quad(
+    draw: LaserDraw,
+    camera: CameraUniform,
+    mask: Option<&super::impact::ImpactMask>,
+) -> Option<Quad> {
+    let mut quad = laser_quad(draw, camera)?;
+    if let Some(mask) = mask {
+        quad.params[1] *= mask.trim(&mut quad.args, camera.zoom);
+    }
+    (quad.params[1] > 0.).then_some(quad)
+}
+
 pub(crate) fn laser_quad(draw: LaserDraw, camera: CameraUniform) -> Option<Quad> {
     if draw.duration <= 0 || draw.age >= draw.duration {
         return None;
@@ -949,6 +1061,7 @@ mod tests {
             "water": 0.5, "water_speed": 1.0, "water_edge": 1.0,
             "cloud": 0.5, "cloud_speed": 1.0, "snow_density": 1.2, "snow_speed": 0.8,
         })).unwrap();
+        assert_eq!(preset.bloom, 1.0);
         assert_eq!(preset.snow_density, 1.2);
         assert_eq!(preset.snow_speed, 0.8);
         assert_eq!(preset.snow_direction, 0.0);
@@ -959,6 +1072,103 @@ mod tests {
         assert_eq!(preset.water_threshold, 0.35);
         assert_eq!(preset.wgsl_filter, None);
         assert!(preset.wgsl_values.is_empty());
+    }
+
+    #[cfg(feature = "dev-overlays")]
+    #[test]
+    fn filter_edits_preserve_startup_choice_and_other_controls() {
+        use super::{ShaderOptions, write_filter_values, write_preset};
+        let directory = tempfile::tempdir().unwrap();
+        let dir = directory.path();
+        let rain = "rain.wgsl";
+        let moon = "dappled-moonlight.wgsl";
+        let rain_source = include_str!("../../RenderFilters/rain.wgsl");
+        let adjusted = [("speed".to_owned(), 2.25), ("color_hue".to_owned(), -70.)].into();
+        write_filter_values(dir, rain, &adjusted).unwrap();
+        let mut preset = RenderPreset::read(dir).unwrap();
+        assert!(preset.wgsl_filter.is_none());
+        assert_eq!(preset.wgsl_history[rain], adjusted);
+
+        // A legacy startup selection keeps its own speed when a different
+        // filter edits the same ID during preview.
+        preset.wgsl_filter = Some(moon.into());
+        preset.wgsl_values.insert("speed".into(), 0.31);
+        preset.bloom = 0.73;
+        write_preset(dir, &preset).unwrap();
+        write_filter_values(dir, rain, &adjusted).unwrap();
+        let mut preset = RenderPreset::read(dir).unwrap();
+        assert_eq!(preset.wgsl_filter.as_deref(), Some(moon));
+        assert_eq!(preset.bloom, 0.73);
+        let history = preset.take_history();
+        let restored = CustomFilter::library(dir.join(rain), rain, &history);
+        let options = ShaderOptions::read(rain_source, &restored.saved).unwrap();
+        assert_eq!(options.speed(), 2.25);
+        assert_eq!(options.color_adjustment().hue, -70.);
+        assert_eq!(history[moon]["speed"], 0.31);
+
+        let defaults = ShaderOptions::read(rain_source, &Default::default()).unwrap().values();
+        write_filter_values(dir, rain, &defaults).unwrap();
+        write_filter_values(dir, moon, &[("speed".to_owned(), 0.56)].into()).unwrap();
+        let mut preset = RenderPreset::read(dir).unwrap();
+        assert_eq!(preset.wgsl_values["speed"], 0.56);
+        assert_eq!(preset.take_history()[rain], defaults);
+    }
+
+    #[cfg(feature = "dev-overlays")]
+    #[test]
+    #[ignore = "requires a wgpu adapter; run explicitly"]
+    fn wgsl_history_survives_disable_switch_reset_and_restart() {
+        use super::{BatchRenderer, Effects, GpuContext};
+        let directory = tempfile::tempdir().unwrap();
+        let dir = directory.path();
+        let rain = "rain.wgsl";
+        let fog = "volumetric-fog.wgsl";
+        let folder = dir.join(super::WGSL_FOLDER);
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join(rain), include_str!("../../RenderFilters/rain.wgsl")).unwrap();
+        std::fs::write(folder.join(fog), include_str!("../../RenderFilters/volumetric-fog.wgsl")).unwrap();
+        let gpu = GpuContext::new_offscreen((80, 64), wgpu::Backends::PRIMARY).unwrap();
+        let batch = BatchRenderer::new(&gpu);
+        let start = || Effects::load_for_developer(&gpu, &batch, Some(dir)).unwrap();
+        let values = |fx: &Effects| fx.custom.as_ref().unwrap().options.values();
+
+        let mut fx = start();
+        fx.load_wgsl(&gpu, dir, rain).unwrap();
+        fx.set_wgsl_parameter(1, 0.75);
+        fx.set_wgsl_parameter(7, 0.25);
+        let adjusted = values(&fx);
+        assert_eq!(adjusted["speed"], 2.25);
+        assert_eq!(adjusted["color_hue"], -90.);
+        fx.save_wgsl_values(dir).unwrap();
+        fx.disable_wgsl();
+        assert!(fx.active_wgsl().is_none());
+        fx.load_wgsl(&gpu, dir, rain).unwrap();
+        assert_eq!(values(&fx), adjusted);
+        fx.load_wgsl(&gpu, dir, fog).unwrap();
+        fx.set_wgsl_parameter(5, 0.5);
+        fx.save_wgsl_values(dir).unwrap();
+        assert_eq!(values(&fx)["speed"], 1.5);
+        assert!(fx.load_wgsl(&gpu, dir, "missing.wgsl").is_err());
+        assert_eq!(fx.active_wgsl(), Some(fog));
+        fx.load_wgsl(&gpu, dir, rain).unwrap();
+        assert_eq!(values(&fx), adjusted);
+        fx.disable_wgsl();
+        fx.save_preset(dir).unwrap();
+        drop(fx);
+
+        let mut fx = start();
+        assert!(fx.active_wgsl().is_none());
+        fx.load_wgsl(&gpu, dir, rain).unwrap();
+        assert_eq!(values(&fx), adjusted);
+        fx.reset_wgsl_parameters();
+        fx.save_wgsl_values(dir).unwrap();
+        drop(fx);
+        let mut fx = start();
+        fx.load_wgsl(&gpu, dir, rain).unwrap();
+        assert_eq!(values(&fx)["speed"], 1.);
+        assert_eq!(values(&fx)["color_hue"], 0.);
+        fx.load_wgsl(&gpu, dir, fog).unwrap();
+        assert_eq!(values(&fx)["speed"], 1.5);
     }
 
     #[test]
@@ -1047,8 +1257,16 @@ mod tests {
                 &[
                     "CloudMapMag",
                     "IndexedEmit",
+                    "BeamEmit",
                     "BloomHorizontal",
                     "BloomVertical",
+                    "SpillHorizontal",
+                    "SpillVertical",
+                ][..],
+            ),
+            (
+                concat!(include_str!("reshade_filter.wgsl"), "\n", include_str!("animation_spill.wgsl")),
+                &[
                     "IndexedNeoBloom",
                 ][..],
             ),

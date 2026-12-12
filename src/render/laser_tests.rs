@@ -40,6 +40,7 @@ fn draws(row: &Value) -> Vec<LaserDraw> {
         frame: integer(&laser["timer_start"]),
         from: coord(&laser["source"]),
         to: coord(&laser["target"]),
+        beam_light: Default::default(),
         z_adjust: integer(&laser["z_adjust"]),
         width: integer(&laser["width"]),
         supported: laser["supported"] == 1,
@@ -229,11 +230,27 @@ fn production_laser_pixels_match_original_software_surface() {
                     }
                 });
                 terrain.begin_surface_lines();
+                let mut lasers = draws(row);
+                let mut ordinary = Vec::new();
+                // The original mixed-Z goldens exercise strict occlusion.
+                // Replay their exact strokes as ordinary lines to ensure
+                // only the LaserDraw pass bypasses it.
+                if input["z"].is_array() {
+                    for laser in lasers.drain(..) {
+                        laser.lines(
+                            viewport(input).camera,
+                            high_detail(input, laser.color),
+                            |line| {
+                                ordinary.push(SurfaceDraw::Line(line));
+                            },
+                        );
+                    }
+                }
                 let prepared_lines = terrain.prepare_surface_lines(
                     &gpu.device,
                     &gpu.queue,
-                    draws(row),
-                    std::iter::empty(),
+                    lasers,
+                    ordinary.into_iter(),
                     &[],
                     &[],
                     &[],
@@ -248,6 +265,10 @@ fn production_laser_pixels_match_original_software_surface() {
                                 z[((x / 11 + y / 7) % z.len() as u32) as usize]
                                     .as_u64()
                                     .unwrap() as u16
+                            } else if chunk.is_some() {
+                                // The same unobstructed reference must survive
+                                // even the nearest possible scene depth.
+                                0
                             } else {
                                 input["z"].as_u64().unwrap_or(65535) as u16
                             }

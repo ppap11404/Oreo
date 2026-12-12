@@ -149,6 +149,7 @@ impl UnitAtlas {
             sample_offset,
         )?;
         Some(super::vxl_raster::VxlSprite {
+            surface_normals: Vec::new(),
             palette_indices: pixels,
             depth: Vec::new(),
             width,

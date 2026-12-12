@@ -24,6 +24,7 @@ fn birth(value: &Value) -> LaserBirth {
         frame: integer(&value["timer_start"]),
         from: coordinate(&value["source"]),
         to: coordinate(&value["target"]),
+        beam_light: Default::default(),
         z_adjust: integer(&value["z_adjust"]),
         duration: integer(&value["duration"]),
         width: integer(&value["width"]),

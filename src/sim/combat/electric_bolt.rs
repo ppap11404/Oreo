@@ -29,6 +29,7 @@ use crate::sim::world::gated::LifecycleTestEvents;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ElectricBoltBirth {
+    pub beam_light: crate::rules::weapon_type::BeamLight,
     pub frame: i32,
     pub from: ProjectileCoord,
     pub to: ProjectileCoord,
@@ -36,6 +37,8 @@ pub struct ElectricBoltBirth {
     pub phase: i32,
     pub alternate_color: bool,
     pub draw_as_laser: bool,
+    pub random_range: u16,
+    pub segment_length: u16,
     /// Ares `Bolt.Color1..3` of the weapon that made the bolt
     /// (EBolt_Draw_Colors, Ares.dll 100561F0, hook 0x4C1F33): each set colour
     /// replaces the palette colour of the first outer, second outer and
@@ -380,6 +383,9 @@ fn emit(
             phase,
             alternate_color,
             draw_as_laser: weapon.draw_bolt_as_laser,
+            beam_light: weapon.beam_light,
+            random_range: weapon.bolt_random_range,
+            segment_length: weapon.bolt_segment_length,
             colors,
             owner,
         },

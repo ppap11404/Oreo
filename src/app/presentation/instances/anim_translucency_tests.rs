@@ -629,6 +629,31 @@ fn remapped_free_anim_uses_constructor_light_and_native_material() {
 }
 
 #[test]
+fn free_anim_explosions_composite_over_scenery_without_writing_depth() {
+    for (name, keys, expected) in [
+        ("TWLT100", "", RenderZPolicy::None),
+        ("S_BANG48", "", RenderZPolicy::None),
+        ("CUSTOM", "Image=twlt070\n", RenderZPolicy::None),
+        ("FIRE3", "", RenderZPolicy::ReadOnly),
+        ("SMOKE", "", RenderZPolicy::ReadOnly),
+    ] {
+        let (sim, rules, id, atlas) = fixture(name, keys, 0x600, 0);
+        let out = emit(&sim, &rules, id, &atlas);
+        let index = out[0].parent.layer.0 as usize;
+        let layers = lower_object_instances(out.into());
+        let layer = &layers[index];
+        assert_eq!(layer.runs.len(), 1, "{name}");
+        assert_eq!(layer.runs[0].render_z, expected, "{name}");
+        assert_eq!(layer.runs[0].packed_parent, Some(id), "{name}");
+        assert_eq!(
+            layer.instances[0].draw_state.native_selector_bits(),
+            4,
+            "{name}"
+        );
+    }
+}
+
+#[test]
 fn free_anim_material_transport_preserves_special_draw_fallbacks() {
     use crate::render::terrain_draw::TerrainPiece;
     for (name, keys, flags, alpha, selector) in [

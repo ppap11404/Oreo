@@ -825,6 +825,8 @@ fn section_indices(vxl: &VxlFile, section: Option<usize>) -> Option<std::ops::Ra
 /// A rendered 2D sprite produced by the software voxel rasterizer.
 #[derive(Debug, Clone)]
 pub struct VxlSprite {
+    /// Octahedral camera normals, one byte per texel. Empty on shadow masks.
+    pub surface_normals: Vec<u8>,
     /// Palette-index pixel data (row-major, width × height bytes).
     /// Each byte is the post-VPL-shaded, pre-house-remap palette index.
     /// Byte 0 = transparent, including a zero VPL result that erased a prior
@@ -1246,6 +1248,7 @@ pub(crate) fn render_legacy_vxl_shadow(
     let (limbs, _) = prepare_limb_data(vxl, hva, params);
     if limbs.is_empty() {
         return VxlSprite {
+            surface_normals: Vec::new(),
             palette_indices: vec![0u8; 4],
             depth: Vec::new(),
             width: 2,
@@ -1316,6 +1319,7 @@ pub(crate) fn render_legacy_vxl_shadow(
     }
 
     VxlSprite {
+        surface_normals: Vec::new(),
         palette_indices: stencil,
         depth: Vec::new(),
         width,
@@ -1511,6 +1515,32 @@ pub(crate) fn render_vxl_on(
     render_vxl_legacy(vxl, hva, params, vpl)
 }
 
+// 15x15 octahedral grid, including the four axis directions exactly.
+// 0 is empty and 255 marks unlit model pixels. Keep model_draw.wgsl in sync.
+pub(crate) fn pack_surface_normal(n: Vec3) -> u8 {
+    let length = n.abs().element_sum();
+    if !length.is_finite() || length < 1e-8 {
+        return 0;
+    }
+    let n = n / length;
+    let axis = |a: f32, b: f32| {
+        let v = if n.z >= 0.0 { a } else { (1.0 - b.abs()).copysign(a) };
+        ((v + 1.0) * 7.0).round() as u8
+    };
+    1 + axis(n.x, n.y) + 15 * axis(n.y, n.x)
+}
+
+fn surface_table(matrix: Mat4, mode: u8) -> [u8; 256] {
+    let transform = Mat3::from_mat4(matrix);
+    if transform.determinant().abs() < 1e-10 {
+        return [0; 256];
+    }
+    let normal_matrix = transform.inverse().transpose();
+    std::array::from_fn(|index| {
+        pack_surface_normal(normal_matrix * vxl_normals::get_normal(mode, index as u8))
+    })
+}
+
 fn render_vxl_legacy(
     vxl: &VxlFile,
     hva: Option<&HvaFile>,
@@ -1525,6 +1555,7 @@ fn render_vxl_legacy(
     // Handle empty models.
     if limb_data.is_empty() {
         return VxlSprite {
+            surface_normals: Vec::new(),
             palette_indices: vec![0],
             depth: vec![f32::NEG_INFINITY],
             width: 1,
@@ -1544,6 +1575,7 @@ fn render_vxl_legacy(
     // Atlas pixels = post-VPL palette indices. Byte 0 = transparent (matches
     // the engine's visibility-map convention; the fragment shader discards 0).
     let mut palette_indices: Vec<u8> = vec![0u8; pixel_count];
+    let mut surface_normals = vec![0; pixel_count];
     let mut depth_buf: Vec<f32> = vec![f32::NEG_INFINITY; pixel_count];
 
     let fill_size: i32 = bounds.fill_size;
@@ -1554,6 +1586,7 @@ fn render_vxl_legacy(
     // --- Phase 3: Back-to-front spatial iteration per limb ---
 
     for ld in &limb_data {
+        let normals = surface_table(ld.combined, ld.normals_mode);
         // Determine iteration direction per axis from the camera transform.
         // The Z component of the transformed axis vector tells us which
         // direction along that axis is "toward the camera" (higher depth).
@@ -1628,6 +1661,7 @@ fn render_vxl_legacy(
                             }
                             depth_buf[buf_idx] = depth;
                             palette_indices[buf_idx] = final_color_index;
+                            surface_normals[buf_idx] = normals[normal_index as usize];
                         }
                     }
                 }
@@ -1636,6 +1670,7 @@ fn render_vxl_legacy(
     }
 
     VxlSprite {
+        surface_normals,
         palette_indices,
         depth: depth_buf,
         width,

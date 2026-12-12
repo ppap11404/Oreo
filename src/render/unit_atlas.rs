@@ -567,6 +567,14 @@ impl UnitAtlas {
                 1,
                 pending.texels.bytes(&resident.rendered_cache),
             );
+            if let StagedTexels::Placed(index) = pending.texels
+                && let Some(view) = &page.texture.surface_normals
+            {
+                let normals = std::mem::take(&mut resident.rendered_cache[index].surface_normals);
+                if !normals.is_empty() {
+                    atlas_growth::write_texels(queue, view.texture(), pending.origin, pending.size, 1, &normals);
+                }
+            }
         }
         for texels in resident.hd_uploads.drain(..) {
             // HD pictures are always staged as their own texels.
@@ -952,6 +960,7 @@ struct RenderedSprite {
 /// Depth is only used during VXL compositing (body+turret+barrel merge),
 /// not after placement. One byte per pixel (palette index, post-VPL).
 struct CachedUnitSprite {
+    surface_normals: Vec<u8>,
     key: UnitSpriteKey,
     /// Palette-index pixels (1 byte each, width × height total).
     pixels: Vec<u8>,
@@ -982,6 +991,7 @@ impl CachedUnitSprite {
         Self {
             key: rs.key,
             pixels: rs.sprite.palette_indices,
+            surface_normals: rs.sprite.surface_normals,
             width: rs.sprite.width,
             height: rs.sprite.height,
             offset_x: rs.sprite.offset_x,
@@ -2091,6 +2101,7 @@ pub(crate) fn composite_parts(
 pub(crate) fn composite_vxl_layers(layers: &[VxlSprite]) -> VxlSprite {
     if layers.is_empty() {
         return VxlSprite {
+            surface_normals: Vec::new(),
             palette_indices: vec![0],
             depth: vec![f32::NEG_INFINITY],
             width: 1,
@@ -2123,6 +2134,7 @@ pub(crate) fn composite_vxl_layers(layers: &[VxlSprite]) -> VxlSprite {
     let height: u32 = (max_y_i - min_y_i).max(1) as u32;
     let pixel_count: usize = (width * height) as usize;
     let mut palette_indices: Vec<u8> = vec![0u8; pixel_count];
+    let mut surface_normals = vec![0; pixel_count];
     let mut depth_buf: Vec<f32> = vec![f32::NEG_INFINITY; pixel_count];
 
     // Merge layers using shared depth buffer for correct occlusion.
@@ -2147,6 +2159,7 @@ pub(crate) fn composite_vxl_layers(layers: &[VxlSprite]) -> VxlSprite {
                 if src_depth >= depth_buf[dst_pix] {
                     depth_buf[dst_pix] = src_depth;
                     palette_indices[dst_pix] = src_byte;
+                    surface_normals[dst_pix] = layer.surface_normals.get(src_pix).copied().unwrap_or(0);
                 }
             }
         }
@@ -2154,6 +2167,7 @@ pub(crate) fn composite_vxl_layers(layers: &[VxlSprite]) -> VxlSprite {
 
     let hd = hd_union(layers.iter(), [min_x_i, min_y_i], [width, height]);
     VxlSprite {
+        surface_normals,
         palette_indices,
         depth: depth_buf,
         width,
@@ -2235,6 +2249,7 @@ fn pad_layer_to_union_bounds(layer: &VxlSprite, all_layers: &[&VxlSprite]) -> Vx
     let height: u32 = (max_y_i - min_y_i).max(1) as u32;
     let pixel_count: usize = (width * height) as usize;
     let mut palette_indices: Vec<u8> = vec![0u8; pixel_count];
+    let mut surface_normals = vec![0; pixel_count];
     let mut depth_buf: Vec<f32> = vec![f32::NEG_INFINITY; pixel_count];
 
     // Blit the requested layer into the union-sized canvas at its correct position.
@@ -2254,12 +2269,14 @@ fn pad_layer_to_union_bounds(layer: &VxlSprite, all_layers: &[&VxlSprite]) -> Vx
             }
             let dst_pix: usize = (py as u32 * width + px as u32) as usize;
             palette_indices[dst_pix] = src_byte;
+            surface_normals[dst_pix] = layer.surface_normals.get(src_pix).copied().unwrap_or(0);
             depth_buf[dst_pix] = layer.depth[src_pix];
         }
     }
 
     let hd = hd_union(std::iter::once(layer), [min_x_i, min_y_i], [width, height]);
     VxlSprite {
+        surface_normals,
         palette_indices,
         depth: depth_buf,
         width,

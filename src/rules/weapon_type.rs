@@ -22,6 +22,38 @@
 use crate::rules::ini_parser::IniSection;
 use crate::rules::phobos_shields::AffectedHouse;
 
+/// Visual only. Hundredths of a map cell and hundredths of full intensity.
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub struct BeamLight {
+    pub radius: u16,
+    pub intensity: u16,
+}
+
+impl Default for BeamLight {
+    fn default() -> Self {
+        Self { radius: 150, intensity: 100 }
+    }
+}
+
+impl BeamLight {
+    fn read(section: &IniSection) -> Self {
+        let read = |key, default, limit: f64| {
+            section.read_string_with(key, 64, default, |current, raw| {
+                match raw.parse::<f64>() {
+                    Ok(n) if n.is_finite() && n >= 0. => (n.min(limit) * 100.).round() as u16,
+                    _ => current,
+                }
+            })
+        };
+        let defaults = Self::default();
+        Self {
+            radius: read("Bolt.LightRadius", defaults.radius, 8.),
+            intensity: read("Bolt.LightIntensity", defaults.intensity, 4.),
+        }
+    }
+}
+
+
 /// A weapon definition parsed from a rules.ini section.
 ///
 /// Weapons are the bridge between units and damage. A unit fires a weapon,
@@ -234,6 +266,11 @@ pub struct WeaponType {
     pub is_electric_bolt: bool,
     /// Draw electric bolt using laser rendering (+0x152).
     pub draw_bolt_as_laser: bool,
+    /// Percent of each local turn's offset from the line joining its neighbors.
+    pub bolt_random_range: u16,
+    pub beam_light: BeamLight,
+    /// Target spacing in unzoomed pixels, or zero for native subdivision.
+    pub bolt_segment_length: u16,
     /// Laser uses alternate (darker) color scheme (+0x153).
     pub is_alternate_color: bool,
     /// Weapon fires a radiation beam visual (+0x154).
@@ -476,6 +513,24 @@ impl WeaponType {
             false,
             false,
         );
+        let draw_bolt_as_laser = section.read_bool("DrawBoltAsLaser", false);
+        // Accept both 130% and 1.30. Invalid overrides retain the last valid
+        // value across rules and map layers, including the style default.
+        let bolt_random_range = section.read_string_with(
+            "Bolt.RandomRange",
+            64,
+            if draw_bolt_as_laser { 130 } else { 100 },
+            |current, raw| {
+                let (number, factor) = match raw.strip_suffix('%') {
+                    Some(percent) => (percent.trim_end(), 1.0),
+                    None => (raw, 100.0),
+                };
+                match number.parse::<f64>() {
+                    Ok(n) if n.is_finite() && n >= 0.0 => (n * factor).min(300.0).round() as u16,
+                    _ => current,
+                }
+            },
+        );
         Self {
             id: id.to_string(),
             damage: 0,
@@ -608,7 +663,12 @@ impl WeaponType {
             ion_sensitive: section.read_bool("IonSensitive", false),
             area_fire: section.read_bool("AreaFire", false),
             is_electric_bolt: section.read_bool("IsElectricBolt", false),
-            draw_bolt_as_laser: section.read_bool("DrawBoltAsLaser", false),
+            draw_bolt_as_laser,
+            bolt_random_range,
+            beam_light: BeamLight::read(section),
+            bolt_segment_length: section
+                .read_int("Bolt.SegmentLength", if draw_bolt_as_laser { 14 } else { 0 })
+                .clamp(0, 256) as u16,
             is_alternate_color: section.read_bool("IsAlternateColor", false),
             is_rad_beam: section.read_bool("IsRadBeam", false),
             is_rad_eruption: section.read_bool("IsRadEruption", false),

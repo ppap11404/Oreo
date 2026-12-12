@@ -14,7 +14,7 @@ fn slot(p: &Placed, scale: f32) -> [u32; 2] {
 }
 
 fn dimensions(used: [u32; 2], limit: u32) -> Option<[u32; 2]> {
-    // Limit temporary colour, light index and depth to 144 MiB in all.
+    // Limit temporary colour, light index, surface normal and depth to 160 MiB in all.
     let cap = limit.min(4096) / 2;
     if used.iter().any(|&n| n == 0 || n > cap) {
         return None;
@@ -69,7 +69,7 @@ impl ModelResolve {
 
 pub(super) struct Scratch {
     pub(super) size: [u32; 2],
-    views: [wgpu::TextureView; 3],
+    views: [wgpu::TextureView; 4],
     pipeline: wgpu::RenderPipeline,
     inputs: wgpu::BindGroup,
     level: u32,
@@ -79,7 +79,7 @@ impl Scratch {
     fn new(device: &wgpu::Device, size: [u32; 2], level: u32) -> Self {
         use wgpu::TextureFormat::{Depth32Float, R8Uint, Rgba8UnormSrgb};
         let label = Some("GLB supersampling");
-        let views = [Rgba8UnormSrgb, R8Uint, Depth32Float].map(|format| {
+        let views = [Rgba8UnormSrgb, R8Uint, R8Uint, Depth32Float].map(|format| {
             let usage =
                 wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
             device
@@ -115,7 +115,7 @@ impl Scratch {
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
                 entry_point: Some("fs_main"),
-                targets: &[Rgba8UnormSrgb, R8Uint].map(|format| {
+                targets: &[Rgba8UnormSrgb, R8Uint, R8Uint].map(|format| {
                     Some(wgpu::ColorTargetState {
                         format,
                         blend: None,
@@ -133,7 +133,7 @@ impl Scratch {
         let inputs = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label,
             layout: &pipeline.get_bind_group_layout(0),
-            entries: &[0u32, 1, 2].map(|binding| wgpu::BindGroupEntry {
+            entries: &[0u32, 1, 2, 3].map(|binding| wgpu::BindGroupEntry {
                 binding,
                 resource: wgpu::BindingResource::TextureView(&views[binding as usize]),
             }),
@@ -147,8 +147,8 @@ impl Scratch {
         }
     }
 
-    pub(super) fn views(&self) -> [&wgpu::TextureView; 3] {
-        [&self.views[0], &self.views[1], &self.views[2]]
+    pub(super) fn views(&self) -> [&wgpu::TextureView; 4] {
+        self.views.each_ref()
     }
 
     pub(super) fn resolve(
@@ -157,7 +157,7 @@ impl Scratch {
         page: &Page,
         placed: &[Placed],
     ) {
-        let attachments = [&page.color, &page.indices].map(|view| {
+        let attachments = [&page.color, &page.indices, &page.normals].map(|view| {
             Some(wgpu::RenderPassColorAttachment {
                 view,
                 resolve_target: None,

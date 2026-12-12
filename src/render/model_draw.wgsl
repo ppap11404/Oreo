@@ -75,6 +75,7 @@ fn vs_main(vertex: VertexIn) -> VertexOut {
 struct FragmentOut {
     @location(0) color: vec4<f32>,
     @location(1) index: u32,
+    @location(2) surface: u32,
 }
 
 // `n` bent by the tangent-space normal `t` in the cotangent frame the screen
@@ -116,6 +117,18 @@ fn srgb_decode(encoded: vec3<f32>) -> vec3<f32> {
 // The VPL brightness of light page `page` (0..31).
 fn vpl_page(page: u32) -> f32 {
     return draw.pages[page / 4u][page % 4u];
+}
+
+// Same camera-space octahedral grid as vxl_raster::pack_surface_normal.
+fn pack_surface(n: vec3f) -> u32 {
+    let length1 = dot(abs(n), vec3f(1.));
+    if length1 < 1e-8 { return 0u; }
+    var p = n.xy / length1;
+    if n.z < 0. {
+        p = (1. - abs(p.yx)) * select(vec2f(-1.), vec2f(1.), p >= vec2f(0.));
+    }
+    let code = vec2u(floor((p + 1.) * 7. + .5));
+    return 1u + code.x + 15u * code.y;
 }
 
 @fragment
@@ -209,8 +222,10 @@ fn fs_main(in: VertexOut) -> FragmentOut {
             color = srgb_decode(srgb_encode(color) * brightness);
         }
         out.index = 1u;
+        out.surface = pack_surface(n);
     } else {
         out.index = 240u;
+        out.surface = 255u;
     }
     out.color = vec4<f32>(color, 1.0);
     return out;

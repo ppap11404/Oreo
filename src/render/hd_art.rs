@@ -727,6 +727,7 @@ impl ShpHd {
             texture: BatchTexture {
                 bind_group: batch.create_shp_hd_binding(device, palette_rows, &indices, &twin),
                 view: indices.clone(),
+                surface_normals: None,
                 source_indices: indices.clone(),
                 width: self.side,
                 height: self.side,
