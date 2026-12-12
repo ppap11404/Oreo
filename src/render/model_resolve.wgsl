@@ -3,6 +3,7 @@
 // visits at most one sample outside the slot. Never blend palette indices.
 @group(0) @binding(0) var color_plane: texture_2d<f32>;
 @group(0) @binding(1) var light_plane: texture_2d<u32>;
+@group(0) @binding(2) var depth_plane: texture_depth_2d;
 
 struct Screen {
     @builtin(position) pos: vec4f,
@@ -25,12 +26,15 @@ fn fs_main(in: Screen) -> Resolved {
     let origin = vec2i(in.pos.xy) * 2;
     let dims = vec2i(textureDimensions(light_plane));
     // Keep shadows binary. The two other kernels differ in shoulder weight.
-    let shoulder = select(select(0.18, 0.64, in.mode == 2u), 0.0, in.mode == 0u);
+    let sprite = in.mode == 3u;
+    let shoulder = select(select(select(0.18, 0.64, in.mode == 2u), 0.47, sprite), 0.0, in.mode == 0u);
     let kernel = vec4f(shoulder, 1.0, 1.0, shoulder);
     var sum = vec3f(0.0);
     var cover = 0.0;
     var unlit = 0.0;
     var core = 0u;
+    var mean_z = 0.0;
+    var near_z = 1.0;
     for (var y = 0; y < 4; y++) {
         for (var x = 0; x < 4; x++) {
             let p = origin + vec2i(x-1, y-1);
@@ -39,6 +43,11 @@ fn fs_main(in: Screen) -> Resolved {
             if idx == 0u { continue; }
             let w = kernel[x] * kernel[y];
             if x > 0 && x < 3 && y > 0 && y < 3 { core++; }
+            if sprite {
+                let z = textureLoad(depth_plane, p, 0);
+                mean_z += z * w;
+                near_z = min(near_z,z);
+            }
             let c = textureLoad(color_plane, p, 0).rgb;
             // Average near perceptual space to keep small specular glints local.
             sum += sqrt(c) * w;
@@ -47,6 +56,21 @@ fn fs_main(in: Screen) -> Resolved {
         }
     }
     if core < 2u { return Resolved(vec4f(0.0), 0u); }
-    let rgb = sum / cover;
+    var rgb = sum / cover;
+    if sprite && unlit * 2.0 < cover {
+        // Thin contact shadows at overlaps. Only shade occupied texels, so
+        // openings and the space between adjacent sprites stay transparent.
+        let gap = max(0.0, mean_z / cover - near_z) * 4096.0;
+        let recess = smoothstep(1.4, 7.5, gap);
+        let coverage = cover / (4.0 * (1.0 + shoulder) * (1.0 + shoulder));
+        let rim = 1.0 - smoothstep(0.47,1.0,coverage);
+        let lum = dot(rgb,vec3f(0.27,0.62,0.11));
+        let chroma = max(rgb.r,max(rgb.g,rgb.b))-min(rgb.r,min(rgb.g,rgb.b));
+        let paint = smoothstep(0.09,0.25,chroma);
+        let shade = (1.0 - 0.22 * recess - 0.39 * rim) * (1.0 - 0.11 * (1.0 - smoothstep(0.18,0.55,lum)));
+        let value = lum * mix(shade,1.0,max(paint,unlit/cover));
+        let step = round(value * 20.0) / 20.0;
+        rgb *= mix(step,value,paint) / max(0.0001,lum);
+    }
     return Resolved(vec4f(rgb * rgb, 1.0), select(1u, 240u, unlit * 2.0 >= cover));
 }

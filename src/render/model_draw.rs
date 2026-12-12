@@ -45,6 +45,10 @@
 //! anchor and everything native rules take from it (Z, Display order,
 //! shadow crop) stay in game pixels; only the page's resolution follows the
 //! camera. At zoom 1 or below the page is drawn at game pixels.
+//! The opt-in OREO_MODEL_STYLE=building preset caps it at one texel per
+//! game pixel to match SHP buildings. The detailed preset allows up to
+//! 1.5. Both shade using a fixed isometric light and resolve contact shadows
+//! from supersampled model depth before ordinary cell lighting.
 //!
 //! Model space: glTF +Y is up, +Z forward and +X left. A model draws with
 //! +Z along the voxel hull's X (forward), X along its Y and +Y along its Z,
@@ -74,6 +78,34 @@ use crate::rules::voxel_asset_catalog::DeclaredModel;
 
 #[path = "model_resolve.rs"]
 mod resolve;
+
+/// Optional GLB treatment for matching fixed-resolution building sprites.
+/// Only the model atlas changes. No influence on a pose's world rectangle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ModelStyle {
+    Original,
+    Building,
+    Detailed,
+}
+
+impl ModelStyle {
+    fn selected() -> Self {
+        static STYLE: std::sync::OnceLock<ModelStyle> = std::sync::OnceLock::new();
+        *STYLE.get_or_init(|| match std::env::var("OREO_MODEL_STYLE").as_deref() {
+            Ok("building") => Self::Building,
+            Ok("detailed") => Self::Detailed,
+            _ => Self::Original,
+        })
+    }
+
+    fn pixel_scale(self, zoom: f32) -> f32 {
+        match self {
+            Self::Original => zoom,
+            Self::Building => 1.0,
+            Self::Detailed => zoom.min(1.5),
+        }
+    }
+}
 
 /// The first model page's side in game pixels; a frame whose images do not
 /// fit doubles it for the next frame, up to the device's texture limit.
@@ -615,7 +647,8 @@ impl ModelFrame {
         self.release_unheld_models();
         let limit = device.limits().max_texture_dimension_2d;
         let side = self.next_page_side(limit);
-        let (texels, scale) = page_scale(side, camera_zoom, limit);
+        let (texels, scale) =
+            page_scale(side, ModelStyle::selected().pixel_scale(camera_zoom), limit);
         let current = self
             .page
             .as_ref()
@@ -928,6 +961,7 @@ impl ModelFrame {
             aa.map_or([&page.color, &page.indices, &page.depth], |scratch| {
                 scratch.views()
             }),
+            aa.is_some() && ModelStyle::selected() != ModelStyle::Original,
             draws,
         );
         if let Some(scratch) = aa {
@@ -1021,6 +1055,7 @@ fn record_page_pass(
     gpu: &Gpu,
     models: &HashMap<usize, GpuModel>,
     [color, indices, depth]: [&wgpu::TextureView; 3],
+    resolve_depth: bool,
     draws: Vec<PageDraw>,
 ) {
     let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -1049,7 +1084,11 @@ fn record_page_pass(
             view: depth,
             depth_ops: Some(wgpu::Operations {
                 load: wgpu::LoadOp::Clear(1.0),
-                store: wgpu::StoreOp::Discard,
+                store: if resolve_depth {
+                    wgpu::StoreOp::Store
+                } else {
+                    wgpu::StoreOp::Discard
+                },
             }),
             stencil_ops: None,
         }),
@@ -1196,7 +1235,8 @@ fn write_block(
             out.extend_from_slice(&value.to_le_bytes());
         }
     }
-    for value in [viewer.x, viewer.y, viewer.z, 0.0] {
+    let relief = ModelStyle::selected() != ModelStyle::Original && mode == ModelLight::Unit;
+    for value in [viewer.x, viewer.y, viewer.z, if relief { 1.0 } else { 0.0 }] {
         out.extend_from_slice(&value.to_le_bytes());
     }
     for value in vpl_curve {
@@ -1859,6 +1899,18 @@ fn vertex_data(primitive: &crate::assets::model_file::ModelPrimitive) -> Vec<u8>
 #[cfg(all(test, tests_render_a_r))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sprite_lighting_does_not_supersize_the_atlas_on_zoom() {
+        for (style, scale) in [
+            (ModelStyle::Original, 3.),
+            (ModelStyle::Building, 1.),
+            (ModelStyle::Detailed, 1.5),
+        ] {
+            assert_eq!(page_scale(1024, style.pixel_scale(3.), 8192).1, scale);
+            assert_eq!(page_scale(1024, style.pixel_scale(0.5), 8192).1, 1.);
+        }
+    }
 
     /// A texture's mip chain halves down to 1 x 1, each texel the mean of the
     /// texels it covers: colour in linear light for sRGB, weighted by alpha,

@@ -29,14 +29,18 @@ impl ModelResolve {
         placed: &[Placed],
         scale: f32,
     ) -> Option<&Scratch> {
-        let level =
+        // Shadow=0, balanced=1, soft=2 and building relief=3 in the resolve shader.
+        let level = if super::ModelStyle::selected() != super::ModelStyle::Original {
+            3
+        } else {
             *self
                 .level
                 .get_or_insert_with(|| match std::env::var("OREO_MODEL_AA").as_deref() {
                     Ok("soft") => 2,
                     Ok("balanced") => 1,
                     _ => 0,
-                });
+                })
+        };
         if level == 0 {
             return None;
         }
@@ -76,10 +80,8 @@ impl Scratch {
         use wgpu::TextureFormat::{Depth32Float, R8Uint, Rgba8UnormSrgb};
         let label = Some("GLB supersampling");
         let views = [Rgba8UnormSrgb, R8Uint, Depth32Float].map(|format| {
-            let mut usage = wgpu::TextureUsages::RENDER_ATTACHMENT;
-            if format != Depth32Float {
-                usage |= wgpu::TextureUsages::TEXTURE_BINDING;
-            }
+            let usage =
+                wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
             device
                 .create_texture(&wgpu::TextureDescriptor {
                     label,
@@ -131,7 +133,7 @@ impl Scratch {
         let inputs = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label,
             layout: &pipeline.get_bind_group_layout(0),
-            entries: &[0u32, 1].map(|binding| wgpu::BindGroupEntry {
+            entries: &[0u32, 1, 2].map(|binding| wgpu::BindGroupEntry {
                 binding,
                 resource: wgpu::BindingResource::TextureView(&views[binding as usize]),
             }),
@@ -179,7 +181,13 @@ impl Scratch {
         for p in placed {
             let [w, h] = slot(p, page.scale);
             pass.set_scissor_rect(p.corner[0], p.corner[1], w, h);
-            let mode = if p.shadow { 0 } else { self.level };
+            let mode = if p.shadow {
+                0
+            } else if self.level == 3 && p.light == super::ModelLight::Diffuse {
+                2
+            } else {
+                self.level
+            };
             pass.draw(0..3, mode..mode + 1);
         }
     }
