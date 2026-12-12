@@ -93,7 +93,7 @@ fn raster_draw(
     size: [u32; 2],
     emit: &mut impl FnMut(&[([i32; 2], Operation)]),
 ) -> Result<(), crate::render::wave_geometry::WaveRasterError> {
-    use crate::render::surface_line::{antialiased_line, ellipse, rasterize_z_clipped};
+    use crate::render::surface_line::ellipse;
     let line = match draw {
         SurfaceDraw::OpaqueRect { rect, word } => {
             opaque_rect(rect, word, None, viewport, size, emit);
@@ -204,6 +204,29 @@ fn raster_draw(
         }
         SurfaceDraw::Line(line) => line,
     };
+    raster_line(line, viewport, size, false, emit);
+    Ok(())
+}
+
+// Outside the u16 line depth range. The shader still samples tactical A
+// and blends the original colors, without writing to the scene depth.
+const FOREGROUND_LINE_Z: u32 = 0x10000;
+
+fn raster_line(
+    line: SurfaceLine,
+    viewport: SurfaceLineViewport,
+    size: [u32; 2],
+    foreground: bool,
+    emit: &mut impl FnMut(&[([i32; 2], Operation)]),
+) {
+    use crate::render::surface_line::{antialiased_line, rasterize_z_clipped};
+    let depth = |z: u16| {
+        if foreground {
+            FOREGROUND_LINE_Z
+        } else {
+            u32::from(z)
+        }
+    };
     if let SurfaceLineBlend::Antialiased { rgb, intensity } = line.blend {
         // Selected456DD8 always passes equal -500 adjustments. Other native
         // parameter branches remain explicit residuals until a caller ports them.
@@ -232,7 +255,7 @@ fn raster_draw(
                     (
                         pixel.point,
                         Operation {
-                            z: u32::from(pixel.z),
+                            z: depth(pixel.z),
                             strength: pixel.source_weight,
                             rgb: packed_rgb(rgb),
                             a_sample: sample,
@@ -252,7 +275,7 @@ fn raster_draw(
                 emit(&operations);
             },
         );
-        return Ok(());
+        return;
     }
     let (rgb, mode, strength) = match line.blend {
         SurfaceLineBlend::Mix { rgb, strength } => (packed_rgb(rgb), 0, strength),
@@ -271,7 +294,7 @@ fn raster_draw(
         emit(&[(
             pixel.point,
             Operation {
-                z: u32::from(pixel.z),
+                z: depth(pixel.z),
                 rgb,
                 strength,
                 a_sample: a_sample(sample),
@@ -302,8 +325,8 @@ fn raster_draw(
             emit_pixel,
         );
     }
-    Ok(())
 }
+
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct PixelInstance {
@@ -849,6 +872,24 @@ impl TerrainDrawRenderer {
         post_trail_draws: &[SurfaceDraw],
         radials: &[crate::render::radial_indicator::RadialIndicatorDraw],
         viewport: SurfaceLineViewport,
+        high_detail: impl FnMut(crate::render::laser::LaserDrawColor) -> bool,
+    ) -> SurfaceLineBatch {
+        self.prepare_impact_lines(&[], &[], device, queue, lasers, draws, segments,
+            post_trail_draws, radials, viewport, high_detail)
+    }
+
+    pub(crate) fn prepare_impact_lines(
+        &mut self,
+        masks: &[crate::render::impact::ImpactMask],
+        bolt_targets: &[crate::sim::projectile::ProjectileCoord],
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        lasers: impl IntoIterator<Item = crate::render::laser::LaserDraw>,
+        draws: impl Iterator<Item = SurfaceDraw> + Clone,
+        segments: &[LineTrailSegment],
+        post_trail_draws: &[SurfaceDraw],
+        radials: &[crate::render::radial_indicator::RadialIndicatorDraw],
+        viewport: SurfaceLineViewport,
         mut high_detail: impl FnMut(crate::render::laser::LaserDrawColor) -> bool,
     ) -> SurfaceLineBatch {
         let start = self.surface_lines.active;
@@ -883,8 +924,9 @@ impl TerrainDrawRenderer {
                     )
                 });
         // Tactical6D4669..6D4673 draws LaserDraw, EBolt, then LineTrail.
-        // They read the same immutable Z and completed destination. Laser
-        // colors and Bolt subdivision consumed Main for this composite;
+        // Only LaserDraw composites in the foreground. Keep the original
+        // three-axis raster walk so the beam and its edges stay aligned.
+        // Laser colors and Bolt subdivision consumed Main for this composite;
         // rasterization, upload chunks and readback cannot request more draws.
         let store = |gpu: &mut SurfaceLineGpu, operations: &[([i32; 2], Operation)]| {
             //4BD646/68F read BOTH old words before4BD85B/8C0 write either.
@@ -938,15 +980,39 @@ impl TerrainDrawRenderer {
                 gpu.upload(device, queue, viewport.zoom, size);
             }
         };
+        let beam = |gpu: &mut SurfaceLineGpu, line, foreground, mask: Option<&crate::render::impact::ImpactMask>| {
+            raster_line(line, viewport, size, foreground, &mut |operations| {
+                // Laser and bolt stores are single-pixel Add/Replace operations.
+                // Their unused destination weight holds the explosion coverage.
+                if let Some(mask) = mask
+                    && let [(point, op)] = operations
+                    && matches!(op.mode, 1 | 2)
+                {
+                    let coverage = mask.at(*point);
+                    if coverage < 255 {
+                        store(gpu, &[(*point, Operation { destination_weight: coverage, ..*op })]);
+                    }
+                } else {
+                    store(gpu, operations);
+                }
+            });
+        };
         for laser in lasers {
             if laser.duration > 0 {
+                let mask = crate::render::impact::nearest(masks, laser.to);
                 laser.lines(viewport.camera, high_detail(laser.color), |line| {
-                    prepare_draw(&mut self.surface_lines, SurfaceDraw::Line(line));
+                    beam(&mut self.surface_lines, line, true, mask);
                 });
             }
         }
-        for draw in draws {
-            prepare_draw(&mut self.surface_lines, draw);
+        for (index, draw) in draws.enumerate() {
+            if let (SurfaceDraw::Line(line), Some(&to)) = (draw, bolt_targets.get(index))
+                && let Some(mask) = crate::render::impact::nearest(masks, to)
+            {
+                beam(&mut self.surface_lines, line, false, Some(mask));
+            } else {
+                prepare_draw(&mut self.surface_lines, draw);
+            }
         }
         for &segment in segments {
             let line = segment.project(viewport.camera);

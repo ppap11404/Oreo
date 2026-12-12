@@ -1121,6 +1121,11 @@ impl SpriteAtlas {
         );
     }
 
+    /// Source colors for CPU coverage queries on indexed frames only.
+    pub(crate) fn frame_palette(&self, source: u32) -> Option<&[u8]> {
+        self.palettes.colors.get(source.checked_sub(1)? as usize).map(Vec::as_slice)
+    }
+
     /// The palette indices of `key`'s frame as its page holds them (the
     /// stored frame rectangle, `pixel_size` wide), decoded again from its
     /// file; None for a key this atlas did not render.

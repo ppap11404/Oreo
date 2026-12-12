@@ -249,6 +249,7 @@ impl PictureHdPage {
                 self.house.as_ref(),
             ),
             view: self.color.clone(),
+            surface_normals: None,
             source_indices: self.indices.clone(),
             width: self.size[0],
             height: self.size[1],

@@ -160,7 +160,7 @@ struct PageImage {
 
 enum PagePixels {
     /// Rasterized on the CPU, and written to the texture once.
-    Cpu { indices: Vec<u8>, written: bool },
+    Cpu { indices: Vec<u8>, surface: Vec<u8>, written: bool },
     /// Drawn by the GPU raster. A unit pose keeps its key and tilt, to be
     /// rasterized again on the CPU for the rare reads of its pixels
     /// ([`VxlPoseFrameCache::stamp_shadow_parts`]); nothing reads a bullet's
@@ -750,7 +750,7 @@ impl VxlPoseFrameCache {
             });
             for image in &mut page.images {
                 let fresh = match &mut image.pixels {
-                    PagePixels::Cpu { indices, written } if !*written => {
+                    PagePixels::Cpu { indices, surface, written } if !*written => {
                         *written = true;
                         write_padded(
                             queue,
@@ -759,6 +759,10 @@ impl VxlPoseFrameCache {
                             image.size,
                             indices,
                         );
+                        if let Some(view) = &texture.surface_normals {
+                            write_padded(queue, view.texture(), image.corner, image.size, surface);
+                            *surface = Vec::new();
+                        }
                         true
                     }
                     PagePixels::Cpu { .. } => false,
@@ -781,6 +785,7 @@ impl VxlPoseFrameCache {
             .filter_map(|page| {
                 Some(PagePass {
                     target: &page.texture.as_ref()?.view,
+                    normals: page.texture.as_ref()?.surface_normals.as_ref()?,
                     images: page
                         .images
                         .iter()
@@ -844,6 +849,7 @@ impl VxlPoseFrameCache {
         place_sprite(
             &mut self.pages,
             VxlSprite {
+                surface_normals: Vec::new(),
                 palette_indices: vec![7; (PAGE_SIZE * PAGE_SIZE) as usize],
                 depth: vec![0.; (PAGE_SIZE * PAGE_SIZE) as usize],
                 width: PAGE_SIZE,
@@ -973,6 +979,7 @@ fn place_sprite(
     let offset = [sprite.offset_x, sprite.offset_y];
     let pixels = PagePixels::Cpu {
         indices: sprite.palette_indices,
+        surface: sprite.surface_normals,
         written: false,
     };
     place_on(
@@ -1552,6 +1559,7 @@ mod tests {
     #[test]
     fn placed_sprites_pack_on_shelves_until_the_next_frame() {
         let sprite = |width: u32, height: u32| VxlSprite {
+            surface_normals: Vec::new(),
             palette_indices: vec![7; (width * height) as usize],
             depth: vec![0.0; (width * height) as usize],
             width,

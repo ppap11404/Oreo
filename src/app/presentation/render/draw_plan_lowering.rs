@@ -3,6 +3,9 @@
 //! The simulation supplies retained Display order. Builders attach pieces to
 //! those parent slots before lowering them to atlas draw runs.
 
+#[path = "effect_occlusion.rs"]
+mod effect_occlusion;
+
 use crate::render::batch::SpriteInstance;
 use crate::render::surface_line::SurfaceDraw;
 use crate::render::tactical_draw_plan::{
@@ -97,6 +100,9 @@ enum ParentSprites {
 pub(crate) struct PlannedSprites {
     pieces: Vec<ObjectPieceInstance>,
     building_pieces: Vec<PlannedBuildingPieceInstance>,
+    /// Indices of free effect bodies that must precede a building's static
+    /// draw. Leave their shadows and all unrelated pieces in Display.
+    before_base: LookupSet<usize>,
 }
 
 impl PlannedSprites {
@@ -160,6 +166,14 @@ impl PlannedObjects {
         match object.sprites {
             ParentSprites::Object(span) => &self.sprites.pieces[span.range()],
             ParentSprites::Building(_) => &[],
+        }
+    }
+
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    pub(super) fn glow_masks(&self, object: &PlannedObjectInstance) -> &[PlannedBuildingPieceInstance] {
+        match object.sprites {
+            ParentSprites::Building(span) if object.masks_glow => &self.sprites.building_pieces[span.range()],
+            _ => &[],
         }
     }
 
@@ -240,6 +254,9 @@ impl PlannedObjects {
             parent,
             sprites,
             body_draw: None,
+            effect_anchor: None,
+            impact: None,
+            masks_glow: false,
             tail_draws: Vec::new(),
             brackets: None,
             status: None,
@@ -391,6 +408,9 @@ pub(crate) struct PlannedObjectInstance {
     pub parent: ObjectDraw,
     sprites: ParentSprites,
     pub body_draw: Option<ObjectBodyDraw>,
+    pub effect_anchor: Option<[i32; 3]>,
+    pub impact: Option<Box<crate::render::impact::Impact>>,
+    pub masks_glow: bool,
     /// Destination stores the parent's draw call makes after its sprites, such
     /// as the target laser at the end of `UnitClass::Draw_It` (`0x0073D43A`).
     pub tail_draws: Vec<SurfaceDraw>,
@@ -1051,9 +1071,14 @@ pub(crate) fn lower_object_instances(plan: PlannedObjects) -> [ObjectLayerPass; 
                     // Unit73B0B0 refuses the body to a tethered Unit; its
                     // building's redraw draws it.
                     if !refused {
-                        for piece in &sprites.pieces[span.range()] {
-                            let run = push_object_piece(lowered, owner, piece);
-                            append_object_run(&mut lowered.runs, run);
+                        for index in span.range() {
+                            let run = push_object_piece(lowered, owner, &sprites.pieces[index]);
+                            if sprites.before_base.contains(&index) {
+                                debug_assert_eq!(layer.layer.0, 2);
+                                append_object_run(&mut lowered.building_base_runs, run);
+                            } else {
+                                append_object_run(&mut lowered.runs, run);
+                            }
                         }
                     }
                 }
@@ -1663,6 +1688,34 @@ mod tests {
         order
             .object_draw(id, SpriteEncoding::Plain)
             .expect("registered parent")
+    }
+
+    #[test]
+    fn occluded_blast_draws_once_between_static_hulls_and_keeps_shadow_in_display() {
+        let order = NativeDisplayOrder::new(&[1, 2, 3]);
+        let mut plan = PlannedObjects::default();
+        let hull = |page| PlannedBuildingPieceInstance {
+            kind: BuildingPieceKind::Body,
+            z_bias: 0,
+            policy: BlitPolicy::opaque(SpriteEncoding::Plain),
+            target: ObjectTexture::ShpPage(page),
+            instance: marked_piece(ObjectTexture::ShpPage(page), 1).instance,
+        };
+        plan.building(plain_parent(&order, 1), [hull(10)]);
+        plan.object(
+            plain_parent(&order, 2),
+            [
+                marked_piece(ObjectTexture::ShpPage(20), 2),
+                marked_piece(ObjectTexture::ShpPage(21), 2),
+            ],
+        );
+        plan.sprites.before_base.insert(0);
+        plan.building(plain_parent(&order, 3), [hull(30)]);
+        let pass = lower_ground_object_instances(plan);
+        assert_eq!(pass.building_base_runs.iter().map(|run| run.target).collect::<Vec<_>>(),
+            [10, 20, 30].map(ObjectTexture::ShpPage));
+        assert_eq!(pass.runs.len(), 1);
+        assert_eq!(pass.runs[0].target, ObjectTexture::ShpPage(21));
     }
 
     #[test]

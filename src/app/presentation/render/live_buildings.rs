@@ -7,12 +7,20 @@ pub(super) fn update(
     renderer: &RendererState,
     match_state: &MatchState,
     planned_objects: &mut PlannedObjects,
+    sprites_glow: bool,
 ) {
-    if let Some(effects) = renderer
-        .reshade
-        .as_ref()
-        .filter(|effects| effects.live_lighting() && effects.live.ensure_loaded(&renderer.gpu))
-    {
+    let presentation = &match_state.match_presentation;
+    let have_sources = sprites_glow
+        || !presentation.lasers.is_empty()
+        || !presentation.electric_bolts.is_empty()
+        || !presentation.radiation_beams.is_empty();
+    if let Some(effects) = renderer.reshade.as_ref().filter(|effects| {
+        (effects.live_lighting() || (have_sources && effects.indexed_bloom_enabled()))
+            && effects.live.ensure_loaded(&renderer.gpu)
+    }) {
+        // The built-in glow only needs receivers. The optional sun filter owns
+        // shadow replacement and its separate authored blast parameter.
+        let sun = effects.live_lighting();
         // Use the same projection as vera_world_at, including Options and wheel zoom.
         let camera = renderer.batch_renderer.camera_uniform();
         let world_size = camera.screen_size.map(|pixels| pixels / camera.zoom);
@@ -43,7 +51,7 @@ pub(super) fn update(
                     || building.local_look().hidden
                     || building.place.structure.is_none_or(|art| {
                         art.invisible_in_game
-                            || art.current_body_frame != 0
+                            || (sun && art.current_body_frame != 0)
                             || art.gate_open_body_frame.unwrap_or(0) != 0
                     })
                     || !crate::render::draw_state::DrawState::for_entity(
@@ -86,45 +94,52 @@ pub(super) fn update(
                     [x, y, lift, -1. - f32::from(asset)],
                     [x + left, y + top, x + right, y + bottom],
                 );
-                active.insert(building.stable_id());
+                if sun {
+                    active.insert(building.stable_id());
+                }
             }
-            let drawn: crate::util::lookup_hash::LookupSet<_> = planned_objects
-                .iter()
-                .filter(|p| !planned_objects.object_pieces(p).is_empty())
-                .map(|p| p.parent.id)
-                .collect();
-            for (id, coord) in frame.anim_coords() {
-                let Some(anim) = sim.anim(id) else { continue };
-                let name = sim.interner().resolve(anim.type_id());
-                // One emitter per rendered AnimClass. Its simulation frame drives decay.
-                let peak = match name {
-                    "TWLT100" => 1.0,
-                    "TWLT070" | "S_BANG48" | "S_CLSN58" => 0.75,
-                    "TWLT050" | "S_BANG34" | "S_CLSN42" => 0.50,
-                    _ => continue,
-                };
-                if anim.hidden_for(viewer) {
-                    continue;
+            if sun {
+                let drawn: crate::util::lookup_hash::LookupSet<_> = planned_objects
+                    .iter()
+                    .filter(|p| !planned_objects.object_pieces(p).is_empty())
+                    .map(|p| p.parent.id)
+                    .collect();
+                for (id, coord) in frame.anim_coords() {
+                    let Some(anim) = sim.anim(id) else { continue };
+                    let name = sim.interner().resolve(anim.type_id());
+                    // One emitter per rendered AnimClass. Its simulation frame drives decay.
+                    let peak = match name {
+                        "TWLT100" => 1.0,
+                        "TWLT070" | "S_BANG48" | "S_CLSN58" => 0.75,
+                        "TWLT050" | "S_BANG34" | "S_CLSN42" => 0.50,
+                        _ => continue,
+                    };
+                    if anim.hidden_for(viewer) {
+                        continue;
+                    }
+                    let (rx, ry, sub_x, sub_y, _) = coord.to_cell_sub_z();
+                    if !drawn.contains(&id)
+                        && !match_state.sandbox_full_visibility
+                        && viewer.is_some_and(|v| !sim.fog().is_cell_visible(v, rx, ry))
+                    {
+                        continue;
+                    }
+                    let (x, y) = crate::util::lepton::lepton_to_screen_exact_z(
+                        rx, ry, sub_x, sub_y, coord.z,
+                    );
+                    let lift = crate::util::native_x87::adjust_for_z_standard(coord.z) as f32;
+                    let age = anim.runtime().current_frame.max(0) as f32;
+                    let power = peak * ((age + 1.) / 4.).min(1.) * (-age / 13.).exp();
+                    grid.insert(
+                        [x, y - 12., lift + 12., power],
+                        [x - 245., y - 195., x + 245., y + 155.],
+                    );
                 }
-                let (rx, ry, sub_x, sub_y, _) = coord.to_cell_sub_z();
-                if !drawn.contains(&id)
-                    && !match_state.sandbox_full_visibility
-                    && viewer.is_some_and(|v| !sim.fog().is_cell_visible(v, rx, ry))
-                {
-                    continue;
-                }
-                let (x, y) =
-                    crate::util::lepton::lepton_to_screen_exact_z(rx, ry, sub_x, sub_y, coord.z);
-                let lift = crate::util::native_x87::adjust_for_z_standard(coord.z) as f32;
-                let age = anim.runtime().current_frame.max(0) as f32;
-                let power = peak * ((age + 1.) / 4.).min(1.) * (-age / 13.).exp();
-                grid.insert(
-                    [x, y - 12., lift + 12., power],
-                    [x - 245., y - 195., x + 245., y + 155.],
-                );
             }
         }
-        planned_objects.replace_embedded_shadows(&active);
+        if sun {
+            planned_objects.replace_embedded_shadows(&active);
+        }
         effects.live.update(&renderer.gpu, grid, tick);
     }
 }

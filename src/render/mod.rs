@@ -56,6 +56,7 @@ pub(crate) mod hd_terrain;
 pub(crate) mod hd_voxel;
 pub(crate) mod hud_paint;
 pub(crate) mod interface_picture;
+pub(crate) mod impact;
 pub(crate) mod laser;
 pub(crate) mod line_trail;
 pub mod loading_screen_chrome;

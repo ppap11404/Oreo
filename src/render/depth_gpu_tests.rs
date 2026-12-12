@@ -580,6 +580,36 @@ fn shaped_sprites_use_original_gradient_seed() {
 
 #[test]
 #[ignore = "requires a wgpu adapter; run explicitly"]
+fn shaped_building_foot_clears_ground_but_respects_nearer_depth() {
+    let gpu = Gpu::new();
+    // Flat ground is one row nearer than the screen row. Column 1
+    // instead holds a raised edge at the same depth as the last row.
+    let mut ground = Layer::solid(Shader::Terrain, RED, -(SIDE as f32));
+    let mut body = Layer::solid(Shader::SpriteWrite, BLUE, -2.0);
+    body.instance.z_gradient = super::native_z::pack_building_z_gradient(true, true);
+    for y in 0..SIDE {
+        let start = (y * SIDE) as usize;
+        ground.z_bytes[start..start + SIDE as usize].fill((SIDE - 1 - y) as u8);
+        ground.z_bytes[start + 1] = 0;
+        // Recess the base behind flat ground, except for a projecting
+        // column whose original depth must still hide the foreground.
+        body.z_bytes[start..start + SIDE as usize].fill(128 - 6);
+        body.z_bytes[start + 2] = 128;
+    }
+    let base = gpu.render(&[ground.clone(), body.clone()]);
+    let front = Layer::solid(Shader::SpriteRead, GREEN, -3.0);
+    let scene = gpu.render(&[ground, body, front]);
+    for y in 0..SIDE {
+        let start = (y * SIDE) as usize;
+        assert_eq!(base[start], BLUE, "foot at row {y}");
+        assert_eq!(base[start + 1], if y == SIDE - 1 { BLUE } else { RED });
+        assert_eq!(scene[start], if y == 0 { BLUE } else { GREEN });
+        assert_eq!(scene[start + 2], if y == SIDE - 1 { GREEN } else { BLUE });
+    }
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter; run explicitly"]
 fn wide_building_depth_admits_foreground_sprites_above_its_footprint_edge() {
     use super::native_z::Z_GRADIENT_BUILDING_FOUNDATION_FLAG;
 

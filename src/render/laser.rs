@@ -28,6 +28,7 @@ impl LaserDrawColor {
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct LaserDraw {
+    pub beam_light: crate::rules::weapon_type::BeamLight,
     pub from: ProjectileCoord,
     pub to: ProjectileCoord,
     pub z_adjust: i32,

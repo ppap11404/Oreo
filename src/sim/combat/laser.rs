@@ -18,6 +18,7 @@ use crate::util::native_x87::NativeF32Bits;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LaserBirth {
+    pub beam_light: crate::rules::weapon_type::BeamLight,
     pub frame: i32,
     pub from: ProjectileCoord,
     pub to: ProjectileCoord,
@@ -248,6 +249,7 @@ pub(crate) fn create<'w>(
         color,
         NativeF32Bits::POSITIVE_ZERO,
     );
+    birth.beam_light = weapon.beam_light;
     // Ares 3.0 TechnoClass_FireLaser (100563A0, hook 0x6FD438): a
     // `LaserThickness=` above 1 replaces the constructed width.
     if rules.ares() && weapon.ares_visuals.laser_thickness > 1 {
@@ -302,6 +304,7 @@ pub(crate) fn create_effect(
         color,
         NativeF32Bits::POSITIVE_ZERO,
     );
+    birth.beam_light = weapon.beam_light;
     birth.width = width;
     birth.supported = supported;
 }
@@ -319,6 +322,7 @@ pub(crate) fn construct<'a>(
     fade_end: NativeF32Bits,
 ) -> &'a mut LaserBirth {
     let birth = lifecycle_outputs.emit_and_finish(LifecycleOutput::LaserCreated(LaserBirth {
+        beam_light: Default::default(),
         frame: session.binary_frame() as i32,
         from,
         to,
@@ -449,6 +453,7 @@ pub(crate) fn support_beam(
         color,
         NativeF32Bits::POSITIVE_ZERO,
     );
+    birth.beam_light = weapon.map(|w| w.beam_light).unwrap_or_default();
     birth.width = 3;
     // 10016490 gives a support weapon's beam its `LaserThickness=` when it
     // is not negative (the unset -1 keeps 3).

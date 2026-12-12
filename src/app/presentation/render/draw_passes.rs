@@ -1086,22 +1086,45 @@ pub(super) fn dispatch_draw_passes(
             data.reshade_lasers,
         );
         if let Some(effects) = &renderer.reshade {
-            effects.encode_qgr(
+            use super::draw_plan_lowering::ObjectTexture;
+            use crate::render::reshade_qgr::SurfaceDraw;
+            let mut surfaces = Vec::new();
+            if effects.indexed_bloom_enabled() && !data.qgr_emitters.is_empty() {
+                let units = match_state.match_presentation.unit_atlas.as_ref();
+                let sprites = match_state.match_presentation.sprite_atlas.as_ref();
+                // Same instance ranges and display order as the battlefield.
+                // Shadow edits have no surface. Model pages use the SHP projection.
+                for (layer, objects) in data.object_layers.iter().enumerate() {
+                    let Some((buffer, _)) = pool.get_page("object_layer", layer) else { continue };
+                    for run in &objects.runs {
+                        let texture = match run.target {
+                            ObjectTexture::UnitAtlasPage(i) => units.and_then(|a| a.page_texture(i)),
+                            ObjectTexture::UnitPosePage(i) => pose_cache.page_texture(i),
+                            ObjectTexture::ShpPage(i) => sprites.and_then(|a| a.page(i)).map(|p| &p.texture),
+                            _ => continue,
+                        };
+                        if let Some(page) = texture.and_then(|t| t.surface_normals.as_ref()) {
+                            surfaces.push(SurfaceDraw {
+                                page, buffer, range: run.start..run.start + run.count,
+                                model: matches!(run.target, ObjectTexture::ShpPage(_)),
+                                z: run.render_z,
+                            });
+                        }
+                    }
+                }
+            }
+            effects.encode_battlefield(
                 &renderer.gpu,
                 encoder,
                 renderer.game_frame_texture(),
                 viewport,
-                renderer.batch_renderer.camera_uniform(),
+                water.as_ref().map(|(_, _, mask, _)| mask),
                 data.reshade_seconds,
                 match_state.match_presentation.sprite_atlas.as_ref(),
                 data.qgr_emitters,
-            );
-        }
-        if let Some(effects) = &renderer.reshade {
-            effects.encode_custom(
-                &renderer.gpu, encoder, renderer.game_frame_texture(), viewport,
-                &renderer.batch_renderer, water.as_ref().map(|(_, _, mask, _)| mask),
-                data.reshade_seconds,
+                &renderer.batch_renderer,
+                &world_depth,
+                &surfaces,
             );
             effects.encode_snow(
                 &renderer.gpu,

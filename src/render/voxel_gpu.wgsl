@@ -26,6 +26,7 @@ struct Draw {
     page: vec4i,
     // The draw's lighting page of each normal, four to a word.
     pages: array<vec4u, 16>,
+    surface: array<vec4u, 16>,
 };
 
 // The raster loop walks X and Y from the far edge (the orientation's
@@ -117,6 +118,9 @@ fn vs_paint(@location(0) voxel: vec3u) -> Store {
         let row = min(lighting_page(normal), draw.vpl_rows - 1u);
         index = textureLoad(vpl, vec2u(color, row), 0).r;
     }
+    let word = draw.surface[normal >> 4u][(normal >> 2u) & 3u];
+    let encoded = (word >> ((normal & 3u) * 8u)) & 255u;
+    index |= encoded << 8u;
     let order = draw.sequence + (y * draw.nx + x) * 256u + step + 1u;
     let pixel = vec2i(i32((cursor >> 8u) & 255u), i32(cursor >> 24u));
     return place(pixel, f32(order) / 16777216.0, index);
@@ -130,7 +134,7 @@ fn vs_buffered(@builtin(vertex_index) second: u32, @builtin(instance_index) inst
                @location(0) store: u32) -> Store {
     let address = (store & 65535u) + second;
     let pixel = vec2i(i32(address & 255u), i32(address >> 8u));
-    return place(pixel, f32(instance + 1u) / 16777216.0, (store >> 16u) & 255u);
+    return place(pixel, f32(instance + 1u) / 16777216.0, store >> 16u);
 }
 
 // One marked column, x | y << 8; the second store is the adjacent byte.
@@ -158,7 +162,12 @@ fn vs_clear(@builtin(vertex_index) vertex: u32) -> Store {
     return out;
 }
 
+struct StoredPixel {
+    @location(0) index: u32,
+    @location(1) normal: u32,
+}
 @fragment
-fn fs_store(input: Store) -> @location(0) u32 {
-    return input.index;
+fn fs_store(input: Store) -> StoredPixel {
+    let index = input.index & 255u;
+    return StoredPixel(index, select(input.index >> 8u, 0u, index == 0u));
 }

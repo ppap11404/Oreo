@@ -581,6 +581,7 @@ struct Page {
     scale: f32,
     color: wgpu::TextureView,
     indices: wgpu::TextureView,
+    normals: wgpu::TextureView,
     depth: wgpu::TextureView,
 }
 
@@ -654,7 +655,9 @@ impl ModelFrame {
             .as_ref()
             .is_some_and(|page| atlas.model_page() == Some(page.index) && page.size == [texels; 2]);
         if !current {
-            let (texture, color, indices) = batch.create_render_target_page(device, texels, texels);
+            let (mut texture, color, indices) = batch.create_render_target_page(device, texels, texels);
+            let normals = super::batch::surface_page(device, texels, texels);
+            texture.surface_normals = Some(normals.clone());
             let depth = device
                 .create_texture(&wgpu::TextureDescriptor {
                     label: Some("Model page depth"),
@@ -677,6 +680,7 @@ impl ModelFrame {
                 scale,
                 color: color.create_view(&Default::default()),
                 indices: indices.create_view(&Default::default()),
+                normals,
                 depth,
             });
         }
@@ -958,9 +962,10 @@ impl ModelFrame {
             encoder,
             gpu,
             &self.models,
-            aa.map_or([&page.color, &page.indices, &page.depth], |scratch| {
-                scratch.views()
-            }),
+            aa.map_or(
+                [&page.color, &page.indices, &page.normals, &page.depth],
+                |scratch| scratch.views(),
+            ),
             aa.is_some() && ModelStyle::selected() != ModelStyle::Original,
             draws,
         );
@@ -1049,12 +1054,12 @@ fn page_draws(
     draws
 }
 
-/// Clear `targets` (colour, index plane, depth) and draw `draws` into them.
+/// Clear `targets` (colour, index plane, surface normals, depth) and draw `draws` into them.
 fn record_page_pass(
     encoder: &mut wgpu::CommandEncoder,
     gpu: &Gpu,
     models: &HashMap<usize, GpuModel>,
-    [color, indices, depth]: [&wgpu::TextureView; 3],
+    [color, indices, normals, depth]: [&wgpu::TextureView; 4],
     resolve_depth: bool,
     draws: Vec<PageDraw>,
 ) {
@@ -1072,6 +1077,15 @@ fn record_page_pass(
             }),
             Some(wgpu::RenderPassColorAttachment {
                 view: indices,
+                resolve_target: None,
+                depth_slice: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
+            }),
+            Some(wgpu::RenderPassColorAttachment {
+                view: normals,
                 resolve_target: None,
                 depth_slice: None,
                 ops: wgpu::Operations {
@@ -1339,6 +1353,11 @@ impl Gpu {
                         blend: None,
                         write_mask: wgpu::ColorWrites::ALL,
                     }),
+                    Some(wgpu::ColorTargetState {
+                        format: wgpu::TextureFormat::R8Uint,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    }),
                 ],
                 compilation_options: Default::default(),
             }),
@@ -1449,6 +1468,11 @@ fn shadow_pipeline(
             targets: &[
                 Some(wgpu::ColorTargetState {
                     format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                }),
+                Some(wgpu::ColorTargetState {
+                    format: wgpu::TextureFormat::R8Uint,
                     blend: None,
                     write_mask: wgpu::ColorWrites::ALL,
                 }),

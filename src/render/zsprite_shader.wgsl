@@ -228,6 +228,14 @@ fn native_candidate(input: VertexOutput) -> i32 {
             z = native_row_z(entry, screen_top, height, i32(round(input.z_adjust)), 0);
         }
         z = z - shape_delta;
+        // Only building bodies combine the vertical walk with BUILDNGZ
+        // clipping. Its generic footprint can push an overhanging base
+        // behind its own ground. Bound it by the same row at the building's
+        // elevation, keeping the normal ART adjustment and nearer shape Z.
+        if (entry == 2u && (input.z_gradient & 0x200u) != 0u) {
+            let foot_z = native_row_z(0u, screen_top, height, i32(round(input.z_adjust)), row);
+            z = min(z, foot_z);
+        }
     }
     if ((input.z_gradient & 0x8000u) != 0u) {
         // The unshaped vertical walk seeds the whole building from its

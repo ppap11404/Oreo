@@ -3,7 +3,8 @@
 // visits at most one sample outside the slot. Never blend palette indices.
 @group(0) @binding(0) var color_plane: texture_2d<f32>;
 @group(0) @binding(1) var light_plane: texture_2d<u32>;
-@group(0) @binding(2) var depth_plane: texture_depth_2d;
+@group(0) @binding(2) var normal_plane: texture_2d<u32>;
+@group(0) @binding(3) var depth_plane: texture_depth_2d;
 
 struct Screen {
     @builtin(position) pos: vec4f,
@@ -19,6 +20,7 @@ fn vs_main(@builtin(vertex_index) i: u32, @builtin(instance_index) mode: u32) ->
 struct Resolved {
     @location(0) color: vec4f,
     @location(1) light: u32,
+    @location(2) surface: u32,
 }
 
 @fragment
@@ -33,6 +35,10 @@ fn fs_main(in: Screen) -> Resolved {
     var cover = 0.0;
     var unlit = 0.0;
     var core = 0u;
+    // The octahedral code is categorical. Take the strongest lit sample
+    // (prefer the central 2x2), never blend bytes or borrow an unlit normal.
+    var normal = 0u;
+    var normal_weight = 0.0;
     var mean_z = 0.0;
     var near_z = 1.0;
     for (var y = 0; y < 4; y++) {
@@ -42,6 +48,13 @@ fn fs_main(in: Screen) -> Resolved {
             let idx = textureLoad(light_plane, p, 0).r;
             if idx == 0u { continue; }
             let w = kernel[x] * kernel[y];
+            if idx == 1u && w > normal_weight {
+                let code = textureLoad(normal_plane, p, 0).r;
+                if code != 0u {
+                    normal = code;
+                    normal_weight = w;
+                }
+            }
             if x > 0 && x < 3 && y > 0 && y < 3 { core++; }
             if sprite {
                 let z = textureLoad(depth_plane, p, 0);
@@ -55,7 +68,7 @@ fn fs_main(in: Screen) -> Resolved {
             unlit += select(0.0, w, idx == 240u);
         }
     }
-    if core < 2u { return Resolved(vec4f(0.0), 0u); }
+    if core < 2u { return Resolved(vec4f(0.0), 0u, 0u); }
     var rgb = sum / cover;
     if sprite && unlit * 2.0 < cover {
         // Thin contact shadows at overlaps. Only shade occupied texels, so
@@ -72,5 +85,6 @@ fn fs_main(in: Screen) -> Resolved {
         let step = round(value * 20.0) / 20.0;
         rgb *= mix(step,value,paint) / max(0.0001,lum);
     }
-    return Resolved(vec4f(rgb * rgb, 1.0), select(1u, 240u, unlit * 2.0 >= cover));
+    let fullbright = unlit * 2.0 >= cover;
+    return Resolved(vec4f(rgb * rgb, 1.0), select(1u, 240u, fullbright), select(normal, 255u, fullbright));
 }

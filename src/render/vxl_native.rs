@@ -84,6 +84,7 @@ const ORIENTATIONS: [[i32; 8]; 8] = [
 
 #[derive(Debug, Clone)]
 pub(crate) struct RasterParams {
+    pub surface: [u8; 256],
     pub column_steps: [i32; 3],
     pub origin_xy: [u16; 2],
     pub axis_xy: [[i16; 2]; 3],
@@ -100,7 +101,6 @@ pub(crate) struct RasterParams {
 pub(super) struct Section {
     /// Physical source index, independent of this draw's compact geometry order.
     pub limb_index: usize,
-    #[cfg(test)]
     pub matrix: Mat4,
     #[cfg(test)]
     pub hva_matrix: Option<Mat4>,
@@ -200,7 +200,6 @@ pub(super) fn prepare_geometry(
         }
         sections.push(Section {
             limb_index: index,
-            #[cfg(test)]
             matrix,
             #[cfg(test)]
             hva_matrix,
@@ -210,6 +209,7 @@ pub(super) fn prepare_geometry(
             maximum: hi,
             corner_index,
             params: RasterParams {
+                surface: [0; 256],
                 column_steps: [0; 3],
                 origin_xy: [0; 2],
                 axis_xy: [[0; 2]; 3],
@@ -322,6 +322,7 @@ impl Geometry {
 /// the winner; palette values and VERA's auxiliary depth never decide it.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct PaintWrite {
+    pub surface: u8,
     pub address: u16,
     pub color: u8,
     /// VERA-internal auxiliary depth for existing independently baked part
@@ -506,6 +507,11 @@ fn paint_section(
                         vpl.get_palette_index(pages[usize::from(normal)], color)
                     });
                     let write = PaintWrite {
+                        surface: if color == 0 {
+                            0
+                        } else {
+                            section.params.surface[normal as usize]
+                        },
                         address: cursor.address(),
                         half: cursor.half(),
                         color,
@@ -561,7 +567,7 @@ fn prepare_lit(
     }
     let draw_matrix =
         super::voxel_params_draw_rotation(params, super::voxel_facing_step(params.facing));
-    let geometry = prepare_geometry(
+    let mut geometry = prepare_geometry(
         vxl,
         hva,
         params.frame,
@@ -569,6 +575,12 @@ fn prepare_lit(
         params.use_buffer,
         params.section,
     )?;
+    // Only painted poses need the lookup, not bounds or shadow queries.
+    // Each section includes its current HVA transform as well as the camera.
+    for section in &mut geometry.sections {
+        let mode = vxl.limbs[section.limb_index].normals_mode;
+        section.params.surface = super::surface_table(section.matrix, mode);
+    }
     // 706ED0 calls 753D00 once for the VXL, before submitting its sections;
     // VoxelAnimClass::DrawIt calls 753C80 instead (749DA3). Either reads the
     // normal mode from limb zero, not switched for every limb.
@@ -606,6 +618,7 @@ fn store_buffered_depth(map: &mut [u8], address: u16, z: u8) -> bool {
 
 #[derive(Clone, Copy)]
 struct BufferedVoxel {
+    surface: u8,
     address: u16,
     color: u8,
     z: u8,
@@ -670,6 +683,7 @@ impl BufferedVoxelRaster {
             // A zero Z always fails the unsigned strict comparison.
             if z != 0 {
                 voxels.push(BufferedVoxel {
+                    surface: write.surface,
                     address: write.address,
                     color: write.color,
                     z,
@@ -737,7 +751,11 @@ impl BufferedVoxelRaster {
             if store_buffered_depth(depth, voxel.address, voxel.z)
                 && let Some(accepted) = accepted.as_deref_mut()
             {
-                accepted.push(u32::from(voxel.address) | (u32::from(voxel.color) << 16));
+                accepted.push(
+                    u32::from(voxel.address)
+                        | (u32::from(voxel.color) << 16)
+                        | (u32::from(voxel.surface) << 24),
+                );
             }
         }
     }
@@ -970,10 +988,12 @@ impl PreparedDraw {
     /// [`super::VxlHd`] picture.
     pub(crate) fn render_cpu(&self, hd: bool) -> Option<super::VxlSprite> {
         let mut visibility = vec![0u8; 65536];
+        let mut surface = vec![0u8; 65536];
         let mut depth = vec![f32::NEG_INFINITY; 65536];
         for write in &self.writes {
             let index = usize::from(write.address);
             visibility[index] = write.color;
+            surface[index] = write.surface;
             depth[index] = if write.color == 0 {
                 f32::NEG_INFINITY
             } else {
@@ -989,6 +1009,7 @@ impl PreparedDraw {
         }
         let hd = hd.then(|| std::sync::Arc::new(self.render_hd()));
         Some(super::VxlSprite {
+            surface_normals: self.crop_indices(&surface)?,
             palette_indices,
             depth: cropped_depth,
             width: width as u32,
@@ -1050,6 +1071,7 @@ mod tests {
     #[test]
     fn hd_picture_places_each_store_on_its_half_pixel() {
         let write = |x: u16, y: u16, half: u8, color: u8| PaintWrite {
+            surface: 0,
             address: y << 8 | x,
             color,
             depth: 0.0,
@@ -1158,7 +1180,11 @@ mod tests {
         let expected_stores: Vec<_> = expected
             .writes
             .chunks_exact(2)
-            .map(|pair| u32::from(pair[0].address) | (u32::from(pair[0].color) << 16))
+            .map(|pair| {
+                u32::from(pair[0].address)
+                    | (u32::from(pair[0].color) << 16)
+                    | (u32::from(pair[0].surface) << 24)
+            })
             .collect();
         assert_eq!(
             stores, expected_stores,
