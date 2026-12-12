@@ -551,6 +551,7 @@ pub(crate) fn build_display_effect_instances(
             config,
             frame_count,
             behind,
+            explosion,
         } = anim_types.of(anim.type_id(), type_name);
         if config
             .is_some_and(|config| !config.art_body_read && config.raw_shp_frame_count.is_none())
@@ -785,7 +786,14 @@ pub(crate) fn build_display_effect_instances(
                         lift_px,
                         axis: input.axis,
                         viewport: [cam_x, cam_y, sw, sh],
-                        legacy_policy: parent.policy.render_z,
+                        // A blast straddling a building must not alternate between
+                        // the two stepped Z surfaces. Composite just its body at
+                        // its Display slot, preserving translucency and scene Z.
+                        legacy_policy: if explosion {
+                            RenderZPolicy::None
+                        } else {
+                            parent.policy.render_z
+                        },
                         bounce_drop_px: super::anim_draw::anim_bounce_drop_px(
                             sim,
                             anim,
@@ -876,13 +884,34 @@ pub(super) fn anim_instance_flags(
     result.draw.then_some(result.flags)
 }
 
-/// One Anim type's art for a draw: its runtime config, its loaded frame
-/// count and whether it is the `[General] Behind=` type.
+// Only the blast itself should cover previously drawn scenery. Persistent
+// fire, smoke and sparks keep their usual occlusion even when they emit light.
+fn explosion_art(name: &str) -> bool {
+    matches!(
+        name,
+        "CRIVEXP"
+            | "CRIVEXP2"
+            | "APOCEXP"
+            | "VTEXPLOD"
+            | "DEMTEXP"
+            | "DROPEXP"
+            | "KTSTLEXP"
+            | "NUKEBALL"
+            | "MININUKE"
+    ) || [
+        "TWLT", "S_BANG", "S_CLSN", "S_BRNL", "S_TUMU", "EXPLO", "BRRLEXP", "H2O_EXP",
+    ]
+    .iter()
+    .any(|prefix| name.starts_with(prefix))
+}
+
+/// One Anim type's art and presentation flags for a draw.
 #[derive(Clone, Copy)]
 pub(super) struct AnimTypeArt<'a> {
     pub(super) config: Option<&'a AnimTypeRuntimeConfig>,
     pub(super) frame_count: Option<u16>,
     pub(super) behind: bool,
+    explosion: bool,
 }
 
 /// Each Anim type's [`AnimTypeArt`], read once per draw: the free Anims'
@@ -911,6 +940,8 @@ impl<'a> AnimTypeArts<'a> {
         *self.types.entry(id).or_insert_with(|| AnimTypeArt {
             config: rules.art().anim_runtime_config(name),
             frame_count: presentation_anim_frame_count(frame_counts, name),
+            explosion: explosion_art(name)
+                || explosion_art(&rules.art().resolve_anim_image_id(name)),
             behind: rules
                 .general
                 .behind
