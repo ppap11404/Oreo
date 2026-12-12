@@ -1,6 +1,9 @@
 //! Match-local controls for the desktop renderer's battlefield effects.
 //! Only GPU presentation settings change. The match clock keeps running.
 
+mod numeric;
+
+use numeric::NumberEdit;
 use vera20k_gui::Rect;
 use winit::event::{ElementState, KeyEvent, MouseButton};
 use winit::keyboard::{KeyCode, PhysicalKey};
@@ -69,11 +72,27 @@ impl Page {
         self == Self::Snow && row == 5
     }
 
+    fn unit(self, row: usize) -> Unit {
+        if self.uses_degrees(row) {
+            Unit::Degrees
+        } else if self.is_fade_duration(row) {
+            Unit::Seconds
+        } else {
+            Unit::Percent
+        }
+    }
+
     fn value_at(self, row: usize, fraction: f32) -> f32 {
         let [min, max] = self.controls()[row].2;
-        let value = min + fraction * (max - min);
+        if self.uses_degrees(row) && (fraction - 0.5).abs() <= 0.0125 {
+            return 0.0;
+        }
+        self.round_value(row, min + fraction * (max - min))
+    }
+
+    fn round_value(self, row: usize, value: f32) -> f32 {
         if self.uses_degrees(row) {
-            if (fraction - 0.5).abs() <= 0.0125 { 0.0 } else { value.round() }
+            value.round()
         } else if self.is_fade_duration(row) {
             (value * 10.0).round() / 10.0
         } else {
@@ -116,6 +135,7 @@ pub(crate) struct RenderTuner {
     open: bool,
     page: Page,
     drag: Option<usize>,
+    edit: Option<NumberEdit>,
     pressed: Option<Button>,
     save_status: Option<bool>,
     initial: Option<Tuning>,
@@ -160,9 +180,14 @@ impl Layout {
         Rect::new(
             self.x + inset,
             self.row_top(row) + 2,
-            self.width - inset - 56,
+            self.width - inset - 96,
             self.row - 4,
         )
+    }
+
+    fn number(self, row: usize) -> Rect {
+        let height = (self.row - 2).min(24);
+        Rect::new(self.x + self.width - 88, self.row_top(row) + (self.row - height) / 2, 76, height)
     }
 
     fn reset(self) -> Rect {
@@ -200,12 +225,14 @@ impl RenderTuner {
         self.open = false;
         self.page = Page::Effects;
         self.drag = None;
+        self.edit = None;
         self.pressed = None;
     }
 
     fn navigate(&mut self, page: Page) {
         self.page = page;
         self.drag = None;
+        self.edit = None;
         self.pressed = None;
         self.save_status = None;
     }
@@ -229,6 +256,7 @@ pub(crate) fn key(state: &mut AppState, event: &KeyEvent) -> bool {
         && !modifiers.super_key();
     if toggle {
         if event.state.is_pressed() && !event.repeat {
+            commit_number(state);
             let tuner = &mut state.diag.render_tuner;
             if tuner.open {
                 tuner.close();
@@ -260,6 +288,37 @@ pub(crate) fn key(state: &mut AppState, event: &KeyEvent) -> bool {
     }
     if !state.diag.render_tuner.open {
         return false;
+    }
+    if let Some(edit) = &mut state.diag.render_tuner.edit {
+        if event.state.is_pressed() && let PhysicalKey::Code(code) = event.physical_key {
+            match code {
+                KeyCode::Escape => state.diag.render_tuner.edit = None,
+                KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Tab => {
+                    if !event.repeat && edit.value().is_some() {
+                        let row = edit.row;
+                        commit_number(state);
+                        if code == KeyCode::Tab && let Some(effects) = &state.renderer.reshade {
+                            let tuner = &mut state.diag.render_tuner;
+                            let count = if tuner.page == Page::WgslSettings {
+                                effects.wgsl_parameters().len()
+                            } else {
+                                tuner.page.controls().len()
+                            };
+                            tuner.edit = (1..=count).find_map(|offset| {
+                                let offset = if modifiers.shift_key() { count - offset } else { offset };
+                                NumberEdit::begin(tuner.page, effects, (row + offset) % count)
+                            });
+                        }
+                    }
+                }
+                _ if !modifiers.alt_key() => {
+                    edit.key(code, event.text.as_deref(), modifiers.control_key() || modifiers.super_key());
+                }
+                _ => {}
+            }
+            state.platform.window.request_redraw();
+        }
+        return true;
     }
     if event.physical_key == PhysicalKey::Code(KeyCode::Escape)
         && event.state.is_pressed() && !event.repeat
@@ -358,6 +417,21 @@ fn save_filter_edit(state: &mut AppState) {
     }
 }
 
+fn commit_number(state: &mut AppState) {
+    let tuner = &mut state.diag.render_tuner;
+    if let Some(edit) = tuner.edit.take()
+        && edit.dirty
+        && let Some(value) = edit.value()
+        && let Some(effects) = &mut state.renderer.reshade
+    {
+        edit.apply(tuner.page, effects, value);
+        tuner.save_status = None;
+        if tuner.page == Page::WgslSettings {
+            save_filter_edit(state);
+        }
+    }
+}
+
 pub(crate) fn pointer(state: &mut AppState, button: Option<(MouseButton, ElementState)>) {
     let page = state.diag.render_tuner.page;
     let parameter_count = state.renderer.reshade.as_ref().map_or(0, |effects| effects.wgsl_parameters().len());
@@ -366,10 +440,24 @@ pub(crate) fn pointer(state: &mut AppState, button: Option<(MouseButton, Element
     let scale = state.renderer.frame_scale(&GameScreen::InGame);
     let x = (frame_x as f32 * scale).round() as i32;
     let y = (frame_y as f32 * scale).round() as i32;
-    let tuner = &mut state.diag.render_tuner;
     if let Some((button, edge)) = button {
         state.match_state.input.tactical_mouse.record_physical_button(button, edge.is_pressed());
     }
+    if button == Some((MouseButton::Left, ElementState::Pressed)) && page != Page::Wgsl {
+        commit_number(state);
+        if let Some(row) = (0..layout.rows).find(|&row| layout.number(row).contains(x, y))
+            && let Some(effects) = &state.renderer.reshade
+            && let Some(edit) = NumberEdit::begin(page, effects, row)
+        {
+            let tuner = &mut state.diag.render_tuner;
+            tuner.pressed = None;
+            tuner.drag = None;
+            tuner.edit = Some(edit);
+            state.platform.window.request_redraw();
+            return;
+        }
+    }
+    let tuner = &mut state.diag.render_tuner;
     match button {
         Some((MouseButton::Left, ElementState::Pressed)) => {
             let contains = |&button: &Button| layout.button(button).contains(x, y);
@@ -456,14 +544,7 @@ pub(crate) fn instances(state: &mut AppState) -> (Vec<SpriteInstance>, Vec<Sprit
                 let mut tuning = effects.tuning;
                 *field(&mut tuning)
             });
-            let unit = if page.uses_degrees(row) {
-                Unit::Degrees
-            } else if page.is_fade_duration(row) {
-                Unit::Seconds
-            } else {
-                Unit::Percent
-            };
-            (en, zh, range, unit, value)
+            (en, zh, range, page.unit(row), value)
         }).collect()
     };
     let close = layout.button(Button::Close);
@@ -479,6 +560,7 @@ pub(crate) fn instances(state: &mut AppState) -> (Vec<SpriteInstance>, Vec<Sprit
         Page::Wgsl => tuner.wgsl_buttons(layout.rows, !parameters.is_empty()).collect(),
     };
     let files = &tuner.wgsl_files[tuner.wgsl_offset.min(tuner.wgsl_files.len())..];
+    let edit = tuner.edit.as_ref();
     let hud = &mut tuner.hud;
     hud.begin();
     let mut fill = |rect: Rect, color, depth| {
@@ -508,6 +590,13 @@ pub(crate) fn instances(state: &mut AppState) -> (Vec<SpriteInstance>, Vec<Sprit
         let y = track.y + (track.h - 6) / 2;
         fill(Rect::new(track.x, y, track.w, 6), [52, 69, 83], 0.00017);
         if let Some(value) = value {
+            let background = match edit.filter(|e| e.row == row) {
+                Some(e) if e.value().is_none() => [121, 50, 53],
+                Some(e) if e.selected => [33, 104, 132],
+                Some(_) => [28, 78, 91],
+                None => [36, 51, 66],
+            };
+            fill(layout.number(row), background, 0.00017);
             let progress = (track.w as f32 * (value - min) / (max - min)).round() as i32;
             if progress > 0 {
                 fill(Rect::new(track.x, y, progress, 6), [79, 179, 204], 0.00016);
@@ -532,6 +621,13 @@ pub(crate) fn instances(state: &mut AppState) -> (Vec<SpriteInstance>, Vec<Sprit
         (Page::WgslSettings, false) => "Filter settings",
     };
     text([x + 12, y + 11], title, [231, 245, 254]);
+    if edit.is_some() {
+        let hint = if chinese { "Enter 确认   Esc 取消" } else { "Enter apply   Esc cancel" };
+        let left = close.x - 12 - font.text_width(hint) as i32;
+        if left > x + 20 + font.text_width(title) as i32 {
+            text([left, y + 11], hint, [166, 222, 234]);
+        }
+    }
     text([close.x + 10, y + 11], "X", [255, 217, 216]);
     for &button in &buttons {
         let rect = layout.button(button);
@@ -596,22 +692,23 @@ pub(crate) fn instances(state: &mut AppState) -> (Vec<SpriteInstance>, Vec<Sprit
         let top = layout.row_top(row) + (layout.row - font.cell_height() as i32) / 2;
         let color = if value.is_some() { [218, 232, 240] } else { [126, 145, 159] };
         text([x + 12, top], if chinese { zh } else { en }, color);
-        let label = match (value, unit) {
-            (Some(value), Unit::Hours) => {
-                let minutes = (value * 60.0).round() as i32;
-                format!("{:02}:{:02}", minutes.div_euclid(60), minutes.rem_euclid(60))
+        let rect = layout.number(row);
+        let label = if let Some(value) = value {
+            let mut label = match edit.filter(|e| e.row == row) {
+                Some(e) => e.label(),
+                None => numeric::number(value, unit),
+            };
+            let suffix = numeric::suffix(unit, chinese);
+            if (font.text_width(&label) + font.text_width(suffix)) as i32 <= rect.w - 8 {
+                label.push_str(suffix);
             }
-            (Some(value), Unit::Degrees) => format!("{}°", value as i32),
-            (Some(value), Unit::Seconds) if chinese => format!("{value:.1}秒"),
-            (Some(value), Unit::Seconds) => format!("{value:.1}s"),
-            (Some(value), Unit::Levels) if chinese => format!("{value:.1}级"),
-            (Some(value), Unit::Levels) => format!("{value:.1} lv"),
-            (Some(value), Unit::Pixels) => format!("{value:.0}px"),
-            (Some(value), Unit::Percent) => format!("{:.0}%", value * 100.0),
-            (None, _) if chinese => "未加载".into(),
-            (None, _) => "N/A".into(),
+            label
+        } else if chinese {
+            "未加载".into()
+        } else {
+            "N/A".into()
         };
-        text([x + layout.width - 48, top], &label, color);
+        text([rect.x + rect.w - 4 - font.text_width(&label) as i32, top], &label, color);
     }
     hud.finish_scaled(font, text_scale);
     (hud.boxes().copied().collect(), hud.glyphs().copied().collect())
@@ -619,7 +716,76 @@ pub(crate) fn instances(state: &mut AppState) -> (Vec<SpriteInstance>, Vec<Sprit
 
 #[cfg(all(test, tests_app))]
 mod tests {
-    use super::{Button, Layout, Page, RenderTuner};
+    use super::{Button, Effects, KeyCode, Layout, NumberEdit, Page, RenderTuner, Unit, numeric};
+
+    fn type_number(edit: &mut NumberEdit, text: &str) {
+        for ch in text.chars() {
+            edit.key(KeyCode::Digit0, Some(&ch.to_string()), false);
+        }
+    }
+
+    #[test]
+    fn right_column_edits_display_units_and_preserves_slider_space() {
+        for width in [216, 640, 1920] {
+            let layout = Layout::new((width, 360), Page::WgslSettings, 10);
+            let field = layout.number(8);
+            let track = layout.track(8);
+            assert!(track.w > 1 && track.x + track.w < field.x);
+            assert!(field.y + field.h < layout.number(9).y);
+        }
+        let mut edit = NumberEdit::new(0, Unit::Percent, 1.25);
+        assert_eq!(edit.label(), "125");
+        assert!(!edit.dirty);
+        type_number(&mut edit, "85");
+        assert_eq!(edit.value(), Some(0.85));
+        edit.key(KeyCode::ArrowLeft, None, false);
+        edit.key(KeyCode::Backspace, None, false);
+        type_number(&mut edit, "7");
+        assert_eq!(edit.value(), Some(0.75));
+        edit.key(KeyCode::KeyA, None, true);
+        edit.key(KeyCode::Delete, None, false);
+        assert_eq!(edit.value(), None);
+        assert_eq!(numeric::number(0.35, Unit::Seconds), "0.35");
+        let mut time = NumberEdit::new(0, Unit::Hours, 8.5);
+        assert_eq!(time.label(), "08:30");
+        type_number(&mut time, "11:60");
+        assert_eq!(time.value(), None);
+        time.key(KeyCode::KeyA, None, true);
+        type_number(&mut time, "12:15");
+        assert_eq!(time.value(), Some(12.25));
+        assert_eq!(Page::Snow.round_value(2, -1.0), -1.0);
+    }
+
+    #[test]
+    #[ignore = "requires a wgpu adapter; run explicitly"]
+    fn typed_wgsl_values_follow_steps_and_survive_restart() {
+        let directory = tempfile::tempdir().unwrap();
+        let dir = directory.path();
+        let folder = dir.join("RenderFilters");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("rain.wgsl"), include_str!("../../../RenderFilters/rain.wgsl")).unwrap();
+        let gpu = crate::render::gpu::GpuContext::new_offscreen((80, 64), wgpu::Backends::PRIMARY).unwrap();
+        let batch = crate::render::batch::BatchRenderer::new(&gpu);
+        let start = || {
+            let mut fx = Effects::load_for_developer(&gpu, &batch, Some(dir)).unwrap();
+            fx.load_wgsl(&gpu, dir, "rain.wgsl").unwrap();
+            fx
+        };
+        let page = Page::WgslSettings;
+        let mut fx = start();
+        for (row, input) in [(0, "85"), (1, "350"), (2, "-1"), (5, "0,74")] {
+            let mut edit = NumberEdit::begin(page, &fx, row).unwrap();
+            type_number(&mut edit, input);
+            edit.apply(page, &mut fx, edit.value().unwrap());
+        }
+        fx.save_wgsl_values(dir).unwrap();
+        fx.disable_wgsl();
+        drop(fx);
+        let restored = start();
+        for (row, expected) in [(0, 0.85), (1, 3.0), (2, -1.0), (5, 0.7)] {
+            assert!((restored.wgsl_parameters()[row].value - expected).abs() < 0.00001);
+        }
+    }
 
     #[test]
     fn snow_page_exposes_direction_and_keeps_navigation_separate_from_save() {
