@@ -68,7 +68,7 @@ $env:VERA20K_QGR_BLOOM_ART = 'D:\QGR\artmd.ini'
 
 ## 动态建筑受光与投影
 
-桌面版使用 [LiveBuildingLight.wgsl](../../RenderFilters/LiveBuildingLight.wgsl) 按当前视野和建筑位置计算日照、投影与爆炸光。将文件放在设置目录的 `RenderFilters` 下，从 WGSL 滤镜菜单选用或在游戏目录指定绝对路径。
+桌面版使用 [LiveBuildingLight.wgsl](../../RenderFilters/LiveBuildingLight.wgsl) 按当前视野和建筑位置计算日照、投影与爆炸光。可见的 VXL（含精细 2×）和 GLB 表面使用当前姿态的法线响应太阳方向，并接收建筑投影。关闭动画泛光仍然保留日照。GLB 中显式标记为不受光的材质保留原色。该滤镜需要与支持模型法线的程序配套更新。将文件放在设置目录的 `RenderFilters` 下，从 WGSL 滤镜菜单选用或在游戏目录指定绝对路径。
 
 ~~~powershell
 $env:VERA20K_RESHADE_WGSL = (Resolve-Path .\RenderFilters\LiveBuildingLight.wgsl).Path

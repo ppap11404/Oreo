@@ -365,6 +365,7 @@ pub(crate) struct Effects {
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     wgsl_history: FilterHistory,
     pub(crate) live: super::live_light::LivePlane,
+    model_surfaces: super::reshade_qgr::surfaces::Surfaces,
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     custom_layout: wgpu::PipelineLayout,
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
@@ -587,6 +588,7 @@ impl Effects {
             tuning,
             custom,
             live,
+            model_surfaces: super::reshade_qgr::surfaces::Surfaces::new(device, batch),
             #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             custom_layout,
             #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
@@ -632,6 +634,10 @@ impl Effects {
 
     pub(crate) fn bloom_emission(&self, name: &str, art: &crate::rules::art_data::ArtRegistry) -> Option<Emission> {
         self.qgr.as_ref().filter(|_| self.tuning.bloom > 0.0)?.emission(name, art)
+    }
+
+    pub(crate) fn needs_model_surfaces(&self, emitting: bool) -> bool {
+        self.live_lighting() || (emitting && self.indexed_bloom_enabled())
     }
 
     pub(crate) fn indexed_bloom_enabled(&self) -> bool {
@@ -768,6 +774,12 @@ impl Effects {
             self.encode(Stage::Cloud, gpu, encoder, target, viewport, camera, seconds, &[quad], None);
         }
         if viewport[2] == 0 || viewport[3] == 0 { return; }
+        if self.needs_model_surfaces(!emitters.is_empty()) {
+            self.live.resize_normals(gpu.device(), target.size());
+            self.model_surfaces.encode(
+                gpu.device(), encoder, batch, &self.live.data.borrow().normals, depth, viewport, surfaces,
+            );
+        }
         let Some(qgr) = self.qgr.as_ref().filter(|qgr| qgr.active(self.tuning, !emitters.is_empty())) else {
             custom(encoder, None);
             return;
@@ -775,9 +787,10 @@ impl Effects {
         let device = gpu.device();
         let scratch = self.scratch(device, target);
         let group = self.frame_group(device, &scratch, viewport, camera, seconds, false, FilterUniforms::default());
+        let live = self.live.data.borrow();
         qgr.encode(
             gpu, encoder, target, &scratch, &group, viewport, atlas, emitters, self.tuning,
-            batch, depth, surfaces, &self.live.data.borrow().group, custom,
+            batch, &live.normals, &live.group, custom,
         );
     }
 
@@ -1066,6 +1079,27 @@ pub(crate) fn custom_quad(viewport: [u32; 4]) -> Quad {
 #[cfg(all(test, tests_render_a_r))]
 mod tests {
     use super::{CustomFilter, RenderPreset, block_on, filter_path, pipeline_parts, shader_source, wgsl_files};
+
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    #[test]
+    #[ignore = "requires a wgpu adapter; run explicitly"]
+    fn solar_filter_requests_model_normals_without_bloom_or_emitters() {
+        use super::{BatchRenderer, Effects, GpuContext};
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join(super::WGSL_FOLDER);
+        std::fs::create_dir(&folder).unwrap();
+        let name = "LiveBuildingLight.wgsl";
+        std::fs::write(folder.join(name), include_str!("../../RenderFilters/LiveBuildingLight.wgsl")).unwrap();
+        let gpu = GpuContext::new_offscreen((80, 64), wgpu::Backends::PRIMARY).unwrap();
+        let batch = BatchRenderer::new(&gpu);
+        let mut fx = Effects::load_for_developer(&gpu, &batch, Some(dir.path())).unwrap();
+        fx.tuning.bloom = 0.;
+        fx.load_wgsl(&gpu, dir.path(), name).unwrap();
+        assert!(fx.needs_model_surfaces(false));
+        fx.disable_wgsl();
+        assert!(!fx.needs_model_surfaces(false));
+        assert!(!fx.needs_model_surfaces(true));
+    }
 
     #[test]
     fn old_snow_presets_keep_their_density_and_speed() {

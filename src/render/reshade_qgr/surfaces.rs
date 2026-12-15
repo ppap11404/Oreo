@@ -12,7 +12,7 @@ pub(crate) struct SurfaceDraw<'a> {
     pub z: RenderZPolicy,
 }
 
-pub(super) struct Surfaces {
+pub(crate) struct Surfaces {
     layout: wgpu::BindGroupLayout,
     voxel: [wgpu::RenderPipeline; 2],
     model: [wgpu::RenderPipeline; 3],
