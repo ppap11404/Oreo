@@ -984,7 +984,7 @@ impl App {
             | InputLayer::HouseOutcomeWait
             | InputLayer::Page(ModalPage::NetworkFailure | ModalPage::ShellError) => return,
         };
-        #[cfg(all(feature = "dev-overlays", any(windows, target_os = "linux", target_os = "macos")))]
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         if matches!(screen, ScreenPage::Battlefield) {
             use super::diagnostics::render_tuner;
             match input {

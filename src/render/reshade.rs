@@ -131,7 +131,7 @@ struct RenderPreset {
 
 type FilterHistory = BTreeMap<String, BTreeMap<String, f32>>;
 
-#[cfg(feature = "dev-overlays")]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 fn write_preset(directory: &Path, preset: &impl serde::Serialize) -> Result<()> {
     let bytes = serde_json::to_vec_pretty(preset)?;
     std::fs::create_dir_all(directory)?;
@@ -142,7 +142,7 @@ fn write_preset(directory: &Path, preset: &impl serde::Serialize) -> Result<()> 
 
 // A slider edit must not commit the preview selection or any other unsaved
 // controls. Patch only this file's parameters, preserving unknown preset keys.
-#[cfg(feature = "dev-overlays")]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 fn write_filter_values(directory: &Path, name: &str, values: &BTreeMap<String, f32>) -> Result<()> {
     let mut preset = match std::fs::read(directory.join(PRESET_NAME)) {
         Ok(bytes) => serde_json::from_slice::<serde_json::Value>(&bytes)?,
@@ -187,7 +187,7 @@ impl RenderPreset {
         }
     }
 
-    #[cfg(feature = "dev-overlays")]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     fn take_history(&mut self) -> FilterHistory {
         let mut history = std::mem::take(&mut self.wgsl_history);
         if let Some(name) = self.wgsl_filter.take() {
@@ -224,7 +224,7 @@ fn filter_path(directory: &Path, name: &str) -> Option<PathBuf> {
     })
 }
 
-#[cfg(any(feature = "dev-overlays", test))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
 pub(crate) fn wgsl_files(directory: &Path) -> Result<Vec<String>> {
     let folder = directory.join(WGSL_FOLDER);
     std::fs::create_dir_all(&folder)?;
@@ -259,7 +259,7 @@ impl CustomFilter {
         }
     }
 
-    #[cfg(feature = "dev-overlays")]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     fn library(path: PathBuf, name: &str, history: &FilterHistory) -> Self {
         let mut filter = Self::new(path, Some(name.to_owned()));
         if let Some(values) = history.get(name) {
@@ -268,7 +268,7 @@ impl CustomFilter {
         filter
     }
 
-    #[cfg(feature = "dev-overlays")]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     fn values(&self) -> BTreeMap<String, f32> {
         if self.pipeline.is_some() { self.options.values() } else { self.saved.clone() }
     }
@@ -358,16 +358,16 @@ pub(crate) struct Effects {
     laser: Option<wgpu::RenderPipeline>,
     cloud: Option<wgpu::RenderPipeline>,
     snow: Option<Snow>,
-    #[cfg(feature = "dev-overlays")]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     pub(crate) preview_ready: bool,
     pub(crate) tuning: Tuning,
     custom: Option<CustomFilter>,
-    #[cfg(feature = "dev-overlays")]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     wgsl_history: FilterHistory,
     pub(crate) live: super::live_light::LivePlane,
-    #[cfg(feature = "dev-overlays")]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     custom_layout: wgpu::PipelineLayout,
-    #[cfg(feature = "dev-overlays")]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     custom_vertex: wgpu::ShaderModule,
     qgr: Option<QgrEffects>,
 }
@@ -384,12 +384,12 @@ impl Effects {
         Self::load_with_preview(gpu, batch, directory, false)
     }
 
-    #[cfg(feature = "dev-overlays")]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     pub(crate) fn load_for_developer(gpu: &GpuContext, batch: &BatchRenderer, directory: Option<&Path>) -> Option<Self> {
         Self::load_with_preview(gpu, batch, directory, true)
     }
 
-    #[cfg(feature = "dev-overlays")]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     pub(crate) fn save_preset(&self, directory: &Path) -> Result<()> {
         let tuning = self.tuning;
         let mut wgsl_history = self.wgsl_history.clone();
@@ -455,9 +455,9 @@ impl Effects {
         ) {
             Ok(mut effects) => {
                 if let Some(saved) = saved {
-                    #[cfg(feature = "dev-overlays")]
+                    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
                     let mut saved = saved;
-                    #[cfg(feature = "dev-overlays")]
+                    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
                     {
                         effects.wgsl_history = saved.take_history();
                     }
@@ -580,16 +580,16 @@ impl Effects {
             laser,
             cloud,
             snow,
-            #[cfg(feature = "dev-overlays")]
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             preview_ready: preview,
-            #[cfg(feature = "dev-overlays")]
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             wgsl_history: FilterHistory::new(),
             tuning,
             custom,
             live,
-            #[cfg(feature = "dev-overlays")]
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             custom_layout,
-            #[cfg(feature = "dev-overlays")]
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             custom_vertex: vertex,
             qgr,
         })
@@ -615,7 +615,7 @@ impl Effects {
         self.custom.as_ref().is_some_and(|filter| filter.pipeline.is_some() && filter.options.elevation)
     }
 
-    #[cfg(feature = "dev-overlays")]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     pub(crate) fn available(&self) -> [bool; 7] {
         let water = self.water.is_some();
         let cloud = self.cloud.is_some() || self.qgr.as_ref().is_some_and(QgrEffects::cloud_enabled);
@@ -625,7 +625,7 @@ impl Effects {
         ]
     }
 
-    #[cfg(feature = "dev-overlays")]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     pub(crate) fn snow_available(&self) -> bool {
         self.snow.is_some()
     }
@@ -642,14 +642,14 @@ impl Effects {
         self.snow_visible() && self.tuning.snow_speed > 0.0
     }
 
-    #[cfg(feature = "dev-overlays")]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     pub(crate) fn active_wgsl(&self) -> Option<&str> {
         let filter = self.custom.as_ref()?;
         filter.pipeline.as_ref()?;
         filter.library_name.as_deref()
     }
 
-    #[cfg(feature = "dev-overlays")]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     pub(crate) fn load_wgsl(
         &mut self, gpu: &GpuContext, directory: &Path, name: &str,
     ) -> Result<()> {
@@ -664,21 +664,21 @@ impl Effects {
         Ok(())
     }
 
-    #[cfg(feature = "dev-overlays")]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     pub(crate) fn reload_wgsl(&mut self, gpu: &GpuContext) -> Result<bool> {
         let Some(filter) = &mut self.custom else { return Ok(false) };
         filter.reload(gpu.device(), gpu.surface_format(), &self.custom_layout, &self.custom_vertex)?;
         Ok(true)
     }
 
-    #[cfg(feature = "dev-overlays")]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     fn remember_wgsl(&mut self) {
         if let Some(filter) = &self.custom && let Some(name) = &filter.library_name {
             self.wgsl_history.insert(name.clone(), filter.values());
         }
     }
 
-    #[cfg(feature = "dev-overlays")]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     pub(crate) fn save_wgsl_values(&self, directory: &Path) -> Result<()> {
         if let Some(name) = self.active_wgsl() && let Some(filter) = &self.custom {
             write_filter_values(directory, name, &filter.options.values())?;
@@ -686,25 +686,25 @@ impl Effects {
         Ok(())
     }
 
-    #[cfg(feature = "dev-overlays")]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     pub(crate) fn disable_wgsl(&mut self) {
         self.remember_wgsl();
         self.custom = None;
     }
 
-    #[cfg(feature = "dev-overlays")]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     pub(crate) fn wgsl_parameters(&self) -> &[super::reshade_wgsl::Parameter] {
         self.custom.as_ref().map_or(&[], |filter| &filter.options.parameters)
     }
 
-    #[cfg(feature = "dev-overlays")]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     pub(crate) fn set_wgsl_parameter(&mut self, index: usize, fraction: f32) {
         if let Some(parameter) = self.custom.as_mut().and_then(|filter| filter.options.parameters.get_mut(index)) {
             parameter.set_fraction(fraction);
         }
     }
 
-    #[cfg(feature = "dev-overlays")]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     pub(crate) fn reset_wgsl_parameters(&mut self) {
         if let Some(filter) = &mut self.custom {
             for parameter in &mut filter.options.parameters {
@@ -1087,7 +1087,7 @@ mod tests {
         assert!(preset.wgsl_values.is_empty());
     }
 
-    #[cfg(feature = "dev-overlays")]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     #[test]
     fn filter_edits_preserve_startup_choice_and_other_controls() {
         use super::{ShaderOptions, write_filter_values, write_preset};
@@ -1129,7 +1129,7 @@ mod tests {
         assert_eq!(preset.take_history()[rain], defaults);
     }
 
-    #[cfg(feature = "dev-overlays")]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     #[test]
     #[ignore = "requires a wgpu adapter; run explicitly"]
     fn wgsl_history_survives_disable_switch_reset_and_restart() {

@@ -1,4 +1,4 @@
-// @oreo {"elevation":true,"live_lighting":true,"parameters":[{"id":"hour","en":"Solar hour at start","zh":"起始太阳时刻","range":[0,24],"default":8.6,"step":0.1},{"id":"cycle","en":"Day length in game seconds (0 holds time)","zh":"昼夜周期（游戏秒，0 固定）","range":[0,1200],"default":480,"step":1},{"id":"blast","en":"Explosion light","zh":"爆炸照明","range":[0,2],"default":1,"step":0.05}]}
+// @oreo {"elevation":true,"live_lighting":true,"parameters":[{"id":"hour","unit":"hours","en":"Start time","zh":"起始时刻","range":[0,24],"default":8.6,"step":0.016666667},{"id":"cycle","unit":"seconds","en":"Day length (0 = fixed)","zh":"昼夜周期（0 固定）","range":[0,1200],"default":480,"step":1},{"id":"blast","en":"Explosion light","zh":"爆炸照明","range":[0,2],"default":1,"step":0.05}]}
 @group(3) @binding(0) var scene: texture_2d<f32>;
 @group(3) @binding(1) var atlas: texture_2d<u32>;
 const CE = 0.8660254;
