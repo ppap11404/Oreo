@@ -17,12 +17,11 @@ def _range(offset: int, size: int, limit: int, what: str):
         raise ValueError(f'Unsupported PE: malformed {what} extent')
 
 
-def sidecar(binary: Path) -> Path:
+def sidecars(binary: Path) -> tuple[Path, ...]:
     # Cargo normalizes '-' in the crate name even for a hyphenated .exe.
     exact = binary.with_suffix('.pdb')
-    if exact.exists():
-        return exact
-    return binary.with_name(binary.stem.replace('-', '_') + '.pdb')
+    normalized = binary.with_name(binary.stem.replace('-', '_') + '.pdb')
+    return (exact,) if exact == normalized else (exact, normalized)
 
 
 def _pdb_info(data):
@@ -86,8 +85,9 @@ def _codeview(data, rva, size, sections, binary, references):
     if flags or kind != 2 or not 26 <= length <= 4096 or raw != offset(address, length):
         raise ValueError('Unsupported PE debug directory record')
     record = data[raw:raw + length]
-    pdb = sidecar(binary)
-    if record[:4] != b'RSDS' or record[24:].rstrip(b'\0') != pdb.name.encode() or record[-1]:
+    name = record[24:].rstrip(b'\0')
+    pdb = next((path for path in sidecars(binary) if path.name.encode() == name), None)
+    if record[:4] != b'RSDS' or pdb is None or record[-1]:
         raise ValueError('Unsupported PE debug directory: expected local RSDS PDB')
     # Only a validated sibling. Never follow a pathname taken from an image.
     from tools._cargo_cache import _regular

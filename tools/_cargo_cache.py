@@ -190,11 +190,11 @@ def _inspect_cached(store: Path, binary: Path, revision: str, preserved, counter
     path = store / 'inspections' / (key + '.json')
     stamp = {'binary': str(binary), 'identity': list(identity),
              'revision': revision, 'expected_sha256': expected}
-    pdb = None
+    candidates = ()
     if binary.suffix.lower() in ('.dll', '.exe') or _magic(binary)[:2] == b'MZ':
-        from tools._cargo_pe import sidecar
-        pdb = sidecar(binary)
-        stamp['pdb_identity'] = list(_dependency_identity(pdb) or ())
+        from tools._cargo_pe import sidecars
+        candidates = sidecars(binary)
+        stamp['pdb_identities'] = [list(_dependency_identity(pdb) or ()) for pdb in candidates]
     if identity[1] and path.exists():
         record = _json(path)
         if not isinstance(record, dict):
@@ -216,8 +216,9 @@ def _inspect_cached(store: Path, binary: Path, revision: str, preserved, counter
             from tools.cargo_run import preserved_artifact
             preserved_artifact(*preserved)
         refs = _dependencies(binary)
-        if pdb and list(_dependency_identity(pdb) or ()) != stamp['pdb_identity']:
-            raise ValueError(f'PDB changed during inspection: {pdb}')
+        if candidates and stamp['pdb_identities'] != [
+                list(_dependency_identity(pdb) or ()) for pdb in candidates]:
+            raise ValueError(f'PDB changed during inspection: {binary}')
         if _identity(binary) != identity:
             raise ValueError(f'Executable changed during inspection: {binary}')
     except (OSError, ValueError, subprocess.SubprocessError, UnicodeError) as error:
@@ -965,9 +966,9 @@ def trim_locked(root: Path, store: Path, policy: CachePolicy, *, dry_run=False) 
                 if owner is not None and (binary in images or not links.eligible(binary)):
                     owner = None
                 if binary in images or _magic(binary)[:2] == b'MZ':
-                    from tools._cargo_pe import sidecar
-                    pdb = sidecar(binary)
-                    watched.setdefault(pdb, _dependency_identity(pdb))
+                    from tools._cargo_pe import sidecars
+                    for pdb in sidecars(binary):
+                        watched.setdefault(pdb, _dependency_identity(pdb))
                 for dependency in _inspect_cached(store, binary, revision,
                                                   preserved_checks.get(binary), receipt['inspection_cache']):
                     previously_seen = dependency in watched

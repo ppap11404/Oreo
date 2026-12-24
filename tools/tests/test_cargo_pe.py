@@ -133,6 +133,16 @@ class PeDebugInputsTests(unittest.TestCase):
         side = self.binary.with_suffix('.pdb')
         side.write_bytes(pdb)
         self.assertEqual(self.inspect(data), {side})
+        # An unrelated stale exact-name sibling must not hide the recorded one.
+        hyphenated = self.binary.with_name('ga-e.exe')
+        hyphenated.write_bytes(data.replace(b'game.pdb\0', b'ga_e.pdb\0'))
+        hyphenated.with_suffix('.pdb').write_bytes(b'old')
+        normalized = side.with_name('ga_e.pdb')
+        normalized.write_bytes(pdb)
+        self.assertEqual(cache._dependencies(hyphenated), {normalized})
+        normalized.unlink()
+        with self.assertRaises((ValueError, OSError)):
+            cache._dependencies(hyphenated)
         store = side.parent
         (store / 'inspections').mkdir()
         counters = dict(hits=0, misses=0, failure_hits=0)
