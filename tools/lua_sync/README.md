@@ -54,7 +54,7 @@ python tools/lua_sync/lua_sync.py compare host.jsonl guest.jsonl
 python tools/lua_sync/lua_sync.py stress --exe Game/Oreo.exe --data D:/GameData --map D:/Maps/spawnmap.ini --out runs --frames 1800 --seed 1215
 ```
 
-测试需要 Windows、Vulkan、两个可用的本机 UDP 端口和足够的显存。每次新建独立目录，放入静音配置、临时 SyncProbe 模组和地图副本。两个隐藏进程在本机直连，分开保存配置、日志和结果。仅限测试的进程用目录锁隔离，普通启动保留原单实例限制。可用 --ui 指定配套 ui.wasm。
+测试需要 Windows、Vulkan、两个可用的本机 UDP 端口和足够的显存。每次新建独立目录，放入静音配置、临时 SyncProbe 模组和地图副本。两个隐藏进程在本机直连，分开保存配置、日志和结果。仅限测试的进程用目录锁隔离，普通启动保留原单实例限制。模型绘制助手随引擎提供。需要额外的 WASM 时，使用内嵌规则或 UI 模块的地图。
 
 - 房主与客机分处不同出生点，分别请求 1024×768 和 1280×720、1 和 4 个 Rayon 线程、不同的刷新、VXL 破碎和光照选项。实际 FPS 受驱动和隐藏窗口影响。
 - 脚本每帧从引擎取 12 个整数，交错订阅 4 个定时器，每隔 20 帧查询两方单位，应用限时速度修正并发送分玩家旋转通知。

@@ -69,7 +69,11 @@ impl RuleSet {
         rules.ares = processed.ares_inputs().decide(ares_global, &reads);
         rules.ares_kept_off = processed.ares_inputs().kept_off(ares_global, &reads);
         rules.phobos = processed.phobos_inputs().decide(phobos_global, &reads);
-        rules.kratos = processed.kratos_inputs().decide(kratos_global, &reads);
+        rules.kratos = processed.kratos_inputs().decide_with_effects(
+            kratos_global,
+            &reads,
+            !rules.kratos_ae.definitions.is_empty(),
+        );
         let npatch_inputs = processed.npatch_inputs();
         let npatch_global = rules.general.npatch_enabled;
         rules.npatch = npatch_inputs.decide(npatch_global, &reads);

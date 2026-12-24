@@ -135,11 +135,21 @@ pub(crate) trait Runtime: Sized {
     fn set_global(&mut self, name: &str, bits: u64) -> Result<(), String>;
 }
 
+enum Engine<R> {
+    Wasm(R),
+    #[cfg(not(target_arch = "wasm32"))]
+    Lua(Box<crate::native_lua::Lua>),
+}
+
+/// Native Lua is only accepted at the mod entry point. Map loading always
+/// calls load(), including for bytes that imitate this internal prefix.
+pub const NATIVE_LUA_TAG: &[u8] = b"OREO-LUA54\0";
+
 /// One loaded simulation module.
 pub struct SimModuleOn<R> {
     /// The module as supplied, before load-time rewriting; saves carry it.
     bytes: Vec<u8>,
-    rt: R,
+    engine: Engine<R>,
     /// The module's custom sections, shared with its imports.
     sections: Arc<Sections>,
     /// Which of [`Export::ALL`] the module has.
@@ -159,6 +169,58 @@ pub struct SimModuleOn<R> {
 
 #[allow(private_bounds)]
 impl<R: Runtime> SimModuleOn<R> {
+    fn wasm(&self) -> &R {
+        match &self.engine {
+            Engine::Wasm(rt) => rt,
+            #[cfg(not(target_arch = "wasm32"))]
+            Engine::Lua(_) => unreachable!("Wasm-only operation on a Lua state"),
+        }
+    }
+    fn wasm_mut(&mut self) -> &mut R {
+        match &mut self.engine {
+            Engine::Wasm(rt) => rt,
+            #[cfg(not(target_arch = "wasm32"))]
+            Engine::Lua(_) => unreachable!("Wasm-only operation on a Lua state"),
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn load_lua(bytes: &[u8], saved: Option<&ModuleState>) -> Result<Self, LoadError> {
+        let source = bytes
+            .strip_prefix(NATIVE_LUA_TAG)
+            .filter(|src| {
+                !src.is_empty() && src.len() <= 1024 * 1024 && std::str::from_utf8(src).is_ok()
+            })
+            .ok_or_else(|| LoadError::Invalid("invalid native rules.lua".into()))?;
+        let delivery = Some(Delivery {
+            offset: 0,
+            bytes: (MAX_BATCH * EventRecord::SIZE) as u32,
+        });
+        let sections = Arc::new(Sections {
+            notify: vec![("OreoFrame".to_owned(), sections::notify_id("OreoFrame"))],
+            delivery,
+            ..Sections::default()
+        });
+        let mut lua =
+            crate::native_lua::Lua::new(Arc::clone(&sections)).map_err(LoadError::Invalid)?;
+        if let Some(state) = saved {
+            lua.restore(source, state)
+                .ok_or_else(|| LoadError::Invalid("invalid Lua save history".into()))?;
+        }
+        Ok(Self {
+            bytes: bytes.to_vec(),
+            sections,
+            delivery,
+            global_bits: vec![lua.digest],
+            engine: Engine::Lua(Box::new(lua)),
+            exports: [true, true, true, false],
+            on_events: true,
+            on_message: false,
+            on_decide: false,
+            globals: Vec::new(),
+        })
+    }
+
     /// Checks, rewrites and instantiates the module. No module code runs:
     /// modules with a `start` section are rejected.
     pub fn load(bytes: &[u8], limits: Limits) -> Result<Self, LoadError> {
@@ -218,7 +280,7 @@ impl<R: Runtime> SimModuleOn<R> {
         }
         let mut module = Self {
             bytes: bytes.to_vec(),
-            rt,
+            engine: Engine::Wasm(rt),
             sections,
             exports,
             on_events,
@@ -244,8 +306,8 @@ impl<R: Runtime> SimModuleOn<R> {
                 module.globals.len()
             )));
         }
-        if module.rt.memory_len() > 0 || state.pages > 0 {
-            let have = (module.rt.memory_len() / PAGE_BYTES) as u64;
+        if module.wasm().memory_len() > 0 || state.pages > 0 {
+            let have = (module.wasm().memory_len() / PAGE_BYTES) as u64;
             let want = u64::from(state.pages);
             if want < have {
                 return Err(invalid(format!(
@@ -253,18 +315,21 @@ impl<R: Runtime> SimModuleOn<R> {
                 )));
             }
             module
-                .rt
+                .wasm_mut()
                 .grow(want - have)
                 .map_err(|e| invalid(format!("memory cannot grow to {want} pages: {e}")))?;
             let zero = vec![0u8; PAGE_BYTES];
             for page in 0..want as usize {
-                module.rt.write_memory(page * PAGE_BYTES, &zero);
+                module.wasm_mut().write_memory(page * PAGE_BYTES, &zero);
             }
             for (page, bytes) in &state.nonzero_pages {
                 if bytes.len() != PAGE_BYTES {
                     return Err(invalid(format!("page {page} holds {} bytes", bytes.len())));
                 }
-                if !module.rt.write_memory(*page as usize * PAGE_BYTES, bytes) {
+                if !module
+                    .wasm_mut()
+                    .write_memory(*page as usize * PAGE_BYTES, bytes)
+                {
                     return Err(invalid(format!("page {page} is outside {want} pages")));
                 }
             }
@@ -273,7 +338,7 @@ impl<R: Runtime> SimModuleOn<R> {
         }
         for (index, bits) in module.globals.clone().iter().zip(&state.globals) {
             module
-                .rt
+                .wasm_mut()
                 .set_global(&instrument::global_export_name(*index), *bits)
                 .map_err(|e| invalid(format!("global cannot be set: {e}")))?;
         }
@@ -311,6 +376,10 @@ impl<R: Runtime> SimModuleOn<R> {
     /// The state a save needs: memory pages that are not all zero, and the
     /// mutable globals.
     pub fn state(&self) -> ModuleState {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Engine::Lua(lua) = &self.engine {
+            return lua.state();
+        }
         let memory = self.memory();
         ModuleState {
             pages: (self.memory_len() / PAGE_BYTES) as u32,
@@ -325,7 +394,9 @@ impl<R: Runtime> SimModuleOn<R> {
     }
 
     fn read_globals(&mut self) {
-        let rt = &mut self.rt;
+        let Engine::Wasm(rt) = &mut self.engine else {
+            return;
+        };
         self.global_bits = self
             .globals
             .iter()
@@ -390,6 +461,18 @@ impl<R: Runtime> SimModuleOn<R> {
             )));
         }
         let bytes: Vec<u8> = records.iter().flat_map(EventRecord::to_bytes).collect();
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Engine::Lua(lua) = &mut self.engine {
+            let result = lua.call(
+                &self.bytes[NATIVE_LUA_TAG.len()..],
+                Export::Events,
+                budget,
+                &bytes,
+                host,
+            );
+            self.global_bits[0] = lua.digest;
+            return result;
+        }
         self.write_delivery(area, &bytes)?;
         let args = [Arg::I32(area.offset as i32), Arg::I32(records.len() as i32)];
         self.run(Export::Events, budget, host, &args)
@@ -459,20 +542,20 @@ impl<R: Runtime> SimModuleOn<R> {
         if result.cap > 0 {
             let mut bytes = vec![0u8; result.cap];
             bytes[..previous_len].copy_from_slice(&result.bytes[..previous_len]);
-            if !self.rt.write_memory(at, &bytes) {
+            if !self.wasm_mut().write_memory(at, &bytes) {
                 return Err(Fault::Trap("delivery area: out of bounds".into()));
             }
         }
         let args = [Arg::I32(area.offset as i32), Arg::I32(1)];
         let used = self.run(Export::Decide, budget, host, &args)?;
         let mut bytes = [0u8; DecideRecord::SIZE];
-        if !self.rt.read_memory(area.offset as usize, &mut bytes) {
+        if !self.wasm().read_memory(area.offset as usize, &mut bytes) {
             return Err(Fault::Trap("delivery area: out of bounds".into()));
         }
         let answer = DecideRecord::answer(&bytes);
         if answer.is_some() && result.cap > 0 {
             let mut bytes = vec![0u8; result.cap];
-            if !self.rt.read_memory(at, &mut bytes) {
+            if !self.wasm().read_memory(at, &mut bytes) {
                 return Err(Fault::Trap("delivery area: out of bounds".into()));
             }
             result.bytes = bytes;
@@ -482,7 +565,7 @@ impl<R: Runtime> SimModuleOn<R> {
 
     /// Load checked the area lies inside memory, which never shrinks.
     fn write_delivery(&mut self, area: Delivery, bytes: &[u8]) -> Result<(), Fault> {
-        match self.rt.write_memory(area.offset as usize, bytes) {
+        match self.wasm_mut().write_memory(area.offset as usize, bytes) {
             true => Ok(()),
             false => Err(Fault::Trap("delivery area: out of bounds".into())),
         }
@@ -496,17 +579,29 @@ impl<R: Runtime> SimModuleOn<R> {
         host: &mut dyn SimHost,
         args: &[Arg],
     ) -> Result<u64, Fault> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Engine::Lua(lua) = &mut self.engine {
+            let result = lua.call(
+                &self.bytes[NATIVE_LUA_TAG.len()..],
+                export,
+                budget,
+                &[],
+                host,
+            );
+            self.global_bits[0] = lua.digest;
+            return result;
+        }
         // The store outlives this call but the host does not: erase the
         // borrow's lifetime and clear the pointer before returning.
         let host: NonNull<dyn SimHost + '_> = NonNull::from(host);
         // SAFETY: only the lifetime changes; `host` is cleared below.
         let host: NonNull<dyn SimHost> = unsafe { std::mem::transmute(host) };
-        self.rt.with_ctx(|ctx| {
+        self.wasm_mut().with_ctx(|ctx| {
             ctx.host = Some(host);
             ctx.export = Some(export);
         });
-        let result = invoke(&mut self.rt, export.name(), args, budget);
-        self.rt.with_ctx(|ctx| {
+        let result = invoke(self.wasm_mut(), export.name(), args, budget);
+        self.wasm_mut().with_ctx(|ctx| {
             ctx.host = None;
             ctx.export = None;
         });
@@ -517,19 +612,27 @@ impl<R: Runtime> SimModuleOn<R> {
     /// A copy of the module's linear memory, empty when it has none.
     pub fn memory(&self) -> Vec<u8> {
         let mut memory = vec![0u8; self.memory_len()];
-        self.rt.read_memory(0, &mut memory);
+        self.read_memory(0, &mut memory);
         memory
     }
 
     /// The module's memory size in bytes.
     pub fn memory_len(&self) -> usize {
-        self.rt.memory_len()
+        match &self.engine {
+            Engine::Wasm(rt) => rt.memory_len(),
+            #[cfg(not(target_arch = "wasm32"))]
+            Engine::Lua(_) => 0,
+        }
     }
 
     /// Copies module memory at `offset` into `buf`; false when that runs
     /// past the memory.
     pub fn read_memory(&self, offset: usize, buf: &mut [u8]) -> bool {
-        self.rt.read_memory(offset, buf)
+        match &self.engine {
+            Engine::Wasm(rt) => rt.read_memory(offset, buf),
+            #[cfg(not(target_arch = "wasm32"))]
+            Engine::Lua(_) => offset == 0 && buf.is_empty(),
+        }
     }
 }
 

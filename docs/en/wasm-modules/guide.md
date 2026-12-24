@@ -1,12 +1,15 @@
-# Wasm modules for mods and maps
+# Wasm modules in Oreo maps
 
 [English](guide.md) | [简体中文](../../zh-CN/wasm-modules/guide.md)
 
-A mod or a map can carry small programs, WebAssembly modules, that add what INI keys
-cannot express: a unit that panics when hurt, a reward for the first kill, a wave every
-two minutes, a computer opponent with its own plan, a shop button on the screen. This
-guide says what modules can do, where they go, how to build and ship them, and what the
-limits are.
+Desktop Oreo loads external Wasm only from maps. Place the mod's UTF-8
+rules.lua next to mod.ini. The engine includes Lua 5.4.9. Start a fresh game
+when migrating a mod from a Wasm module or an older Wasm-wrapped Lua script.
+Saves containing those modules cannot be resumed with the native loader.
+
+The SDK examples below retain historical mod references. For desktop games
+use the map packaging instructions here and the [Lua guide](../../../wasm-ext/lua/README.md)
+for mod scripts.
 
 | Document | For |
 | --- | --- |
@@ -52,14 +55,13 @@ nodes.
 
 ## Where modules go
 
-| Module | In a mod | In a map |
-| --- | --- | --- |
-| `rules.wasm` | `Mods/<Mod>/rules.wasm`, beside the mod's `mod.ini` | Inside the map file, in `[VeraWasmRulesPack]` (written by `asset wasm-embed`) |
-| `ui.wasm` | `Mods/<Mod>/ui.wasm` | Inside the map file, in `[VeraWasmUIPack]` (no tool writes it yet; see [a map](#a-map)) |
+| Module | Map section |
+| --- | --- |
+| rules.wasm | [VeraWasmRulesPack] |
+| ui.wasm | [VeraWasmUIPack] |
 
-The mod's modules run first, then the map's. Both see the same game. A client module
-talks to the simulation module of its own source: the mod's `ui.wasm` to the mod's
-`rules.wasm`, the map's to the map's.
+The mod's Lua script and the map's Wasm module can run in the same game.
+The map's client module sends messages to the map simulation module.
 
 ### The mod's `[VeraWasm]`
 

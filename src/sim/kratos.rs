@@ -1,10 +1,10 @@
 //! Kratos attach effects. A game owns a single ordered ledger in ExtModules;
 //! an entity holds only the derived properties its hot readers need. No
-//! attachment, random draw or callback is scheduled without the INI opt-in.
+//! attachment, random draw or callback is scheduled without configured effects.
 //! Resolve one generation of commands at a time: a reaction cannot recursively
 //! mutate the list being traversed, even if it creates or destroys its source.
 mod actions;
-mod guest;
+mod decision;
 mod planner;
 mod spatial;
 #[cfg(all(test, tests_sim_h_o))]
@@ -22,7 +22,7 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::InternedId;
 use crate::sim::mission::MissionType;
 use crate::sim::world::{FrameEffects, Simulation, entity_object_type};
-use guest::Guest;
+use decision::decide;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
 use std::hash::{Hash, Hasher};
@@ -42,8 +42,6 @@ pub(crate) enum DamageStage {
 
 #[derive(Clone, Debug, Default, Hash, Serialize, Deserialize)]
 pub(crate) struct Manager {
-    #[serde(skip)]
-    guest: Guest,
     holders: BTreeMap<u64, Holder>,
     flights: BTreeMap<u64, spatial::Flight>,
     deflected_until: BTreeMap<u64, u32>,
@@ -456,9 +454,9 @@ fn choose(pair: [i32; 2], random: u32) -> u32 {
     let span = pair[1].saturating_sub(pair[0]).max(0) as u32;
     (pair[0].max(0) as u32).saturating_add(random % (span + 1))
 }
-/// Roll a bounded ticket on the host. The guest chooses the type, even for
+/// Roll a bounded ticket on the host. The evaluator chooses the type, even for
 /// lists longer than its fixed argument array.
-fn weighted(guest: &mut Guest, count: usize, weights: &[i32], random: u32) -> Option<usize> {
+fn weighted(count: usize, weights: &[i32], random: u32) -> Option<usize> {
     let weight = |ix: usize| weights.get(ix).copied().unwrap_or(1).clamp(0, 1_000_000);
     let count = count.min(MAX_LINKS + 2);
     let total = (0..count).map(weight).sum::<i32>();
@@ -476,7 +474,7 @@ fn weighted(guest: &mut Guest, count: usize, weights: &[i32], random: u32) -> Op
         for (ix, w) in p.args.iter_mut().take(count - start).enumerate() {
             *w = weight(start + ix);
         }
-        let result = guest.decide(p);
+        let result = decide(p);
         if result.op == op::APPLY {
             let index = start + result.out[0].clamp(0, 15) as usize;
             return (index < count).then_some(index);
@@ -643,7 +641,7 @@ impl Manager {
             d.refresh as i32,
             d.replace as i32,
         ]);
-        match self.guest.decide(p).op {
+        match decide(p).op {
             op::REFRESH => {
                 if let Some(item) = h.effects.iter_mut().find(|item| {
                     item.definition == index

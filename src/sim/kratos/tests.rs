@@ -1,4 +1,4 @@
-//! Real binary + rules layering + standard simulation owners. No redistributable
+//! Native decisions + rules layering + standard simulation owners. No redistributable
 //! game data here. Set RA2_DIR and VERA20K_REQUIRE_RETAIL_ASSETS=1 for packaging.
 use super::*;
 use crate::headless_scenario::{HeadlessScenario, battle_session, load_with_mod_folder};
@@ -27,7 +27,6 @@ fn patched_with_lua(fragment: &str, edits: &[(&str, &str)], with_lua: bool) -> O
         .bytes
         .to_vec();
     let mut ini = vec![];
-    let mut general = false;
     let mut present = vec![false; edits.len()];
     for line in rules.split_inclusive(|&b| b == b'\n') {
         ini.extend_from_slice(line);
@@ -39,17 +38,12 @@ fn patched_with_lua(fragment: &str, edits: &[(&str, &str)], with_lua: bool) -> O
                 present[idx] = true;
             }
         }
-        if !general && line.trim_ascii().eq_ignore_ascii_case(b"[General]") {
-            ini.extend_from_slice(b"KratosWasm=yes\r\n");
-            general = true;
-        }
     }
-    assert!(general);
     assert!(present.iter().all(|v| *v), "missing section in {edits:?}");
     ini.extend_from_slice(b"\r\n");
     ini.extend_from_slice(fragment.as_bytes());
     for (name, content) in [
-        ("mod.ini", &b"[Mod]\nName=Kratos WASM integration\n"[..]),
+        ("mod.ini", &b"[Mod]\nName=Kratos native integration\n"[..]),
         ("rulesmd.ini", ini.as_slice()),
         (
             "rules.lua",
@@ -197,7 +191,7 @@ impl Scene {
 }
 
 #[test]
-fn kratos_wasm_real_ledger_lua_and_expiration() {
+fn kratos_native_real_ledger_lua_and_expiration() {
     let Some(mut t) = scene(
         "[KBindings]\nAttachEffectTypes=KBuff,KSecond,KLimit,KFreeze,KCycle
 [KBuff]
@@ -265,7 +259,7 @@ Mark.Names=Cycle\n",
 }
 
 #[test]
-fn kratos_wasm_real_counter_triggers_propagate_and_cut() {
+fn kratos_native_real_counter_triggers_propagate_and_cut() {
     let Some(mut t) = scene(
         "[KBindings]\nAttachEffectTypes=KCount,KSpread,KCopy,KTrace,KStack
 [KCount]
@@ -331,7 +325,7 @@ Mark.Names=Stacked\n",
 }
 
 #[test]
-fn kratos_wasm_real_damage_chain_respects_charges() {
+fn kratos_native_real_damage_chain_respects_charges() {
     let Some(mut t) = scene(
         "[KBindings]\nAttachEffectTypes=KShield,KHeal,KSlow,KCap,KIgnore
 [KShield]
@@ -397,7 +391,7 @@ Immune.Radiation=yes\n",
 }
 
 #[test]
-fn kratos_wasm_real_spawn_follow_convert_and_remove() {
+fn kratos_native_real_spawn_follow_convert_and_remove() {
     let Some(mut t) = scene(
         "[KBindings]\nAttachEffectTypes=KStand,KGift,KTransform,KRemove
 [KStand]
@@ -511,7 +505,7 @@ impl Scene {
 }
 
 #[test]
-fn kratos_wasm_real_bindings_selection_status_and_ammo() {
+fn kratos_native_real_bindings_selection_status_and_ammo() {
     let Some(mut t) = patched(
         "[KBase]
 Ammo.Action=INIT
@@ -590,7 +584,7 @@ AttachEffectTypes=KDenied\n",
 }
 
 #[test]
-fn kratos_wasm_real_fire_modes_free_and_charged_supers() {
+fn kratos_native_real_fire_modes_free_and_charged_supers() {
     use crate::sim::combat::combat_weapon;
     let Some(mut t) = scene(
         "[KBindings]
@@ -659,7 +653,7 @@ FireSuperWeapon.ToTarget=no\n",
 }
 
 #[test]
-fn kratos_wasm_real_interception_deflection_and_projectile_ownership() {
+fn kratos_native_real_interception_deflection_and_projectile_ownership() {
     use crate::sim::projectile::ProjectileTarget;
     let Some(mut t) = scene(
         "[KBindings]
@@ -728,7 +722,7 @@ AntiMissile.OneShotOneKill=yes\n",
 }
 
 #[test]
-fn kratos_wasm_real_area_motion_spins_and_summons() {
+fn kratos_native_real_area_motion_spins_and_summons() {
     let Some(mut t) = scene(
         "[KBindings]
 AttachEffectTypes=KTurn,KCall,KPull,KScatter,KTeleport,KVector,KHost
@@ -830,7 +824,7 @@ Host.TriggeredTimes=1\n",
 }
 
 #[test]
-fn kratos_wasm_real_pump_lands_and_revenge_terminates() {
+fn kratos_native_real_pump_lands_and_revenge_terminates() {
     let Some(mut t) = scene(
         "[KBindings]
 AttachEffectTypes=KLaunch,KReturn
@@ -864,7 +858,7 @@ Revenge.DamageEnemyPercent=50%\n",
 }
 
 #[test]
-fn kratos_wasm_real_anim_cleanup_death_and_gift() {
+fn kratos_native_real_anim_cleanup_death_and_gift() {
     let Some(mut t) = scene(
         "[KBindings]
 AttachEffectTypes=KIdle,KEnd
@@ -920,7 +914,7 @@ GiftBox.Remove=no\n",
 }
 
 #[test]
-fn kratos_wasm_real_ledger_hash_and_failed_cut() {
+fn kratos_native_real_ledger_hash_and_failed_cut() {
     let fragment = "[KBindings]
 AttachEffectTypes=KGuard,KCut,KCycle
 [KGuard]
@@ -976,7 +970,7 @@ Next=KCycle\n";
 }
 
 #[test]
-fn kratos_wasm_current_match_snapshot_keeps_cooldowns_and_pending_actions() {
+fn kratos_native_current_match_snapshot_keeps_cooldowns_and_pending_actions() {
     use crate::sim::snapshot::GameSnapshot;
     let Some(mut t) = scene(
         "[KBindings]
@@ -1014,7 +1008,7 @@ FireSuperWeapon.InitDelay=20\n",
 }
 
 #[test]
-fn kratos_wasm_real_shield_depletes_and_damage_self_obeys_armor() {
+fn kratos_native_real_shield_depletes_and_damage_self_obeys_armor() {
     let Some(mut t) = patched_with_lua(
         "[KBindings]\nAttachEffectTypes=KPool,KRaw,KNormal,KPower
 [KPool]
@@ -1062,7 +1056,7 @@ DamageSelf.IgnoreArmor=no\n",
     assert!((1..20).contains(&(hp - t.entity(b).health.current())));
 }
 #[test]
-fn kratos_wasm_real_without_lua_movement_and_crush_level() {
+fn kratos_native_real_without_lua_movement_and_crush_level() {
     use crate::sim::movement::bump_crush::{CrushCapability, CrushTarget, can_crush_with_effects};
     let Some(mut t) = patched_with_lua(
         "[KBindings]\nAttachEffectTypes=KDozer,KResist,KVector,KSourceColor,KLocalColor
@@ -1125,7 +1119,7 @@ Vector.TriggeredTimes=1\n",
 }
 
 #[test]
-fn kratos_wasm_real_release_and_revert_survive_a_full_queue() {
+fn kratos_native_real_release_and_revert_survive_a_full_queue() {
     let Some(mut t) = patched_with_lua(
         "[KBindings]\nAttachEffectTypes=KLease,KAlter
 [KLease]
@@ -1212,7 +1206,7 @@ Transform.Type=MTNK\n",
     assert!(t.sim().substrate.anims.get(anim).is_none());
 }
 #[test]
-fn kratos_wasm_real_deployment_changes_receiver_without_external_modules() {
+fn kratos_native_real_deployment_changes_receiver_without_external_modules() {
     let Some(mut t) = patched_with_lua(
         "[KYard]\nStartAfterBuildup=no\nMark.Names=yard\n[KTruck]\nMark.Names=truck\n",
         &[
@@ -1296,12 +1290,11 @@ fn kratos_wasm_real_deployment_changes_receiver_without_external_modules() {
 }
 
 #[test]
-fn kratos_wasm_real_weighted_spawning_and_override() {
-    let mut guest = Guest::default();
-    assert_eq!(weighted(&mut guest, 2, &[0, 0], 1), None);
+fn kratos_native_real_weighted_spawning_and_override() {
+    assert_eq!(weighted(2, &[0, 0], 1), None);
     let mut weights = [0; 64];
     weights[60] = i32::MAX;
-    assert_eq!(weighted(&mut guest, 64, &weights, u32::MAX), Some(60));
+    assert_eq!(weighted(64, &weights, u32::MAX), Some(60));
     let Some(mut t) = patched_with_lua(
         "[KBindings]\nAttachEffectTypes=KGifts,KSelect,KSameCell
 [KSameCell]
@@ -1391,7 +1384,7 @@ OverrideWeapon.Index=0\n",
 }
 
 #[test]
-fn kratos_wasm_real_discarded_effect_releases_on_death_during_outage() {
+fn kratos_native_real_discarded_effect_releases_on_death_during_outage() {
     let Some(mut t) = patched_with_lua(
         "[KBindings]\nAttachEffectTypes=KLease\n[KLease]\nStand.Type=E1\nStand.Offset=256,0,0\nStand.Powered=yes\nAnim.Powered=yes\nAnimation=EXPLOSML\n",
         &[],
@@ -1429,7 +1422,7 @@ fn kratos_wasm_real_discarded_effect_releases_on_death_during_outage() {
 }
 
 #[test]
-fn kratos_wasm_real_prevent_after_verses_and_live_money_threshold() {
+fn kratos_native_real_prevent_after_verses_and_live_money_threshold() {
     let Some(mut t) = patched_with_lua(
         "[KBindings]\nAttachEffectTypes=KKeep,KMoney\n[KKeep]\nDamageReaction.Mode=PREVENT\nDamageReaction.Chance=100%\nDamageReaction.TriggeredTimes=1\n[KMoney]\nNoMoneyNoTalk=10\n",
         &[(
@@ -1467,7 +1460,7 @@ fn kratos_wasm_real_prevent_after_verses_and_live_money_threshold() {
 }
 
 #[test]
-fn kratos_wasm_real_teleport_waits_for_own_impact_on_empty_ground() {
+fn kratos_native_real_teleport_waits_for_own_impact_on_empty_ground() {
     use crate::sim::projectile::ProjectileCoord;
     let Some(mut t) = patched_with_lua(
         "[KBindings]\nAttachEffectTypes=KWarp\n[KWarp]\nTeleport.Mode=WARHEAD\nTeleport.MoveTo=0,256,0\nTeleport.TriggeredTimes=1\n",
@@ -1521,7 +1514,7 @@ fn kratos_wasm_real_teleport_waits_for_own_impact_on_empty_ground() {
 }
 
 #[test]
-fn kratos_wasm_real_copy_waits_for_the_host_and_keeps_periods_on_refresh() {
+fn kratos_native_real_copy_waits_for_the_host_and_keeps_periods_on_refresh() {
     let Some(mut t) = patched_with_lua(
         "[KBindings]\nAttachEffectTypes=KTake,KSoon,KBurn
 [KTake]
@@ -1560,7 +1553,7 @@ DamageSelf.ROF=3\n",
 }
 
 #[test]
-fn kratos_wasm_real_projectile_paint_retirement_and_gift_once() {
+fn kratos_native_real_projectile_paint_retirement_and_gift_once() {
     let Some(mut t) = patched_with_lua(
         "[KBindings]\nAttachEffectTypes=KFuse,KColor,KGift
 [KFuse]
@@ -1616,7 +1609,7 @@ GiftBox.Remove=yes\n",
     assert_eq!(children(&t), initial + 2);
 }
 #[test]
-fn kratos_wasm_real_projectile_natural_detonation_releases_its_gift() {
+fn kratos_native_real_projectile_natural_detonation_releases_its_gift() {
     let Some(mut t) = patched_with_lua(
         "[KBindings]\nAttachEffectTypes=KOnImpact\n[KOnImpact]\nAffectBullet=yes\nGiftBox.Types=E1\nGiftBox.Remove=no\nGiftBox.OpenWhenDestroyed=yes\n",
         &[],
@@ -1650,7 +1643,7 @@ fn kratos_wasm_real_projectile_natural_detonation_releases_its_gift() {
 }
 
 #[test]
-fn kratos_wasm_real_overlapping_transform_layers_restore_in_both_orders() {
+fn kratos_native_real_overlapping_transform_layers_restore_in_both_orders() {
     let Some(mut t) = patched_with_lua(
         "[KBindings]\nAttachEffectTypes=KFirst,KSecond
 [KFirst]
@@ -1695,7 +1688,7 @@ Transform.Type=APOC\n",
 }
 
 #[test]
-fn kratos_wasm_real_freeze_stops_existing_and_future_turret_arcs() {
+fn kratos_native_real_freeze_stops_existing_and_future_turret_arcs() {
     let Some(mut t) = patched_with_lua(
         "[KBindings]\nAttachEffectTypes=KHold\n[KHold]\nFreeze.Enable=yes\nDuration=30\n",
         &[],
@@ -1738,7 +1731,7 @@ fn kratos_wasm_real_freeze_stops_existing_and_future_turret_arcs() {
 }
 
 #[test]
-fn kratos_wasm_real_override_gate_and_unweighted_selection_are_independent() {
+fn kratos_native_real_override_gate_and_unweighted_selection_are_independent() {
     let Some(mut t) = patched_with_lua(
         "[KBindings]\nAttachEffectTypes=KChoose\n[KChoose]\nOverrideWeapon.Types=120mm,105mm\nOverrideWeapon.Chance=50%\n",
         &[],

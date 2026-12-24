@@ -57,7 +57,7 @@ fn multiplayer_build_identity() {
     let root =
         PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("Cargo manifest directory"));
     let mut files = Vec::new();
-    for directory in ["src", "services/relay-protocol/src"] {
+    for directory in ["src", "services/relay-protocol/src", "wasm-ext/lua/vendor"] {
         println!("cargo::rerun-if-changed={directory}");
         sources(&root, &root.join(directory), &mut files);
     }
@@ -65,7 +65,15 @@ fn multiplayer_build_identity() {
         "Cargo.toml",
         "Cargo.lock",
         "src/Cargo.toml",
-        "wasm-ext/kratos/kratos.wasm",
+        "wasm-ext/build.rs",
+        "wasm-ext/src/native_lua.rs",
+        "wasm-ext/src/host.rs",
+        "wasm-ext/src/module.rs",
+        "wasm-ext/lua/api.lua",
+        "wasm-ext/lua/native.c",
+        "wasm-ext/lua/bindings.h",
+        "wasm-ext/lua/model_frame.h",
+        "wasm-ext/lua/simulation.h",
         "build.rs",
         "services/relay-protocol/Cargo.toml",
     ] {

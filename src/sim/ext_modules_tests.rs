@@ -376,13 +376,9 @@ fn ini_demo_mods_reach_their_marks() {
 /// names its built module (`VERA20K_TEST_CONTROL_BENCH_FRAMES` frames, 6000
 /// by default). The bench's `mod.ini`, `rulesmd.ini` and `map.ini` come from
 /// the nearest folder above the module that holds a `mod.ini`: the bench's
-/// own, when the module is built there. The test
-/// makes the mod's folder as a modder ships it (docs/en/modding.md): the module
-/// as `rules.wasm`; `rulesmd.ini`, the retail file with the bench's
-/// `rulesmd.ini` merged in, since a mod's `rulesmd.ini` takes the place of
-/// the game's; `mod.ini`; and the bench's `ControlBench.map`. The match then loads through
-/// the mod: the module's `vera_init` and `on_rules` run while the rules are
-/// processed, its `Wasm.Tags` triggers come from the mod's `rulesmd.ini`.
+/// own, when the module is built there. The bench injects its test-only
+/// Wasm bytes before rules processing and keeps its INI and map in the
+/// fixture folder. Desktop mod discovery never loads a loose Wasm file.
 /// A Battle on the bench's map against one computer house runs that many
 /// frames. The module must still be running, reach `DEMO-OK bench.all` and
 /// log no refusals or `BENCH-FAIL` lines. A failure names the marks
@@ -427,7 +423,7 @@ fn control_bench_reaches_every_mark() {
             .to_vec()
     };
     let folder = tempfile::tempdir().expect("create the bench mod folder");
-    std::fs::copy(&wasm, folder.path().join("rules.wasm")).expect("the module copies");
+    let module = std::fs::read(&wasm).expect("read control bench fixture");
     let files = [
         ("mod.ini", read("mod.ini").into_bytes()),
         (
@@ -442,12 +438,13 @@ fn control_bench_reaches_every_mark() {
     for (name, bytes) in files {
         std::fs::write(folder.path().join(name), bytes).expect("the mod's file is written");
     }
-    let mut scene = crate::headless_scenario::load_with_mod_folder(
+    let mut scene = crate::headless_scenario::load_mod_fixture(
         &retail,
         BENCH_MAP,
         SEED,
         session_against_computer(BENCH_MAP),
         folder.path(),
+        Some(&module),
     )
     .expect("the bench loads as a mod");
     // The rules stage's lines, then each frame's: the engine keeps only the
@@ -1125,6 +1122,9 @@ fn lua_rules_run_from_a_mod_and_resume_after_save() {
         "[Mod]\nName=Lua save test\n",
     )
     .expect("write mod manifest");
+    // A stale mod module must never take precedence over the native script.
+    std::fs::write(scratch.path().join("rules.wasm"), b"bad wasm").unwrap();
+    std::fs::write(scratch.path().join("ui.wasm"), b"bad ui").unwrap();
     let vanilla = scenario_with_computer().expect("retail map loads");
     let house = neutral_index(&vanilla);
     let source = format!(

@@ -513,7 +513,7 @@ pub fn load_with_mod_module(
 
 /// Test builds: [`load_session`] with the mod folder `mod_dir` selected, its
 /// files read as if copied on top of the installation (`docs/en/modding.md`):
-/// its `rulesmd.ini` is the rules root, its `rules.wasm` the mod's module
+/// its `rulesmd.ini` is the rules root, its `rules.lua` the mod's module
 /// (`on_rules` runs while the rules are processed) and a map file in it is
 /// found by name before the installation's.
 #[cfg(any(test, feature = "test-support"))]
@@ -524,13 +524,27 @@ pub fn load_with_mod_folder(
     session: SkirmishLaunchSession,
     mod_dir: &Path,
 ) -> Result<HeadlessScenario, String> {
+    load_mod_fixture(retail_dir, map_file_name, seed, session, mod_dir, None)
+}
+
+// Tests of the SDK dispatch path can inject a fixture explicitly. File
+// discovery stays identical to the desktop loader, which accepts only Lua.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn load_mod_fixture(
+    retail_dir: &Path,
+    map_file_name: &str,
+    seed: u32,
+    session: SkirmishLaunchSession,
+    mod_dir: &Path,
+    module: Option<&[u8]>,
+) -> Result<HeadlessScenario, String> {
     let launch = crate::sim::scenario_bootstrap::MatchLaunchDescriptor::from_resolved(session)
         .map_err(|error| format!("resolve Battle launch: {error}"))?;
     let mut assets =
         AssetManager::with_mod(retail_dir, Some(mod_dir), MediaArchiveMode::STOCK_DIGITAL)
             .and_then(|assets| assets.with_ini_roots(&Default::default()))
             .map_err(|error| format!("open retail MIX archives with the mod: {error}"))?;
-    load_with_assets(
+    load_with_inputs(
         retail_dir,
         map_file_name,
         seed,
@@ -538,6 +552,8 @@ pub fn load_with_mod_folder(
         &mut assets,
         crate::sim::scenario_session::ScenarioGameMode::Skirmish,
         None,
+        None,
+        module,
         None,
     )
     .map_err(|error| error.to_string())
@@ -569,7 +585,7 @@ fn load_with_assets(
 }
 
 /// Fresh map construction. A replay supplies the ore flags admitted before
-/// its first frame. Tests can supply the selected mod's rules.wasm bytes.
+/// its first frame. Tests can supply the selected mod's module bytes.
 #[allow(clippy::too_many_arguments)]
 fn load_with_inputs(
     retail_dir: &Path,
@@ -671,7 +687,7 @@ fn load_with_inputs(
     // This headless entry has no MainMenuTypedCodes owner or THETEAM input.
     // It shares the process Rules owner; this no-mod entry skips LANGRULE
     // and cannot admit Full_Init's mode-5 TMCJ4F route.
-    // Wasm extension modules (RFC 0001): the mod's rules.wasm, then the
+    // Wasm extension modules (RFC 0001): the mod's rules.lua, then the
     // map's. Their `on_rules` runs at their layers of this rules load.
     let mod_file;
     let mod_module = match mod_module {

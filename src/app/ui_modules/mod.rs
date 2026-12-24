@@ -1,6 +1,6 @@
 //! Client extension modules (`ui.wasm`, RFC 0001 section 10, phase 2).
 //!
-//! The mod's and the map's `ui.wasm` run on the main thread once per
+//! The built-in Lua companion and the map's `ui.wasm` run on the main thread once per
 //! render frame: [`UiModules::render_frame`] gathers the frame's client
 //! events, calls `client_on_events`, then `client_on_render`. Never during
 //! catch-up; a rejoining player's modules get `client_on_start` once it
@@ -76,7 +76,6 @@ pub(crate) mod storage;
 pub(crate) mod tree;
 
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use vera20k_gui::Gui;
 use vera20k_wasm_ext::{ClientEvent, ClientModule, Fault, Limits};
@@ -108,7 +107,6 @@ const MAP_LAYOUT_PREFIX: &str = "VeraUI";
 /// installed: the bytes, the map's `[VeraUI]` sections and its storage key.
 #[derive(Default)]
 pub(crate) struct UiModuleSources {
-    pub mod_module: Option<Arc<[u8]>>,
     pub map_module: Option<Vec<u8>>,
     /// The map's `[VeraUI]` and `[VeraUI.<part>]` sections, if any.
     pub map_layout: Option<IniFile>,
@@ -124,22 +122,14 @@ pub(crate) struct UiModuleSources {
 }
 
 impl UiModuleSources {
-    /// The mod's loose `ui.wasm` (as `rules.wasm`,
-    /// `PreparedExtModules::read_mod_file`) and the map's embedded one
-    /// (`[VeraWasmUIPack]`). A client module is presentation only, so one
-    /// that cannot be read is left out with a notice instead of stopping
-    /// the match.
+    /// Only the map can supply an external UI module. The presentation
+    /// companion for a Lua mod is installed with the simulation below.
     pub(crate) fn read(
         assets: &crate::assets::asset_manager::AssetManager,
         map: &IniFile,
         map_source: &crate::map::source::LoadedMapSource,
     ) -> Self {
         let mut sources = Self::default();
-        match assets.read_mod_file_bounded("ui.wasm", crate::map::ext_module_pack::MAX_MODULE_BYTES)
-        {
-            Ok(bytes) => sources.mod_module = bytes,
-            Err(error) => sources.problems.push(format!("the mod's ui.wasm: {error}")),
-        }
         match crate::map::ext_module_pack::ui_module(map) {
             Ok(bytes) => sources.map_module = bytes,
             Err(error) => sources.problems.push(format!("the map's ui.wasm: {error}")),
@@ -170,12 +160,11 @@ impl UiModuleSources {
         sources
     }
 
-    /// A restored save's sources (`match_runtime::restore`): the mod's
-    /// `ui.wasm` as [`Self::read`] reads it, and the map's parts from the
-    /// saved map's file, read again
+    /// A restored save re-reads its UI parts from the
+    /// saved map file
     /// ([`crate::map::source::reread_saved_map_ini`]; a save does not carry
     /// the map's INI). A map file that is gone or changed leaves the map's
-    /// parts out, logged; the mod's module still loads.
+    /// parts out, logged. The built-in Lua companion can still load.
     pub(crate) fn read_restored(
         assets: &crate::assets::asset_manager::AssetManager,
         map_source: &crate::map::source::LoadedMapSource,
@@ -199,8 +188,7 @@ impl UiModuleSources {
     }
 
     fn is_empty(&self) -> bool {
-        self.mod_module.is_none()
-            && self.map_module.is_none()
+        self.map_module.is_none()
             && self.map_layout.is_none()
             && self.mod_status.is_none()
             && self.map_status.is_none()
@@ -599,7 +587,7 @@ fn local_inputs(state: &AppState) -> LocalInputs {
 /// Builds the match's client modules once the world and its presentation
 /// are installed (`loading::transitions::apply_map_load_result` for a new
 /// match, `match_runtime::restore::commit_prepared_load` for a restored
-/// save): the mod's `ui.wasm`, then the map's under `[VeraWasm] MapUI=`, the
+/// save): the Lua companion, then the map's under `[VeraWasm] MapUI=`, the
 /// map's `[VeraUI]` parts, then `client_init` for each module.
 pub(crate) fn install(state: &mut AppState, sources: UiModuleSources) {
     drop_modules(&mut state.match_state);
@@ -608,9 +596,12 @@ pub(crate) fn install(state: &mut AppState, sources: UiModuleSources) {
         .iter()
         .map(|problem| (problem.clone(), true))
         .collect();
-    if state.match_state.sim_runtime.runtime().is_none() {
-        return;
-    }
+    let Some(runtime) = state.match_state.sim_runtime.runtime() else { return };
+    // Trusted, bundled model-frame renderer, including when a saved Lua
+    // session is restored without the original mod files.
+    let lua_companion = runtime.simulation.ext_modules().status().iter().any(|(source, _)| {
+        *source == crate::sim::ext_modules::ModuleSource::Mod
+    });
     // Read from the mod's own rulesmd.ini each time, so a restored save
     // keeps the policy too: the simulation does not hold it. The budgets are
     // read with the room's `WasmBudget=`, as the match's start read them and
@@ -627,7 +618,7 @@ pub(crate) fn install(state: &mut AppState, sources: UiModuleSources) {
             )
         },
     );
-    if sources.is_empty() && lines.is_empty() {
+    if !lua_companion && sources.is_empty() && lines.is_empty() {
         return;
     }
     let policy = policy.unwrap_or_else(|error| {
@@ -661,7 +652,8 @@ pub(crate) fn install(state: &mut AppState, sources: UiModuleSources) {
                 lines.push((format!("{} ui.wasm: {error}", source_label(source)), true));
             }
         };
-    if let Some(bytes) = sources.mod_module.as_deref() {
+    if lua_companion {
+        let bytes = include_bytes!("../../../wasm-ext/lua/ui.wasm");
         load(Source::Mod, bytes, Limits::MOD, &mod_key);
     }
     let map_allowed = map_ui != MapUi::No;

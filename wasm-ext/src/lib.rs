@@ -27,12 +27,14 @@ mod client_module;
 mod host;
 mod instrument;
 mod module;
+#[cfg(not(target_arch = "wasm32"))]
+mod native_lua;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 mod native;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 mod browser;
 
-pub use module::{MAX_BATCH, SimModuleOn};
+pub use module::{MAX_BATCH, NATIVE_LUA_TAG, SimModuleOn};
 
 pub mod sections;
 pub use sections::{VarDecl, VarScope, Visibility, notify_id};

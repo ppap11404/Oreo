@@ -29,7 +29,7 @@ def merge_demo(data, example):
                 additional.append(line)
         elif section in required and key:
             required[section][key] = line
-    if not all(required.values()) or not additional:
+    if not required[b"htnk"] or not additional:
         raise ValueError("Missing demo sections from example.ini")
     positions = {}
     for index, section, key, _ in records(data[len(bom):]):
@@ -48,6 +48,7 @@ def merge_demo(data, example):
     newline = b"\r\n" if b"\r\n" in data else b"\n"
     lines = data[len(bom):].splitlines(keepends=True)
     for section, index in sorted(positions.items(), key=lambda item: item[1], reverse=True):
+        if not required[section]: continue
         if not lines[index].endswith(b"\n"):
             lines[index] += newline
         lines.insert(index + 1, newline.join(required[section].values()) + newline)

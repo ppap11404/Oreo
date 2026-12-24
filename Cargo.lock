@@ -4041,7 +4041,9 @@ dependencies = [
 name = "vera20k-wasm-ext"
 version = "0.1.0"
 dependencies = [
+ "cc",
  "js-sys",
+ "miniz_oxide",
  "serde",
  "wasm-bindgen",
  "wasm-encoder 0.245.1",

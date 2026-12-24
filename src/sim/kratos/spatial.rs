@@ -321,7 +321,7 @@ impl Apply<'_, '_> {
                 ..Packet::default()
             };
             p.args[..3].copy_from_slice(&[e.range[0], e.range[1], limit]);
-            if self.sim.ext_modules.kratos_mut().guest.decide(p).op != op::APPLY {
+            if decide(p).op != op::APPLY {
                 break;
             }
             match c.operation {

@@ -1,21 +1,18 @@
 ---
 layout: default
-title: Kratos WASM 效果器
+title: Kratos 原生效果器
 lang: zh-CN
 ---
 
-# Kratos WASM 效果器
+# Kratos 原生效果器
 
-Oreo 在一个内置的 `kratos.wasm` 中实现了 [KratosPP 注册表](https://github.com/ra2diy/KratosPP/blob/38e072636b3bc58cd8755f758606a127e54b873e/src/Ext/EffectType/AttachEffectData.h) 的 44 类效果器。前 26 类用于附加效果（AE），后 18 类也可以直接写在引擎登记过的单位或抛射体类型上。一个 AE 可以组合多种效果器。下表列出本次接入的行为和主要标签，旧 MOD 应按实际用到的字段逐项核对。
+Oreo 用 Rust 原生实现了 [KratosPP 注册表](https://github.com/ra2diy/KratosPP/blob/38e072636b3bc58cd8755f758606a127e54b873e/src/Ext/EffectType/AttachEffectData.h) 的 44 类效果器。前 26 类用于附加效果（AE），后 18 类也可以直接写在引擎登记过的单位或抛射体类型上。一个 AE 可以组合多种效果器。下表列出本次接入的行为和主要标签，旧 MOD 应按实际用到的字段逐项核对。
 
 ## 先试一个看得见的效果
 
-需要包含本次宿主接口的 Oreo。新建对局时，默认不开启这组效果。把下方键合并到 MOD 的 `rulesmd.ini`。已有 `[General]` 和 `[HTNK]` 时请在原段内追加，已有 `AttachEffectTypes` 时用逗号把新名字加到列表末尾。
+把以下内容合并到模组的 `rulesmd.ini`。已有 `[HTNK]` 时请在原段内追加，已有 `AttachEffectTypes` 时用逗号把新名字加到列表末尾。
 
 ```ini
-[General]
-KratosWasm=yes
-
 [HTNK]
 AttachEffectTypes=OreoKDemo
 
@@ -33,15 +30,15 @@ Info.Rate=5
 Mark.Names=OreoDemoActive
 ```
 
-新生成的犀牛坦克会用 10 个逻辑帧放大到 135%，变为亮青色并在己方视角显示血量。150 帧后效果结束，`AttachOnceInTechnoType=yes` 防止它立即自动重挂。移除 `KratosWasm` 或设为 `no`，再开一局即可关闭整组扩展。游戏主程序会启用常规 Kratos 功能，单独关闭这组 AE 不会关闭原有的卧倒射击点等功能。使用自动判断 Kratos 的嵌入宿主时，仍要满足总开关。
+新生成的犀牛坦克会用 10 个逻辑帧放大到 135%，变为亮青色并在己方视角显示血量。150 帧后效果结束，`AttachOnceInTechnoType=yes` 防止它立即自动重挂。移除单位上的绑定可取消该效果。客户端选择自动判断时，`[General] Kratos=no` 可关闭整套 KTS。
 
 有完整原版 `rulesmd.ini` 时也可以在仓库根目录运行下列命令。把两个路径换成自己的文件和**尚不存在**的 MOD 目录。脚本保留原文件的字节编码和注释，遇到已有冲突键、重复段或已有输出目录会报错。
 
 ```powershell
-python -B wasm-ext/kratos/demo.py "D:/Rules/rulesmd.ini" "D:/Oreo/Game/Mods/KratosDemo"
+python -B tools/kratos/demo.py "D:/Rules/rulesmd.ini" "D:/Oreo/Game/Mods/KratosDemo"
 ```
 
-在 MOD 选择器中选 `KratosDemo`，或在游戏目录运行 `.\Oreo.exe --mod KratosDemo`。正常解析时日志会列出 `Kratos WASM` 后的定义数和效果器数。示例本身有 1 个定义、4 个效果器。`fixtures/catalog.ini` 是覆盖 44 类的解析测试，里面同时存在冻结、自毁等冲突效果，不宜作为试玩规则。
+在 MOD 选择器中选 `KratosDemo`，或在游戏目录运行 `.\Oreo.exe --mod KratosDemo`。正常解析时日志会列出 `Kratos native` 后的定义数和效果器数。示例本身有 1 个定义、4 个效果器。`fixtures/catalog.ini` 是覆盖 44 类的解析测试，里面同时存在冻结、自毁等冲突效果，不宜作为试玩规则。
 
 ## 怎样挂载
 
@@ -131,8 +128,6 @@ AE 是普通 INI 段，名字应当唯一。只解析绑定能到达的定义，
 
 ## 联机与开发
 
-`kratos.wasm` 随引擎构建嵌入，参与联机版本识别。它使用独立的受限决策接口，不占用 MOD 和地图的脚本槽。已有 `rules.lua`、`rules.wasm` 或 `ui.wasm` 请保留原名。不要把这个文件改名成 `rules.wasm`，也不要只拷贝到旧版客户端。联机双方应使用同一引擎构建和相同的规则、地图与脚本。
+效果判断和状态管理均由原生 Rust 执行，倍率以 10,000 表示 100%。模组 Lua 和地图 WASM 的槽位独立。联机双方请使用同一引擎构建、规则、地图和脚本。
 
-WASM 只接收整数数据包并返回动作或属性，倍率以 10,000 表示 100%。引擎持有对象引用、计时器、叠层、来源、延迟动作与随机序号，负责存档、同步校验、原生规则判定和画面提交。相同的常驻属性输入可以复用一次 WASM 的结果。没有来自系统时钟、文件或网络的 WASM 导入。
-
-[效果器源码与构建说明](https://github.com/ppap11404/Oreo/tree/main/wasm-ext/kratos) · [Oreo 中的其它 Kratos 功能](kratos.md)
+[Oreo 中的其他 Kratos 功能](kratos.md)

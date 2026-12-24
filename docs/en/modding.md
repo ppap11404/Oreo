@@ -547,10 +547,8 @@ game's. Terrain files there don't matter: its matches read the original terrain.
 
 - [INI roots and archive names](ini-roots.md): select your own resource filenames.
 - [Interface layout](interface-layout.md): lay out the match screen with `veraui.ini`.
-- [Wasm modules](wasm-modules/guide.md): build a `rules.wasm` or a `ui.wasm`, put it in a mod
-  or a map, and declare its triggers in `rulesmd.ini`; tutorials for
-  [simulation](wasm-modules/rust-tutorial.md) and [client](wasm-modules/rust-ui-tutorial.md) modules
-  and the [Rust SDK reference](wasm-modules/rust-sdk.md).
+- Desktop Oreo mods use [rules.lua](../../wasm-ext/lua/README.md). Bundle external
+  [Wasm modules](wasm-modules/guide.md) in maps. Loose mod Wasm files are ignored.
 - [Ares](ares.md), [Phobos](phobos.md), [NPatch](npatch.md), [VeraX](verax.md) and
   [Kratos](kratos.md): what each extension covers and how to turn it on or build VERA20k with
   it. The official downloads hold all of Ares, which a game's data turns on, and none of the

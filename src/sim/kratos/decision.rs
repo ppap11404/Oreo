@@ -1,37 +1,11 @@
-//! Pure, integer-only AE decisions. No imports, RNG, clock or persistent guest state.
-//! The engine owns object lifetimes. Only the packet survives a call.
-#![no_std]
-#[path = "../../../src/rules/kratos_ae/abi.rs"]
-mod abi;
-use abi::{ABI, ONE, Packet, event as ev, fact as f, kind::*, op};
-#[panic_handler]
-fn panic(_: &core::panic::PanicInfo) -> ! {
-    core::arch::wasm32::unreachable()
-}
+//! Native, deterministic AE decisions. The simulation owns the clocks, random
+//! draws and object state. There is no interpreter, shared buffer or guest VM.
+use crate::rules::kratos_ae::abi::{ONE, Packet, event as ev, fact as f, kind::*, op};
 
-// RFC 0001 on_decide record. The chained result area is the complete AE packet.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn on_decide(ptr: *mut u8, count: i32) {
-    if count != 1 || ptr as usize != 65536 {
-        return;
-    }
-    // SAFETY: build.py reserves two pages, with vera.delivery in page two.
-    let record = unsafe { core::slice::from_raw_parts_mut(ptr, 160) };
-    if record[120..128] != ABI.to_le_bytes()
-        || record[148..152] != 65696i32.to_le_bytes()
-        || record[152..156] != (Packet::SIZE as u32).to_le_bytes()
-        || record[156..160] != (Packet::SIZE as u32).to_le_bytes()
-    {
-        return;
-    }
-    // SAFETY: this disjoint area immediately follows the validated record in page two.
-    let bytes = unsafe { core::slice::from_raw_parts_mut(ptr.add(160), Packet::SIZE) };
-    if let Some(mut p) = Packet::decode(bytes) {
-        evaluate(&mut p);
-        p.encode(bytes);
-        record[136..144].copy_from_slice(&ABI.to_le_bytes());
-        record[144] = 1;
-    }
+#[inline]
+pub(super) fn decide(mut input: Packet) -> Packet {
+    evaluate(&mut input);
+    input
 }
 fn narrow(n: i64) -> i32 {
     n.clamp(i32::MIN as i64, i32::MAX as i64) as i32
@@ -563,5 +537,88 @@ fn evaluate(p: &mut Packet) {
     if p.op != op::NONE {
         p.used = p.used.saturating_add(1);
         p.ready = p.age.saturating_add(p.period.max(0));
+    }
+}
+
+#[cfg(all(test, tests_sim_h_o))]
+mod tests {
+    use super::*;
+    use crate::rules::kratos_ae::abi::{ONE, event, fact, kind, op};
+    #[test]
+    fn kratos_native_repeated_and_changed_inputs() {
+        for k in [
+            kind::CRATE_BUFF,
+            kind::IMMUNE,
+            kind::MARK,
+            kind::DESELECT,
+            kind::FREEZE,
+            kind::PAINTBALL,
+            kind::MANAGER,
+        ] {
+            let mut p = Packet {
+                kind: k,
+                event: if k == kind::MANAGER {
+                    event::LIFE
+                } else {
+                    event::TICK
+                },
+                facts: fact::READY,
+                health: 1,
+                strength: 1,
+                ..Packet::default()
+            };
+            p.args[1] = ONE;
+            for n in [40, 40, 10, 40, 0, 0] {
+                p.args[0] = n;
+                let actual = decide(p.clone());
+                assert_eq!(actual, decide(p.clone()));
+                if k != kind::MANAGER {
+                    let variant = decide(Packet {
+                        age: 7,
+                        used: 6,
+                        limit: 1,
+                        roll: 42,
+                        health: 0,
+                        ready: 66,
+                        frame: 107,
+                        ..p.clone()
+                    });
+                    assert_eq!((variant.op, variant.out), (actual.op, actual.out));
+                }
+            }
+        }
+    }
+    #[test]
+    fn kratos_native_reduces_only_incoming_damage() {
+        let p = Packet {
+            kind: kind::DAMAGE_REACTION,
+            mode: 2,
+            event: event::INCOMING,
+            damage: 43,
+            facts: fact::FILTER,
+            limit: 1,
+            chance: ONE,
+            period: 15,
+            args: {
+                let mut a = [0; 16];
+                a[0] = 5000;
+                a
+            },
+            ..Packet::default()
+        };
+        let result = decide(p.clone());
+        assert_eq!(
+            (result.op, result.out[0], result.used, result.ready),
+            (op::RECEIVE, 21, 1, 15)
+        );
+        assert_eq!(
+            decide(Packet {
+                event: event::TICK,
+                ..p.clone()
+            })
+            .op,
+            op::NONE
+        );
+        assert_eq!(decide(p), result);
     }
 }

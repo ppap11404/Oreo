@@ -1,7 +1,9 @@
 // OreoFrame notification v1. Only object references and integers cross
 // the simulation boundary. The renderer resolves each current pose locally.
 #define OREO_FRAME_ID 205481457
+#ifndef OREO_NATIVE_LUA
 IMPORT("send_notify") int oreo_notify(int64_t,int32_t,const void *,int32_t);
+#endif
 
 static int frame_opt(lua_State *L,const char *key,int fallback,int low,int high) {
     lua_getfield(L,3,key);

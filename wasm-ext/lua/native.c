@@ -1,0 +1,213 @@
+/* Native Lua never receives a game pointer. Each synchronous call copies ABI
+ * values through scratch and the engine validates them with its SimHost. */
+#include <stdint.h>
+#include <limits.h>
+#include <stddef.h>
+#include <stdlib.h>
+#include <string.h>
+#include "lua.h"
+#include "lauxlib.h"
+#include "lualib.h"
+#include "api.inc"
+
+typedef int64_t (*HostCall)(void *, int, const int64_t *, unsigned char *, uint64_t *);
+typedef struct {
+    lua_State *state;
+    size_t used;
+    HostCall call;
+    void *host;
+    uint64_t left;
+    const char *source;
+    size_t length;
+    const void *events;
+    int count, entry;
+    unsigned char scratch[65536];
+} VM;
+
+static VM *owner(lua_State *L) { return *(VM **)lua_getextraspace(L); }
+static void *allocate(void *ctx, void *ptr, size_t old, size_t size) {
+    VM *v = ctx;
+    if (!ptr) old = 0;
+    if (!size) { free(ptr); v->used -= old; return NULL; }
+    if (size > 16 * 1024 * 1024 - (v->used - old)) return NULL;
+    void *next = realloc(ptr, size);
+    if (next) v->used = v->used - old + size;
+    return next;
+}
+
+static void count_ops(lua_State *L, lua_Debug *ar) {
+    (void)ar;
+    VM *v = owner(L);
+    if (v->left < 100) { v->left = 0; luaL_error(L, "Lua instruction budget exhausted"); }
+    v->left -= 100;
+}
+
+/* Never longjmp across the Rust call frame. The host returns a sentinel
+ * for faults; all Lua errors are raised here inside lua_pcall. */
+static int invoke(lua_State *L, int op, const int64_t *a) {
+    VM *v = owner(L);
+    if (!v->host) return luaL_error(L, "inactive Lua context");
+    int64_t rc = v->call(v->host, op, a, v->scratch, &v->left);
+    if (rc == INT64_MIN) return luaL_error(L, "simulation call failed");
+    return (int)rc;
+}
+#define CALL(op,...) invoke(L,op,(const int64_t[8]){__VA_ARGS__})
+#define game_frame() ((uint32_t)CALL(0,0))
+#define has_kind(a,b) CALL(3,a,b)
+#define game_set(a,b,c) CALL(7,a,b,c)
+#define del_mod(a) CALL(9,a)
+#define game_var_set(a,b,c) CALL(12,a,b,c)
+#define remove_trigger(a) CALL(15,a)
+#define bind_trigger(a,b) CALL(16,a,b)
+
+static int input(lua_State *L, const void *data, size_t len) {
+    if (len > 60000) return luaL_error(L, "argument too long");
+    if (len) memcpy(owner(L)->scratch+256,data,len);
+    return (int)len;
+}
+#define game_log(s,n) CALL(2,256,input(L,s,n))
+#define oreo_notify(to,id,p,n) CALL(17,to,id,256,input(L,p,n))
+static int scalar(lua_State *L, int op, int64_t a, int b, void *out) {
+    VM *v=owner(L);
+    memset(v->scratch,0,8);
+    int rc=CALL(op,a,b,0);
+    memcpy(out,v->scratch,op==1 ? 4 : 8);
+    return rc;
+}
+#define game_random(a,b,out) scalar(L,1,a,b,out)
+#define game_get(a,b,out) scalar(L,6,a,b,out)
+#define game_var_get(a,b,out) scalar(L,11,a,b,out)
+static int lookup_id(lua_State *L,int kind,const char *s,size_t len,int *out) {
+    int rc=CALL(4,kind,256,input(L,s,len),0);
+    if (!rc) memcpy(out,owner(L)->scratch,4);
+    return rc;
+}
+#define game_lookup(...) lookup_id(L,__VA_ARGS__)
+static int reverse_id(lua_State *L,int kind,int id,char *out,int cap,int *n) {
+    int rc=CALL(5,kind,id,256,cap,0);
+    if (rc) return rc;
+    memcpy(n,owner(L)->scratch,4);
+    if (*n<0 || *n>cap) return 3;
+    memcpy(out,owner(L)->scratch+256,*n);
+    return 0;
+}
+#define reverse_name(...) reverse_id(L,__VA_ARGS__)
+static int value64(lua_State *L,int rc,int64_t *out) {
+    if (!rc) memcpy(out,owner(L)->scratch,8);
+    return rc;
+}
+#define add_mod(a,b,c,d,e,f,g,o) value64(L,CALL(8,a,b,c,d,e,f,g,0),o)
+#define create_trigger(p,n,o) value64(L,CALL(14,256,input(L,p,n),0),o)
+static int find_objects(lua_State *L,const void *q,int len,int64_t *out,int limit,void *page) {
+    int rc=CALL(10,256,input(L,q,len),4096,limit,0);
+    if (rc) return rc;
+    int count;
+    memcpy(&count,owner(L)->scratch,4);
+    if (count<0 || count>limit) return luaL_error(L,"bad result count");
+    memcpy(page,owner(L)->scratch,16);
+    memcpy(out,owner(L)->scratch+4096,count*8);
+    return 0;
+}
+#define query_game(...) find_objects(L,__VA_ARGS__)
+static int read_many(lua_State *L,const int64_t *refs,int n,const int *props,int m,int64_t *out,int *count) {
+    unsigned char *p=owner(L)->scratch;
+    memcpy(p+256,refs,n*8);
+    memcpy(p+3072,props,m*4);
+    memset(p,0,4);
+    int rc=CALL(18,256,n,3072,m,4096,0);
+    memcpy(count,p,4);
+    if (*count<0 || *count>n*m) return luaL_error(L,"bad batch size");
+    memcpy(out,p+4096,*count*8);
+    return rc;
+}
+#define read_game(...) read_many(L,__VA_ARGS__)
+typedef struct {
+    int32_t id,arg,arg2,pad;
+    int64_t value,value2,cell,house,other;
+    const char *text;
+    int32_t text_len;
+} ActionParams;
+_Static_assert(offsetof(ActionParams,text)==56,"action header layout");
+static int submit(lua_State *L,int kind,int64_t target,const ActionParams *params,int64_t *result) {
+    unsigned char *p=owner(L)->scratch+32;
+    int offset=256;
+    int n=input(L,params->text,params->text_len);
+    memset(p,0,72);
+    memcpy(p,params,56);
+    if (n) memcpy(p+56,&offset,4);
+    memcpy(p+60,&n,4);
+    return value64(L,CALL(13,kind,target,32,72,0),result);
+}
+#define game_action(k,t,p,size,o) submit(L,k,t,p,o)
+#define OREO_NATIVE_LUA
+#include "bindings.h"
+
+static void open_library(lua_State *L,const char *name,lua_CFunction open) {
+    luaL_requiref(L,name,open,1);
+    lua_pop(L,1);
+}
+
+static void initialize(lua_State *L,VM *v) {
+    open_library(L,LUA_GNAME,luaopen_base);
+    open_library(L,LUA_TABLIBNAME,luaopen_table);
+    open_library(L,LUA_STRLIBNAME,luaopen_string);
+    open_library(L,LUA_UTF8LIBNAME,luaopen_utf8);
+    install_api(L);
+    if (luaL_loadbufferx(L,api_source,sizeof(api_source)-1,"@api.lua","t")) lua_error(L);
+    lua_call(L,0,2);
+    lua_setfield(L,LUA_REGISTRYINDEX,"oreo_dispatch");
+    lua_setfield(L,LUA_REGISTRYINDEX,"oreo_areas");
+    if (luaL_loadbufferx(L,v->source,v->length,"@rules.lua","t")) lua_error(L);
+    lua_call(L,0,0);
+}
+
+static int run(lua_State *L) {
+    VM *v=owner(L);
+    if (v->entry==0) initialize(L,v);
+    else if (v->entry==4) dispatch_events(L,v->events,v->count);
+    else {
+        if (v->entry==2) {
+            lua_getfield(L,LUA_REGISTRYINDEX,"oreo_areas");
+            lua_pushinteger(L,game_frame());
+            lua_call(L,1,0);
+        }
+        if (lua_getglobal(L,v->entry==1 ? "on_start" : "on_frame")!=LUA_TNIL) {
+            lua_pushinteger(L,game_frame());
+            lua_call(L,1,0);
+        }
+    }
+    return 0;
+}
+
+VM *oreo_lua_create(HostCall callback) {
+    VM *v=calloc(1,sizeof(*v));
+    if (!v) return NULL;
+    v->state=lua_newstate(allocate,v);
+    if (!v->state) { free(v); return NULL; }
+    *(VM **)lua_getextraspace(v->state)=v;
+    v->call=callback;
+    return v;
+}
+void oreo_lua_destroy(VM *v) {
+    lua_close(v->state);
+    free(v);
+}
+int oreo_lua_run(VM *v,void *host,int entry,uint64_t *left,const char *src,size_t len,
+                 const void *events,int count,char *error) {
+    lua_State *L=v->state;
+    v->host=host; v->entry=entry; v->left=*left;
+    v->source=src; v->length=len; v->events=events; v->count=count;
+    lua_sethook(L,count_ops,LUA_MASKCOUNT,100);
+    lua_pushcfunction(L,run);
+    int rc=lua_pcall(L,0,0,0);
+    lua_sethook(L,NULL,0,0);
+    v->host=NULL; v->source=NULL; v->events=NULL;
+    *left=v->left;
+    if (rc && lua_type(L,-1)==LUA_TSTRING) {
+        size_t n;
+        const char *message=lua_tolstring(L,-1,&n);
+        memcpy(error,message,n<239?n:239);
+    }
+    lua_settop(L,0);
+    return rc;
+}

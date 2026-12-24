@@ -51,7 +51,7 @@ fn check_module(module: &[u8]) -> Result<(), String> {
 fn check(input: &Path) -> Result<serde_json::Value, String> {
     let bytes = read(input)?;
     let module = if is_lua(input) {
-        pack::lua::package(&bytes)?
+        pack::lua::package(&bytes, include_bytes!("../../wasm-ext/lua/rules.wasm"))?
     } else if bytes.starts_with(b"\0asm") {
         bytes
     } else {
@@ -69,7 +69,7 @@ fn is_lua(path: &Path) -> bool {
 fn embed(map: &Path, module: &Path, out: &Path) -> Result<serde_json::Value, String> {
     let bytes = read(module)?;
     let module = if is_lua(module) {
-        pack::lua::package(&bytes)?
+        pack::lua::package(&bytes, include_bytes!("../../wasm-ext/lua/rules.wasm"))?
     } else {
         bytes
     };

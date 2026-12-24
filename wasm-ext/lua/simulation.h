@@ -1,5 +1,6 @@
 // Integer-only simulation bridge. Wire layouts follow wasm-ext/src/{lib,host,triggers}.rs.
 #include <string.h>
+#ifndef OREO_NATIVE_LUA
 IMPORT("has_kind") int has_kind(int,int);
 IMPORT("name_of") int reverse_name(int,int,char*,int,int*);
 IMPORT("find") int query_game(const void*,int,int64_t*,int,void*);
@@ -9,6 +10,8 @@ IMPORT("unmodify") int del_mod(int64_t);
 IMPORT("trigger_create") int create_trigger(const void*,int,int64_t*);
 IMPORT("trigger_bind") int bind_trigger(int64_t,int64_t);
 IMPORT("trigger_remove") int remove_trigger(int64_t);
+
+#endif
 
 static int kind_of(lua_State *L) {
     static const char *const names[] = {
@@ -141,9 +144,12 @@ typedef struct {
     int32_t id,frame,x,y,z,args,target,pad;
 } Event;
 _Static_assert(sizeof(Event)==120,"EventRecord ABI");
+#ifndef OREO_NATIVE_LUA
 // The build locates this initialized, aligned data segment to declare vera.delivery.
 __attribute__((used)) static unsigned char delivery[120*64] __attribute__((aligned(8))) =
     { "OREO_LUA_EVENT_BUFFER_V1" };
+
+#endif
 
 static int subscribe(lua_State *L) {
     int32_t def[36]={0};
@@ -162,12 +168,11 @@ static int unsubscribe(lua_State *L) {
     lua_pushinteger(L,remove_trigger(luaL_checkinteger(L,1)));
     return 1;
 }
-__attribute__((export_name("on_events")))
-void events(const Event *items,int count) {
-    if ((const void*)items!=delivery || count<0 || count>64) __builtin_trap();
-    lua_State *L=state;
+static void dispatch_events(lua_State *L, const void *data, int count) {
     for (int i=0;i<count;i++) {
-        const Event *e=items+i;
+        Event item;
+        memcpy(&item,(const char *)data+i*sizeof(Event),sizeof(Event));
+        const Event *e=&item;
         lua_getfield(L,LUA_REGISTRYINDEX,"oreo_dispatch");
         lua_createtable(L,0,18);
 #define PUSH(k) lua_pushinteger(L,e->k); lua_setfield(L,-2,#k)
@@ -178,3 +183,11 @@ void events(const Event *items,int count) {
         lua_call(L,1,0);
     }
 }
+
+#ifndef OREO_NATIVE_LUA
+__attribute__((export_name("on_events")))
+void events(const Event *items,int count) {
+    if ((const void*)items!=delivery || count<0 || count>64) __builtin_trap();
+    dispatch_events(state,items,count);
+}
+#endif
