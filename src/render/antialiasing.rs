@@ -132,7 +132,7 @@ impl Prepared {
         let (finish, smaa) = match mode {
             Antialiasing::Off => unreachable!("off bypasses the antialiasing pass"),
             Antialiasing::Fxaa => (
-                pipeline(device, "FXAA", &display_shader!("fxaa.wgsl"), format),
+                pipeline(device, "FXAA", &display_shader!("fxaa.wgsl"), format, 1),
                 None,
             ),
             Antialiasing::Smaa1x => (
@@ -141,6 +141,7 @@ impl Prepared {
                     "SMAA blend",
                     &display_shader!("smaa_blend.wgsl"),
                     format,
+                    2,
                 ),
                 Some(Smaa {
                     edges: pipeline(
@@ -148,12 +149,14 @@ impl Prepared {
                         "SMAA edges",
                         &display_shader!("smaa_edges.wgsl"),
                         INTERMEDIATE,
+                        1,
                     ),
                     weights: pipeline(
                         device,
                         "SMAA weights",
                         &display_shader!("smaa_weights.wgsl"),
                         INTERMEDIATE,
+                        3,
                     ),
                     point: device.create_sampler(&Default::default()),
                     area: lookup(
@@ -307,14 +310,42 @@ fn pipeline(
     label: &str,
     source: &str,
     format: wgpu::TextureFormat,
+    texture_count: u32,
 ) -> wgpu::RenderPipeline {
+    // Keep the host's complete binding contract even if an edited shader
+    // optimizes a texture away. Reject incompatible additions at creation.
+    let entries: Vec<_> = (0..=texture_count)
+        .map(|binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: if binding == 0 {
+                wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)
+            } else {
+                wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                }
+            },
+            count: None,
+        })
+        .collect();
+    let group = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some(label),
+        entries: &entries,
+    });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some(label),
+        bind_group_layouts: &[Some(&group)],
+        immediate_size: 0,
+    });
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some(label),
         source: wgpu::ShaderSource::Wgsl(source.into()),
     });
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(label),
-        layout: None,
+        layout: Some(&layout),
         vertex: wgpu::VertexState {
             module: &shader,
             entry_point: Some("vertexMain"),
@@ -386,6 +417,18 @@ fn desktop_aa_pipelines_validate() {
         let prepared = super::display_pipeline(device, "Antialiasing", || {
             Prepared::new(device, gpu.queue(), gpu.surface_format(), mode)
         });
-        assert!(prepared.is_some());
+        let mut prepared = prepared.unwrap();
+        let size = wgpu::Extent3d { width: 80, height: 64, depth_or_array_layers: 1 };
+        let _images = prepared.make_images(device, size);
+        if mode == Antialiasing::Fxaa {
+            let shader = include_str!("../../RenderFilters/Core/fxaa.wgsl");
+            let (vertex, _) = shader.split_once("@fragment").unwrap();
+            let edited = format!("{vertex}@fragment fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {{ return vec4f(input.uv, 0., 1.); }}");
+            let result = super::display_pipeline(device, "Edited FXAA", || {
+                prepared.finish = pipeline(device, "Edited FXAA", &edited, gpu.surface_format(), 1);
+                Ok(prepared.make_images(device, size))
+            });
+            assert!(result.is_some());
+        }
     }
 }
