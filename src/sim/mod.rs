@@ -76,8 +76,6 @@ pub(crate) mod factory_owners;
 pub(crate) mod flashing;
 pub mod frame_profile;
 pub mod game_entity;
-#[cfg(any(test, feature = "test-support"))]
-pub mod health_ratio_fixture;
 pub(crate) mod house_threat;
 pub(crate) mod hunter_seeker;
 pub mod intern;

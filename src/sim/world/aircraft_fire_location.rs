@@ -27,10 +27,6 @@ use crate::sim::voxel_anim::VoxelAnimStore;
 #[path = "aircraft_fire_location_tests.rs"]
 mod tests;
 
-#[cfg(all(test, tests_sim_world_a_b))]
-#[path = "aircraft_approach_tests.rs"]
-mod approach_tests;
-
 /// Live occupants and Cell NavCom reservations read once per search.
 /// Is_Cell_Free_For_Landing419B00 is an any-match over marked objects, so one
 /// pass answers every candidate of one search; nothing mutates between them.

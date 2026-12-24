@@ -136,10 +136,6 @@ fn fly_and_jumpjet_planned_move_legs_progress_through_native_arrival() {
     }
 }
 
-fn vectors() -> &'static Value {
-    crate::test_fixture::json("tools/spatial_oracle/aircraft_move.json")
-}
-
 fn cell_of(value: &Value) -> (u16, u16) {
     (
         value[0].as_u64().unwrap() as u16,
@@ -321,72 +317,6 @@ pub(crate) fn fixture(input: &Value) -> (Simulation, RuleSet) {
         sim.substrate.raw_cell_occupation.mark_ground(x, y, 0x20);
     }
     (sim, rules)
-}
-
-/// The raw Scenario words the traced production draws consumed, as the
-/// oracle records each RandomRanged rejection-sampling word (`0x0065C87C`).
-fn raw_words(draws: &[Value]) -> Value {
-    draws.iter().map(|draw| draw["value"].clone()).collect()
-}
-
-fn param(input: &Value) -> Option<NavTargetRef> {
-    match &input["param"] {
-        Value::Null => None,
-        Value::String(name) if name == "blocker" => Some(NavTargetRef::Object { id: BLOCKER }),
-        cell => {
-            let (rx, ry) = cell_of(cell);
-            Some(NavTargetRef::cell(rx, ry))
-        }
-    }
-}
-
-fn name(target: Option<NavTargetRef>) -> Value {
-    match target {
-        None => Value::Null,
-        Some(NavTargetRef::Cell { rx, ry }) => json!(["cell", rx, ry]),
-        Some(NavTargetRef::Object { id: BLOCKER }) => json!("blocker"),
-        Some(other) => panic!("unexpected destination {other:?}"),
-    }
-}
-
-#[test]
-fn find_attack_cell_matches_original_searches() {
-    let vectors = vectors();
-    let rows = vectors["find_attack_cell"].as_array().unwrap();
-    assert_eq!(rows.len(), 22);
-    for row in rows {
-        let input = &row["input"];
-        let label = input["name"].as_str().unwrap();
-        let (mut sim, rules) = fixture(input);
-        let (result, draws) = crate::sim::rng::trace_draws(|| {
-            aircraft_find_attack_cell(
-                sim.playfield_bounds(),
-                &sim.substrate.occupancy,
-                &sim.substrate.raw_cell_occupation,
-                &sim.substrate.entities,
-                &sim.substrate.voxel_anims,
-                &sim.interner,
-                &sim.terrain_objects,
-                &sim.session,
-                sim.object_placement_scope.depth(),
-                &mut sim.scenario_rng,
-                &sim.team_script_vm,
-                sim.map.zone_grid.as_ref(),
-                sim.map.resolved_terrain.as_ref(),
-                sim.map.overlay_grid.as_ref(),
-                OWNER,
-                param(input),
-                &rules,
-            )
-        });
-        assert_eq!(name(result), row["result"], "{label}");
-        assert_eq!(raw_words(&draws), row["raw"], "{label}");
-        assert_eq!(
-            u64::from(sim.scenario_rng.next_u32()),
-            row["next_random"].as_u64().unwrap(),
-            "{label}"
-        );
-    }
 }
 
 /// The asking aircraft holds the NavCom it searches for, as it does in

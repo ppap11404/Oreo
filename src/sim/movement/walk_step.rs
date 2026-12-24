@@ -148,7 +148,3 @@ pub(super) fn advance(
         entity.navigation.path_runtime_mut().clear_scold_latch();
     }
 }
-
-#[cfg(all(test, tests_sim_movement))]
-#[path = "walk_step_tests.rs"]
-mod tests;

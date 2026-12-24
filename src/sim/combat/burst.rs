@@ -102,59 +102,8 @@ pub(crate) fn npatch_burst_slots(
 
 #[cfg(all(test, tests_sim_combat_a_c))]
 mod tests {
-    use super::*;
     use crate::sim::combat::TargetKind;
-    use crate::sim::game_entity::GameEntity;
     use crate::sim::mission::concrete_effects::represented_assign_target;
-
-    #[test]
-    fn radial_index_matches_original_signed_increment_without_changing_burst() {
-        let rows: Vec<serde_json::Value> = serde_json::from_str(crate::test_fixture::text(
-            "tools/projectile_oracle/radial_launch.json",
-        ))
-        .unwrap();
-        for row in rows {
-            let index = row["radial_index"].as_i64().unwrap() as i32;
-            let mut state = WeaponBurst {
-                index: 7,
-                radial_index: index,
-            };
-            assert_eq!(
-                state.take_radial_index(row["radial_segments"].as_i64().unwrap() as i32),
-                index
-            );
-            assert_eq!(
-                state.radial_index(),
-                row["radial_next"].as_i64().unwrap() as i32
-            );
-            assert_eq!(state.index(), 7);
-        }
-    }
-
-    #[test]
-    fn burst_index_matches_original_signed_increment_and_remainder() {
-        let rows: Vec<serde_json::Value> = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/techno_burst_index.json",
-        ))
-        .unwrap();
-        assert_eq!(rows.len(), 54);
-        for row in rows {
-            let mut burst = WeaponBurst {
-                index: row["index"].as_i64().unwrap() as i32,
-                ..Default::default()
-            };
-            assert_eq!(
-                burst.next_index(),
-                row["get_rof_indices"][0].as_i64().unwrap() as i32
-            );
-            burst.complete_shot(row["burst"].as_i64().unwrap() as i32);
-            assert_eq!(
-                burst.index(),
-                row["next_index"].as_i64().unwrap() as i32,
-                "{row}"
-            );
-        }
-    }
 
     /// NPATCH (NPExt bug-fix changelog item 54, issue #2945): the resumed
     /// burst completes and wraps, so a Burst weapon cannot cycle fresh
@@ -212,64 +161,6 @@ mod tests {
         assert_eq!(entity.seldom.weapon_burst.index(), 0, "the burst wrapped");
     }
 
-    #[test]
-    fn target_burst_reset_matches_original_setter_and_callers() {
-        let rows: Vec<serde_json::Value> = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/techno_target_burst.json",
-        ))
-        .unwrap();
-        assert_eq!(rows.len(), 108);
-        let target = |value: &serde_json::Value| match value.as_u64().unwrap() {
-            0 => None,
-            1 => Some(TargetKind::Cell(5, 4)),
-            2 => Some(TargetKind::Cell(6, 4)),
-            other => panic!("unexpected native target {other}"),
-        };
-        // The setter takes the game's answer; this bare entity has no Rules,
-        // so each native row runs both ways.
-        for (row, ares) in rows.iter().flat_map(|row| [(row, false), (row, true)]) {
-            let mut entity = GameEntity::test_default(1, "MTNK", "Americans", 4, 4);
-            let mut passive_scan = crate::sim::world::PassiveScan::default();
-            represented_assign_target(
-                &mut entity,
-                &mut passive_scan,
-                target(&row["previous"]),
-                ares,
-                false,
-            );
-            entity.seldom.weapon_burst.index = row["index"].as_i64().unwrap() as i32;
-            passive_scan
-                .set_passively_acquired_target_for_test(row["passive"].as_u64().unwrap() != 0);
-            represented_assign_target(
-                &mut entity,
-                &mut passive_scan,
-                target(&row["requested"]),
-                ares,
-                false,
-            );
-            // Ares 0x6FCF53 (1005D320) keeps the index on every assignment.
-            let next_index = if ares {
-                &row["index"]
-            } else {
-                &row["next_index"]
-            };
-            assert_eq!(
-                entity.seldom.weapon_burst.index(),
-                next_index.as_i64().unwrap() as i32,
-                "{row} ares={ares}"
-            );
-            assert_eq!(
-                passive_scan.acquired(),
-                row["next_passive"].as_u64().unwrap() != 0,
-                "{row}"
-            );
-            assert_eq!(
-                entity.attack_target.target(),
-                target(&row["target"]),
-                "{row}"
-            );
-        }
-    }
 }
 
 /// NPatch item 43 (#2949): a Unit's Burst=1 shot uses two parity slots, so

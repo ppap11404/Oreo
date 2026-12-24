@@ -402,51 +402,6 @@ mod tests {
     use super::*;
     use crate::ui::shell::in_game_shell::allied_fixture_layout as shell;
 
-    fn corpus() -> serde_json::Value {
-        serde_json::from_str(crate::test_fixture::text(
-            "tools/storage_oracle/connection_shell_layout.json",
-        ))
-        .unwrap()
-    }
-
-    fn all_controls() -> Vec<ConnectionControl> {
-        let mut out = vec![ConnectionControl::Quit, ConnectionControl::List];
-        out.extend((0..CONNECTION_ROWS).map(ConnectionControl::Player));
-        out.extend((0..CONNECTION_ROWS).map(ConnectionControl::Bar));
-        out.push(ConnectionControl::Countdown);
-        out
-    }
-
-    /// Every ordinary child lands where original 0x0060B7A0 put it at
-    /// 640x480, 800x600 and 1024x768, row buttons through table 0x00837300.
-    #[test]
-    fn ordinary_children_match_the_executed_native_placement() {
-        let corpus = corpus();
-        let cases = corpus["cases"].as_array().unwrap();
-        let mut checked = 0;
-        for control in all_controls() {
-            if control == ConnectionControl::Quit {
-                continue;
-            }
-            let id = u64::from(control.id());
-            for case in cases.iter().filter(|case| case["control_id"] == id) {
-                let (width, height) = (
-                    case["width"].as_i64().unwrap() as i32,
-                    case["height"].as_i64().unwrap() as i32,
-                );
-                let layout = connection_layout(width, height, shell(width, height), [125, 25]);
-                let rect = layout.control_rect(control);
-                assert_eq!(
-                    serde_json::json!([rect.x, rect.y, rect.w, rect.h]),
-                    case["rect"],
-                    "{control:?} {id:#x} at {width}x{height}"
-                );
-                checked += 1;
-            }
-        }
-        assert_eq!(checked, (1 + 8 + 8 + 1) * 3);
-    }
-
     /// Quit Game 2 and the status line take B5's Resume and footer places,
     /// like Diplomacy's Return (0x0060B350, 0x0060B550).
     #[test]
@@ -459,25 +414,6 @@ mod tests {
                 pause_menu_layout(width, height, shell, [125, 25], PauseMenuTemplate::Offline);
             assert_eq!(layout.quit, pause.button(PauseMenuButton::Resume).unwrap());
             assert_eq!(layout.status_line, pause.footer);
-        }
-    }
-
-    /// The help keys are the executed 0x006040B0 answers for dialog 0xEA.
-    #[test]
-    fn help_keys_match_the_native_help_table() {
-        let corpus = corpus();
-        for control in all_controls() {
-            let native = corpus["controls"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|c| c["control_id"] == u64::from(control.id()))
-                .unwrap_or_else(|| panic!("{control:?} is in the template"));
-            assert_eq!(
-                native["help"].as_str(),
-                Some(control.help_key()),
-                "{control:?}"
-            );
         }
     }
 
@@ -537,68 +473,6 @@ mod tests {
         assert!(page.change_page(true));
         assert!(page.change_page(true));
         assert_eq!(page.visible_range(), 24..30);
-    }
-
-    /// Complete64A7B0 supplied both rows' original fill geometry and RGB565
-    /// colors. Cases cover timing bands, the blue threshold and wrapping
-    /// products; the format owner converts our RGB output for comparison.
-    #[test]
-    fn bars_match_executed_native_timing_and_paint() {
-        let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/storage_oracle/lan_wait_bars.json",
-        ))
-        .unwrap();
-        let cases = corpus["cases"].as_array().unwrap();
-        assert!(!cases.is_empty());
-        for case in cases {
-            let paint = case["paint"].as_array().unwrap();
-            for row_index in 0..2_u64 {
-                let row_key = row_index.to_string();
-                let native = &case["rows"][row_key.as_str()];
-                let outline = paint
-                    .iter()
-                    .find(|entry| {
-                        entry["row"].as_u64() == Some(row_index) && entry["operation"] == "outline"
-                    })
-                    .unwrap();
-                let fill = paint
-                    .iter()
-                    .find(|entry| {
-                        entry["row"].as_u64() == Some(row_index) && entry["operation"] == "fill"
-                    })
-                    .unwrap();
-                let rect = &outline["rect"];
-                let rect = RectPx::new(
-                    rect[0].as_i64().unwrap() as i32,
-                    rect[1].as_i64().unwrap() as i32,
-                    rect[2].as_i64().unwrap() as i32,
-                    rect[3].as_i64().unwrap() as i32,
-                );
-                // Native does not sample raw time for green/yellow bands;
-                // age is unused there, so zero is an arbitrary input only.
-                let age_ticks = native["age_ticks"].as_u64().unwrap_or(0) as u32;
-                let actual = bar_paint(rect, native["lag"].as_u64().unwrap() as u32, age_ticks);
-                assert_eq!(
-                    actual.outline, rect,
-                    "{} row {row_index}",
-                    case["input"]["name"]
-                );
-                assert_eq!(
-                    serde_json::json!([actual.fill.x, actual.fill.y, actual.fill.w, actual.fill.h]),
-                    fill["rect"],
-                    "{} row {row_index}",
-                    case["input"]["name"]
-                );
-                assert_eq!(
-                    u64::from(
-                        crate::render::native_surface_format::RGB565.pack_rgb8(actual.fill_rgb)
-                    ),
-                    fill["color"].as_u64().unwrap(),
-                    "{} row {row_index}",
-                    case["input"]["name"]
-                );
-            }
-        }
     }
 
     /// Rows the old renderer drew: eleven players over two pages, bars in

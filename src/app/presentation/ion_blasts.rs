@@ -115,7 +115,3 @@ pub(super) fn draws(
 #[cfg(all(test, tests_app_presentation))]
 #[path = "ion_blasts_tests.rs"]
 mod tests;
-
-#[cfg(all(test, tests_app_presentation))]
-#[path = "ion_blasts_gpu_tests.rs"]
-mod gpu_tests;

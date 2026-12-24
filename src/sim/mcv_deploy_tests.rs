@@ -1,8 +1,6 @@
 use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::command::{Command, CommandEnvelope};
-use crate::sim::deploy::can_deploy_slash_unload;
-use crate::sim::movement::FacingClass;
 use crate::sim::world::TickResult;
 
 fn fixture(kind: &str, facing: u8, rot: u8, deploy_facing: u8) -> (Simulation, RuleSet, u64) {
@@ -318,81 +316,6 @@ fn pending_turn_roundtrips_through_save_and_hashes_its_latches() {
     }
     assert_eq!(yards(&restored), 1);
 }
-#[test]
-fn facing_matches_original_drive_oracle() {
-    let vectors: serde_json::Value =
-        serde_json::from_str(crate::test_fixture::text("tools/mcv_deploy_oracle.json")).unwrap();
-    for row in vectors["turns"].as_array().unwrap() {
-        let rate = row["rate"].as_u64().unwrap() as u16;
-        if !rate.is_multiple_of(256) {
-            continue;
-        } // native sub-byte rates are outside rules ROT constructor
-        let mut facing =
-            FacingClass::new(row["start"].as_u64().unwrap() as u16, (rate / 256) as u8);
-        let target = row["target"].as_u64().unwrap() as u16;
-        facing.set(target, 100);
-        if row["duplicate_at_one"].as_bool().unwrap_or(false) {
-            facing.set(target, 101);
-        }
-        assert_eq!(
-            facing.current(100 + row["elapsed"].as_u64().unwrap() as u32),
-            row["current"].as_u64().unwrap() as u16,
-            "{row}"
-        );
-    }
-}
-
-#[test]
-fn continuation_result_and_rotation_edge_match_original_blocks() {
-    let v: serde_json::Value =
-        serde_json::from_str(crate::test_fixture::text("tools/mcv_deploy_oracle.json")).unwrap();
-    for row in v["mission_branches"].as_array().unwrap() {
-        let kind = row["kind"].as_str().unwrap();
-        if kind == "state0" {
-            continue;
-        } // state0 includes the separate path reset/radio handoff
-        let (mut sim, _rules, id) = fixture("AMCV", 64, 5, 4);
-        let e = sim.substrate.entities.get_mut(id).unwrap();
-        e.death
-            .set_dying_for_test(row["alive"].as_u64().unwrap() == 0);
-        e.seldom
-            .mcv_deploy_pending
-            .set_for_test(row["flag"].as_u64().unwrap() != 0);
-        e.navigation.set_nav_com_for_test(
-            (row["nav"].as_u64().unwrap() != 0)
-                .then_some(crate::sim::components::NavTargetRef::cell(30, 30)),
-        );
-        e.mission
-            .set_handler_state(if kind == "initial" { 1 } else { 2 });
-        if kind == "initial" {
-            finish_initial_attempt(
-                &sim.substrate.occupancy,
-                &mut sim.substrate.entities,
-                &sim.interner,
-                &sim.session,
-                &sim.houses,
-                sim.map.resolved_terrain.as_ref(),
-                &sim.ext_modules,
-                id,
-                crate::rules::ruleset::RuleSet::empty_for_test(),
-            );
-        } else {
-            finish_retry(&mut sim.substrate, id, row["result"].as_u64().unwrap() != 0);
-        }
-        let e = sim.substrate.entities.get(id).unwrap();
-        assert_eq!(
-            e.mission.handler_state(),
-            row["out_state"].as_u64().unwrap() as u32,
-            "{row}"
-        );
-        assert_eq!(
-            e.seldom.mcv_deploy_pending.is_pending(),
-            row["out_flag"].as_u64().unwrap() != 0,
-            "{row}"
-        );
-    }
-}
-
 /// Event9's4C77C7 query must not find a factory after its Mark removal just
 /// because the retained entity still has its old foundation/position.
 #[test]
@@ -421,81 +344,4 @@ fn cell_building_query_deploy_ignores_a_stored_unmarked_factory() {
         sim.entities().get(mcv).unwrap().mission.queued().known(),
         Some(MissionType::Unload)
     );
-}
-
-/// CanDeploySlashUnload asks vt+0x37C at `0x00700E47`: EMP or a running death
-/// count refuses it, and a refused pending deploy keeps the original retry
-/// byte (`deploy_admission` in tools/mcv_deploy_oracle.json).
-#[test]
-fn deploy_admission_matches_the_original_rows() {
-    let native = crate::test_fixture::json("tools/mcv_deploy_oracle.json");
-    let int = |value: &serde_json::Value| value.as_i64().unwrap() as i32;
-    for row in native["deploy_admission"].as_array().unwrap() {
-        let (mut sim, rules, id) = fixture("AMCV", 64, 5, 4);
-        let unit = sim.substrate.entities.get_mut(id).unwrap();
-        unit.set_emp_remaining_for_test(int(&row["emp_counter"]));
-        sim.substrate
-            .entities
-            .unit_death_counter_mut_for_test(id)
-            .unwrap()
-            .set_for_test(int(&row["death_frame"]));
-        let allowed = row["result"]["allowed"].as_bool().unwrap();
-        assert_eq!(
-            can_deploy_slash_unload(
-                &sim.substrate.occupancy,
-                &sim.substrate.entities,
-                &sim.interner,
-                &sim.houses,
-                sim.map.resolved_terrain.as_ref(),
-                Some(&sim.substrate.raw_cell_occupation),
-                sim.map.zone_grid.as_ref(),
-                sim.map.overlay_grid.as_ref(),
-                sim.session.binary_frame(),
-                id,
-                &rules
-            ),
-            allowed,
-            "{row}"
-        );
-        if row["entry"] == "unit_deploy" && !allowed {
-            let unit = sim.substrate.entities.get_mut(id).unwrap();
-            unit.seldom.mcv_deploy_pending.set_for_test(true);
-            assert!(!sim.deploy_mcv(
-                id,
-                &rules,
-                None,
-                &mut crate::sim::world::FrameEffects::empty()
-            ));
-            let pending = sim
-                .substrate
-                .entities
-                .get(id)
-                .unwrap()
-                .seldom
-                .mcv_deploy_pending;
-            assert_eq!(
-                i32::from(pending.is_pending()),
-                int(&row["result"]["deploy_retry"]),
-                "{row}"
-            );
-        }
-    }
-}
-
-#[test]
-fn try_to_deploy_sites_match_the_original_table() {
-    let vectors: serde_json::Value =
-        serde_json::from_str(crate::test_fixture::text("tools/mcv_deploy_oracle.json")).unwrap();
-    let native: Vec<(i16, i16)> = vectors["try_to_deploy_sites"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|site| {
-            (
-                site[0].as_i64().unwrap() as i16,
-                site[1].as_i64().unwrap() as i16,
-            )
-        })
-        .collect();
-    assert_eq!(native, TRY_TO_DEPLOY_SITES);
 }

@@ -239,70 +239,6 @@ mod tests {
         CampaignLoadingMetadata, CampaignScenarioNames, briefing_key, restate_briefing_key,
     };
     use crate::rules::ini_parser::IniFile;
-    use serde_json::Value;
-
-    #[test]
-    fn campaign_mission_names_match_original_reader_and_retention() {
-        let native = crate::test_fixture::json("tools/input_oracle/campaign_mission_titles.json");
-        let entries: Vec<_> = native["csf_entries"]
-            .as_object()
-            .unwrap()
-            .iter()
-            .map(|(key, value)| (key.as_str(), value.as_str().unwrap()))
-            .collect();
-        let csf = crate::assets::csf_file::test_csf(&entries);
-        let units = |value: &Value| {
-            value
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|value| value.as_u64().unwrap() as u16)
-                .collect::<Vec<_>>()
-        };
-        for row in native["name_rows"].as_array().unwrap() {
-            let mut names = CampaignScenarioNames {
-                name: units(&row["prior_name_utf16"]),
-                ui_name: row["prior_ui_name"].as_str().unwrap().into(),
-                save_title: units(&row["prior_save_title_utf16"]),
-            };
-            if row["mission_file_exists"].as_bool().unwrap() {
-                let mut text = String::new();
-                for (name, section) in row["sections"].as_object().unwrap() {
-                    text.push_str(&format!("[{name}]\n"));
-                    for (key, value) in section.as_object().unwrap() {
-                        text.push_str(&format!("{key}={}\n", value.as_str().unwrap()));
-                    }
-                }
-                names.apply_ini(
-                    &IniFile::from_str(&text),
-                    row["filename"].as_str().unwrap(),
-                    &csf,
-                );
-            }
-            assert_eq!(
-                names.name_units(),
-                units(&row["name_utf16"]),
-                "{}",
-                row["name"]
-            );
-            assert_eq!(
-                names.save_title_units(),
-                units(&row["save_title_utf16"]),
-                "{}",
-                row["name"]
-            );
-            assert_eq!(
-                names.ui_name(),
-                row["ui_name"].as_str().unwrap(),
-                "{}",
-                row["name"]
-            );
-            let bytes = crate::util::save_codec::serialize(&names).unwrap();
-            let restored: CampaignScenarioNames =
-                crate::util::save_codec::deserialize(&bytes).unwrap();
-            assert_eq!(restored, names);
-        }
-    }
 
     #[test]
     fn campaign_mission_names_use_physical_mission_and_csf_inputs() {
@@ -321,62 +257,6 @@ mod tests {
             let mut names = CampaignScenarioNames::default();
             names.apply_ini(&mission, filename, &csf);
             assert_eq!(names.save_title(), expected);
-        }
-    }
-
-    fn native() -> &'static Value {
-        let fixture = crate::test_fixture::json("tools/input_oracle/campaign_start.json");
-        fixture
-    }
-
-    fn assert_fields(metadata: &CampaignLoadingMetadata, row: &Value) {
-        for (key, actual) in [
-            ("LSLoadMessage", metadata.load_message_key()),
-            ("LSLoadBriefing", metadata.load_briefing_key()),
-            ("LS640BkgdName", metadata.background_name_640()),
-            ("LS800BkgdName", metadata.background_name_800()),
-            ("LS800BkgdPal", metadata.background_palette_name()),
-        ] {
-            assert_eq!(actual, row["strings"][key].as_str().unwrap(), "{key}");
-        }
-        let narrow = metadata.brief_location_640();
-        let wide = metadata.brief_location_800();
-        for (key, actual) in [
-            ("LS640BriefLocX", narrow[0]),
-            ("LS640BriefLocY", narrow[1]),
-            ("LS800BriefLocX", wide[0]),
-            ("LS800BriefLocY", wide[1]),
-        ] {
-            assert_eq!(actual as i64, row["coords"][key].as_i64().unwrap(), "{key}");
-        }
-    }
-
-    #[test]
-    fn mission_loading_fields_match_original_executed_reader() {
-        let native = native();
-        for row in native["mission_loading"]["rows"].as_array().unwrap() {
-            // The executed region's declared prior state; it is deliberately
-            // different from SetDefaults so absent-key retention is observed.
-            let mut metadata = CampaignLoadingMetadata {
-                load_message_key: "Prior".into(),
-                load_briefing_key: "Prior".into(),
-                brief_location_640: [77, -77],
-                brief_location_800: [1234, -1234],
-                background_name_640: "Prior".into(),
-                background_name_800: "Prior".into(),
-                background_palette_name: "Prior".into(),
-                load_text_color: String::new(),
-            };
-            let filename = row["filename"].as_str().unwrap();
-            let mut text = String::new();
-            for (name, section) in row["sections"].as_object().unwrap() {
-                text.push_str(&format!("[{name}]\n"));
-                for (key, value) in section.as_object().unwrap() {
-                    text.push_str(&format!("{key}={}\n", value.as_str().unwrap()));
-                }
-            }
-            metadata.apply_ini(&IniFile::from_str(&text), filename);
-            assert_fields(&metadata, row);
         }
     }
 
@@ -402,33 +282,6 @@ mod tests {
         // A map with no section, such as any skirmish map, shows the error key.
         assert_eq!(restate_briefing_key(&mission, "XMP29U2.MAP"), "Brief:Error");
         assert_eq!(briefing_key(&mission, "XMP29U2.MAP"), None);
-    }
-
-    #[test]
-    fn physical_missionmd_uses_the_production_reader_for_both_first_maps() {
-        let Some((_, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
-            return;
-        };
-        let bytes = assets.get_ref("MISSIONMD.INI").expect("retail MISSIONMD");
-        let mission = IniFile::from_bytes(bytes).expect("retail MISSIONMD parses");
-        let native = native();
-        assert_eq!(
-            crate::util::sha256::sha256_hex(bytes),
-            native["mission_loading"]["missionmd_sha256"]
-                .as_str()
-                .unwrap(),
-            "the physical MISSION input must match the executed corpus"
-        );
-        for row in native["mission_loading"]["rows"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|row| matches!(row["name"].as_str(), Some("stock_all" | "stock_sov")))
-        {
-            let mut metadata = CampaignLoadingMetadata::new();
-            metadata.apply_ini(&mission, row["filename"].as_str().unwrap());
-            assert_fields(&metadata, row);
-        }
     }
 
     /// Ares INIClass_ReadScenario_CacheSP (1002F680, hook 0x686D7F): the

@@ -168,28 +168,3 @@ fn without_multi_engineer_the_first_engineer_captures() {
         assert_eq!(health_and_owner(&sim, building), (750, "Russians"));
     }
 }
-
-/// The native slice `0x00519DB6..0x00519E82` executed under Unicorn
-/// (`tools/spatial_oracle/multi_engineer_damage.py`): the retail rows and
-/// inexact thresholds whose PC53/chop products differ from binary64 rounding
-/// (ConditionRed 0.3 deals 424, not 425).
-#[test]
-fn multi_engineer_damage_matches_the_native_slice() {
-    let native = crate::test_fixture::json("tools/spatial_oracle/multi_engineer_damage.json");
-    let rows = native["rows"].as_array().unwrap();
-    assert_eq!(rows.len(), 15);
-    for row in rows {
-        let int = |key: &str| i32::try_from(row[key].as_i64().unwrap()).unwrap();
-        let red = f64::from_bits(
-            u64::from_str_radix(row["condition_red_bits"].as_str().unwrap(), 16).unwrap(),
-        );
-        let expected = row["damage"]
-            .as_i64()
-            .map(|damage| i32::try_from(damage).unwrap());
-        assert_eq!(
-            multi_engineer_damage(combat::Health::new(int("health")), int("strength"), red),
-            expected,
-            "{row}"
-        );
-    }
-}

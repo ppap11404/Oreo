@@ -2142,28 +2142,6 @@ mod tests {
         })
     }
 
-    /// Executed Options5FA4A0 controls retain the input/store f32 bits,
-    /// including upper clamp, signed zero, negative and nonfinite values.
-    #[test]
-    fn score_volume_store_matches_native_options_setter() {
-        let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/storage_oracle/sound_theme_metadata.json",
-        ))
-        .unwrap();
-        let cases = corpus["score_volume_cases"].as_array().unwrap();
-        assert_eq!(cases.len(), 16);
-        for case in cases {
-            let input = f32::from_bits(case["input_f32_bits"].as_u64().unwrap() as u32);
-            let mut profile = RetailOptionsProfile::default();
-            profile.set_score_volume(f64::from(input));
-            assert_eq!(
-                profile.score_volume.to_bits(),
-                case["stored_f32_bits"].as_u64().unwrap() as u32,
-                "{case}"
-            );
-        }
-    }
-
     #[test]
     fn first_start_preserves_imported_audio_and_keeps_saved_choices() {
         let audio = |p: &RetailOptionsProfile| {

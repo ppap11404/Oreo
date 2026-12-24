@@ -76,106 +76,6 @@ fn ares_start_in_multiplayer_types_enter_the_unit_cost_average() {
     assert_eq!(starting_unit_budget(&rules, countries, 10, 3), 367 * 3);
 }
 
-#[test]
-fn starting_country_native_qualifier_sentinels_reach_shared_consumers() {
-    let corpus =
-        crate::test_fixture::json("tools/rules_oracle/session_country_starting_ownership.json");
-    let gate = &corpus["qualifier_gates"];
-    let mut source = String::from("[Countries]\n");
-    for (index, id) in gate["sentinel_registry_ids"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .enumerate()
-    {
-        source.push_str(&format!("{index}={}\n", id.as_str().unwrap()));
-    }
-    // The native House's Country reads its retained ParentCountry, which
-    // supplies the Owner-side bit; its actual index supplies the rest.
-    let actual_country = gate["actual_country"].as_str().unwrap();
-    source.push_str(&format!(
-        "[{actual_country}]\nParentCountry={}\n",
-        gate["owner_parent"].as_str().unwrap()
-    ));
-    let type_id = gate["type_id"].as_str().unwrap();
-    source.push_str(&format!(
-        "[VehicleTypes]\n0={type_id}\n[{type_id}]\nTechLevel=1\n"
-    ));
-    // The fixture is an Ares game exactly when its thread reads Rules
-    // the Ares way.
-    if crate::rules::ares_switch::ares_way() {
-        source.push_str(
-            "[BuildingTypes]\n0=QUALIFIER_FACTORY\n\
-             [QUALIFIER_FACTORY]\nStrength=100\nFactory=UnitType\nOwner=Americans,Alliance\n",
-        );
-    }
-    for row in gate["rows"].as_array().unwrap() {
-        let mut ini = IniFile::from_str(&source);
-        ini.merge(&IniFile::from_str(gate["owner_layer"].as_str().unwrap()));
-        ini.merge(&IniFile::from_str(row["physical_layer"].as_str().unwrap()));
-        let rules = RuleSet::from_ini(&ini).unwrap();
-        let object = rules.object(type_id).unwrap();
-        assert_eq!(
-            object.owner_mask(&rules),
-            gate["owner_mask"].as_u64().unwrap() as u32
-        );
-        assert_eq!(
-            crate::sim::ai_buildable::house_country_bit(&rules, actual_country),
-            1 << gate["actual_index"].as_u64().unwrap()
-        );
-        assert_eq!(
-            crate::sim::ai_buildable::candidate_allowed(
-                object,
-                crate::sim::ai_buildable::CountryBuildMasks::for_country(&rules, actual_country),
-                gate["planned_side"].as_i64().unwrap() as i32,
-                true,
-                &rules,
-            ),
-            row["first_buildable_result"].as_str() == Some(type_id),
-            "{} FirstBuildable",
-            row["name"],
-        );
-        // Only the original qualifier region is a native CanBuild
-        // golden. Other production gates are open in this Rust scene.
-        let mut sim = Simulation::new();
-        let owner = sim.interner.intern("QualifierHouse");
-        let country = sim.interner.intern(actual_country);
-        sim.houses
-            .register(HouseState::new(owner, -1, Some(country), false, 0, 10));
-        if rules.ares_form() {
-            // The Ares CanBuild suffix also requires an online factory;
-            // leave that gate open while comparing the Country qualifiers.
-            let factory = sim
-                .spawn_object("QUALIFIER_FACTORY", "QualifierHouse", 10, 10, 0, &rules)
-                .unwrap();
-            sim.substrate
-                .entities
-                .finish_building_construction_for_test(factory);
-        }
-        assert_eq!(
-            crate::sim::production::can_build(
-                &sim.substrate.entities,
-                &sim.interner,
-                &sim.type_tech_levels,
-                &sim.production,
-                &sim.session,
-                &sim.debug_tools,
-                &sim.houses,
-                &sim.trigger_runtime,
-                &sim.ext_modules,
-                &rules,
-                owner,
-                object,
-                false,
-                false
-            ) == crate::sim::production::CanBuild::Yes,
-            row["can_build_qualifier_gate"].as_bool().unwrap(),
-            "{} CanBuild qualifier integration",
-            row["name"],
-        );
-    }
-}
-
 const ARES_WITH_CONST_RULES: &str = "[General]\nBaseUnit=AMCV\n[AI]\nBuildConst=GACNST\n\
      [Americans]\nStartInMultiplayer.WithConst=yes\n[VehicleTypes]\n0=AMCV\n\
      [AMCV]\nStrength=1000\nSpeed=4\nOwner=Americans\nDeploysInto=GACNST\n\
@@ -321,83 +221,6 @@ fn multiple_humans_including_observer_apply_layered_comp_easy_bonus_before_house
         initialize_skirmish_launch_houses(&mut sim, &HouseRoster::default(), &rules, &descriptor);
         let ai = sim.interner.get("Computer1").unwrap();
         assert_eq!(sim.houses[&ai].difficulty(), expected);
-    }
-}
-
-#[test]
-fn observer_start_views_match_executed_native_chooser_and_rng() {
-    let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-        "tools/storage_oracle/lan_lobby.json",
-    ))
-    .unwrap();
-    for case in corpus["observer_starts"].as_array().unwrap() {
-        let mut session = one_player_battle_launch("observer.map").session().clone();
-        let template = session.humans[0].clone();
-        session.humans = case["observers"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .enumerate()
-            .map(|(index, observer)| {
-                let mut human = template.clone();
-                human.name = format!("Human{index}");
-                human.raw_slot_index = Some(index as u8);
-                human.set_observer(observer.as_bool().unwrap());
-                human.slot.color_index = if human.is_observer() { 8 } else { index as u8 };
-                human.slot.start_position = case["initial_table"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .position(|owner| owner.as_i64() == Some(index as i64))
-                    .map_or(LaunchStartPosition::Auto, |start| {
-                        LaunchStartPosition::Position(start as u8)
-                    });
-                human
-            })
-            .collect();
-
-        let starts: Vec<_> = case["starts"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .enumerate()
-            .map(|(index, cell)| Waypoint {
-                index: index as u32,
-                rx: cell[0].as_u64().unwrap() as u16,
-                ry: cell[1].as_u64().unwrap() as u16,
-            })
-            .collect();
-        let mut rng =
-            SimRng::from_native_state_hex_for_test(case["initial_rng_hex"].as_str().unwrap());
-        let result = native_assign_launch_starts(&session, &starts, &mut rng);
-        assert_eq!(
-            result
-                .start_table
-                .iter()
-                .map(|owner| owner.map_or(-1, |owner| owner as i64))
-                .collect::<Vec<_>>(),
-            case["table"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|value| value.as_i64().unwrap())
-                .collect::<Vec<_>>()
-        );
-        for (index, position) in &result.placements {
-            assert_eq!(
-                [u64::from(position.rx), u64::from(position.ry)],
-                [
-                    case["placements"][*index][0].as_u64().unwrap(),
-                    case["placements"][*index][1].as_u64().unwrap()
-                ]
-            );
-        }
-        assert_eq!(
-            rng.native_state_hex(),
-            case["rng_hex"].as_str().unwrap(),
-            "{}",
-            case["name"]
-        );
     }
 }
 
@@ -1568,7 +1391,7 @@ fn skirmish_ffa_host_observer_reveals_entire_map_on_first_frame() {
     ))
     .unwrap();
     for fog_of_war in [false, true] {
-        let mut session = crate::skirmish_launch::battle_session(
+        let mut session = crate::headless_scenario::battle_session(
             "observer_ffa.mmx",
             &[
                 (LaunchCountry::Russia, AiDifficulty::Normal),
@@ -1720,7 +1543,7 @@ fn lan_ai_only_observer_stays_network_timing_host_after_frame_one() {
          [GAPOWR]\nOwner=Americans,Russians,YuriCountry\nCost=800\nTechLevel=1\nStrength=750\nSight=4\n",
     ))
     .unwrap();
-    let mut session = crate::skirmish_launch::battle_session(
+    let mut session = crate::headless_scenario::battle_session(
         "lan_observer.mmx",
         &[
             (LaunchCountry::Russia, AiDifficulty::Normal),

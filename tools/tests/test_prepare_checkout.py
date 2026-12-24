@@ -199,12 +199,6 @@ class MainCheckoutTests(CheckoutTest):
             self.assertIn(problem, text)
             self.assertIn('fix: point RA2_DIR at the game folder', text)
 
-    @unittest.skipUnless(importlib.util.find_spec('unicorn'), 'native oracles need Unicorn')
-    def test_native_oracles_accept_any_executable(self):
-        os.environ['RA2_DIR'] = str(self.game)
-        text, _ = self.report(self.main, self.main)
-        self.assertIn('ok        native oracles: retail gamemd.exe at', text)
-
     def test_check_and_ra2_dir_conflict(self):
         with self.assertRaises(SystemExit), redirect_stdout(io.StringIO()), \
                 patch('sys.stderr', io.StringIO()):

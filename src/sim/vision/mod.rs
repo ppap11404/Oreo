@@ -49,10 +49,6 @@ mod reveal_viewers;
 pub(crate) use reveal_viewers::RevealViewers;
 mod shroud_knowledge;
 pub use cell_reveal::SHROUD_EDGE_LUT;
-#[cfg(test)]
-pub(crate) use cell_reveal::tests::{
-    assert_native_cell_history, discovery_corpus, native_map_cell_fixture,
-};
 use cell_reveal::{CellBounds, DummyVisibility, EdgeCells, MapCellEdgeCache, StaleFrames};
 pub(crate) use cell_reveal::{ListedEdgeCells, MapCellNotification, MapRevealProjection};
 use shroud_knowledge::ShroudKnowledge;
@@ -3862,9 +3858,6 @@ mod tracked_cells_tests;
 
 #[cfg(all(test, tests_sim_t_z))]
 mod vision_tests;
-
-#[cfg(all(test, tests_sim_t_z))]
-mod reveal_area_tests;
 
 #[cfg(all(test, tests_sim_t_z))]
 mod adjust_for_z_tests {

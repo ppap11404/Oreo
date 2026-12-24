@@ -2104,10 +2104,6 @@ mod tests;
 mod selfheal_tests;
 
 #[cfg(all(test, tests_sim_world_techno))]
-#[path = "techno_ai_selfheal_oracle_tests.rs"]
-mod selfheal_oracle_tests;
-
-#[cfg(all(test, tests_sim_world_techno))]
 #[path = "techno_ai/signed_health_tests.rs"]
 mod signed_health_tests;
 

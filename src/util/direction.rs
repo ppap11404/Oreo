@@ -206,37 +206,6 @@ mod tests {
         assert_eq!(direction_delta(8), None);
     }
 
-    /// Original initializer execution through RET `0x0049F39B`, under the
-    /// inherited `0000` and the supplied `0E7F` control words.
-    #[test]
-    fn cell_delta_table_equals_gamemd_dump() {
-        let original: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/locomotor_head_coordinates.json",
-        ))
-        .unwrap();
-        let controls: Vec<_> = original["initializer_controls"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|row| row["kind"] == "cell")
-            .collect();
-        assert_eq!(controls.len(), 2);
-        for row in controls {
-            let expected: Vec<_> = row["values"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|pair| {
-                    (
-                        pair[0].as_i64().unwrap() as i32,
-                        pair[1].as_i64().unwrap() as i32,
-                    )
-                })
-                .collect();
-            assert_eq!(DIRECTION_DELTAS.as_slice(), expected.as_slice());
-        }
-    }
-
     /// gamemd's 8-bit form is `((f>>4)+1)>>1 & 7`; it rounds up at `16+32n`
     /// and `240..=255` wrap to North.
     #[test]

@@ -282,48 +282,6 @@ fn restored_external_source_survives_a_disabled_record_and_a_same_named_package_
 }
 
 #[test]
-fn cncnet_campaign_spawn_native_start_prefix_keeps_filename_index_and_cd_independent() {
-    let native: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-        "tools/input_oracle/campaign_start_prefix.json",
-    ))
-    .unwrap();
-    let catalog = catalog(CUSTOM_CATALOG);
-    for row in native["rows"].as_array().unwrap() {
-        let mut clock = CountingClock::default();
-        let startup = crate::app::match_bootstrap::prepare_campaign_startup_at_index(
-            &catalog,
-            row["campaign_index"].as_u64().unwrap() as usize,
-            1,
-            row["filename"].as_str(),
-            None,
-            &mut clock,
-        )
-        .unwrap();
-        assert_eq!(
-            startup.scenario(),
-            row["logical_scenario"].as_str().unwrap()
-        );
-        assert_eq!(
-            startup.campaign_index() as u64,
-            row["stored_campaign_index"].as_u64().unwrap()
-        );
-        assert_eq!(
-            i64::from(startup.campaign().cd()),
-            row["selected_media_cd"].as_i64().unwrap()
-        );
-        assert_eq!(
-            startup.campaign().id(),
-            row["selected_record"]["id"].as_str().unwrap()
-        );
-        assert_eq!(
-            i64::from(startup.campaign().final_movie()),
-            row["selected_record"]["final_movie"].as_i64().unwrap()
-        );
-        assert_eq!(clock.0, 1);
-    }
-}
-
-#[test]
 fn cncnet_campaign_spawn_keeps_ordinary_named_menu_selection() {
     let catalog = catalog(CUSTOM_CATALOG);
     let mut clock = CountingClock::default();

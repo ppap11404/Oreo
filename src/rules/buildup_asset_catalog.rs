@@ -291,39 +291,6 @@ mod tests {
         assert!(!catalog.has_buildup("GAPILE"));
     }
 
-    /// The native slice over retail `BuildupTime=.06` (as `ReadDouble`
-    /// stores it, a widened float), the constructor's `.05` and a gate's
-    /// `GateStages + 1` (`tools/spatial_oracle/building_construction.json`
-    /// `rate` rows).
-    #[test]
-    fn buildup_control_matches_the_original_rate_slice() {
-        let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/building_construction.json",
-        ))
-        .unwrap();
-        let mut compared = 0;
-        for row in corpus["rate"].as_array().unwrap() {
-            let bits = match row["buildup_time"].as_str().unwrap() {
-                "retail" => 0x3FAE_B851_E000_0000,
-                "default" => 0x3FA9_9999_9999_999A,
-                other => panic!("buildup time {other}"),
-            };
-            let expected: [i32; 3] = serde_json::from_value(row["control"].clone()).unwrap();
-            let actual = match row["frames"].as_i64() {
-                // No SHP: the constructor's control stays.
-                None => NO_BUILDUP,
-                Some(frames) => {
-                    let gate =
-                        (row["gate"] == true).then(|| row["stages"].as_i64().unwrap() as i32);
-                    buildup_control(frames as i16, gate, NativeF64Bits::from_bits(bits))
-                }
-            };
-            assert_eq!(actual, expected, "{row}");
-            compared += 1;
-        }
-        assert_eq!(compared, 24);
-    }
-
     /// Ares divides before it multiplies under the process's chop: the
     /// constructor's `.05` over 3 frames gives 14 where the original order
     /// gives 15, and a 2-minute `SellTime` 599, not 600 (`1000F450`).

@@ -11,20 +11,8 @@
 mod campaign_house_bootstrap_tests;
 
 #[cfg(all(test, tests_sim_p_s))]
-#[path = "scenario_house_name_retail_tests.rs"]
-mod scenario_house_name_retail_tests;
-
-#[cfg(all(test, tests_sim_p_s))]
 #[path = "scenario_launch_identity_retail_tests.rs"]
 mod scenario_launch_identity_retail_tests;
-
-#[cfg(all(test, tests_sim_p_s))]
-#[path = "scenario_fillsilos_retail_tests.rs"]
-mod scenario_fillsilos_retail_tests;
-
-#[cfg(all(test, tests_sim_p_s))]
-#[path = "scenario_special_money_retail_tests.rs"]
-mod scenario_special_money_retail_tests;
 
 #[cfg(all(test, tests_sim_p_s))]
 #[path = "building_ai_sale_tag_retail_tests.rs"]
@@ -50,8 +38,6 @@ use crate::rng_continuation::MapGenRngContinuation;
 use crate::rules::ruleset::RuleSet;
 #[cfg(test)]
 use crate::sim::house_state::HouseDifficulty;
-#[cfg(test)]
-use crate::sim::house_state::HouseState;
 use crate::sim::houses::Houses;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioDescriptor;

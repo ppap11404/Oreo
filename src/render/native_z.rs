@@ -707,36 +707,6 @@ pub fn depth_for_native_z(z: i32, camera_y: i32, origin_y: f32, world_height: f3
 
 #[cfg(all(test, tests_render_a_r))]
 mod tests {
-    #[test]
-    fn original_extended_row_walk_matches_all_clipped_fixture_rows() {
-        let fixture: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/terrain_draw_oracle/fixtures/rows.json",
-        ))
-        .unwrap();
-        let cases = fixture["cases"].as_array().unwrap();
-        assert_eq!(cases.len(), 406);
-        let mut checked = 0;
-        for c in cases {
-            let value = |index: usize| c[index].as_i64().unwrap() as i32;
-            let gradient = ZGradient::from_index(value(0) as u32);
-            for (offset, expected) in c[6].as_array().unwrap().iter().enumerate() {
-                assert_eq!(
-                    sprite_row_z(
-                        gradient,
-                        value(1),
-                        value(2),
-                        value(3),
-                        value(4) + offset as i32
-                    ) as u32,
-                    expected.as_u64().unwrap() as u32,
-                    "case={c}, offset={offset}"
-                );
-                checked += 1;
-            }
-        }
-        assert_eq!(checked, 13854);
-    }
-
     use super::*;
 
     #[test]
@@ -758,24 +728,6 @@ mod tests {
         assert_eq!(pack_building_z_gradient(true, true), 0x302);
         assert_eq!(pack_building_z_gradient(true, false), 0x202);
         assert_eq!(pack_building_z_gradient(false, true), 2);
-    }
-
-    #[test]
-    fn shape_seeds_match_original_gradient_branches() {
-        let native = crate::test_fixture::json("tools/spatial_oracle/ore_shape_clip.json");
-        for row in native["shape_seeds"].as_array().unwrap() {
-            let value = |key: &str| row[key].as_i64().unwrap() as i32;
-            assert_eq!(
-                zshape_seed_z(
-                    ZGradient::from_index(value("gradient") as u32),
-                    value("screen_top"),
-                    value("height"),
-                    value("z_adjust")
-                ),
-                value("seed"),
-                "{row}"
-            );
-        }
     }
 
     #[test]

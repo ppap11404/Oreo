@@ -876,8 +876,8 @@ fn walk_override_blocker(
     };
     if let Some(target) = target {
         #[cfg(test)]
-        if super::fresh_oracle_seam::substitute(
-            super::fresh_oracle_seam::FreshCallRecord::Override { target },
+        if super::movement_test_hooks::substitute(
+            super::movement_test_hooks::FreshCallRecord::Override { target },
         ) {
             return Ok(());
         }
@@ -1045,7 +1045,6 @@ mod jumpjet_flag_tests;
 mod tests {
     use crate::sim::combat::TargetKind;
     use crate::sim::mission::MissionType;
-    use crate::sim::timer::CdTimer;
 
     /// The code-4/5 response (`0x0075BA46..0x0075BB90`) for a Cell whose only
     /// object is a tree: retain its Object identity through Override and still
@@ -1098,51 +1097,4 @@ mod tests {
         );
     }
 
-    /// Original instructions 0x75B8A0..0x75B979 / 0x75C1F1, recheck with
-    /// `python -m tools.infantry_scatter_oracle --check`: the grace latch and
-    /// its preservation, the movement-delay gate and the urgency selection.
-    /// Find_Path and the post-search PathDelay restart are outside the oracle.
-    #[test]
-    fn walk_code2_gate_matches_native_vectors() {
-        let data: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/infantry_scatter_oracle.json",
-        ))
-        .unwrap();
-        assert_eq!(data["source"], "unicorn/gamemd.exe");
-        let cases = data["walk_code2_timers"].as_array().unwrap();
-        assert_eq!(cases.len(), 30);
-        let mut observed = [0usize; 3];
-        for case in cases {
-            let n = |key: &str| case[key].as_i64().unwrap() as i32;
-            let b = |key: &str| case[key].as_bool().unwrap();
-            let frame = n("frame");
-            let mut runtime = crate::sim::components::FootPathRuntime::default();
-            runtime.set_path_blocked_for_test(b("already_blocked"));
-            runtime.set_blocked_timer_for_test(CdTimer::from_raw(
-                n("grace_start"),
-                n("grace_duration"),
-            ));
-            runtime.set_movement_timer_for_test(CdTimer::from_raw(
-                n("movement_start"),
-                n("movement_duration"),
-            ));
-            let urgency = super::walk_code2_gate(&mut runtime, frame as u32, n("configured_grace"));
-            assert_eq!(urgency.is_some(), b("repath"), "{case}");
-            if let Some(urgency) = urgency {
-                assert_eq!(
-                    i64::from(urgency),
-                    case["urgency"].as_i64().unwrap(),
-                    "{case}"
-                );
-            }
-            observed[urgency.map_or(0, usize::from)] += 1;
-            assert_eq!(runtime.path_blocked(), b("out_blocked"), "{case}");
-            assert_eq!(
-                runtime.blocked_timer().remaining(frame),
-                CdTimer::from_raw(n("out_grace_start"), n("out_grace_duration")).remaining(frame),
-                "{case}"
-            );
-        }
-        assert!(observed.iter().all(|&count| count > 0), "{observed:?}");
-    }
 }

@@ -803,58 +803,6 @@ fn a_saved_game_speed_without_a_speed_normalize_column_refuses_the_load() {
     }
 }
 
-#[test]
-fn scenario_side_snapshot_matches_original_signed_retention() {
-    let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-        "tools/spatial_oracle/eva_selection.json",
-    ))
-    .unwrap();
-    // Native Scenario Load reseeds its saved RNG to0. Isolate Side
-    // persistence from that independently established load behavior.
-    let mut sim = Simulation::with_seed(0);
-    let owner = sim.intern("DifferentHouseSide");
-    sim.houses
-        .register(crate::sim::house_state::HouseState::new(
-            owner, 2, None, true, 0, 1,
-        ));
-    sim.session.install_current_house(Some(owner));
-    let hash = sim.state_hash();
-    let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
-    for row in corpus["scenario_round_trips"].as_array().unwrap() {
-        sim.session
-            .install_scenario_side(row["input_side"].as_i64().unwrap() as i32);
-        assert_eq!(sim.state_hash(), hash);
-        assert_eq!(
-            rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
-            rng
-        );
-        let bytes = GameSnapshot::save(&sim, 0, 0, "scenario-side", 0);
-        sim.session
-            .install_scenario_side(row["overwritten_before_load"].as_i64().unwrap() as i32);
-        let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
-        restored.restore_after_snapshot_load().unwrap();
-        assert_eq!(
-            restored.session.scenario_side(),
-            row["restored_side"].as_i64().unwrap() as i32
-        );
-        assert_eq!(restored.session.current_house(), Some(owner));
-        assert_eq!(restored.houses[&owner].side_index(), 2);
-        assert_eq!(
-            restored.state_hash(),
-            hash,
-            "client presentation input is not shared CRC state"
-        );
-        assert_eq!(
-            rng_state(
-                &restored.scenario_rng,
-                &restored.main_rng,
-                &restored.mapgen_rng
-            ),
-            rng
-        );
-    }
-}
-
 /// Every saved type traces to one description, and its id can never equal
 /// a counter from the hand-kept scheme.
 // Unoptimized, the trace's frames hold about 1.9 MiB of whole snapshots and

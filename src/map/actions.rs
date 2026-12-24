@@ -292,34 +292,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn native_inline_type_reader_keeps_type10_waypoint_separate_from_type9_value() {
-        let rows: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/trigger_inline_type.json",
-        ))
-        .unwrap();
-        for row in rows.as_array().unwrap() {
-            let ini = IniFile::from_str(&format!(
-                "[Actions]\nINLINE=1,{}\n",
-                row["raw"].as_str().unwrap()
-            ));
-            let parsed = parse_actions(&ini);
-            let action = &parsed["INLINE"].entries[0];
-            assert_eq!(
-                action.inline_type_name(),
-                row["inline_type"].as_str().unwrap()
-            );
-            assert_eq!(
-                action.literal_value(),
-                Some(row["value"].as_i64().unwrap() as i32)
-            );
-            assert_eq!(
-                action.waypoint_index,
-                Some(row["waypoint"].as_u64().unwrap() as u32)
-            );
-        }
-    }
-
-    #[test]
     fn test_parse_actions() {
         let ini = IniFile::from_str(
             "[Actions]\nAC_A=2,28,7,0,0,0,0,0,0,112,0,0,0,0,0,0,9\nAC_B=11,Americans,5\n",

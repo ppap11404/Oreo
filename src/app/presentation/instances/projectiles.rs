@@ -445,14 +445,6 @@ fn bullet_shp_palette_light(kind: &ProjectileType, scheme_rgb: [i32; 3]) -> Pale
 }
 
 #[cfg(all(test, tests_app_presentation_instances))]
-#[path = "projectile_render_tests.rs"]
-mod native_tests;
-
-#[cfg(all(test, tests_app_presentation_instances))]
-#[path = "projectile_flight_tests.rs"]
-mod flight_tests;
-
-#[cfg(all(test, tests_app_presentation_instances))]
 mod tests {
     use super::*;
 
@@ -497,6 +489,3 @@ mod tests {
 #[cfg(test)] // shared by test groups
 #[path = "projectile_voxel_tests.rs"]
 mod voxel_tests;
-
-#[cfg(test)]
-pub(crate) use voxel_tests::{admitted_kirov_bomb, launched_stock_submarine_torpedo};

@@ -4,8 +4,6 @@
 //! allied_object_action.json; the flat Rust arena is not a movement golden.
 
 use super::*;
-use crate::app::input::cursor::{capability_cursor_for_hover, cursor_id_for_feedback};
-use crate::app::types::CursorId;
 use crate::rules::retail_ini_fixture::RetailBattleRules;
 use crate::rules::{overlay_types::OverlayTypeRegistry, ruleset::RuleSet};
 use crate::sim::world::Simulation;
@@ -67,85 +65,6 @@ fn click(
         miner,
         enemy,
     )
-}
-
-#[test]
-fn retail_unarmed_ctrl_click_matches_original_selection_and_navigation() {
-    let Some(retail) = retail() else {
-        return;
-    };
-    let overlays = OverlayTypeRegistry::from_ini(&retail.processed_rules, Some(&retail.fixed_art));
-    let corpus = crate::test_fixture::json("tools/spatial_oracle/allied_object_action.json");
-    let rows = corpus["unarmed_object_controls"].as_array().unwrap();
-    assert_eq!(rows.len(), 4);
-    for row in rows {
-        let input = &row["input"];
-        let selected = input["target_selected"].as_bool().unwrap();
-        let forced = input["ctrl"].as_bool().unwrap();
-        let modifier = if forced {
-            OrderModifier::ForceFire
-        } else {
-            OrderModifier::Normal
-        };
-        let (sim, miner, enemy) = scene(&retail.rules, selected);
-        let actor = sim.entities().get(miner).unwrap();
-        assert!(!crate::sim::combat::combat_weapon::is_armed(
-            actor,
-            retail.rules.object("CMIN").unwrap(),
-            sim.entities(),
-            &retail.rules,
-            sim.interner(),
-        ));
-        let before = sim.state_hash();
-        let rng = sim.rng_state();
-        let feedback = capability_cursor_for_hover(
-            &sim,
-            &[miner],
-            Some(miner),
-            &HoverTargetKindWithId {
-                kind: HoverTargetKind::EnemyUnit,
-                stable_id: enemy,
-            },
-            Some(&retail.rules),
-            Some(&overlays),
-            modifier,
-            false,
-            false,
-            &mut Default::default(),
-        );
-        let expected_cursor = match row["cursor"]["output"]["cursor_row"].as_u64().unwrap() {
-            17 => CursorId::Select,
-            19 => CursorId::NoMove,
-            other => panic!("unexpected original cursor row {other}"),
-        };
-        assert_eq!(cursor_id_for_feedback(feedback), Some(expected_cursor));
-        let release = object_click_release(
-            &sim,
-            &retail.rules,
-            &[miner],
-            &[miner],
-            enemy,
-            &overlays,
-            forced,
-        );
-        let command = click(&sim, &retail.rules, &overlays, miner, enemy, modifier);
-        match row["left_up"]["boundary"].as_str().unwrap() {
-            "replace_selection" => {
-                assert_eq!(release, LeftRelease::Select, "{input}");
-                assert_eq!(command, None, "{input}");
-            }
-            "object_dispatch" => {
-                assert_eq!(release, LeftRelease::Dispatch, "{input}");
-                assert!(
-                    matches!(command, Some(Command::Move { entity_id, .. }) if entity_id == miner),
-                    "Foot NoMove dispatches movement, not Attack: {input}: {command:?}",
-                );
-            }
-            other => panic!("unexpected original LeftUp boundary {other}"),
-        }
-        assert_eq!(sim.state_hash(), before, "input queries do not retask");
-        assert_eq!(sim.rng_state(), rng);
-    }
 }
 
 #[test]

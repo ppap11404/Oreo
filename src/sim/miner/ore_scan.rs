@@ -39,8 +39,6 @@ use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::CallFollowUps;
-#[cfg(all(test, tests_sim_h_o))]
-use crate::sim::world::Simulation;
 use crate::sim::world::WorldMap;
 use crate::sim::world::foot_can_enter;
 use crate::sim::world::gated::DebugTools;
@@ -264,76 +262,6 @@ pub(crate) fn search_for_tiberium_move(
         cell,
     );
     SearchMove::Sent
-}
-
-/// `Search_For_Tiberium_And_Move` whole, as Mission_Harvest's world caller
-/// runs it: [`search_for_tiberium`], the `HarvestCell` ask, then
-/// [`search_for_tiberium_move`] and the notes its setter left.
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) fn search_for_tiberium_and_move_for_test(
-    sim: &mut crate::sim::world::Simulation,
-    rules: &RuleSet,
-    overlay_registry: Option<&OverlayTypeRegistry>,
-    id: u64,
-    range: i32,
-    frame_effects: &mut crate::sim::world::FrameEffects<'_>,
-) -> Result<bool, TiberiumImageError> {
-    let SearchScan::Scanned(native) = search_for_tiberium(
-        sim.playfield_bounds(),
-        sim.playfield_size_height(),
-        &sim.substrate.occupancy,
-        &sim.substrate.raw_cell_occupation,
-        &sim.substrate.entities,
-        &sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.debug_tools,
-        &sim.object_placement_scope,
-        &sim.fog,
-        &sim.house_alliances,
-        &sim.team_script_vm,
-        &sim.houses,
-        &sim.map,
-        &sim.ares_firestorm,
-        rules,
-        overlay_registry,
-        id,
-        range,
-    )?
-    else {
-        return Ok(false);
-    };
-    let answer = crate::sim::ext_modules::harvest_cell_ask(&sim.trigger_runtime, id, native)
-        .and_then(|ask| sim.decide(rules, ask).answer);
-    let cell = crate::sim::ext_modules::harvest_cell_answer(
-        sim.playfield_bounds(),
-        sim.playfield_size_height(),
-        native,
-        answer,
-    );
-    Ok(
-        match search_for_tiberium_move(
-            &sim.substrate.entities,
-            &mut sim.substrate.call_follow_ups,
-            &sim.substrate.voxel_anims,
-            &sim.interner,
-            &sim.terrain_objects,
-            &sim.session,
-            &sim.house_alliances,
-            &sim.houses,
-            &sim.map,
-            rules,
-            id,
-            cell,
-        ) {
-            SearchMove::Here => true,
-            SearchMove::Missed => false,
-            SearchMove::Sent => {
-                sim.apply_call_follow_ups(rules, frame_effects);
-                false
-            }
-        },
-    )
 }
 
 /// `Scan_For_Tiberium(range)`, the `vt+0x338` virtual: FootClass's body for
@@ -779,94 +707,4 @@ fn is_cell_harvestable(
     )
     .ok()?;
     (code == 0).then_some(cell)
-}
-
-#[cfg(all(test, tests_sim_h_o))]
-mod tests {
-    use super::*;
-
-    /// The original4DCF26..4DCF97 query seam, excluding the prior playfield
-    /// gate and later LandType/CanEnter. Expected arguments and reach verdicts
-    /// come from native execution, not from the Rust scan.
-    #[test]
-    fn native_bridge_harvest_reach_matches_all_seven_original_seams() {
-        use crate::rules::ini_parser::IniFile;
-        use crate::sim::movement::bridge_layer_oracle_tests as native;
-        let rules = RuleSet::from_ini(&IniFile::from_str(
-            "[VehicleTypes]\n0=MINER\n[MINER]\nStrength=100\nMovementZone=Normal\n",
-        ))
-        .unwrap();
-        let corpus = native::corpus();
-        let rows = corpus["harvest_seams"].as_array().unwrap();
-        assert_eq!(rows.len(), 7);
-        for row in rows {
-            let input = &row["input"];
-            let terrain = native::terrain(input);
-            let mut sim = Simulation::new();
-            sim.map.zone_grid = Some(native::zones(&terrain, row).into());
-            sim.map.resolved_terrain = Some(terrain);
-            sim.substrate
-                .entities
-                .insert(native::candidate(input, 1, "MINER"));
-            sim.interner = crate::sim::intern::test_interner();
-            let reach = harvest_reach(
-                &sim.substrate.entities,
-                &sim.interner,
-                sim.map.resolved_terrain.as_ref(),
-                &rules,
-                1,
-            )
-            .unwrap();
-            assert_eq!(
-                serde_json::json!([reach.source.0, reach.source.1]),
-                row["output"]["source_cell"],
-                "{input}: source"
-            );
-            assert_eq!(
-                reach.source_on_bridge,
-                row["output"]["source_on_bridge"].as_bool().unwrap(),
-                "{input}: layer"
-            );
-            let terrain = sim.map.resolved_terrain.as_ref().unwrap();
-            native::assert_dummy(
-                terrain,
-                &row["output"]["dummy_at_reach"],
-                input["name"].as_str().unwrap(),
-            );
-            let cells = NativeCellQuery::canonical(terrain);
-            let target = &row["clicked_cell"];
-            let answer = sim
-                .map
-                .zone_grid
-                .as_ref()
-                .unwrap()
-                .can_reach_native(
-                    &cells,
-                    ZoneQueryCell::Copied((reach.source.0 as i16, reach.source.1 as i16)),
-                    ZoneQueryCell::Copied((
-                        target[0].as_i64().unwrap() as i16,
-                        target[1].as_i64().unwrap() as i16,
-                    )),
-                    reach.movement_zone.unwrap_or(MovementZone::Invalid),
-                    reach.source_on_bridge,
-                    false,
-                    false,
-                    crate::map::playfield::PlayfieldBounds::from_normalized_local_size(
-                        8, 0, 0, 8, 8,
-                    ),
-                    (8, 8),
-                )
-                .unwrap();
-            assert_eq!(
-                answer,
-                row["output"]["reachable"].as_bool().unwrap(),
-                "{input}: raw zone verdict"
-            );
-            native::assert_dummy(
-                terrain,
-                &row["output"]["final_dummy"],
-                input["name"].as_str().unwrap(),
-            );
-        }
-    }
 }

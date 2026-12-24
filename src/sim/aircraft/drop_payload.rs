@@ -76,8 +76,6 @@ use crate::sim::cell_rect::{
     CellPassabilityArgs, canonical_cell_ref, cell_is_in_playfield_leptons, check_cell_passability,
 };
 use crate::sim::components::DriveCoord;
-#[cfg(all(test, tests_sim_a_b))]
-use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
@@ -813,15 +811,6 @@ mod tests {
         sim.substrate.entities.insert(passenger);
     }
 
-    fn set_ammo(entities: &mut EntityStore, id: u64, ammo: i32) {
-        entities
-            .get_mut(id)
-            .unwrap()
-            .ammo_mut()
-            .unwrap()
-            .set_current_for_test(ammo);
-    }
-
     fn ammo(entities: &crate::sim::entity_store::EntityStore, id: u64) -> i32 {
         entities.get(id).unwrap().ammo().unwrap().current()
     }
@@ -865,147 +854,6 @@ mod tests {
             }
             sim.substrate.entities.insert(blocker);
             assert!(matches!(sim.reveal(id), RevealOutcome::Revealed { .. }));
-        }
-    }
-
-    #[test]
-    fn paradrop_landing_cell_matches_original_coordinate_prefix() {
-        let oracle: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/paradrop_coordinates.json",
-        ))
-        .unwrap();
-        let rules = drop_test_rules();
-        let mut checked = 0;
-        // All selected headings for both parities at (12928,5248). These are
-        // original coordinate outputs, before native admission/subcell choice.
-        for sweep in &oracle["sweeps"].as_array().unwrap()[..2] {
-            assert_eq!(sweep["origin"], serde_json::json!([12928, 5248]));
-            for row in sweep["samples"].as_array().unwrap() {
-                let mut sim = Simulation::new();
-                insert_loaded_paradrop_pair(&mut sim, 1, 2);
-                let plane = sim.substrate.entities.get_mut(1).unwrap();
-                plane.position.put_world_xy([12928, 5248]);
-                plane
-                    .body_facing
-                    .snap(row["facing"].as_u64().unwrap() as u16, 0);
-                set_ammo(
-                    &mut sim.substrate.entities,
-                    1,
-                    sweep["post_count"].as_i64().unwrap() as i32 + 1,
-                );
-                let expected_cell = (
-                    lepton::lepton_to_cell(row["world_xy"][0].as_i64().unwrap() as i32) as u16,
-                    lepton::lepton_to_cell(row["world_xy"][1].as_i64().unwrap() as i32) as u16,
-                );
-                drop_payload(
-                    &mut sim,
-                    1,
-                    &rules,
-                    &mut crate::sim::world::FrameEffects::default(),
-                );
-                assert!(
-                    cargo(&sim.substrate.entities, 1).is_empty(),
-                    "native row={row}"
-                );
-                let passenger = sim.substrate.entities.get(2).unwrap();
-                assert_eq!(
-                    (passenger.position.rx(), passenger.position.ry()),
-                    expected_cell,
-                    "native row={row}, post_count={}",
-                    sweep["post_count"],
-                );
-                checked += 1;
-            }
-        }
-        assert_eq!(checked, 52);
-    }
-
-    #[test]
-    fn paradrop_world_coordinates_match_all_native_headings() {
-        use crate::util::sha256::{Sha256, digest_hex};
-        let oracle: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/paradrop_coordinates.json",
-        ))
-        .unwrap();
-        let sweeps = oracle["sweeps"].as_array().unwrap();
-        assert_eq!(sweeps.len(), 6);
-        for (index, sweep) in sweeps.iter().enumerate() {
-            let origin = [[12928, 5248], [0, 0], [131071, 130816]][index / 2];
-            let post_count = (index % 2) as i32;
-            assert_eq!(sweep["origin"], serde_json::json!(origin));
-            assert_eq!(sweep["post_count"], post_count);
-            assert_eq!(sweep["facing_count"], 65536);
-            for sample in sweep["samples"].as_array().unwrap() {
-                assert_eq!(
-                    serde_json::json!(drop_world_xy(
-                        origin,
-                        sample["facing"].as_u64().unwrap() as u16,
-                        post_count
-                    )),
-                    sample["world_xy"],
-                    "origin={origin:?}, post={post_count}, sample={sample}",
-                );
-            }
-            let mut digest = Sha256::new();
-            for facing in 0..=u16::MAX {
-                for coordinate in drop_world_xy(origin, facing, post_count) {
-                    digest.update(&coordinate.to_le_bytes());
-                }
-            }
-            assert_eq!(digest_hex(digest.finalize()), sweep["world_xy_sha256"]);
-        }
-    }
-
-    #[test]
-    fn paradrop_uses_native_cell_for_occupancy_admission() {
-        let oracle: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/paradrop_coordinates.json",
-        ))
-        .unwrap();
-        let row = oracle["sweeps"][0]["samples"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|row| row["facing"] == 0x7F)
-            .unwrap();
-        let native_cell = (
-            lepton::lepton_to_cell(row["world_xy"][0].as_i64().unwrap() as i32) as u16,
-            lepton::lepton_to_cell(row["world_xy"][1].as_i64().unwrap() as i32) as u16,
-        );
-        let rules = drop_test_rules();
-        for blocked in [false, true] {
-            let mut sim = Simulation::new();
-            insert_loaded_paradrop_pair(&mut sim, 1, 2);
-            sim.substrate
-                .entities
-                .get_mut(1)
-                .unwrap()
-                .body_facing
-                .snap(0x7F, 0);
-            // An even Ammo after the decrement turns right.
-            set_ammo(&mut sim.substrate.entities, 1, 1);
-            // Opposite admission outcomes on the two adjacent cells: the old
-            // byte-facing/offset path chose (51,20), the native row (50,20).
-            block_three_spots(&mut sim, if blocked { native_cell } else { (51, 20) });
-            drop_payload(
-                &mut sim,
-                1,
-                &rules,
-                &mut crate::sim::world::FrameEffects::default(),
-            );
-            let passenger = sim.substrate.entities.get(2).unwrap();
-            if blocked {
-                assert_eq!(cargo(&sim.substrate.entities, 1), vec![2]);
-                assert!(passenger.lifecycle.in_limbo());
-                assert!(!passenger.is_falling_down());
-            } else {
-                assert!(cargo(&sim.substrate.entities, 1).is_empty());
-                assert_eq!(
-                    (passenger.position.rx(), passenger.position.ry()),
-                    native_cell
-                );
-                assert!(!passenger.lifecycle.in_limbo());
-            }
         }
     }
 

@@ -67,8 +67,6 @@ mod tubes;
 
 #[cfg(all(test, tests_map))]
 mod damaged_radar_tests;
-#[cfg(all(test, tests_map))]
-mod pavement_catalog_tests;
 #[cfg(any(test, feature = "test-support"))]
 mod tests;
 

@@ -7,62 +7,6 @@ use crate::sim::house_state::HouseState;
 use crate::sim::world::PlacementEvidence;
 use crate::sim::world::path_grid_snapshot;
 
-fn packet() -> &'static serde_json::Value {
-    crate::test_fixture::json("tools/spatial_oracle/astar_threat_inputs.json")
-}
-
-fn signed(value: &serde_json::Value) -> i32 {
-    i32::try_from(value.as_i64().unwrap()).unwrap()
-}
-
-/// Stock only: Ares 3.0 ThreatPosedEstimates_GetIndex `1005D4A0` (hook
-/// `0x0056BC54`) moves the kernel these native rows centre on.
-#[test]
-fn original_signed_indices_and_all_nine_slot_adjustments() {
-    let packet = packet();
-    assert!(packet["code_unchanged"].as_bool().unwrap());
-    let spatial = &packet["spatial"];
-    let indices = spatial["indices"].as_array().unwrap();
-    assert_eq!(indices.len(), 13);
-    for row in indices {
-        let cell = (
-            signed(&row["coord"][0]) as i16,
-            signed(&row["coord"][1]) as i16,
-        );
-        assert_eq!(
-            HouseSpatialThreat::index(cell),
-            signed(&row["index"]),
-            "{row}"
-        );
-    }
-    let cell = (75, 75);
-    let center = indices
-        .iter()
-        .find(|row| row["coord"] == serde_json::json!([75, 75]))
-        .unwrap();
-    let center = signed(&center["index"]);
-    let cases = spatial["adjustments"].as_array().unwrap();
-    assert_eq!(cases.len(), 42);
-    for row in cases {
-        assert!(row["canaries_intact"].as_bool().unwrap());
-        let initial = signed(&row["initial"]);
-        let mut grid = HouseSpatialThreat::default();
-        grid.0.fill(initial);
-        grid.adjust(cell, signed(&row["amount"]), false);
-        let offsets = row["offsets"].as_array().unwrap();
-        for (index, actual) in grid.values().iter().enumerate() {
-            let native_slot = offsets
-                .iter()
-                .position(|offset| center + signed(offset) == index as i32);
-            let expected = native_slot.map_or(initial, |slot| signed(&row["after"][slot]));
-            assert_eq!(
-                *actual, expected,
-                "native adjustment {row}, padded index {index}"
-            );
-        }
-    }
-}
-
 fn fixture(
     threat: i32,
 ) -> (

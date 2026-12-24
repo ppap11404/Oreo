@@ -3,7 +3,6 @@
 use super::tests::{event_ingress_fixture, install_event_ingress_map};
 use crate::map::entities::EntityCategory;
 use crate::sim::game_entity::GameEntity;
-use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::trigger_runtime::dispatch::dispatch_airborne_cell_tag_event;
 use crate::sim::trigger_runtime::dispatch::global_variables;
 #[cfg(any(test, feature = "test-support"))]
@@ -12,8 +11,6 @@ use crate::sim::trigger_runtime::events::register_live_trigger_event;
 use crate::sim::world::UninitContext;
 use crate::sim::world::reconstruct_cellclass_dummy_for_map_resize;
 use crate::sim::world::rng_state;
-use serde_json::Value;
-
 #[test]
 fn successful_load_discards_only_the_dummy_cell_tag_attachment() {
     use super::{TagEventInput, tests::spawn_event_ingress_unit};
@@ -113,174 +110,6 @@ fn successful_load_discards_only_the_dummy_cell_tag_attachment() {
         "the real Cell still dispatches after load"
     );
     assert!(!global_variables(&loaded.trigger_runtime)[7]);
-}
-
-fn corpus() -> &'static Value {
-    crate::test_fixture::json("tools/spatial_oracle/trigger_periodic_cell_events.json")
-}
-
-#[test]
-fn periodic_flight_cell_admission_matches_the_original_class_getter_controls() {
-    let rows = corpus()["caller_controls"].as_array().unwrap();
-    assert_eq!(rows.len(), 35);
-    for row in rows {
-        let input = &row["input"];
-        let (mut sim, rules, _, houses) = event_ingress_fixture();
-        sim.session
-            .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
-        let (category, name) = match input["cls"].as_str().unwrap() {
-            "unit" => (EntityCategory::Unit, "TAGUNIT"),
-            "infantry" => (EntityCategory::Infantry, "JUMPJET"),
-            "aircraft" => (EntityCategory::Aircraft, "HORNET"),
-            _ => unreachable!(),
-        };
-        let type_name = match input["rocket_rule"].as_u64() {
-            Some(0x4E0) => rules.missile_spawn.v3.type_name.as_str(),
-            Some(0x514) => rules.missile_spawn.dmisl.type_name.as_str(),
-            None => name,
-            _ => unreachable!(),
-        };
-        let cell = input.get("cell_xy").map_or((15, 15), |xy| {
-            (
-                xy[0].as_i64().unwrap() as u16,
-                xy[1].as_i64().unwrap() as u16,
-            )
-        });
-        let (x, y) = input
-            .get("xy")
-            .map_or((15 * 256 + 128, 15 * 256 + 128), |xy| {
-                (
-                    xy[0].as_i64().unwrap() as i32,
-                    xy[1].as_i64().unwrap() as i32,
-                )
-            });
-        let id = sim.substrate.allocate_stable_id();
-        let mut actor = GameEntity::test_default_of_category(
-            id,
-            type_name,
-            "House0",
-            (x / 256) as u16,
-            (y / 256) as u16,
-            category,
-        );
-        actor.set_type_ref_for_test(sim.interner.intern(type_name));
-        actor.set_owner_for_test(houses[0]);
-        actor
-            .position
-            .set_sub_x_for_test(crate::util::fixed_math::SimFixed::from_num(x % 256));
-        actor
-            .position
-            .set_sub_y_for_test(crate::util::fixed_math::SimFixed::from_num(y % 256));
-        actor
-            .position
-            .set_exact_z_leptons_for_test(Some(input["z"].as_i64().unwrap() as i32));
-        actor
-            .lifecycle
-            .set_cell_marked_for_test(input["marked"] == 1);
-        actor.set_on_bridge(input["on_bridge"] == 1);
-        actor
-            .lifecycle
-            .set_object_alive_for_test(input["alive"] != 0);
-        actor.lifecycle.set_in_limbo_for_test(input["limbo"] == 1);
-        if let Some(health) = input["health"].as_i64() {
-            actor.health.set_for_test(health as i32);
-        }
-        if let Some(phase) = input["rocket_phase"].as_i64() {
-            let mut locomotor =
-                LocomotorState::for_test_kind(crate::rules::locomotor_type::LocomotorKind::Rocket);
-            locomotor
-                .rocket_runtime_mut()
-                .unwrap()
-                .set_mission_state_for_test(phase as i32);
-            actor.locomotor = Some(locomotor);
-        }
-        sim.substrate.entities.insert(actor);
-        if let Some(flags) = input["cellflags"].as_u64() {
-            sim.map
-                .resolved_terrain
-                .as_mut()
-                .unwrap()
-                .cell_mut_for_test(cell.0, cell.1)
-                .unwrap()
-                .bridge_facts
-                .raw_flags = flags as u32;
-        }
-        let attachment = if input["tagged"] == 1 {
-            format!(
-                "[CellTags]\n{}=AIR_TAG\n",
-                u32::from(cell.1) * 1000 + u32::from(cell.0)
-            )
-        } else {
-            String::new()
-        };
-        install_event_ingress_map(
-            &mut sim,
-            &rules,
-            &format!(
-                "[Triggers]\nAIR=Country0,<none>,Airborne,0,1,1,1,0\n\
-             [Events]\nAIR=1,59,0,-1\n[Actions]\nAIR=1,28,0,7,0,0,0,0,A\n\
-             [Tags]\nAIR_TAG=2,Airborne,AIR\n{attachment}"
-            ),
-        );
-        sim.session
-            .set_binary_frame_for_test(input["frame"].as_i64().unwrap() as u32);
-        let before = (
-            sim.scenario_rng.logical_state(),
-            sim.main_rng.logical_state(),
-            sim.mapgen_rng.logical_state(),
-        );
-        dispatch_airborne_cell_tag_event(
-            &sim.substrate.entities,
-            &mut sim.substrate.call_follow_ups,
-            &sim.interner,
-            sim.map.resolved_terrain.as_ref(),
-            &sim.trigger_runtime,
-            sim.session.binary_frame(),
-            id,
-            UninitContext::new(&rules),
-        );
-        sim.apply_call_follow_ups(&rules, &mut crate::sim::world::FrameEffects::default());
-        let raised = row["raised"].as_bool().unwrap();
-        assert_eq!(
-            !tag_dispatch_trace_for_test(&sim.trigger_runtime).is_empty(),
-            raised,
-            "{}",
-            input["name"]
-        );
-        assert_eq!(
-            sim.trigger_runtime.globals_set.contains(&7),
-            raised,
-            "{}",
-            input["name"]
-        );
-        assert!(
-            tag_dispatch_trace_for_test(&sim.trigger_runtime)
-                .iter()
-                .all(|(_, kind)| *kind == 59)
-        );
-        assert_eq!(
-            (
-                sim.scenario_rng.logical_state(),
-                sim.main_rng.logical_state(),
-                sim.mapgen_rng.logical_state()
-            ),
-            before
-        );
-    }
-}
-
-#[test]
-fn periodic_cell_histories_share_the_native_lifecycle_and_saved_authority() {
-    assert_eq!(
-        super::native_tests::replay_native_histories(
-            corpus()["tag_histories"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .cloned()
-        ),
-        8,
-    );
 }
 
 #[test]

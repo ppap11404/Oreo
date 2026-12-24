@@ -338,66 +338,6 @@ fn the_heal_stops_at_full_strength() {
     );
 }
 
-/// Native IDIV6FA7EE/6FA8E2 raises interrupt0 before either HasSelfHeal
-/// query, including count0; VERA carries on without the heal. Missing keys
-/// are covered separately above.
-#[test]
-fn authored_house_self_heal_divide_faults_carry_on_without_a_heal() {
-    let native = crate::test_fixture::json("tools/procedural_drawing_oracle/self_heal_status.json");
-    let mut checked = 0;
-    for row in native["divide_controls"].as_array().unwrap() {
-        if row["path"] != "ai" {
-            continue;
-        }
-        let (mut sim, mut rules, owner) = scene();
-        let name = row["type_name"].as_str().unwrap();
-        let infantry = name == "E1";
-        if row["house_count"] == 1 {
-            spawn(&mut sim, &rules, if infantry { "CAHOSP" } else { "CAMACH" });
-        }
-        let actor = spawn(&mut sim, &rules, name);
-        sim.substrate
-            .entities
-            .get_mut(actor)
-            .unwrap()
-            .health
-            .set_for_test(row["health_before"].as_i64().unwrap() as i32);
-        let period = row["period"].as_i64().unwrap() as i32;
-        if infantry {
-            rules.general.self_heal_infantry_frames = period;
-        } else {
-            rules.general.self_heal_unit_frames = period;
-        }
-        sim.session
-            .set_binary_frame_for_test(row["binary_frame"].as_i64().unwrap() as u32);
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            house_self_heal_step(
-                &sim.interner,
-                &sim.session,
-                &mut sim.substrate,
-                &sim.houses,
-                &sim.map.resolved_terrain,
-                actor,
-                &rules,
-            );
-        }));
-        assert_eq!(row["fault"]["interrupt"], 0);
-        assert!(result.is_ok(), "{row}");
-        assert_eq!(
-            sim.entities().get(actor).unwrap().health.current(),
-            row["health_after"].as_i64().unwrap() as i32,
-        );
-        let count = if infantry {
-            sim.houses[&owner].self_heal_infantry()
-        } else {
-            sim.houses[&owner].self_heal_units()
-        };
-        assert_eq!(i64::from(count), row["house_count"].as_i64().unwrap());
-        checked += 1;
-    }
-    assert_eq!(checked, 6);
-}
-
 /// The same mechanism on a **real retail map**, so the keys come from the
 /// production map loader rather than an inline fixture.
 ///

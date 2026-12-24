@@ -619,14 +619,6 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) {
-        // The harvest_attack_return corpus substitutes the Approach vcall
-        // itself with a declared RET4 (`APPROACH_SEAM`); a replayed row takes
-        // that declared answer here, ahead of the head and the body, without
-        // touching the Target or the destination. Inactive outside a replay.
-        #[cfg(test)]
-        if super::approach_oracle_seam::take_approach_return().is_some() {
-            return;
-        }
         if let Some(plan) = take_validated_batched_approach(
             &mut self.approach_batch,
             &self.substrate.occupancy,
@@ -1212,11 +1204,7 @@ pub(crate) fn approach_target_is_noop(
     id: u64,
     rules: &RuleSet,
     registry: Option<&OverlayTypeRegistry>,
-    approach_oracle_active: bool,
 ) -> bool {
-    if approach_oracle_active {
-        return false;
-    }
     if unit_approach_head(
         entities,
         voxel_anims,
@@ -3365,10 +3353,6 @@ pub(crate) fn answer_batched_approaches(
         || deferred_phase1.is_empty()
         || trigger_runtime.module_decides(vera20k_wasm_ext::decide::EVENT_APPROACH_POINT)
     {
-        return;
-    }
-    #[cfg(test)]
-    if super::approach_oracle_seam::has_approach_returns() {
         return;
     }
     let (Some(terrain), Some(zones)) = (map.resolved_terrain.as_ref(), map.zone_grid.as_ref())

@@ -1,15 +1,17 @@
 # Repository tools
 
 Start here before writing a session-local helper. Run commands from the checkout
-root with Python 3.12 or newer (the build runner alone supports 3.11). Individual native tools also require Unicorn;
-see [native setup](native_oracle.md). This index covers the shared entry points;
-oracle families index their own fixtures and producers.
+root with Python 3.12 or newer (the build runner alone supports 3.11).
+
+The native comparison tools, recorded inputs and dedicated replay tests were retired after
+`e9623362f6`. Source comments naming old oracle paths refer to that revision.
+Regular gameplay tests, map observation and the retail asset checks remain available.
 
 | Job | Owner / entry point |
 | --- | --- |
 | Build the optional browser client and minimal preview page | [Wasm guide](../docs/en/wasm.md), `python3 tools/wasm/build.py` |
 | Observe match data or explicitly enable offline trainer/event tools | [Telemetry dashboard and debug build](telemetry-dashboard/README.md) |
-| Give a new worktree its ignored `ini/` and `config.toml`, or a clone its `config.toml`; report what the game, retail tests and oracles still need | `python -m tools.prepare_checkout` |
+| Give a new worktree its ignored `ini/` and `config.toml`, or a clone its `config.toml`; report what the game and retail tests still need | `python -m tools.prepare_checkout` |
 | Run all Python tool and source-skill tests | `python -m tools.run_tests` (below) |
 | Plan the fast PR CI gate's Rust, Python and diff-scoped test groups | `.github/workflows/pr-fast.yml`, `python -m tools.pr_fast_plan` |
 | Play a client built on the relay protocol crate of every build the lobby admits against a relay change (CI only) | `.github/workflows/relay-compat.yml`, `tools/relay_compat.py` |
@@ -30,23 +32,7 @@ oracle families index their own fixtures and producers.
 | Select media archives without ambient argument parsing | [media policy](media_policy.md) |
 | Inspect/extract/render assets | [asset browser](asset_browser/README.md), `asset` binary |
 | Convert RA3's end-game art into `[EndGameScreens]` pictures: banners unclipped, score pages filled | `python -m tools.end_game_cards --sources <dir> --out <dir>` |
-| Reproduce FireAt-tail launch goldens | [projectile fixture family](projectile_oracle/README.md) |
-| Reproduce native projectile launch, timer, collision and arc-domain goldens | [projectile comparisons](projectile_oracle/README.md); shared [slope initializer](native_slope.py) |
-| Reproduce palette, scanline, brightness and Ground/Level goldens | [checked palette oracle](palette_oracle/README.md) |
-| Reproduce Unit Foot Z selectors/composition and prepare a cliff comparison map | [checked Foot Z oracle](render_depth_oracle.md) |
-| Reproduce ground-height setters and Unit/Infantry placement leaves | [checked ramp-height oracle](ramp_height_oracle.md) |
-| Reproduce native animation boundary decisions and stores | [checked Anim boundary oracle](anim_oracle/README.md) |
-| Replay the Anytown packet's native witnesses and check its receipt | [checked native replay and receipt](spatial_oracle/anytown_damage/README.md) |
-| Compare empty-IFV bridge pursuit, missiles, collapse, Stop and restoration | [conditional native continuation and input provenance](spatial_oracle/fv_cell_attack/README.md) |
-| Read/disassemble native VAs; scan callers, fields and bytes | [native inspection](native_inspect.md), `python -m tools.native_inspect` |
-| Refresh the compiled mouse-cursor descriptor and action-to-row tables | [mouse cursor tables](mouse_oracle/cursor_table.md), `python -m tools.mouse_oracle.cursor_table` |
-| Compare Ghidra decompiles, callers and native stack frames | [Ghidra comparisons](ghidra_compare.md), `python -m tools.ghidra_compare` |
 | Replay a recorded annotation pass onto another copy of the Ghidra database | [Ghidra annotation passes](ghidra_pass.md), `ApplyGhidraPass.java` |
-| Reproduce Foot coordinates and bridge source-layer / reachability queries | [checked Foot bridge-layer oracle](spatial_oracle/foot_bridge_layer.md) |
-| Run native executable comparisons | [native oracle runner](native_oracle.md) |
-| Find a spatial, rules or shell/storage oracle's shared fixtures, producers and Rust consumers | [spatial](spatial_oracle/README.md), [rules](rules_oracle/README.md), [storage](storage_oracle/README.md) |
-| Reproduce occupied-Building weapon/foundation queries and the scan-bound slice | [garrison queries](garrison_oracle/weapon_range.py), with JSON goldens and coverage sidecar |
-| Preserve failed native execution context and diagnose timeouts | [native failure reports](native_oracle.md#investigating-a-failed-native-run) |
 | Compare shell captures | `python -m tools.shell_capture_diff --help` |
 | Capture and certify shell routes | [shell certification](shell_certification/README.md) |
 | Capture and certify tactical routes | [tactical certification](tactical_certification/README.md) |
@@ -59,33 +45,6 @@ oracle families index their own fixtures and producers.
 | Check shell UI matrices | [exact shell matrix](exact_shell_ui_matrix/README.md) |
 | Run stock-YR end-to-end checks and available native comparisons | [end-to-end checks](e2e_parity/README.md), `python -m tools.e2e_parity run` |
 | Synchronize authoritative skill sources | `python tools/skill_sync.py --write`, then `--check` |
-
-## Capture files
-
-The JSON a Rust test reads is the golden. Raw capture archives, receipts and
-validation records are not committed, and the committed JSON holds only fields
-some Rust source names, written compact (no indentation).
-Large goldens may be stored as `.json.gz`. Tests still name their logical
-`.json` path, and a native harness using `finish_vectors` checks or updates
-the gzip file in place. To inspect one without unpacking it in the checkout,
-use `gzip -dc FILE.json.gz`. Provenance sidecars keep their existing names.
-
-On 2026-11-14 the raw archives that no Rust test read were removed and the
-test-read JSON under the `*_oracle` folders was trimmed this way. A harness
-whose archive is gone can no longer rebuild its JSON from the repository: a
-rebuild needs a new capture, and Git history holds the old archives and the
-untrimmed files. A harness that still runs writes more than is committed; trim
-its output the same way before committing it. Hand-written profiles and the
-palette fixtures, which a tool checks by hash, keep their formatting.
-
-A corpus that records the RNG streams before and after every row can store
-each distinct state once: `python -m tools.share_rng_states FILE` moves them
-into a top-level `shared_rng_states` table and leaves `{"rng_state": n}` in their
-place. A corpus that is a bare list becomes `{"rows": list}`, so its tests
-read `["rows"]`. Tests that load it through `test_fixture::json` see the
-states where they were, so read such a corpus only that way. This took nine
-corpora, `anytown_damage/foot_missions.json` among them, from 55.5 MB to
-24.2 MB.
 
 ## Retail-backed ignored tests
 
@@ -329,7 +288,7 @@ so run it from that checkout while it still matches the manifest's source hash.
 The manifest identifies source and executable bytes; it is **not** a hermetic
 reproducibility claim. Ignored/local retail inputs, external dependencies, Cargo
 user configuration and arbitrary build-script environment inputs are not sealed.
-Capture and native-oracle tools retain responsibility for their own input evidence.
+Capture tools retain responsibility for their own input evidence.
 Debug-symbol sidecars are not copied. Retention preserves required debug objects
 and sidecars; keep the source checkout when debugging a preserved binary.
 
@@ -443,8 +402,8 @@ Mach-O inspection reads every N_OSO/N_AST reference directly from every symbol
 table/universal slice, including missing inputs that dsymutil's debug-map output
 omits. ELF embedded DWARF uses GNU `readelf`. PE32/PE32+ images without a debug
 directory are checked directly; embedded PE DWARF uses GNU `objdump`. Both DWARF
-readers disable link following and debuginfod servers. PE debug directories
-(including CodeView/PDB and legacy DBG),
+readers disable link following and debuginfod servers. Full MSF 7 PDBs with a matching local CodeView RSDS record are checked and retained.
+Unrecognized PE directories, FASTLINK, legacy DBG,
 external/split/compressed DWARF and thin archives remain unsupported and stop
 trimming. PE executables and PDBs remain protected, with no new deletion candidacy.
 Malformed inputs, links, unknown formats and inspector failures still block deletion.
@@ -602,8 +561,7 @@ modules with `python -m unittest <module> -v`. For Markdown-only skills, check
 content, links, examples and skill sync as applicable. The `python-tools` workflow
 runs the full suite and the skill-mirror check on Linux,
 macOS and Windows when a maintainer dispatches it. No Cargo, game executable, GPU
-or retail install is needed; Unicorn exercises synthetic x86 in the runner failure tests.
-This protects native execution contracts; it does not reproduce retail goldens.
+or retail install is needed for the default Python suite.
 
 Two existing checks require private sealed evidence and are explicitly skipped
 by default, even when a local `config.toml` happens to exist:

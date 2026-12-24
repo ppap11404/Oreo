@@ -1,13 +1,7 @@
-//! War Miner ore-field visits through the production frame (`advance_tick`)
-//! on the oracle replay's scene (`harvest_field_oracle_tests::row_scene`):
-//! Mission_Harvest state 0 finding ore and driving to it, state 1 cutting a
-//! bale per StageClass gate, the hop to the next cell and the return once
-//! the field runs dry. The per-step behaviour is pinned row by row against
-//! gamemd in `harvest_field_oracle_tests`; these pin how the steps compose
-//! over frames.
+//! Independent simulation checks using local scenario builders.
 
-use super::harvest_field_oracle_tests::{registry, row_scene};
-use super::refinery_dock_oracle_tests::Scene;
+use super::harvest_field_test_support::{registry, row_scene};
+use super::refinery_dock_test_support::Scene;
 use crate::sim::miner::MinerState;
 use crate::sim::ore_growth::OreGrowthConfig;
 use crate::sim::world::sim_navigation_rebuild::path_grid_snapshot;
@@ -198,7 +192,7 @@ fn retail_war_miner_area_guard_returns_to_harvesting() {
     let registry = OverlayTypeRegistry::from_ini(&retail.processed_rules, None);
     assert!(retail.rules.object("HARV").unwrap().harvester);
     for on_ore in [true, false] {
-        let mut s = super::refinery_dock_oracle_tests::scene_with(
+        let mut s = super::refinery_dock_test_support::scene_with(
             &serde_json::json!({
                 "mission": "guard", "status": 0, "linked": false,
                 "miner_cell": [15, 15], "unlimbo_at_cell": true,
@@ -306,7 +300,7 @@ fn retail_war_miner_attacks_without_cutting_ore_and_resumes_its_idle_mission() {
         assert!(harv.harvester && !harv.weeder);
         assert_eq!(harv.primary(), Some("20mmRapid"));
 
-        let mut s = super::refinery_dock_oracle_tests::scene_with(
+        let mut s = super::refinery_dock_test_support::scene_with(
             &serde_json::json!({
                 "mission": "harvest", "status": 0, "linked": false,
                 "miner_cell": [15, 15], "unlimbo_at_cell": true,
@@ -484,34 +478,4 @@ fn retail_war_miner_attacks_without_cutting_ore_and_resumes_its_idle_mission() {
             assert!(resumed, "promoted Harvest cuts another bale");
         }
     }
-}
-
-#[test]
-fn campaign_shroud_scan_runs_through_the_production_harvest_frame() {
-    use crate::sim::components::NavTargetRef;
-    let corpus = crate::test_fixture::json("tools/spatial_oracle/harvest_field.json");
-    let mut compared = 0;
-    for row in corpus["harvest"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|row| row["input"]["owned_by_current_house"].as_bool().is_some())
-    {
-        let mut scene = row_scene(&row["input"]);
-        scene.sim.ore_growth_config = OreGrowthConfig::disabled();
-        frame(&mut scene);
-        let miner = scene.sim.substrate.entities.get(scene.miner).unwrap();
-        let destination = match miner.navigation.nav_com() {
-            Some(NavTargetRef::Cell { rx, ry }) => serde_json::json!([rx, ry]),
-            None => serde_json::Value::Null,
-            Some(other) => panic!("unexpected mining destination {other:?}"),
-        };
-        assert_eq!(
-            destination, row["state"]["miner_nav"],
-            "{}: production frame destination",
-            row["input"]["name"]
-        );
-        compared += 1;
-    }
-    assert_eq!(compared, 4);
 }

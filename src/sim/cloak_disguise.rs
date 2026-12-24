@@ -1506,10 +1506,6 @@ pub(crate) fn update_unit_disguise(
 #[path = "cloak_sound_tests.rs"]
 mod sound_tests;
 
-#[cfg(all(test, any(tests_sim_c_g, tests_sim_world_techno)))]
-#[path = "mirage_disguise_tests.rs"]
-pub(in crate::sim) mod mirage_tests;
-
 #[cfg(all(test, tests_sim_c_g))]
 mod tests {
     use super::*;

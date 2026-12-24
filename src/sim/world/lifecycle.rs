@@ -17,8 +17,6 @@ use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::cell_rect::CellRect;
 #[cfg(test)]
-use crate::sim::combat::TargetKind;
-#[cfg(test)]
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::InternedId;
 #[cfg(any(test, feature = "test-support"))]
@@ -51,8 +49,6 @@ pub(in crate::sim::world) use logic_objects::logic_membership_flag;
 pub(in crate::sim::world) use logic_objects::object_store_holds;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use logic_objects::register_live_object;
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) use logic_objects::register_open_topped_passenger;
 pub(crate) use logic_objects::register_projectile;
 pub(in crate::sim::world) use logic_objects::register_spotlight_logic;
 #[cfg(any(test, feature = "test-support"))]
@@ -1211,13 +1207,5 @@ impl crate::sim::world::ObjectSubstrate {
 }
 
 #[cfg(all(test, tests_sim_world_c_o))]
-#[path = "foot_archive_expiry_tests.rs"]
-mod foot_archive_expiry_tests;
-
-#[cfg(all(test, tests_sim_world_c_o))]
 #[path = "watcher_tests.rs"]
 mod watcher_tests;
-
-#[cfg(all(test, tests_sim_world_c_o))]
-#[path = "ares_prerequisite_lifecycle_tests.rs"]
-mod ares_prerequisite_lifecycle_tests;

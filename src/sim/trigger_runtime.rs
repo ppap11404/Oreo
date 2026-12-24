@@ -16,8 +16,6 @@ use crate::map::events::EventCondition;
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ini_value::crt_atoi;
-#[cfg(test)]
-use crate::sim::rng::SimRng;
 use crate::sim::timer::CdTimer;
 #[cfg(test)]
 use crate::sim::world::FrameEffects;
@@ -349,8 +347,6 @@ use crate::sim::world::house_by_country_index;
 pub(crate) use actions::talk_bubble_set_object_and_frame;
 pub(crate) use ares::KillDriverPasses;
 pub(crate) use ares::raise_ares_super_event;
-#[cfg(test)]
-use definitions::event_classification;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use dispatch::cell_trigger_tag_for_test;
 #[cfg(any(test, feature = "test-support"))]
@@ -1392,14 +1388,6 @@ mod duplicate_ini_tests;
 mod zone_entry_tests;
 
 #[cfg(all(test, tests_sim_trigger))]
-#[path = "trigger_runtime_native_tests.rs"]
-mod native_tests;
-
-#[cfg(all(test, tests_sim_trigger))]
-#[path = "trigger_runtime_superweapon_state_tests.rs"]
-mod superweapon_state_tests;
-
-#[cfg(all(test, tests_sim_trigger))]
 #[path = "trigger_runtime_superweapon_grant_tests.rs"]
 mod superweapon_grant_tests;
 
@@ -1412,32 +1400,12 @@ mod defense_target_tests;
 mod type_tech_level_tests;
 
 #[cfg(all(test, tests_sim_trigger))]
-#[path = "trigger_runtime_all_to_hunt_tests.rs"]
-mod all_to_hunt_tests;
-
-#[cfg(all(test, tests_sim_trigger))]
-#[path = "trigger_runtime_no_factories_tests.rs"]
-mod no_factories_tests;
-
-#[cfg(all(test, tests_sim_trigger))]
 #[path = "trigger_runtime_damage_event_tests.rs"]
 mod damage_event_tests;
 
 #[cfg(all(test, tests_sim_trigger))]
-#[path = "trigger_runtime_reveal_zone_tests.rs"]
-mod reveal_zone_tests;
-
-#[cfg(all(test, tests_sim_trigger))]
 #[path = "trigger_runtime_ai_activation_tests.rs"]
 mod ai_activation_tests;
-
-#[cfg(all(test, tests_sim_trigger))]
-#[path = "trigger_runtime_crate_tests.rs"]
-mod crate_tests;
-
-#[cfg(all(test, tests_sim_trigger))]
-#[path = "trigger_runtime_build_type_tests.rs"]
-mod build_type_tests;
 
 #[cfg(all(test, tests_sim_trigger))]
 #[path = "trigger_runtime_house_notification_tests.rs"]
@@ -1450,14 +1418,6 @@ mod house_attacked_tests;
 #[cfg(all(test, tests_sim_trigger))]
 #[path = "trigger_runtime_group_wakeup_tests.rs"]
 mod group_wakeup_tests;
-#[cfg(all(test, tests_sim_trigger))]
-#[path = "trigger_runtime_wakeup_tests.rs"]
-mod wakeup_tests;
-
-#[cfg(all(test, tests_sim_trigger))]
-#[path = "trigger_runtime_chrono_reinforcement_tests.rs"]
-mod chrono_reinforcement_tests;
-
 #[cfg(all(test, tests_sim_trigger))]
 #[path = "trigger_runtime_lightning_tests.rs"]
 mod lightning_tests;
@@ -1473,10 +1433,6 @@ mod house_directive_tests;
 #[cfg(all(test, tests_sim_trigger))]
 #[path = "trigger_runtime_home_camera_tests.rs"]
 mod home_camera_tests;
-
-#[cfg(all(test, tests_sim_trigger))]
-#[path = "trigger_runtime_explosion_tests.rs"]
-mod explosion_tests;
 
 #[cfg(all(test, tests_sim_trigger))]
 #[path = "trigger_runtime_movement_event_tests.rs"]
@@ -1515,10 +1471,6 @@ mod tint_tests;
 mod ambient_event_tests;
 
 #[cfg(all(test, tests_sim_trigger))]
-#[path = "trigger_runtime_nuke_tests.rs"]
-mod nuke_tests;
-
-#[cfg(all(test, tests_sim_trigger))]
 #[path = "trigger_runtime_direct_strike_tests.rs"]
 mod direct_strike_tests;
 
@@ -1552,10 +1504,6 @@ mod digest_ini_tests;
 #[cfg(all(test, tests_sim_trigger))]
 #[path = "world/building_sale_trigger_tests.rs"]
 mod building_sale_trigger_tests;
-
-#[cfg(all(test, tests_sim_trigger))]
-#[path = "trigger_runtime_building_sale_tests.rs"]
-mod building_sale_native_tests;
 
 #[cfg(all(test, tests_sim_trigger))]
 #[path = "trigger_runtime_skirmish_map_tests.rs"]

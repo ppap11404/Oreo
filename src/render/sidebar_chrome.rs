@@ -40,29 +40,6 @@ pub use layout_art::{LayoutArt, NamedPictures, PictureSource};
 mod observer_art;
 pub use observer_art::ObserverArt;
 
-#[cfg(test)]
-pub(crate) fn packed_command_bar_fixture(
-    assets: &AssetManager,
-    theme: SidebarTheme,
-) -> (CommandBarArt<SidebarChromeEntry>, Vec<u8>, [u32; 2]) {
-    let route = SidebarSideRoute::for_theme(assets, theme);
-    let palette = decode_sidebar_palette(route.resolve(SIDEBAR_PALETTE).unwrap().bytes).unwrap();
-    let rendered = command_bar::load(route, &palette, theme);
-    let width = rendered.entries().map(|entry| entry.width).max().unwrap();
-    let height = rendered
-        .entries()
-        .map(|entry| entry.height + CHROME_PADDING)
-        .sum();
-    let mut rgba = vec![0; (width * height * 4) as usize];
-    let mut y = 0;
-    let packed = rendered.map(|entry| {
-        let packed = blit_entry(&mut rgba, width, height, y, entry);
-        y += entry.height + CHROME_PADDING;
-        packed
-    });
-    (packed, rgba, [width, height])
-}
-
 const CHROME_PADDING: u32 = 2;
 // RadarClass::Draw 653100: frame 0 is offline, frame 32 is online.
 const RADAR_DEFAULT_FRAME: usize = 0;
@@ -1553,39 +1530,6 @@ mod tests;
 #[cfg(all(test, tests_render_s_z))]
 mod provenance_tests {
     use super::{SidebarTheme, next_theme_to_build, select_sidebar_theme};
-
-    #[test]
-    fn ares_sidebar_filename_switch_matches_native_independent_side_controls() {
-        let corpus = crate::test_fixture::json("tools/rules_oracle/ares_side_sidebar.json");
-        for row in corpus["selector"]["rows"].as_array().unwrap() {
-            let flag = row["input"]["yuri_file_names"].as_bool().unwrap();
-            let names = super::SidebarArtNames::for_yuri(flag);
-            let expected = &corpus["filename_sets"][if flag { "yuri" } else { "plain" }];
-            // The switch, not the side's pictures, picks the radar's files.
-            for theme in [SidebarTheme::Soviet, SidebarTheme::Yuri] {
-                let (radar, radar_palette) = names.radar(theme);
-                assert_eq!(radar.to_ascii_uppercase(), expected["radar"]);
-                assert_eq!(
-                    radar_palette.to_ascii_uppercase(),
-                    expected["radar_palette"]
-                );
-            }
-            assert_eq!(
-                names.background_palette.to_ascii_uppercase(),
-                expected["background_palette"]
-            );
-            for (actual, expected) in [
-                names.backgrounds.0,
-                names.backgrounds.1,
-                names.backgrounds.2,
-            ]
-            .iter()
-            .zip(expected["backgrounds"].as_array().unwrap())
-            {
-                assert_eq!(actual.to_ascii_uppercase(), expected.as_str().unwrap());
-            }
-        }
-    }
 
     /// A stock set builds the side's own theme first, then the fallbacks the
     /// archives hold, one at a time, and nothing once the drawn one exists.

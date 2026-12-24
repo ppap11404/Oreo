@@ -1,5 +1,8 @@
 # Chosen-map production observation
 
+References to original executable comparisons below refer to the historical
+checks at revision `e9623362f6`. These checks have been retired.
+
 `python -m tools.map_observation` launches the normal production loader through
 `--tactical-capture map-observe-v1`, advances the requested exact simulation steps,
 and retains a hidden-window GPU readback. This is a production observation, not a
@@ -330,7 +333,7 @@ Building rows contain `null`. Fixed-point and floating-point bits are named
 explicitly; they are not silently converted to native values. `false` or an
 absent field adds no actor fields, preserving historical observations. Version1
 rejects the option, even when false; present null/nonboolean values are invalid.
-The [procedural drawing comparisons](procedural_drawing_oracle/README.md)
+The procedural drawing comparisons
 bind these observations to separately executed native readers/getters and retain
 an observer-off replay proving unchanged frame bytes and gameplay boundaries.
 
@@ -699,7 +702,7 @@ python tools/render_depth_fixture.py target/move-voice.map --move-order-voice mu
 Copy the profile and use the map's absolute path. The `stock` variant retains
 all retail type values. `multiple`, `unknown-first` and `unknown-only` override
 only `VoiceMove` with inputs executed by the native
-[movement-voice comparison](spatial_oracle/move_order_voice.json); geometry,
+movement-voice comparison; geometry,
 health and weapons stay identical. Inspect the committed acknowledgement,
 queued/head voice actions, physical sample/finite PCM and event/channel
 retirement. Loading and service can advance Main before the order, so a launch
@@ -856,20 +859,20 @@ nonnull dispatch to the existing one-sample command-bar receipt (normally seven
 total, or five for a locked refusal). Legacy command receipts retain their exact
 schema and require no Thumb observations.
 
-The Area Guard [standing discovery](input_oracle/profiles/area-guard-standing-discovery.json)
-and [combat discovery](input_oracle/profiles/area-guard-combat-discovery.json)
+The Area Guard standing discovery
+and combat discovery
 profiles load authored object placements on unchanged terrain with retail MTNK
 and E1 types. Materialize `selected_map_file` as an absolute path before capture;
 relative names resolve under the retail directory. Inspect L0 actor IDs before
-reusing the [literal G](input_oracle/profiles/area-guard-key.json),
-[command-bar Guard](input_oracle/profiles/area-guard-bar.json), or
-[mixed tank/GI selection](input_oracle/profiles/area-guard-mixed.json) profiles.
+reusing the literal G,
+command-bar Guard, or
+mixed tank/GI selection profiles.
 They use ordinary Select followed by the actual input route, observe tagged
 queued orders and actor retask state, and retain CommandBar SFX PCM. The mixed
 key profile also exposes the existing Main cursor; unit order voices use the
 separate voice queue and are outside this PCM observer. Native ordered voice
 requests and list draws require the separate executed input comparison.
-The [in-range retask profile](input_oracle/profiles/area-guard-retask.json) places
+The in-range retask profile places
 the enemy four cells away, requests G, later presses S, then clicks empty ground
 at cell `(38,55)`. The literal pixel `(46,359)` comes from the current cell-center
 projection, flat authored terrain and the discovered camera `(-556,1066)` at
@@ -877,24 +880,24 @@ zoom 1. Check the actual queued Move destination and camera in each run before
 using the retask observation. Its 110-step window observes attack and explicit
 retask; it does not certify target destruction, pursuit or return-to-post timing.
 
-The [idle SQD profiles](spatial_oracle/fv_cell_attack/profiles/README.md) use an
+The idle SQD profiles use an
 authored water map with unchanged retail types. A separate ignored real-device
 SfxPlayer test exercises release/detach/hard-stop consumers; ordinary Stop on a
 stationary SQD does not manufacture an idle-lapse trigger.
 
-The [projectile trailer discovery profile](projectile_oracle/profiles/projectile-trailer-discovery.json)
+The projectile trailer discovery profile
 loads an authored water scene with unchanged retail SUB and LCRF rules. Use it
 to confirm stable actor IDs before the ordinary `Attack` in the
-[trajectory profile](projectile_oracle/profiles/projectile-trailer.json).
+trajectory profile.
 Copy these profiles to scratch and replace `launch.selected_map_file` with the
 absolute path of the tracked
-[`projectile-trailer.mpr`](projectile_oracle/profiles/projectile-trailer.mpr)
+`projectile-trailer.mpr`
 in the checkout before running the capture command. Relative map names resolve
 under the retail directory, not the capture checkout.
-The [flight profile](projectile_oracle/profiles/projectile-trailer-flight.json)
+The flight profile
 records the first 40 steps, with a GPU readback of surviving bubbles after
 impact. The longer trajectory profile follows their final cleanup.
-Its [observer-off control](projectile_oracle/profiles/projectile-trailer-flight-no-effects.json)
+Its observer-off control
 omits only the effect fields, allowing final state and GPU bytes to be compared.
 The trajectory and flight profiles follow the production `SubTorpedo` path and
 filter `BBBLELRG`; neither injects a projectile or animation. Their endpoints bound a first-shot experiment;
@@ -1078,7 +1081,7 @@ SHA-256 is
 `e503a82b7e63b1cb4c654f644a6359e41d606ed0c4708870efecea5039b1b43d`.
 These are Rust production observations. Bounded original Door, Unload and Unit
 comparisons are documented by the existing
-[Unit Unlimbo evidence owner](spatial_oracle/anytown_damage/unit_unlimbo.md);
+Unit Unlimbo evidence owner;
 this profile does not establish native whole-object clock or pixel equivalence.
 
 The [Spy Satellite audio profile](map_observation.spy-sat-audio.example.json)
@@ -1088,13 +1091,13 @@ aggregate and map owners; the later scene also allows combat loss. It watches
 `SpyUplinkOn`/`SpyUplinkOff` through registered centered playback and natural
 retirement. The sealed cursor stays over a sidebar gadget so whole-map reveal
 does not change its feedback. Native component boundaries and excluded map
-callbacks are documented by the [SpySat evidence owner](input_oracle/spy_sat_audio.md).
+callbacks are documented by the SpySat evidence owner.
 
 The [CLEG Cell destination profile](map_observation.cleg-cell-destination.example.json)
 uses the same retail start, builds America's AMRADR and a Battle Lab, then produces
 CLEG 1635. Two ordinary Cell orders share step 9500, with the second replacing the
 first before Process. The optional type filter keeps its 10000-step capture within
-the fixed sample budget. The [destination evidence owner](spatial_oracle/infantry_teleport_destination.md#production-integration-and-validation)
+the fixed sample budget. The destination evidence owner
 records the observed arrival, NavCom cleanup, Guard return and GPU/input identities.
 
 A new wrapper v8 bundle contains sealed `profile.json`, `config.toml` and
@@ -1206,7 +1209,7 @@ be visible; scroll controls must be enabled. Each receipt records the target's
 resolved coordinates and before/after views. Commands created by a cameo click
 still use the ordinary synchronized command scheduler. This observes Rust
 production integration; native ordering comparisons are owned by the
-[sidebar oracle](sidebar_oracle/cameo_order.md), with their separate bounds.
+sidebar oracle, with their separate bounds.
 
 ## Literal mouse buttons
 
@@ -1441,7 +1444,7 @@ using the existing synchronized command scheduler.
 Numeric handles are tied to that launch and should be rechecked after population
 changes. This observes production behavior; it does not certify native combat,
 scheduler, RNG or rendering parity. See the [mission ownership notes](../src/sim/miner/README.md)
-and [original executable packet](spatial_oracle/harvest_attack_return.md).
+and original executable packet.
 
 ## Unloading miner and parked aircraft bodies
 
@@ -1557,7 +1560,7 @@ The fixture's resident atlas grows from 5,568 to 8,832 sprites and from
 models. Bodies and shadows remain shared. These are measured atlas resources,
 not whole-process GPU memory or a 20,000-unit performance result.
 
-The [native component comparison](spatial_oracle/ifv_turret_switching.md) covers
+The native component comparison covers
 rules, selection, cargo-head reset, draw/load decisions and shared charge-index
 arithmetic. Rust passenger regressions additionally cover Guardian GI, failed
 exit, save/load and selected-weapon firing. Existing Temporal gunner reload
@@ -1613,9 +1616,9 @@ The fixture's resident atlas grows from 2,304 to 2,400 sprites and from
 parts; the resident and last-build sprite counts stay at 2,400 throughout these
 captures. These measurements exclude other caches and driver allocations.
 
-The [building comparison](voxel_oracle/building_barrel.md) executes original
+The building comparison executes original
 loader and draw instructions and the stock guns' rasters; the
-[recoil comparison](voxel_oracle/recoil.md) executes readers, firing gates and
+recoil comparison executes readers, firing gates and
 complete update histories. These bounded component comparisons and production
 captures do not establish native pixel parity. Native cache-pool lifetime, custom
 barrel overrides, upgrade-provided turrets and EMP cannon missions remain separate
@@ -1651,7 +1654,7 @@ copy from the tracked map gives the same BGRA bytes
 same actor rows at every step; its state hash differs from frame 0 on, because
 the hash covers the map path.
 
-[`rocket_oracle/draw_matrix.py`](rocket_oracle/draw_matrix.py) executes the
+`rocket_oracle/draw_matrix.py` executes the
 original Draw_Matrix and camera product; rasterization is the existing native
 port. These captures are production observations, not native pixel parity.
 
@@ -1869,8 +1872,8 @@ their rockets destroying it at 6259, and then its NACNST from 6262, the HTK shel
 in between.
 
 These are Rust production observations. The V3's native comparisons are
-`tools/rocket_oracle`'s (flight, spawn manager, kamikaze tracker); the team's are
-`tools/ai_team_oracle.py`'s. No whole-run timing or pixel equivalence with gamemd is
+`e9623362f6:tools/rocket_oracle`'s (flight, spawn manager, kamikaze tracker); the team's are
+`e9623362f6:tools/ai_team_oracle.py`'s. No whole-run timing or pixel equivalence with gamemd is
 claimed.
 
 ## Computer Dreadnought bombard observation
@@ -2111,10 +2114,10 @@ the forward/reverse frames change, each by 1,561 pixels inside the chopper's
 bounds. Both candidates and the baseline remain in the local evidence archive.
 These are production observations; no gamemd raster comparison is claimed.
 
-The [native evidence](spatial_oracle/unit_simple_deploy.md) covers the original
+The native evidence covers the original
 transition and Stage bodies, Jumpjet handler branches, deployment admission,
 body selection and selected-HVA frame arithmetic. Its
-[fixture limits](spatial_oracle/unit_simple_deploy.meta.json) describe supplied
+fixture limits describe supplied
 callbacks and the component timeline; they do not establish a full native flight
 or world scheduler. Aircraft shadows, type-specific custom palettes,
 viewer-dependent disguise palette selection, the forced Magnetron source and
@@ -2165,7 +2168,7 @@ env -u RA2_DIR python -m tools.map_observation \
 The observation can show cargo draining alongside the actual House payout,
 contact release and resumed harvesting. It is production integration evidence;
 native scheduler, movement, audio and pixels require separate comparisons. Native
-coverage is recorded in [`spatial_oracle/refinery_dock.md`](spatial_oracle/refinery_dock.md).
+coverage is recorded in `spatial_oracle/refinery_dock.md`.
 
 The refinery validation receipt (`tools/spatial_oracle/refinery_dock.validation.json`, in git at 1b1a8b43e)
 records two observed deposits at steps 3778 and 5670, release and Harvest at
@@ -2193,7 +2196,7 @@ by 6900. Final cash is 160, spent credits 5990 and harvested credits 0.
 
 The capture and offline validator both returned `VALID`, retaining 99,286
 samples and 63,016,494 run-receipt bytes.
-[The native comparisons and coverage report](spatial_oracle/building_repair.depot_service.validation.md)
+The native comparisons and coverage report
 separately establish the service arithmetic, timers, radio/arrival and animation
 dependencies. These measured runtime IDs/timings are Rust integration evidence;
 they are not native whole-match or pixel goldens. Reconfirm IDs before adapting
@@ -2222,7 +2225,7 @@ shared goals alone therefore do not establish a queue bug.
 
 Both profiles advance8,500 ordinary frames through the production retail loader.
 Numeric handles belong to this saved roster/seed; rediscover them for changed
-inputs. [Original executable comparisons](spatial_oracle/building_repair.depot_waiters.md)
+inputs. Original executable comparisons
 separately reproduce marked-cell admission, parking, nearby ally stop and
 foundation refusal. They do not certify the full native crowded travel path.
 
@@ -2238,7 +2241,7 @@ profile does not create ore, alter queues or provide gameplay results. The final
 integrated release run witnessed 16 new ore cells at density 3. This is a
 production integration observation, not a gamemd gameplay/pixel comparison.
 Original executable queue/RNG/Mark comparisons and the final run identities are
-in [`spatial_oracle/ore_queue.md`](spatial_oracle/ore_queue.md) and its
+in `spatial_oracle/ore_queue.md` and its
 `validation receipt` (`tools/spatial_oracle/ore_queue.validation.json`, in git at 1b1a8b43e).
 
 ## Ordinary scheduled commands and actor trajectories
@@ -2262,7 +2265,7 @@ path reopening, attacker release and no refund. The audio recorder observes
 the ordinary SellBuilding player. This unsuspended tank route does not prove
 the distinct native Drive obstruction/Override prerequisite or native audio.
 
-The original-executable [wall component](spatial_oracle/anytown_damage/navigation.md)
+The original-executable wall component
 separately establishes three-stage AP damage, inline cardinal damage200,
 connectivity and removal. Its decoded Overlay construction inputs and
 independent RNG entry seeds are explicit component boundaries. The paid
@@ -2294,7 +2297,7 @@ object has null frame/active. These are immutable reads of the live owners;
 they do not inject ore or advance an animation. The validator accepts old rows
 without these fields and requires both fields together on new rows. Native
 cadence and admission comparisons are recorded in
-[`spatial_oracle/tibtre.md`](spatial_oracle/tibtre.md).
+`spatial_oracle/tibtre.md`.
 
 Profile v1 remains accepted and retains its original JSON projection. It cannot
 declare the following extension fields, even as empty arrays. Profile v2 adds
@@ -2689,8 +2692,8 @@ roster and tile sizes without constructing an atlas. The unused
 `bridge-oracle-compare` binary was also retired: its trace schema had no repository
 producer, and its five bin-only tests covered that abandoned comparison schema,
 not active bridge behavior. Current native bridge comparison owners remain in
-[`anytown_damage`](spatial_oracle/anytown_damage/README.md) and
-[`shrapnel_damage`](spatial_oracle/shrapnel_damage/navigation.md); their native
+`anytown_damage` and
+`shrapnel_damage`; their native
 outputs and Rust regression witnesses are preserved.
 
 For a headless retail growth/no-op/fresh-pack comparison on a real GPU:
@@ -2778,4 +2781,3 @@ animated world-order cursor in the final frame. The profile records ordinary
 production and visible field cleanup. Its elapsed frames, object IDs and RNG
 are captured Rust inputs, rather than native mission goldens. Native source,
 Cell lighting and TMP comparisons live with the radiation oracle and tests.
-

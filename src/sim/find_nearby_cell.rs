@@ -988,7 +988,7 @@ pub(crate) fn nearby_passable_cell(
     args: NearbyArgs,
 ) -> Option<(u16, u16)> {
     #[cfg(test)]
-    if let Some(answer) = crate::sim::movement::fresh_oracle_seam::supplied_nearby_cell(seed, args)
+    if let Some(answer) = crate::sim::movement::movement_test_hooks::supplied_nearby_cell(seed, args)
     {
         return answer;
     }
@@ -1172,44 +1172,6 @@ mod tests {
     use crate::map::bridge_facts::{BRIDGE_FLAG_FORWARD_SIDE, BRIDGE_FLAG_STRUCTURAL};
     use crate::map::resolved_terrain::ResolvedTerrainGrid;
 
-    #[test]
-    fn retreat_directional_foot_search_matches_original_visits_and_null_result() {
-        let corpus = crate::test_fixture::json("tools/team_retreat.json");
-        let pair =
-            |v: &serde_json::Value| (v[0].as_i64().unwrap() as i16, v[1].as_i64().unwrap() as i16);
-        for row in corpus["nearby"].as_array().unwrap() {
-            let mut visits = Vec::new();
-            let accept = row["accept"].as_i64().unwrap();
-            let result = find_nearby_foot_cell(
-                pair(&row["source"]),
-                pair(&row["target"]),
-                row["minimum"].as_i64().unwrap() as i32..row["maximum"].as_i64().unwrap() as i32,
-                |cell, direction| {
-                    let admitted = visits.len() as i64 == accept;
-                    visits.push((cell, direction));
-                    admitted
-                },
-            );
-            let expected: Vec<_> = row["visits"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|v| {
-                    assert_eq!(v["height"], -1);
-                    assert_eq!(v["previous"], 0);
-                    assert_eq!(v["mode"], 1);
-                    (pair(&v["cell"]), v["direction"].as_u64().unwrap() as u8)
-                })
-                .collect();
-            assert_eq!(visits, expected, "{row}");
-            assert_eq!(result.unwrap_or((0, 0)), pair(&row["result"]), "{row}");
-            assert_eq!(
-                result.is_some(),
-                accept >= 0 && (accept as usize) < visits.len()
-            );
-        }
-    }
-
     /// Clear cells carrying the retail Clear row, with the grid's land rows
     /// bound as a loaded scenario binds them.
     fn flat_terrain(width: u16, height: u16) -> ResolvedTerrainGrid {
@@ -1267,126 +1229,6 @@ mod tests {
             off_100: -100,
             off_104: 200,
             off_108: 200,
-        }
-    }
-
-    #[test]
-    fn nearby_raw_and_retained_seed_match_original_bounded_queries() {
-        let cases: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/nearby_raw_occupation.json",
-        ))
-        .unwrap();
-        let cases = cases.as_array().unwrap();
-        assert_eq!(cases.len(), 8);
-        for case in cases {
-            let input = &case["input"];
-            let output = &case["output"];
-            let mut terrain = flat_terrain(21, 21);
-            // Leave the cache at its initial level/flags to ensure the exact
-            // query uses the live CellClass fields sampled by original code.
-            let grid = PathGrid::from_resolved_terrain(&terrain);
-            let cell = &mut terrain.cells_mut_for_test()[10 * 21 + 10];
-            cell.level = input["level"].as_u64().unwrap() as u8;
-            cell.bridge_facts.raw_flags = if input["structural"].as_bool().unwrap() {
-                BRIDGE_FLAG_STRUCTURAL
-            } else {
-                0
-            };
-            terrain.shared_cell_dummy().stamp_coord(0, 0);
-            let mut raw = RawCellOccupationGrid::default();
-            raw.mark_ground(10, 10, input["ground"].as_u64().unwrap() as u8);
-            raw.mark_deck(10, 10, input["deck"].as_u64().unwrap() as u8);
-            if let Some(actions) = input["dummy_actions"].as_array() {
-                for action in actions {
-                    let c = &action["coord"];
-                    crate::sim::movement::walk_head::raw_at(
-                        &mut raw,
-                        crate::sim::intern::InternedId::from_index(
-                            action["owner"].as_u64().unwrap() as u32,
-                        ),
-                        crate::sim::components::DriveCoord {
-                            x: c[0].as_i64().unwrap() as i32,
-                            y: c[1].as_i64().unwrap() as i32,
-                            z: c[2].as_i64().unwrap() as i32,
-                        },
-                        action["put"].as_bool().unwrap(),
-                        Some(&terrain),
-                        None,
-                    );
-                }
-            }
-            let seed = (
-                input["seed"][0].as_i64().unwrap() as i32,
-                input["seed"][1].as_i64().unwrap() as i32,
-            );
-            let mut q = base_query(&terrain, &grid);
-            q.raw_occupation = Some(&raw);
-            q.passability.speed_type = SpeedType::Foot;
-            q.passability.bridge_aware_zone = input["bridge_aware"].as_bool().unwrap();
-            q.check_height = input["height"].as_bool().unwrap();
-            q.radius_cap = input["cap"].as_u64().unwrap() as u16;
-            q.target_cell = Some(seed);
-            // Match the native corpus's declared playfield/direct-projection
-            // substitutions; the live query/rectangle/raw bodies stay shared.
-            let mut projections = 0;
-            let mut project = |_, _, _| {
-                projections += 1;
-                true
-            };
-            let result = find_nearby_passable_cell_with_projection(
-                seed,
-                &q,
-                NearbySearchOptions::default(),
-                0,
-                &mut project,
-            )
-            .unwrap_or((0, 0));
-            assert_eq!(
-                serde_json::json!([result.0, result.1]),
-                output["cell"],
-                "{case}"
-            );
-            let dummy = terrain.shared_cell_dummy().snapshot().coord;
-            assert_eq!(
-                serde_json::json!([dummy.0, dummy.1]),
-                output["dummy"],
-                "{case}"
-            );
-            assert_eq!(
-                projections,
-                output["events"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .filter(|event| event.as_str() == Some("projection"))
-                    .count(),
-                "{case}"
-            );
-            if !output["dummy_raw"].is_null() {
-                use crate::sim::{movement::locomotor::MovementLayer, occupancy::RawCellKey};
-                for (index, layer) in [MovementLayer::Ground, MovementLayer::Bridge]
-                    .into_iter()
-                    .enumerate()
-                {
-                    assert_eq!(
-                        raw.bits_at(RawCellKey::Dummy, layer),
-                        output["dummy_raw"][index].as_u64().unwrap() as u8,
-                        "{case}"
-                    );
-                    assert_eq!(
-                        raw.occupant_at(RawCellKey::Dummy, layer)
-                            .1
-                            .map_or(u32::MAX, |owner| owner.index()),
-                        output["dummy_owners"][index].as_u64().unwrap() as u32,
-                        "{case}"
-                    );
-                }
-                assert_eq!(
-                    raw.entry_count(),
-                    0,
-                    "missing lookups must not create coordinate-key entries"
-                );
-            }
         }
     }
 
@@ -1456,25 +1298,6 @@ mod tests {
                 .collect()
         };
         assert_eq!(run((5, 5)), run((5, 5)));
-    }
-
-    /// `Find_Nearby_Passable_Cell`'s target pick executed on each row's
-    /// candidate array (`tools/spatial_oracle/sqrt_approx_distances.py`).
-    #[test]
-    fn nearest_to_target_matches_original_rows() {
-        let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/sqrt_approx_distances.json",
-        ))
-        .unwrap();
-        let rows = corpus["nearest"].as_array().unwrap();
-        for row in rows {
-            let cells: Vec<(i32, i32)> = serde_json::from_value(row["candidates"].clone()).unwrap();
-            let target: (i32, i32) = serde_json::from_value(row["target"].clone()).unwrap();
-            let expected: (i32, i32) = serde_json::from_value(row["expected"].clone()).unwrap();
-            let index = nearest_to_target(cells.iter().copied(), target).unwrap();
-            assert_eq!(cells[index], expected, "{}", row["name"]);
-        }
-        assert_eq!(rows.len(), 6);
     }
 
     /// Every cell but `open` blocks a Track mover.

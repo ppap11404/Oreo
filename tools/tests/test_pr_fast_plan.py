@@ -270,7 +270,7 @@ class TestPrFastPlan(unittest.TestCase):
     def test_real_repo_path_included_test_files_resolve_to_declaring_group(self):
         plan = pr_fast_plan.plan_for_files(
             REPO_ROOT,
-            ['src/rules/infantry_pip_tests.rs', 'src/app/input/ground_command_native_tests.rs'],
+            ['src/rules/infantry_pip_tests.rs', 'src/app/input/local_owner_tests.rs'],
         )
         self.assertEqual(plan.core_groups, ('rules-o-z',))
         self.assertEqual(plan.client_groups, ('app-input-a-c',))

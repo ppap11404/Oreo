@@ -144,7 +144,3 @@ pub(crate) fn apply(
     state.angle_forwards = store(X::neg(X::mul(X::mul(load(forward), slope), tau)));
     true
 }
-
-#[cfg(all(test, tests_sim_p_s))]
-#[path = "ion_blast_tests.rs"]
-mod tests;

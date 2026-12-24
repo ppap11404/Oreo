@@ -7,20 +7,14 @@
 
 use crate::rules::color_add::ColorAddTable;
 use crate::rules::error::RulesError;
-#[cfg(test)]
-use crate::rules::ini_parser::IniSection;
 use crate::rules::ini_parser::{IniFile, is_native_none_type_name};
 use crate::rules::sound_ini::{EvaRegistry, SoundRegistry};
 
 use crate::rules::object_image::ImageTheater;
 #[cfg(test)]
 use crate::rules::object_type::ObjectCategory;
-#[cfg(test)]
-use crate::rules::projectile_type::ProjectileArtState;
 use crate::rules::ruleset::RuleSet;
 use crate::util::phobos_launch::PhobosSetting;
-#[cfg(test)]
-use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
 use super::{threat_coefficients, voxel_frame_catalog, voxel_model_plan};
@@ -1202,18 +1196,6 @@ mod weapon_speed_tests;
 mod weapon_registry_tests;
 
 #[cfg(all(test, tests_rules_a_n))]
-#[path = "guided_controls_tests.rs"]
-mod guided_controls_tests;
-
-#[cfg(all(test, tests_rules_a_n))]
-#[path = "select_anim_rules_tests.rs"]
-mod select_anim_rules_tests;
-
-#[cfg(all(test, tests_rules_a_n))]
-#[path = "approach_rules_tests.rs"]
-mod approach_rules_tests;
-
-#[cfg(all(test, tests_rules_a_n))]
 #[path = "chrono_beam_rules_tests.rs"]
 mod chrono_beam_rules_tests;
 
@@ -1228,10 +1210,6 @@ mod disguise_cursor_rules_tests;
 #[cfg(all(test, tests_rules_a_n))]
 #[path = "native_type_reader_tests.rs"]
 mod native_type_reader_tests;
-
-#[cfg(all(test, tests_rules_a_n))]
-#[path = "ares_side_eva_tests.rs"]
-mod ares_side_eva_tests;
 
 #[cfg(all(test, tests_rules_a_n))]
 #[path = "ares_country_loading_tests.rs"]

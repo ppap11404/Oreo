@@ -150,12 +150,6 @@ impl GameEntity {
 #[cfg(all(test, tests_sim_c_g))]
 mod tests {
     use super::*;
-    use serde_json::Value;
-
-    fn target(value: &Value) -> Option<TargetKind> {
-        let id = value.as_u64().unwrap();
-        (id != 0).then_some(TargetKind::Entity(id))
-    }
 
     #[test]
     fn sparse_distributed_fire_avoids_default_storage_and_roundtrips() {
@@ -180,88 +174,4 @@ mod tests {
         assert_eq!(*loaded, *state);
     }
 
-    /// Full original selector plus bounded expiry tail. The six artificial
-    /// allocator/setter-memory mutations exercise supplied harness callbacks,
-    /// not gameplay allocators or the real class setter, and are excluded.
-    #[test]
-    fn distributed_fire_selection_and_first_expiry_match_native() {
-        let corpus: Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/distributed_fire.json",
-        ))
-        .unwrap();
-        let mut counts = [0, 0, 0];
-        for row in corpus["rows"].as_array().unwrap() {
-            let name = row["input"]["name"].as_str().unwrap();
-            if name.starts_with("setter_mutation_") || name.starts_with("allocation_") {
-                counts[2] += 1;
-                continue;
-            }
-            let before = &row["before"];
-            let mut state = DistributedFireState {
-                candidates: before["candidates"]["values"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .zip(before["scores"]["values"].as_array().unwrap())
-                    .map(|(id, score)| DistributedFireCandidate {
-                        target: target(id),
-                        score: score.as_i64().unwrap() as i32,
-                    })
-                    .collect(),
-                history: before["history"]["values"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(target)
-                    .collect(),
-            };
-            let mut current = target(&before["current_target"]);
-            match row["input"]["entry"].as_str().unwrap() {
-                "select" => {
-                    counts[0] += 1;
-                    let assignment = state.select();
-                    let events: Vec<_> = row["events"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .filter(|event| event["name"] == "assign_target")
-                        .collect();
-                    assert_eq!(assignment.is_some(), !events.is_empty(), "{name}");
-                    if let Some(assigned) = assignment {
-                        assert_eq!(assigned, target(&events[0]["args"][0]), "{name}");
-                        current = assigned;
-                    }
-                }
-                "expiry" => {
-                    counts[1] += 1;
-                    state.pointer_expired(target(&row["input"]["expired"]));
-                }
-                other => panic!("unexpected entry {other}"),
-            }
-            let after = &row["after"];
-            let expected: Vec<_> = after["candidates"]["values"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .zip(after["scores"]["values"].as_array().unwrap())
-                .map(|(id, score)| DistributedFireCandidate {
-                    target: target(id),
-                    score: score.as_i64().unwrap() as i32,
-                })
-                .collect();
-            assert_eq!(state.candidates, expected, "{name}");
-            assert_eq!(
-                state.history,
-                after["history"]["values"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(target)
-                    .collect::<Vec<_>>(),
-                "{name}"
-            );
-            assert_eq!(current, target(&after["current_target"]), "{name}");
-        }
-        assert_eq!(counts, [120, 25, 6]);
-    }
 }

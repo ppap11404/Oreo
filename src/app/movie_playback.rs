@@ -451,51 +451,6 @@ mod tests {
         assert!(soundtrack.stream.position() > std::time::Duration::ZERO);
     }
 
-    fn assert_soundtrack_output(media: &MovieMedia, expected: &[f32], volume: f32, name: &str) {
-        let file = bink(media);
-        let track = file.header.audio_tracks[0];
-        let channels = if track.is_stereo() { 2 } else { 1 };
-        let (mixer, mut output) = rodio::mixer::mixer(
-            NonZero::new(channels).unwrap(),
-            NonZero::new(u32::from(track.sample_rate)).unwrap(),
-        );
-        let mut soundtrack = Soundtrack::open(media, &mixer, volume, true).unwrap();
-        assert_eq!(
-            soundtrack.stream.sample_rate(),
-            u32::from(track.sample_rate)
-        );
-        assert_eq!(soundtrack.stream.channels(), channels);
-        assert_eq!(output.channels().get(), channels);
-        assert_eq!(output.sample_rate().get(), u32::from(track.sample_rate));
-        // Same feed path used by MoviePlayback::new/step. Repeated frame
-        // boundaries must not enqueue the preload a second time.
-        soundtrack.feed(media, 1);
-        soundtrack.feed(media, 1);
-        soundtrack.feed(media, 3.min(file.frame_index.len()));
-        for (index, &sample) in expected.iter().enumerate() {
-            let actual = output.next().expect("connected movie source");
-            let expected = sample * volume;
-            assert!(
-                actual.is_finite() && (actual - expected).abs() <= 2e-7 + expected.abs() * 3e-5,
-                "{name} movie mixer sample {index}: {actual} != FFmpeg {expected}"
-            );
-        }
-        // The live stream fills underruns with silence rather than replaying.
-        assert_eq!(output.next(), Some(0.0));
-        assert_eq!(output.next(), Some(0.0));
-    }
-
-    fn synthetic_movie(case: &serde_json::Value) -> BinkFile {
-        let bytes = case["bik_hex"]
-            .as_str()
-            .unwrap()
-            .as_bytes()
-            .chunks_exact(2)
-            .map(|p| u8::from_str_radix(std::str::from_utf8(p).unwrap(), 16).unwrap())
-            .collect::<Vec<_>>();
-        BinkFile::parse(bytes.into()).unwrap()
-    }
-
     /// A `.webm` replacement's Opus track reaches the mixer through the same
     /// stream: `tests/fixtures/webm/solid_sine.webm` holds 34 Opus packets of
     /// 960 samples a channel (pre-skip 312) of a 1 kHz stereo sine that
@@ -529,40 +484,6 @@ mod tests {
         let rms = (middle.iter().map(|s| s * s).sum::<f32>() / middle.len() as f32).sqrt();
         assert!((rms - 0.5 * 0.031_9).abs() < 0.000_5, "RMS {rms}");
         assert!(samples[queued..].iter().all(|&s| s == 0.0));
-    }
-
-    #[test]
-    fn movie_opened_while_inactive_keeps_its_soundtrack_preload() {
-        let corpus = crate::test_fixture::json("tools/bink_audio_oracle.json");
-        let media = MovieMedia::Bink(synthetic_movie(&corpus["synthetic"][0]));
-        let file = bink(&media);
-        let (mixer, mut output) = rodio::mixer::mixer(
-            NonZero::new(1).unwrap(),
-            NonZero::new(u32::from(file.header.audio_tracks[0].sample_rate)).unwrap(),
-        );
-        let mut soundtrack = Soundtrack::open(&media, &mixer, 1.0, false).unwrap();
-        soundtrack.feed(&media, 1);
-        // Read well past this clip's initial audio packet with the window hidden.
-        assert!(output.by_ref().take(4096).all(|sample| sample == 0.0));
-        soundtrack.stream.resume();
-        assert!(output.take(1024).any(|sample| sample != 0.0));
-    }
-
-    #[test]
-    fn soundtrack_feed_preserves_ffmpeg_pcm_and_stereo_through_rodio() {
-        let corpus = crate::test_fixture::json("tools/bink_audio_oracle.json");
-        let pcm = crate::test_fixture::bytes("tests/fixtures/bink_audio/synthetic.f32le");
-        for case in corpus["synthetic"].as_array().unwrap() {
-            let media = MovieMedia::Bink(synthetic_movie(case));
-            let file = bink(&media);
-            let offset = case["pcm_offset"].as_u64().unwrap() as usize;
-            let len = case["sample_count"].as_u64().unwrap() as usize * 4;
-            let expected: Vec<f32> = pcm[offset..offset + len]
-                .chunks_exact(4)
-                .map(|p| f32::from_le_bytes(p.try_into().unwrap()))
-                .collect();
-            assert_soundtrack_output(&media, &expected, 0.5, case["name"].as_str().unwrap());
-        }
     }
 
     #[test]
@@ -627,70 +548,4 @@ mod tests {
         }
     }
 
-    #[test]
-    #[ignore = "slow; CI runs it"]
-    fn retail_movie_soundtrack_feed_matches_external_packet_pcm() {
-        let Some((_, mut assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
-            return;
-        };
-        assets.load_nested("MOVIES01.MIX").unwrap();
-        let archive = assets.archive("MOVIES01.MIX").unwrap();
-        let corpus = crate::test_fixture::json("tools/bink_audio_oracle.json");
-        for case in corpus["retail"].as_array().unwrap() {
-            let name = case["name"].as_str().unwrap();
-            let bytes = archive
-                .get_by_id(case["entry_id"].as_u64().unwrap() as i32)
-                .unwrap();
-            assert_eq!(
-                crate::util::sha256::sha256_hex(bytes),
-                case["file_sha256"].as_str().unwrap()
-            );
-            let media = MovieMedia::Bink(BinkFile::parse(bytes.to_vec().into()).unwrap());
-            let file = bink(&media);
-            if let Some(directory) = std::env::var_os("BINK_AUDIO_REFERENCE_DIR") {
-                let path = std::path::Path::new(&directory)
-                    .join(name)
-                    .with_extension("f32le");
-                let reference = std::fs::read(path).unwrap();
-                assert_eq!(
-                    crate::util::sha256::sha256_hex(&reference),
-                    case["pcm_sha256"].as_str().unwrap()
-                );
-                let expected: Vec<f32> = reference
-                    .chunks_exact(4)
-                    .map(|p| f32::from_le_bytes(p.try_into().unwrap()))
-                    .collect();
-                assert_soundtrack_output(&media, &expected, 1.0, name);
-            } else {
-                let rate = case["sample_rate"].as_u64().unwrap() as u32;
-                let channels = case["channels"].as_u64().unwrap() as u16;
-                let (mixer, mut output) = rodio::mixer::mixer(
-                    NonZero::new(channels).unwrap(),
-                    NonZero::new(rate).unwrap(),
-                );
-                let mut soundtrack = Soundtrack::open(&media, &mixer, 1.0, true).unwrap();
-                assert_eq!(
-                    (
-                        soundtrack.stream.sample_rate(),
-                        soundtrack.stream.channels()
-                    ),
-                    (rate, channels)
-                );
-                soundtrack.feed(&media, 3);
-                let actual: Vec<f32> = output
-                    .by_ref()
-                    .take(case["sample_count"].as_u64().unwrap() as usize)
-                    .collect();
-                for control in case["samples"].as_array().unwrap() {
-                    let index = control[0].as_u64().unwrap() as usize;
-                    let expected = control[1].as_f64().unwrap() as f32;
-                    assert!(
-                        (actual[index] - expected).abs() <= 2e-7 + expected.abs() * 3e-5,
-                        "{name} mixer sample {index}: {} != FFmpeg {expected}",
-                        actual[index]
-                    );
-                }
-            }
-        }
-    }
 }

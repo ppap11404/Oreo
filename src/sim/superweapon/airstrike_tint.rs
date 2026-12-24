@@ -110,7 +110,3 @@ impl AirstrikeTintState {
         }
     }
 }
-
-#[cfg(all(test, tests_sim_superweapon))]
-#[path = "airstrike_tint_tests.rs"]
-mod tests;

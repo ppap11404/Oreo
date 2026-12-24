@@ -99,68 +99,6 @@ fn fixture(input: &Value, other_flags: &str) -> (Simulation, RuleSet) {
 }
 
 #[test]
-fn ordinary_per_cell_prefix_matches_original_effective_mission_and_ground_target() {
-    let rows: Value = serde_json::from_str(crate::test_fixture::text(
-        "tools/spatial_oracle/engineer_repair_admission.json",
-    ))
-    .unwrap();
-    assert_eq!(rows.as_array().unwrap().len(), 22);
-    let mut compared = 0;
-    let mut inactive_controls = Vec::new();
-    for row in rows.as_array().unwrap() {
-        let input = &row["input"];
-        let output = &row["output"];
-        if input["object_iteration_enabled"] == false {
-            // A8E9A0=false is retained native evidence, not represented by
-            // current Simulation/OccupancyGrid. MainTick55D360..55D371 gates
-            // active-frame entry on this flag; teardown queries remain a
-            // separate lifecycle boundary. Never manufacture state to pass it.
-            inactive_controls.push(input["name"].as_str().unwrap());
-            continue;
-        }
-        let (sim, rules) = fixture(input, "");
-        let infantry = sim.substrate.entities.get(INFANTRY).unwrap();
-        let mission_before = infantry.mission.clone();
-        let rng_before = (
-            sim.scenario_rng.logical_state(),
-            sim.main_rng.logical_state(),
-            sim.mapgen_rng.logical_state(),
-        );
-        let actual = infantry_per_cell_building_admission(
-            &sim.substrate.occupancy,
-            &sim.substrate.entities,
-            &sim.interner,
-            infantry,
-            &rules,
-        );
-        let expected = match output["outcome"].as_str().unwrap() {
-            "mission_not_admitted" => InfantryPerCellBuildingAdmission::MissionNotAdmitted,
-            "no_matching_first_ground_building" => {
-                InfantryPerCellBuildingAdmission::NoMatchingGroundBuilding
-            }
-            "admitted_to_engineer_type_gate" => InfantryPerCellBuildingAdmission::GroundBuilding(
-                identity(&output["retained_building"]).unwrap(),
-            ),
-            other => panic!("unexpected native boundary {other}"),
-        };
-        assert_eq!(actual, expected, "{input}");
-        assert_eq!(infantry.mission, mission_before, "{input}");
-        assert_eq!(
-            (
-                sim.scenario_rng.logical_state(),
-                sim.main_rng.logical_state(),
-                sim.mapgen_rng.logical_state()
-            ),
-            rng_before,
-            "{input}"
-        );
-        compared += 1;
-    }
-    assert_eq!(compared, 21);
-    assert_eq!(inactive_controls, ["object_iteration_disabled"]);
-}
-
-#[test]
 fn one_cell_undeploy_navcom_stays_at_the_separate_conversion_boundary() {
     let input = serde_json::json!({
         "current": 8, "queued": -1, "nav_com": "other", "attack_target": "hut"

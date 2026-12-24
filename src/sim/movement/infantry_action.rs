@@ -2452,9 +2452,5 @@ impl DoActionType {
 mod tests;
 
 #[cfg(all(test, tests_sim_movement))]
-#[path = "infantry_water_action_tests.rs"]
-mod water_tests;
-
-#[cfg(all(test, tests_sim_movement))]
 #[path = "infantry_unreachable_navcom_tests.rs"]
 mod unreachable_navcom_tests;

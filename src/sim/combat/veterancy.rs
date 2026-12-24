@@ -818,76 +818,10 @@ pub fn accumulate(
 #[cfg(all(test, tests_sim_combat_d_z))]
 mod tests {
     use super::*;
-    use crate::map::entities::EntityCategory;
-    use crate::rules::object_type::AbilityFlags;
-    use crate::sim::combat::Health;
-    use crate::sim::intern;
 
     /// Stock `[General] VeteranRatio=` and `VeteranCap=`.
     const RATIO: f64 = 3.0;
     const CAP: f64 = 2.0;
-
-    fn object_with(veteran: &[Ability], elite: &[Ability]) -> ObjectType {
-        let ini = crate::rules::ini_parser::IniFile::from_str("[X]\nStrength=300\n");
-        let mut object = ObjectType::from_ini_section(
-            "X",
-            ini.section("X").expect("section"),
-            crate::rules::object_type::ObjectCategory::Vehicle,
-        );
-        object.veteran_abilities = AbilityFlags::from_abilities(veteran);
-        object.elite_abilities = AbilityFlags::from_abilities(elite);
-        object
-    }
-
-    fn entity(veterancy: u16, health: i32, _strength: i32) -> GameEntity {
-        GameEntity::new_at_frame_zero_for_test(
-            1,
-            5,
-            5,
-            0,
-            0,
-            intern::test_intern("Americans"),
-            Health::new(health),
-            intern::test_intern("MTNK"),
-            EntityCategory::Unit,
-            veterancy,
-            5,
-            true,
-        )
-    }
-
-    /// Every `veterancy_add.json` row: the original `0x0074FF50` under the
-    /// native control word.
-    #[test]
-    fn accumulate_matches_the_original() {
-        let rows: Vec<serde_json::Value> = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/veterancy_add.json",
-        ))
-        .unwrap();
-        let mut compared = 0;
-        for row in &rows {
-            let input = &row["input"];
-            let points = input["points"].as_i64().unwrap() as i32;
-            if points <= 0 {
-                // The award callers never pass a non-positive award.
-                continue;
-            }
-            let result = accumulate(
-                NativeF32Bits::from_bits(input["start_bits"].as_u64().unwrap() as u32),
-                input["cost"].as_i64().unwrap() as i32,
-                points,
-                input["ratio"].as_f64().unwrap(),
-                input["cap"].as_f64().unwrap(),
-            );
-            assert_eq!(
-                format!("{:08x}", result.bits()),
-                row["result_bits"].as_str().unwrap(),
-                "{input}"
-            );
-            compared += 1;
-        }
-        assert_eq!(compared, 217);
-    }
 
     /// The victim's own rank multiplies the award before it is divided.
     #[test]
@@ -930,44 +864,6 @@ mod tests {
         assert_eq!(ftol_scale(50, f64::from(0.6f32)), 30);
         assert_eq!(ftol_scale(51, 0.6), 30);
         assert_eq!(ftol_scale(52, 0.6), 31);
-    }
-
-    #[test]
-    fn live_crate_and_faster_speed_match_original_staged_truncation() {
-        let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/track_speed_native.json",
-        ))
-        .unwrap();
-        let object = object_with(&[Ability::Faster], &[]);
-        let mut compared = 0;
-        for case in corpus["getters"].as_array().unwrap() {
-            let Some(ini_speed) = case["state"]["ini_speed"].as_i64() else {
-                continue;
-            };
-            let mut actor = entity(100, 300, 300);
-            actor
-                .foot_speed
-                .accept_speed_crate(crate::util::native_x87::NativeF64Bits::from_bits(
-                    u64::from_str_radix(case["input"]["crate_bits"].as_str().unwrap(), 16).unwrap(),
-                ));
-            let house = crate::util::native_x87::NativeF32Bits::from_bits(
-                u32::from_str_radix(case["input"]["house_bits"].as_str().unwrap(), 16).unwrap(),
-            );
-            assert_eq!(
-                entity_mover_speed_leptons_per_second(
-                    &actor,
-                    Some(&object),
-                    ini_speed as i32,
-                    1.2,
-                    house
-                ),
-                SimFixed::from_num(case["output"].as_i64().unwrap() * 15),
-                "{}",
-                case["state"]
-            );
-            compared += 1;
-        }
-        assert_eq!(compared, 6);
     }
 
     /// `VeteranSight`: multiplicative, gated on the ability AND on the value

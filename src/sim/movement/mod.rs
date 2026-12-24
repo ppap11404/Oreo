@@ -66,13 +66,9 @@ pub(crate) use foot_path::foot_can_reach_navigation_cell;
 #[cfg(all(test, tests_sim_movement))]
 mod foot_path_window_tests;
 pub(crate) use drive_locomotion::drive_do_turn;
-#[cfg(test)] // shared by test groups
-pub(crate) mod approach_oracle_seam;
 pub(crate) use foot_path::Code2Chain;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use foot_path::FindPathResult;
-#[cfg(test)]
-pub(crate) use foot_path::FootPathOutcome;
 pub(crate) use foot_path::coord_cell;
 pub(crate) use track_fresh::{BlockingObject, ProcessMovementArgs};
 mod foot_range_stop;
@@ -97,22 +93,16 @@ pub(crate) mod movement_tick;
 mod nav_list;
 pub(crate) mod navcom;
 pub(crate) mod parallel_pass;
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) use navcom::set_walk_destination_coord;
 pub(crate) use navcom::{building_dock_cell, building_dock_coordinate, nav_target_coordinate};
 #[cfg(test)] // shared by test groups
-pub(crate) mod fresh_oracle_seam;
+pub(crate) mod movement_test_hooks;
 pub(crate) mod path_batch;
 pub use path_batch::PathBatchStats;
 mod path_markers;
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) use path_markers::fixture_path_replay;
 mod per_cell;
 pub(crate) use per_cell::PerCellReason;
 pub(crate) mod ready_producer;
 mod scatter;
-#[cfg(test)]
-pub(crate) use infantry_scatter::answered_process;
 pub(crate) use scatter::{DamageRetaliation, ScatterFlags};
 mod burrowing;
 #[cfg(all(test, tests_sim_movement))]
@@ -165,8 +155,6 @@ pub use facing_class::FacingClass;
 
 #[cfg(any(test, feature = "test-support"))]
 pub use drive_locomotion::{DriveLocomotionRuntime, ShipLocomotionRuntime};
-#[cfg(test)]
-pub(crate) use foot_speed::owner_current_speed_from_fraction;
 pub use foot_speed::owner_speed_bonus;
 pub use foot_speed::{SpeedRules, owner_current_speed};
 
@@ -186,8 +174,6 @@ pub(crate) use foot_approach::owns_foot_approach;
 pub(crate) use foot_coordinate::foot_current_coordinate;
 pub(crate) use foot_coordinate::foot_navigation_coordinate;
 pub(crate) use foot_coordinate::foot_should_be_on_bridge;
-#[cfg(test)]
-pub(crate) use foot_path::estimate_zone_cost;
 pub(crate) use foot_path::estimate_zone_cost_in_query;
 #[cfg(test)]
 pub(crate) use foot_path::find_path_goal_for_answer;
@@ -213,8 +199,6 @@ pub(crate) use scatter::receive_damage_scatter;
 pub(crate) use scatter::scatter_cell_objects;
 pub(crate) use scatter::scatter_target_cell_from;
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) use teleport_chrono::chrono_place;
-#[cfg(any(test, feature = "test-support"))]
 pub(crate) use teleport_chrono::chrono_update_position;
 pub(crate) use track_continuation::begin_track_end_continuation;
 pub(crate) use track_fresh::find_blocking_object;
@@ -227,8 +211,6 @@ pub(crate) use track_path::set_unit_null_destination;
 pub(crate) use track_path::unit_setter_receiver;
 pub(crate) use tunnel_process::tunnel_cell_allows_burrowing;
 pub(crate) use tunnel_process::tunnel_move_to;
-#[cfg(test)]
-pub(crate) use walk_host::finish_walk_navigation;
 pub(crate) use walk_host::run_walk_boundary;
 pub(crate) use walk_path::infantry_stop_driver;
 pub(crate) use walk_path::walk_stop_moving;
@@ -346,8 +328,6 @@ pub(crate) fn tick_movement_with_grid(
 
 #[cfg(all(test, tests_sim_movement))]
 mod balloon_hover_tests;
-#[cfg(all(test, any(tests_sim_movement, tests_sim_h_o, tests_sim_combat_a_c)))]
-pub(crate) mod bridge_layer_oracle_tests;
 #[cfg(all(test, tests_sim_movement))]
 mod ground_pose_tests;
 #[cfg(all(test, tests_sim_movement))]
@@ -357,9 +337,6 @@ mod movement_tests;
 
 #[cfg(all(test, tests_sim_movement))]
 mod foot_timer_migration_tests;
-
-#[cfg(all(test, tests_sim_movement))]
-mod drop_as_bomb_oracle_tests;
 
 #[cfg(all(test, tests_sim_movement))]
 mod paratrooper_crush_tests;

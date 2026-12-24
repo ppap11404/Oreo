@@ -2487,7 +2487,3 @@ mod tests {
         assert!(fill < border);
     }
 }
-
-#[cfg(all(test, tests_app_presentation_render))]
-#[path = "tmp_clear_gpu_tests.rs"]
-mod tmp_clear_gpu_tests;

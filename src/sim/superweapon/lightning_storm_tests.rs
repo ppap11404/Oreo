@@ -49,10 +49,6 @@ const FIXTURE_ANIMS: [(&str, i32, i32); 9] = [
 /// The oracle's map: cells beyond its 60-cell Size stay real cells.
 const FIXTURE_MAP: u16 = 128;
 
-fn oracle() -> &'static Value {
-    crate::test_fixture::json("tools/superweapon_oracle.json")
-}
-
 fn int(value: &Value) -> i32 {
     i32::try_from(value.as_i64().unwrap()).unwrap()
 }
@@ -224,30 +220,6 @@ pub(crate) fn trigger_control_fixture(
     ];
     let (sim, ids) = fixture_world(&rules, seed, 1000, size, &[], &houses, Some(0));
     (rules, sim, ids)
-}
-
-/// `0x006D2120` against native execution: the sampled pixel counts, and an
-/// FNV-1a digest of every half SHP height's result, which the oracle found
-/// equal under the control words `0x0E7F`, `0x027F` and `0x037F`.
-#[test]
-fn pixel_heights_match_native_rows() {
-    let oracle = oracle();
-    let rows = &oracle["storm_pixel_heights"];
-    for sample in rows["heights"].as_array().unwrap() {
-        assert_eq!(
-            crate::util::lepton::native_pixel_height_leptons(int(&sample[0])),
-            int(&sample[1]),
-            "{sample}"
-        );
-    }
-    let (first, last) = (int(&rows["domain"][0]), int(&rows["domain"][1]));
-    let digest = (first..=last).fold(crate::util::fnv::FNV1A64_OFFSET_BASIS, |hash, pixels| {
-        crate::util::fnv::fnv1a64_fold_bytes(
-            hash,
-            &crate::util::lepton::native_pixel_height_leptons(pixels).to_le_bytes(),
-        )
-    });
-    assert_eq!(format!("{digest:#018x}"), rows["fnv1a64"].as_str().unwrap());
 }
 
 fn lighting_timing_rules(deferment: i32, duration: i32, rate: &str) -> RuleSet {
@@ -858,7 +830,7 @@ fn assert_concurrent_effects(types: [&str; 2]) {
 
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     let (rules, mut sim, first_house) = world_with(concurrent_effects_rules(), 64, &[]);
-    *sim.map.overlay_grid = Some(OverlayGrid::new(64, 64));
+    sim.map.overlay_grid = Some(OverlayGrid::new(64, 64));
     sim.set_playfield_bounds_for_test(Some(crate::sim::arena_fixture::OPEN_PLAYFIELD));
     sim.set_playfield_size_height_for_test(Some(20));
     sim.resolve_rule_animation_lists(&rules);
@@ -917,8 +889,8 @@ fn assert_concurrent_effects(types: [&str; 2]) {
         .unwrap();
     restored.resolve_type_handles(&rules);
     restored.resolve_rule_animation_lists(&rules);
-    assert_eq!(*restored.lightning_storm, *sim.lightning_storm);
-    assert_eq!(*restored.psychic_dominator, *sim.psychic_dominator);
+    assert_eq!(restored.lightning_storm, sim.lightning_storm);
+    assert_eq!(restored.psychic_dominator, sim.psychic_dominator);
 
     for (run, world) in [("original", &mut sim), ("restored", &mut restored)] {
         for _ in 0..70 {

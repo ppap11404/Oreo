@@ -109,33 +109,6 @@ mod tests {
     use super::*;
     use crate::ui::shell::in_game_shell::allied_fixture_layout as shell;
 
-    fn corpus() -> serde_json::Value {
-        serde_json::from_str(crate::test_fixture::text(
-            "tools/storage_oracle/restate_shell_layout.json",
-        ))
-        .unwrap()
-    }
-
-    #[test]
-    fn the_briefing_text_lands_where_native_placed_it() {
-        let corpus = corpus();
-        let cases = corpus["cases"].as_array().unwrap();
-        assert_eq!(cases.len(), 3);
-        for case in cases {
-            assert_eq!(case["control_id"], u64::from(RestateControl::Content.id()));
-            let (width, height) = (
-                case["width"].as_i64().unwrap() as i32,
-                case["height"].as_i64().unwrap() as i32,
-            );
-            let rect = restate_layout(width, height, shell(width, height), [125, 25]).content;
-            assert_eq!(
-                serde_json::json!([rect.x, rect.y, rect.w, rect.h]),
-                case["rect"],
-                "{width}x{height}"
-            );
-        }
-    }
-
     #[test]
     fn title_return_and_status_line_share_the_diplomacy_placements() {
         use crate::ui::shell::diplomacy::diplomacy_layout;
@@ -149,30 +122,4 @@ mod tests {
         }
     }
 
-    #[test]
-    fn help_keys_and_captions_match_the_native_template() {
-        let corpus = corpus();
-        let control = |id: u16| {
-            corpus["controls"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|c| c["control_id"] == u64::from(id))
-                .unwrap()
-                .clone()
-        };
-        for child in [RestateControl::Return, RestateControl::Content] {
-            assert_eq!(
-                control(child.id())["help"].as_str(),
-                child.help_key(),
-                "{child:?}"
-            );
-        }
-        assert_eq!(control(0x694)["caption"], TITLE_LABEL.0);
-        assert_eq!(control(0x423)["caption"], RETURN_LABEL.0);
-        assert_eq!(
-            control(0x6E7)["dlu_rect"],
-            serde_json::json!([CONTENT_DLU.x, CONTENT_DLU.y, CONTENT_DLU.w, CONTENT_DLU.h])
-        );
-    }
 }

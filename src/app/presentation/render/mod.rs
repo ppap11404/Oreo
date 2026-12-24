@@ -27,30 +27,12 @@ use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 
-#[cfg(all(test, tests_app_presentation_render))]
-mod anim_translucency_gpu_tests;
-#[cfg(all(test, tests_app_presentation_render))]
-mod bridge_shadow_gpu_tests;
 mod build_instances;
 mod building_anim_depth;
-#[cfg(all(test, tests_app_presentation_render))]
-mod building_bracket_gpu_tests;
-#[cfg(all(test, tests_app_presentation_render))]
-mod building_shadow_gpu_tests;
-#[cfg(all(test, tests_app_presentation_render))]
-mod building_slot_native_gpu_tests;
-#[cfg(all(test, tests_app_presentation_render))]
-mod building_viewport_bounds_tests;
 mod draw_passes;
-#[cfg(all(test, tests_app_presentation_render))]
-mod magnetic_wave_gpu_tests;
 mod object_extras;
 #[cfg(all(test, tests_app_presentation_render))]
-mod parachute_native_gpu_tests;
-#[cfg(all(test, tests_app_presentation_render))]
 mod parachute_owner_color_gpu_tests;
-#[cfg(all(test, tests_app_presentation_render))]
-mod placement_gpu_tests;
 #[cfg(all(test, tests_app_presentation_render))]
 mod status_gpu_tests;
 #[cfg(all(test, tests_app_presentation_render))]

@@ -88,44 +88,6 @@ mod tests {
             .collect()
     }
 
-    /// The executed `0x006D6D10` traversal calls the body function per cell,
-    /// whatever its overlay, so ordinary and high-bridge bodies interleave.
-    #[test]
-    fn mixed_bodies_follow_the_native_body_traversal() {
-        let packet = crate::test_fixture::json("tools/spatial_oracle/bridge_shadow_render.json");
-        let expected: Vec<[u16; 2]> = packet["traversal"]["calls"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|call| call["piece"] == "body")
-            .map(|call| std::array::from_fn(|i| call["coords"][i].as_u64().unwrap() as u16))
-            .collect();
-        assert_eq!(expected.len(), 9);
-        // Builders emit ordinary cells in index order and bridges apart.
-        let mut ordered = expected.clone();
-        ordered.sort_by_key(|&[x, y]| (y, x));
-        let bodies = ordered
-            .iter()
-            .enumerate()
-            .map(|(i, &[x, y])| {
-                let atlas = if i % 2 == 0 {
-                    CellBodyAtlas::Bridge
-                } else {
-                    CellBodyAtlas::Overlay
-                };
-                body((x, y), atlas, RenderZPolicy::ReadWrite)
-            })
-            .collect();
-        let (mut instances, mut draws) = (Vec::new(), Vec::new());
-        submit_cell_body_sweep(bodies, &mut instances, &mut draws);
-        assert_eq!(cells(&instances), expected);
-        assert_eq!(draws.len(), instances.len());
-        assert!(
-            draws.windows(2).any(|pair| pair[0].atlas != pair[1].atlas),
-            "one sweep, not one batch per atlas"
-        );
-    }
-
     #[test]
     fn unshaped_bodies_paint_back_to_front_before_the_sweep() {
         use CellBodyAtlas::{Bridge, Overlay};

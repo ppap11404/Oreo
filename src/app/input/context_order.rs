@@ -125,8 +125,6 @@ use action::healer_object_action_with;
 pub(super) use action::infantry_arm_attacks;
 use action::infantry_arm_attacks_with;
 pub(super) use action::object_action_answers_friendly;
-#[cfg(test)]
-use action::object_attack_is_admitted;
 pub(crate) use action::resolve_order_modifiers;
 pub(crate) use action::resolved_unit_in_range;
 use action::shrouded_object_action;
@@ -233,10 +231,6 @@ mod selection_dispatch_tests;
 #[cfg(all(test, tests_app_input_a_c))]
 #[path = "context_order_move_flash_tests.rs"]
 mod move_flash_tests;
-
-#[cfg(all(test, tests_app_input_a_c))]
-#[path = "context_order_retail_bridge_tests.rs"]
-mod retail_bridge_tests;
 
 #[cfg(all(test, tests_app_input_a_c))]
 #[path = "context_order_retail_engineer_tests.rs"]

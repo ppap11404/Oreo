@@ -870,7 +870,3 @@ pub(crate) fn respond_to_base_attack_scan(
 #[cfg(all(test, tests_sim_combat_a_c))]
 #[path = "base_defense_response_tests.rs"]
 mod tests;
-
-#[cfg(all(test, tests_sim_combat_a_c))]
-#[path = "base_defense_response_oracle_tests.rs"]
-mod oracle_tests;

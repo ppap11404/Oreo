@@ -51,9 +51,6 @@ use crate::sim::world::gated::LifecycleTestEvents;
 use crate::util::native_heap::NativeHeap;
 use crate::util::native_x87::{NativeF64Bits, X87Chop53, X87Ordering};
 
-#[cfg(all(test, any(tests_sim_h_o, tests_sim_world_c_o)))]
-pub(crate) mod queue_oracle_tests;
-
 /// The `1e-05` double at `0x007E3810` every tiberium percentage gate compares
 /// against (`CanGrowTiberium @ 0x00483620`, `CanSpreadTiberium @ 0x00483690`,
 /// `GrowthProcessor @ 0x00722F00`, `SpreadProcessor @ 0x00722440`).

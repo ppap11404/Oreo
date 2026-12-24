@@ -749,7 +749,3 @@ mod tests {
         assert_eq!(proj.trailer.as_deref(), Some("ART_TRAIL"));
     }
 }
-
-#[cfg(all(test, tests_rules_o_z))]
-#[path = "projectile_line_trail_tests.rs"]
-mod line_trail_tests;

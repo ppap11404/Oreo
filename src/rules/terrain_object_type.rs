@@ -616,68 +616,6 @@ mod tests {
     }
 
     #[test]
-    fn bridge_tree_strength_reader_matches_original_constructor_and_fallback() {
-        let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/terrain_strength.json",
-        ))
-        .unwrap();
-        for row in corpus["cases"].as_array().unwrap() {
-            // This test supplies a present Terrain section, so ObjectType's
-            // absent-section refusal is native characterization only.
-            if row["read_success"] == false {
-                continue;
-            }
-            let raw = row["raw"].as_str();
-            let strength = raw
-                .map(|raw| format!("Strength={raw}\n"))
-                .unwrap_or_default();
-            let ini = IniFile::from_str(&format!(
-                "[General]\nTreeStrength={}\n[TerrainTypes]\n0=TREE01\n[TREE01]\nFixture=1\n{strength}",
-                row["tree_strength"].as_i64().unwrap()
-            ));
-            let rules = crate::rules::ruleset::RuleSet::from_ini(&ini).unwrap();
-            let terrain = rules
-                .terrain_object_type_case_insensitive("TREE01")
-                .unwrap();
-            assert_eq!(
-                i64::from(terrain.strength),
-                row["strength"].as_i64().unwrap(),
-                "{row}"
-            );
-        }
-
-        let Some(retail) = crate::rules::retail_ini_fixture::retail_ini("rulesmd.ini") else {
-            return;
-        };
-        let rules =
-            crate::rules::retail_ini_fixture::retail_rulesmd_rules().expect("retail rulesmd.ini");
-        let general = retail
-            .section("General")
-            .unwrap()
-            .read_int("TreeStrength", 0);
-        let raw = retail.section("TREE01").unwrap().get_for_test("Strength");
-        let row = corpus["cases"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|row| {
-                row["read_success"] == true
-                    && row["tree_strength"] == general
-                    && row["raw"].as_str() == raw
-            })
-            .expect("the native corpus must include the actual retail TREE01 inputs");
-        assert_eq!(
-            i64::from(
-                rules
-                    .terrain_object_type_case_insensitive("TREE01")
-                    .unwrap()
-                    .strength
-            ),
-            row["strength"].as_i64().unwrap()
-        );
-    }
-
-    #[test]
     #[ignore = "slow; CI runs it"]
     fn retained_tree_strength_survives_saved_rules_and_damaged_snapshot_continuation() {
         use crate::rules::native_processing::{

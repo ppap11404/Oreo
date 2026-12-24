@@ -764,11 +764,11 @@ impl Simulation {
         let id = request.entity_id;
         let frame = self.session.binary_frame();
         #[cfg(test)]
-        if let Some(path) = super::fresh_oracle_seam::supplied_path(
+        if let Some(path) = super::movement_test_hooks::supplied_path(
             (request.destination.x / 256, request.destination.y / 256),
             request.urgency,
         ) {
-            use super::fresh_oracle_seam::SuppliedPath;
+            use super::movement_test_hooks::SuppliedPath;
             let queue = self
                 .substrate
                 .entities
@@ -784,7 +784,7 @@ impl Simulation {
                     return Ok(FindPathResult::Route);
                 }
                 SuppliedPath::Failed => return Ok(FindPathResult::Failed),
-                SuppliedPath::CoreNull => super::fresh_oracle_seam::arm_core_null(),
+                SuppliedPath::CoreNull => super::movement_test_hooks::arm_core_null(),
             }
         }
         // FootClass::Find_Path @ 0x004D3920 clears Path[0] at 4D393A
@@ -1191,7 +1191,7 @@ impl Simulation {
                 //inside it; the replay must not run the search that would
                 //consume those answers.
                 #[cfg(test)]
-                let core_null = super::fresh_oracle_seam::take_core_null();
+                let core_null = super::movement_test_hooks::take_core_null();
                 #[cfg(not(test))]
                 let core_null = false;
                 if core_null {

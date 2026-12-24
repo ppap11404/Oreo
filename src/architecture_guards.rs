@@ -514,7 +514,6 @@ fn engine_platform_and_process_reads_have_pinned_files() {
                 "sim/world/idle_sleep.rs",
                 // Retail probes that movement_bridge_retail_tests.rs includes
                 // by `#[path]`, which the test-gate scan cannot see.
-                "sim/movement/bridge_restamp_retail_probe.rs",
                 "sim/movement/bridge_tile_retail_probe.rs",
             ],
         ),
@@ -2725,7 +2724,7 @@ fn fixture_scan_flags_embeds_and_missing_paths_but_not_program_data() {
     let source = r#"
         const SHADER: &str = include_str!("batch_shader.wgsl");
         // include_str!("../../tools/commented_out.json")
-        fn a() -> &'static str { include_str!("../../tools/spatial_oracle/a.json") }
+        fn a() -> &'static str { include_str!("../../tools/sample/a.json") }
         fn b() -> &'static [u8] {
             include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/b.bin"))
         }

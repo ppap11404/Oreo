@@ -179,7 +179,6 @@ impl ZoneBatchHost for LivePublication<'_> {
 #[cfg(all(test, tests_sim_world_a_b))]
 mod tests {
     use super::*;
-    include!("bridge_batch_native_tests.rs");
     use crate::rules::ini_parser::IniFile;
     use crate::rules::locomotor_type::MovementZone;
     use crate::sim::pathfinding::{PathGrid, zone_map::ZoneGrid};

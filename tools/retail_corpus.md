@@ -68,8 +68,7 @@ build identity when using it as evidence.
 - Decoder digests compare current Rust with prior Rust. They are regression
   baselines, **not native oracle goldens**.
 
-Native oracle outputs have a separate checked-execution and provenance lifecycle:
-see [native comparisons](native_oracle.md). Renderer behavior, normal game archive
+Renderer behavior, normal game archive
 reachability and complete `gamemd.exe` equivalence are outside this corpus suite.
 The ordinary machine-readable parser scan is `asset parse-check`; the obsolete
 hardcoded-path `audit-assets` binary has been retired in favor of that owner.

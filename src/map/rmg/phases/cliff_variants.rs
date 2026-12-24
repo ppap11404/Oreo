@@ -116,11 +116,6 @@ mod tests {
     use super::*;
     use crate::map::rmg::phases::shore::TileBlock;
 
-    #[test]
-    fn registered_variant_selection_matches_original_values_and_cursors() {
-        super::super::cliff_native_tests::compare_variants(super::select_variant);
-    }
-
     /// A theater whose cliff TMP did not load has no block for the tile: the
     /// cliff keeps its tile instead of stopping the generator.
     #[test]

@@ -9,8 +9,7 @@
 //! Evidence: `tools/superweapon_oracle.py` section `team_super_actions` runs
 //! handlers 55 and 57 natively (the leader loop, the Supers search, the power
 //! ratio, the RechargeTimer read, `GetRechargeTime` and `Quarry_To_Threat`;
-//! the threat scan and Fire_SW are recorded stubs); `super_actions_tests.rs`
-//! replays it.
+//! the threat scan and Fire_SW are recorded stubs).
 //! Action 56 adapts the author's ra2-mono QueryTeamSuperweaponProgress and
 //! primary-House/building-selector regression under VERA's GPLv3, reusing the
 //! existing shared owners. See `docs/en/script-action-56.md` for source mapping;

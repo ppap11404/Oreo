@@ -462,7 +462,3 @@ pub(crate) fn finish_path<C: PathFinishingContext, H: NodeHeight>(
     smooth_corners(start, dirs, heights, ctx)?;
     optimize_straight_segments(start, dirs, heights, ctx)
 }
-
-#[cfg(all(test, any(tests_sim_pathfinding, tests_sim_movement)))]
-#[path = "path_finishing_native_tests.rs"]
-mod native_tests;

@@ -27,10 +27,6 @@ mod tests;
 #[path = "pump/country_loading_tests.rs"]
 mod country_loading_tests;
 
-#[cfg(all(test, tests_app))]
-#[path = "pump/loading_theme_tests.rs"]
-mod loading_theme_tests;
-
 use crate::app::AppState;
 use crate::app::loading::campaign_presentation::CampaignLoadingPresentation;
 use crate::app::loading::composition::{

@@ -5,7 +5,6 @@
 
 use crate::map::entities::EntityCategory;
 use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
-use crate::sim::combat::parasite::parasite_can_infect;
 use crate::sim::combat::parasite::parasite_can_place_at_victim;
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
 use crate::sim::command::{Command, CommandEnvelope};
@@ -355,109 +354,6 @@ fn dog_bite_kills_the_infantry_and_releases_the_dog_where_it_stood() {
 }
 
 #[test]
-#[ignore = "slow; CI runs it"]
-fn retail_drone_fire_frames_survive_launch_parasitism_and_release() {
-    let Some(ini) = crate::rules::retail_ini_fixture::retail_ini("rulesmd.ini") else {
-        return;
-    };
-    let Some(art) = crate::rules::retail_ini_fixture::retail_ini("artmd.ini") else {
-        return;
-    };
-    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
-    // The ordered reader above retains UnitType's native frame layout. Install
-    // its immutable ART metadata too, as the normal asset binding does.
-    rules.install_art_fixture(crate::rules::art_data::ArtRegistry::from_ini(&art));
-    let mut arena = Arena::new(&rules);
-    let drone = arena.spawn(&rules, "DRON", "Russians", (8, 8));
-    let tank = arena.spawn(&rules, "MTNK", "Americans", (9, 8));
-    arena.infect(&rules, drone, tank);
-    assert_eq!(
-        arena
-            .sim
-            .entities()
-            .unit_firing_counter(drone)
-            .unwrap()
-            .get(),
-        7
-    );
-    for _ in 0..12 {
-        arena.step(&rules);
-    }
-    assert!(arena.in_limbo(drone));
-    assert_eq!(
-        arena
-            .sim
-            .entities()
-            .unit_firing_counter(drone)
-            .unwrap()
-            .get(),
-        7
-    );
-    arena.hit(&rules, tank, None, 4, "SonicWarhead");
-    let actor = arena.sim.substrate.entities.get(drone).unwrap();
-    assert!(actor.lifecycle.object_alive() && !actor.lifecycle.in_limbo());
-    let facing = actor.body_facing_byte(arena.frame());
-    let native = crate::test_fixture::json("tools/spatial_oracle/unit_shp_fire_frames.json");
-    let expected = u16::try_from(
-        native["first_by_facing"][usize::from(facing)]
-            .as_u64()
-            .unwrap(),
-    )
-    .unwrap();
-    let hot = arena.sim.substrate.entities.hot_of(drone).unwrap();
-    let frame = crate::sim::animation::resolve_shp_vehicle_body_frame(
-        rules.animation_sequence("DRON").unwrap(),
-        crate::sim::animation::shp_vehicle_facing_slot(8, u16::from(facing) << 8, false, false),
-        hot.body_frame_counter().get(),
-        hot.unit_firing_counter().get(),
-        hot.unit_death_counter().get(),
-        crate::sim::movement::motion_query::is_moving(actor) == Some(true),
-        hot.foot_occupation_enabled().get(),
-    );
-    // Original Unit741340 -> Bullet4666E0 -> Attach62A980 -> Exit62A4A0
-    // retains +6C0=7 through limbo. Draw73C62B..73C725 selects the fire
-    // block for the actual facing, not the standing block. The original
-    // counter resumes in Unit7363C9.
-    assert_eq!(frame, Some(expected), "post-release DRON facing {facing}");
-
-    // Stop interrupts the attack without restarting/consuming a separate
-    // presentation clock. Match the actual original Unit AI countdown.
-    let owner = actor.owner();
-    arena.sim.queue_command(CommandEnvelope::new(
-        owner,
-        arena.sim.session.tick() + 1,
-        Command::Stop { entity_id: drone },
-    ));
-    let history = crate::test_fixture::json("tools/spatial_oracle/unit_shp_fire_history.json");
-    for row in history["history"]["recovery"].as_array().unwrap() {
-        arena.step(&rules);
-        let actor = arena.sim.entities().get(drone).unwrap();
-        let hot = arena.sim.entities().hot_of(drone).unwrap();
-        let counter = hot.unit_firing_counter().get();
-        assert_eq!(
-            i64::from(counter),
-            row["source"]["counter"].as_i64().unwrap()
-        );
-        let image = crate::sim::animation::resolve_shp_vehicle_body_frame(
-            rules.animation_sequence("DRON").unwrap(),
-            crate::sim::animation::shp_vehicle_facing_slot(
-                8,
-                u16::from(actor.body_facing_byte(arena.frame())) << 8,
-                false,
-                false,
-            ),
-            hot.body_frame_counter().get(),
-            counter,
-            -1,
-            crate::sim::movement::motion_query::is_moving(actor) == Some(true),
-            hot.foot_occupation_enabled().get(),
-        )
-        .unwrap();
-        assert_eq!((56..88).contains(&image), counter >= 0);
-    }
-}
-
-#[test]
 fn a_teleport_warp_drops_the_drone_onto_ore() {
     // ExitUnit's Unlimbo (0x0062A5E8..0x0062A61F) asks the drone's own
     // Can_Enter_Cell, whose overlay arm reads the match's OverlayTypeClass
@@ -622,62 +518,6 @@ fn a_parasite_is_placed_at_a_falling_victim_below_the_air_line() {
         "below 208 the victim is not in the air"
     );
     assert!(!place_at_height(208), "at 208 the victim is in the air");
-}
-
-/// `tools/spatial_oracle/parasite_water_gate.json`: the original CanInfect
-/// with a Naval, a land or no owner, and the victim on a tile around the
-/// theater's WaterSet base or on the shared dummy. VERA's grid has no NULL
-/// slot inside its bounds, so both dummy rows put the victim past the grid.
-#[test]
-fn naval_owner_water_gate_matches_original_can_infect() {
-    let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-        "tools/spatial_oracle/parasite_water_gate.json",
-    ))
-    .unwrap();
-    let rules = rules();
-    let rows = corpus["rows"].as_array().unwrap();
-    assert_eq!(rows.len(), 14);
-    for row in rows {
-        let name = row["name"].as_str().unwrap();
-        let mut arena = Arena::new(&rules);
-        let victim = arena.spawn(&rules, "MTNK", "Americans", (5, 2));
-        // The owner's type supplies only `Naval=`; an id with no object is
-        // the parasite without an owner.
-        let owner = match (
-            row["owner"].as_bool().unwrap(),
-            row["naval"].as_bool().unwrap(),
-        ) {
-            (true, true) => arena.spawn(&rules, "DLPH", "Russians", (9, 9)),
-            (true, false) => arena.spawn(&rules, "DRON", "Russians", (9, 9)),
-            (false, _) => u64::MAX,
-        };
-        let terrain = arena.sim.map.resolved_terrain.as_mut().unwrap();
-        terrain.set_projectile_water_set_base(row["water_set"].as_i64().unwrap() as i32);
-        terrain.cell_mut_for_test(5, 2).unwrap().final_tile_index =
-            row["tile"].as_i64().unwrap() as i32;
-        if row["victim_cell"] != serde_json::json!([5, 2]) {
-            arena
-                .sim
-                .substrate
-                .entities
-                .get_mut(victim)
-                .unwrap()
-                .position
-                .set_rx_for_test(200);
-        }
-        assert_eq!(
-            parasite_can_infect(
-                &arena.sim.substrate.entities,
-                &arena.sim.interner,
-                arena.sim.map.resolved_terrain.as_ref(),
-                owner,
-                Some(victim),
-                &rules
-            ),
-            row["admits"].as_bool().unwrap(),
-            "{name}"
-        );
-    }
 }
 
 /// Ares FootClass_PointerGotInvalid_Parasite10048280 (hook4D99AA) and

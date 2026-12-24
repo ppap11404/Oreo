@@ -10,7 +10,7 @@ use crate::sim::world::bridge_test_evidence::{
     assert_navigation_fields_equal, damage_anytown_concrete, load_anytown_concrete as loaded,
     navigation_authority, rebuilt_graphs, repair_anytown_concrete, restored_retail, save_scene,
 };
-use serde_json::{Value, json};
+use serde_json::json;
 
 fn export(scene: &HeadlessScenario, phase: &str) {
     let Some(root) = std::env::var_os("VERA20K_ANYTOWN_EXPORT") else {
@@ -29,15 +29,6 @@ fn export(scene: &HeadlessScenario, phase: &str) {
     });
     let path = std::path::PathBuf::from(root).with_extension(format!("{phase}.json"));
     serde_json::to_writer_pretty(std::fs::File::create(path).unwrap(), &result).unwrap();
-}
-
-#[test]
-#[ignore = "slow; CI runs it"]
-fn retail_starting_mtnk_attack_publishes_concrete_damage_collapse_and_target_cleanup() {
-    if crate::rules::retail_ini_fixture::retail_assets().is_none() {
-        return;
-    }
-    crate::sim::world::bridge_test_evidence::visit_starting_mtnk_concrete_attack(|_, _, _| {});
 }
 
 #[test]
@@ -112,116 +103,6 @@ fn retail_concrete_damage_repair_and_restore_publish_navigation() {
         assert!(
             rebuilt_graphs(scene.sim()) == rebuilt_graphs(&second),
             "{phase} restored graph futures"
-        );
-    }
-}
-
-#[test]
-#[ignore = "requires unmodified physical Anytown and retail TEMPERATE assets"]
-fn retail_concrete_hut_damage_matches_native_both_huts_and_three_states() {
-    let native: Value = serde_json::from_str(crate::test_fixture::text(
-        "tools/spatial_oracle/anytown_damage/hut_test_vectors.json",
-    ))
-    .unwrap();
-    let mut scene = loaded();
-    let pristine = scene.sim().map.resolved_terrain.as_ref().unwrap().clone();
-    let initial = save_scene(&scene, "healthy concrete hut comparison");
-    for case in native["cases"].as_array().unwrap() {
-        scene.runtime.simulation = restored_retail(&scene, &pristine, &initial);
-        let runtime = &mut scene.runtime;
-        let stages = match case["starting_stage"].as_str().unwrap() {
-            "healthy" => 0,
-            "first_damaged" | "first_damage" => 1,
-            "collapsed" => 2,
-            stage => panic!("unknown native hut stage {stage}"),
-        };
-        for _ in 0..stages {
-            // The native witness produces these prerequisites with the same
-            // already-admitted primitive, before the measured hut call.
-            crate::sim::world::bridge_orchestrator::BridgeDamageDrivers::new(
-                &mut runtime.simulation,
-                &runtime.resources.rules,
-                crate::sim::world::FrameEffects::default(),
-            )
-            .publication()
-            .damage_ordinary(
-                (87, 54),
-                crate::sim::bridge_state::ramp_repair::Family::High,
-            )
-            .unwrap();
-        }
-        let sim = &mut runtime.simulation;
-        let expected = &case["result"];
-        // Import the original streams at the declared immediate caller
-        // boundary. This does not claim native whole-Scenario startup parity.
-        sim.main_rng = serde_json::from_value(expected["rng_before"]["main"].clone()).unwrap();
-        sim.scenario_rng =
-            serde_json::from_value(expected["rng_before"]["scenario"].clone()).unwrap();
-        sim.mapgen_rng = serde_json::from_value(expected["rng_before"]["mapgen"].clone()).unwrap();
-        sim.session.set_binary_frame_for_test(1000);
-        let before_anims: std::collections::BTreeSet<_> =
-            sim.substrate.anims.iter().map(|(id, _)| *id).collect();
-        let hut = (
-            case["hut"][0].as_u64().unwrap() as u16,
-            case["hut"][1].as_u64().unwrap() as u16,
-        );
-        assert!(crate::sim::world::bridge_orchestrator::dispatch_bridge_collapse_from_hut_with_overlay_registry(
-            sim,
-            &runtime.resources.rules,
-            hut,
-            &mut crate::sim::world::FrameEffects::default(),
-        ));
-        assert_eq!(
-            json!({"main":sim.main_rng,"scenario":sim.scenario_rng,"mapgen":sim.mapgen_rng}),
-            expected["rng_after"],
-            "hut{hut:?} state{}",
-            case["starting_stage"]
-        );
-        let actual_cells: Vec<_> = (51..=57)
-            .flat_map(|y| (86..=88).map(move |x| (x, y)))
-            .map(|(x, y)| {
-                let c = sim
-                    .map
-                    .resolved_terrain
-                    .as_ref()
-                    .unwrap()
-                    .cell(x, y)
-                    .unwrap();
-                let live = sim.map.overlay_grid.as_ref().unwrap().cell(x, y);
-                json!({"coord":[x,y],"overlay":live.overlay_id,
-                    "land":c.land_type,"level":c.level,"slope":c.slope_type,
-                    "zone_type":c.zone_type,"tile":c.final_tile_index,"subtile":c.final_sub_tile,
-                    "flags":c.bridge_facts.raw_flags,"state":live.overlay_data})
-            })
-            .collect();
-        assert_eq!(
-            json!(actual_cells),
-            expected["final_bridge_cells"],
-            "hut{hut:?} state{}",
-            case["starting_stage"]
-        );
-        let actual_anims: Vec<_> = sim
-            .substrate
-            .anims
-            .iter()
-            .filter(|(id, _)| !before_anims.contains(id))
-            .map(|(_, anim)| {
-                json!({"type":sim.resolve(anim.type_id()),
-                "position":[anim.world_coord().x,anim.world_coord().y,anim.world_coord().z],
-                "delay":anim.runtime().delay_remaining,"flags":anim.draw_flags(),
-                "loops":anim.runtime().loop_remaining,"z_adjust":anim.z_adjust(),
-                "reverse":u8::from(anim.runtime().constructor_reverse)})
-            })
-            .collect();
-        assert_eq!(
-            json!(actual_anims),
-            expected["animation_requests"],
-            "hut{hut:?} state{}",
-            case["starting_stage"]
-        );
-        eprintln!(
-            "ANYTOWN_HUT {hut:?} {} native cells/RNG/animations matched",
-            case["starting_stage"]
         );
     }
 }

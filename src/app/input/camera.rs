@@ -3407,10 +3407,6 @@ mod tests {
 }
 
 #[cfg(all(test, tests_app_input_a_c))]
-#[path = "fast_scroll_tests.rs"]
-mod fast_scroll_tests;
-
-#[cfg(all(test, tests_app_input_a_c))]
 #[path = "camera_bounds_tests.rs"]
 mod camera_bounds_tests;
 

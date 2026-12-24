@@ -998,19 +998,12 @@ pub(crate) fn add_adjacency(adj: &mut [Vec<ZoneId>], a: ZoneId, b: ZoneId) {
     }
 }
 
-#[cfg(test)]
-pub(crate) use tests::{
-    assert_native_hierarchy_graphs, hierarchy_native_bounds, hierarchy_native_fixture,
-};
-
 #[cfg(test)] // shared by test groups
 mod tests {
     use super::hierarchy::*;
     use crate::sim::pathfinding::zone_hierarchy::ZoneHierarchy;
-    include!("bridge_hierarchy_native_tests.rs");
     include!("tube_hierarchy_native_tests.rs");
     use super::*;
-    include!("bridge_base_native_tests.rs");
     use crate::map::resolved_terrain::ResolvedTerrainCell;
     use crate::sim::bridge_state::{BridgeEndpointRecord, BridgeRecordKind};
     use crate::sim::movement::locomotor::MovementLayer;

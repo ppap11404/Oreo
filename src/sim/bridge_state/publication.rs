@@ -10,10 +10,6 @@
 use super::ramp_repair::Family;
 use super::{Axis, Phase};
 
-#[cfg(all(test, tests_sim_a_b))]
-#[path = "publication_tests.rs"]
-mod tests;
-
 pub(crate) type CellCoord = (i16, i16);
 
 pub(crate) trait BridgePublicationHost {

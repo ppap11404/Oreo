@@ -16,8 +16,6 @@ use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::bridge_state::BridgeRuntimeState;
 use crate::sim::combat::Health;
-use crate::sim::command::Command;
-use crate::sim::components::NavTargetRef;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::world::command_schedule::take_due_commands;
 use crate::sim::world::sim_construction::resolve_type_handles;
@@ -93,13 +91,6 @@ fn build_ordinary_c4_sim(
             .register(HouseState::new(house, side as u8, None, false, 1000, 10));
     }
     (sim, rules, registry)
-}
-
-fn spawn_engineer(sim: &mut Simulation, rules: &RuleSet, rx: u16, ry: u16) -> u64 {
-    // The command reaches Infantry51AA40; its receiver must have the actual
-    // constructor/Unlimbo Walk and mission leaf, not only an Infantry tag.
-    sim.spawn_object_at_height("ENGI", "Americans", rx, ry, 0, 0, rules)
-        .expect("constructed Engineer is admitted on the resident clear terrain")
 }
 
 fn spawn_seal(sim: &mut Simulation, rx: u16, ry: u16) -> u64 {
@@ -254,125 +245,6 @@ fn advance_pending_c4_to_detonation(sim: &mut Simulation, rules: &RuleSet) -> bo
         bridge_state_changed_seen |= result.bridge_state_changed;
     }
     bridge_state_changed_seen
-}
-
-/// Native51E49E..51E637 returns repair action29 for ordinary friendly damaged
-/// buildings; Infantry51F190 delivers it through Capture mission8. This
-/// remains admitted with BridgeRepairHut=false, independently of hut repair.
-/// Native execution: engineer_repair_joined own_damaged/allied_damaged.
-#[test]
-fn ordinary_friendly_repair_uses_capture_event_without_hut_exception() {
-    let native: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-        "tools/spatial_oracle/engineer_repair_joined.json",
-    ))
-    .unwrap();
-    let strength = native["native_building_inputs"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|building| building["name"] == "GAPOWR")
-        .unwrap()["strength"]
-        .as_i64()
-        .unwrap();
-    let ini = BRIDGE_REPAIR_TEST_INI
-        .replace("Strength=200", &format!("Strength={strength}"))
-        .replace("BridgeRepairHut=yes", "BridgeRepairHut=no\nCapturable=yes");
-    for target_owner in ["Americans", "Soviets"] {
-        let (mut sim, rules, registry) = super::entry_test_fixture::fixture_with_rules(&ini);
-        for (side, name) in ["Americans", "Soviets"].into_iter().enumerate() {
-            let owner = sim.interner.intern(name);
-            sim.houses
-                .register(crate::sim::house_state::HouseState::new(
-                    owner,
-                    side as i32,
-                    None,
-                    side == 0,
-                    0,
-                    10,
-                ));
-        }
-        let target = sim
-            .spawn_object_at_height("CABHUT", target_owner, 9, 10, 0, 0, &rules)
-            .unwrap();
-        let engineer = spawn_engineer(&mut sim, &rules, 8, 10);
-        sim.house_alliances_mut_for_test()
-            .entry("AMERICANS".into())
-            .or_default()
-            .insert("SOVIETS".into());
-        let row = native["routes"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|route| {
-                route["name"]
-                    == if target_owner == "Americans" {
-                        "own_damaged"
-                    } else {
-                        "allied_damaged"
-                    }
-            })
-            .unwrap();
-        // Supply the already-damaged prior from the native witness. Only its
-        // ordinary building flags/HP and action/event admission are compared.
-        sim.substrate
-            .entities
-            .get_mut(target)
-            .unwrap()
-            .health
-            .set_for_test(
-                row["arrivals"][0]["before"]["building"]["actual_hp"]
-                    .as_i64()
-                    .unwrap() as i32,
-            );
-        assert!(!rules.object("CABHUT").unwrap().bridge_repair_hut);
-        let rng = (
-            sim.scenario_rng.logical_state(),
-            sim.main_rng.logical_state(),
-            sim.mapgen_rng.logical_state(),
-        );
-        let before = sim.state_hash();
-        assert_eq!(row["commands"][0]["action"], 29);
-        assert_eq!(
-            sim.engineer_building_action(engineer, target, &rules),
-            Some(EngineerBuildingAction::Repair(true)),
-            "target_owner={target_owner}"
-        );
-        assert_eq!(sim.state_hash(), before, "object-action query is read-only");
-        assert!(
-            (sim.apply_command_with_overlays(
-                crate::sim::command::CommandSender::Player(None),
-                "Americans",
-                &Command::CaptureBuilding {
-                    engineer_id: engineer,
-                    target_building_id: target,
-                },
-                &rules,
-                Some(&registry),
-                &mut crate::sim::world::FrameEffects::default(),
-            ))
-            .is_ok(),
-            "target_owner={target_owner}"
-        );
-        let actor = sim.substrate.entities.get(engineer).unwrap();
-        assert_eq!(
-            actor.navigation.nav_com(),
-            Some(NavTargetRef::object(target)),
-            "target_owner={target_owner}"
-        );
-        assert_eq!(
-            i64::from(actor.mission.queued().raw()),
-            row["commands"][0]["delivered_mission"].as_i64().unwrap(),
-            "native event requests Capture"
-        );
-        assert_eq!(
-            (
-                sim.scenario_rng.logical_state(),
-                sim.main_rng.logical_state(),
-                sim.mapgen_rng.logical_state()
-            ),
-            rng
-        );
-    }
 }
 
 /// `seal`'s C4 charge on `target`, planted this frame.

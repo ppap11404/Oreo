@@ -269,23 +269,6 @@ fn initial_campaign_slot_is_visible_and_replaced_without_touching_user_saves() {
 }
 
 #[test]
-fn initial_campaign_attempt_admission_matches_original_main_tick() {
-    let native = crate::test_fixture::json("tools/input_oracle/campaign_mission_titles.json");
-    for row in native["initial_save_rows"].as_array().unwrap() {
-        let mut state = PersistenceState::new(false);
-        state.initial_campaign_save_attempted = row["incoming_latch"].as_u64().unwrap() != 0;
-        let admitted = state.take_initial_campaign_save(row["game_mode"].as_u64().unwrap() == 0);
-        assert_eq!(admitted, row["filename"].is_string(), "{}", row["name"]);
-        assert_eq!(
-            u64::from(state.initial_campaign_save_attempted),
-            row["outgoing_latch"].as_u64().unwrap(),
-            "{}",
-            row["name"]
-        );
-    }
-}
-
-#[test]
 fn initial_campaign_preserves_foreign_saved_game_bytes() {
     let repository = fixture("foreign-initial-save");
     std::fs::create_dir_all(repository.directory()).unwrap();

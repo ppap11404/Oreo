@@ -1,13 +1,7 @@
-//! A Yuri slave refinery's harvest cycle through the production frame
-//! (`advance_tick`) on the oracle replay's scene
-//! (`slave_manager_oracle_tests::row_scene`): the manager leaving state 0,
-//! DeploySlaves, the slaves walking to ore, digging one level per
-//! `HarvestRate`, carrying the load home, paying it and going back out. The
-//! per-step behaviour is pinned row by row against gamemd in
-//! `slave_manager_oracle_tests`; these pin how the steps compose over frames.
+//! Independent simulation checks using local scenario builders.
 
-use super::harvest_field_oracle_tests::registry;
-use super::slave_manager_oracle_tests::{SlaveScene, row_scene, row_scene_edited};
+use super::harvest_field_test_support::registry;
+use super::slave_manager_test_support::{SlaveScene, row_scene, row_scene_edited};
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::components::NavTargetRef;

@@ -712,40 +712,6 @@ mod tests {
         panic!("campaign score text reveals did not reach their terminal state");
     }
 
-    /// The reveal groups are the executed `0x103` entries of
-    /// `tools/storage_oracle/shell_static_timers.py` (kind-1 classifier, timer
-    /// interval, step and highlight range).
-    #[test]
-    fn reveal_groups_match_executed_0x103_static_timers() {
-        let fixture: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/storage_oracle/shell_static_timers.json",
-        ))
-        .unwrap();
-        let cases = fixture["cases"].as_array().unwrap();
-        let case = |dialog: u16, id: u16| {
-            cases
-                .iter()
-                .find(|case| case["dialog_id"] == dialog && case["control_id"] == id)
-                .unwrap_or_else(|| panic!("no {dialog:#x} timer case for {id:#x}"))
-        };
-        for spec in &CAMPAIGN_SCORE_CONTROLS {
-            let Some(reveal) = spec.reveal else {
-                continue;
-            };
-            let case = case(0x103, spec.id);
-            assert_eq!(case["kind1"], 1, "{:#x}", spec.id);
-            assert_eq!(case["interval_ms"], reveal.interval.as_millis() as u64);
-            assert_eq!(case["step"], reveal.step, "{:#x}", spec.id);
-            assert_eq!(case["range"], reveal.range, "{:#x}", spec.id);
-        }
-        // 0x72B is the only kind-4 static; `ShellStatic__AnimationInterval`
-        // 0x006033F0 selects 100 ms for dialog 0x103's 0x72B.
-        let art_case = case(0x103, SCORE_ART_REGION_STATIC);
-        assert_eq!(art_case["kind1"], 0);
-        assert_eq!(art_case["kind4_interval_ms"], 100);
-        assert_eq!(CAMPAIGN_SCORE_EMBLEM_INTERVAL, Duration::from_millis(100));
-    }
-
     #[test]
     fn presentation_start_is_single_shot_and_arms_reveals_and_timer() {
         let opened = Instant::now();

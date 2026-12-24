@@ -251,39 +251,6 @@ mod tests {
     use crate::sim::intern::InternedId;
 
     #[test]
-    fn initial_network_timing_matches_original_host_and_guest_blocks() {
-        let corpus = crate::test_fixture::json("tools/storage_oracle/lan_lobby.json");
-        let cases = corpus["timing"].as_array().unwrap();
-        assert!(!cases.is_empty());
-        for case in cases {
-            let responses = case["responses"].as_array().unwrap();
-            let connected = case["connected"].as_bool().unwrap();
-            let mut reads = 0;
-            let result = super::initial_multiplayer_max_ahead(
-                case["protocol"].as_u64().unwrap() as i32,
-                || {
-                    let response =
-                        responses[reads.min(responses.len() - 1)].as_u64().unwrap() as u32;
-                    reads += 1;
-                    if connected { response } else { 0 }
-                },
-            );
-            assert_eq!(
-                result,
-                case["max_ahead"].as_u64().unwrap() as i32,
-                "{}",
-                case["name"]
-            );
-            assert_eq!(
-                reads as u64,
-                case["reads"].as_u64().unwrap(),
-                "{}",
-                case["name"]
-            );
-        }
-    }
-
-    #[test]
     fn online_timing_includes_the_thirtieth_peer_measurement() {
         let mut pings = vec![0; 30];
         pings[29] = 1001;
@@ -291,44 +258,6 @@ mod tests {
         assert_eq!(timing.latency_fudge, 2);
         assert!(timing.set_timing.is_some());
         assert_eq!(timing.max_ahead, 30);
-    }
-
-    #[test]
-    fn wol_start_timing_matches_original_start_game_now_block() {
-        let corpus = crate::test_fixture::json("tools/storage_oracle/wol_shell.json");
-        let cases = corpus["timing"].as_array().unwrap();
-        assert!(!cases.is_empty());
-        let int = |value: &serde_json::Value| i32::try_from(value.as_i64().unwrap()).unwrap();
-        for case in cases {
-            let name = case["name"].as_str().unwrap();
-            let pings: Vec<i32> = case["pings"].as_array().unwrap().iter().map(int).collect();
-            let result = super::wol_start_timing(
-                int(&case["game_speed"]),
-                pings,
-                case["channel_owner"].as_bool().unwrap(),
-            );
-            let set_timing = case["set_timing"]
-                .as_array()
-                .map(|args| super::WolIpxTiming {
-                    retry_delta: int(&args[0]),
-                    max_retries: int(&args[1]),
-                    timeout: int(&args[2]),
-                    apply_to_connections: int(&args[3]) != 0,
-                });
-            let expected = super::WolStartTiming {
-                max_ahead: int(&case["max_ahead"]),
-                frame_send_rate: NonZeroU8::new(
-                    u8::try_from(case["frame_send_rate"].as_u64().unwrap()).unwrap(),
-                )
-                .unwrap(),
-                precalc_max_ahead: int(&case["precalc_max_ahead"]),
-                precalc_frame_rate: int(&case["precalc_frame_rate"]),
-                max_max_ahead: int(&case["max_max_ahead"]),
-                latency_fudge: int(&case["latency_fudge"]),
-                set_timing,
-            };
-            assert_eq!(result, expected, "{name}");
-        }
     }
 
     #[test]

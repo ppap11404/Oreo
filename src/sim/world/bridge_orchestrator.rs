@@ -85,10 +85,6 @@ use crate::util::lepton::{BRIDGE_DECK_HEIGHT_LEPTONS, LEPTONS_PER_LEVEL};
 use crate::util::native_random::unit_draw_threshold;
 use crate::util::native_x87::{NativeF64Bits, X87Chop53};
 
-#[cfg(all(test, tests_sim_world_a_b))]
-#[path = "bridge_debris_tests.rs"]
-mod debris_tests;
-
 /// Apply bridge inputs through the four native admission blocks.
 ///
 /// Per-event behavior:

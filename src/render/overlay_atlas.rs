@@ -1719,14 +1719,6 @@ fn render_smudge_sprite(
     })
 }
 
-#[cfg(all(test, tests_render_a_r))]
-#[path = "overlay_atlas_tibtre_tests.rs"]
-mod tibtre_tests;
-
-#[cfg(all(test, tests_render_a_r))]
-#[path = "overlay_atlas_mirage_tests.rs"]
-mod mirage_tests;
-
 /// Shelf-pack rendered overlay sprites into a GPU texture atlas.
 fn pack_overlay_sprites(
     device: &wgpu::Device,

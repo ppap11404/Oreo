@@ -1,10 +1,7 @@
-//! Chrono Miner refinery visits through the production frame (`advance_tick`)
-//! on the oracle replay's scene (a single-dock refinery at NW (6, 9), pad
-//! (9, 10)): Harvest's return states, Mission_Enter's MOVE_HERE warping the
-//! miner onto the pad, the hull turn, the unload and the departure.
+//! Independent simulation checks using local scenario builders.
 
-use super::cmin_dock_oracle_tests::cmin_rules;
-use super::refinery_dock_oracle_tests::{Scene, scene_with};
+use super::cmin_dock_test_support::cmin_rules;
+use super::refinery_dock_test_support::{Scene, scene_with};
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::sim::miner::{CargoBale, MinerState, ResourceType};
 use crate::sim::mission::{MissionId, MissionType};

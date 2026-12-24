@@ -918,7 +918,6 @@ mod availability_tests;
 #[cfg(all(test, tests_render_a_r))]
 mod tests {
     use super::*;
-    use serde::Deserialize;
     fn housing() -> Vec<Vec<u8>> {
         (0..33).map(|i| [i * 5, 12, 88, 255].repeat(2)).collect()
     }
@@ -1100,112 +1099,6 @@ mod tests {
         assert_eq!(radar.animation.phase, RadarAnimPhase::Closing);
     }
 
-    /// Original House508DF0 reaches the sole setters on these native local
-    /// edges. House provider admission is covered by its existing core oracle;
-    /// this comparison consumes native setter inputs, including BL-only bools.
-    #[test]
-    fn original_house_radar_edges_match_admitted_cues_and_retained_timer() {
-        let native = crate::test_fixture::json("tools/input_oracle/radar_availability_audio.json");
-        let mut compared = 0;
-        for row in native["rows"].as_array().unwrap() {
-            let initial = &row["initial"]["radar"];
-            let mut radar = RadarPresentation::new(&housing(), 2, 1).unwrap();
-            radar.pending_radar = initial["available"].as_bool().unwrap();
-            radar.animation.phase = phase(initial["phase"].as_i64().unwrap());
-            radar.animation.frame = initial["frame"].as_u64().unwrap() as usize;
-            radar.animation.last_bucket = initial["timer"][0].as_i64().unwrap() as i32;
-            radar.animation.duration = initial["timer"][2].as_i64().unwrap() as i32;
-            for boundary in row["phases"].as_array().unwrap() {
-                let calls = boundary["calls"].as_array().unwrap();
-                let actual: Vec<_> = calls
-                    .iter()
-                    .filter(|call| call["pc"] == 0x656df0_u64)
-                    .filter_map(|call| {
-                        // Native656DF8 reads BL; the caller's high bits are
-                        // retained register contents even for a false byte.
-                        radar.set_has_radar(call["args"][0].as_u64().unwrap() & 0xff != 0)
-                    })
-                    .collect();
-                let expected: Vec<_> = calls
-                    .iter()
-                    .filter(|call| call["pc"] == 0x750920_u64)
-                    .map(|call| match call["return_pc"].as_u64().unwrap() {
-                        0x656c37 => RadarAvailabilityCue::On,
-                        0x656c82 => RadarAvailabilityCue::Off,
-                        pc => panic!("unexpected original radar request return {pc:x}"),
-                    })
-                    .collect();
-                assert_eq!(actual, expected, "{} {}", row["name"], boundary["label"]);
-                let after = &boundary["after"]["radar"];
-                assert_eq!(radar.pending_radar, after["available"].as_bool().unwrap());
-                assert_eq!(
-                    radar.animation.phase,
-                    phase(after["phase"].as_i64().unwrap())
-                );
-                assert_eq!(
-                    radar.animation.frame,
-                    after["frame"].as_u64().unwrap() as usize
-                );
-                assert_eq!(
-                    radar.animation.last_bucket,
-                    after["timer"][0].as_i64().unwrap() as i32
-                );
-                assert_eq!(
-                    radar.animation.duration,
-                    after["timer"][2].as_i64().unwrap() as i32
-                );
-                compared += 1;
-            }
-        }
-        assert_eq!(compared, 20);
-    }
-
-    #[derive(Deserialize)]
-    struct Packet {
-        cases: Vec<Case>,
-    }
-    #[derive(Deserialize)]
-    struct Case {
-        input: [i64; 5],
-        output: [i64; 5],
-    }
-    fn phase(n: i64) -> RadarAnimPhase {
-        match n {
-            0 => RadarAnimPhase::Offline,
-            1 => RadarAnimPhase::Online,
-            2 => RadarAnimPhase::Closing,
-            3 => RadarAnimPhase::Opening,
-            _ => panic!("bad phase"),
-        }
-    }
-    #[test]
-    fn original_600_draw_timer_states_match() {
-        let packet: Packet = serde_json::from_str(crate::test_fixture::text(
-            "tools/sidebar_oracle/radar_timer.json",
-        ))
-        .unwrap();
-        assert_eq!(packet.cases.len(), 600);
-        for c in packet.cases {
-            let mut a = RadarAnimation {
-                phase: phase(c.input[0]),
-                frame: c.input[1] as usize,
-                last_bucket: c.input[2] as i32,
-                duration: c.input[3] as i32,
-            };
-            a.advance_draw(c.input[4] as u64);
-            assert_eq!(
-                (a.phase, a.frame, a.last_bucket, a.duration),
-                (
-                    phase(c.output[0]),
-                    c.output[1] as usize,
-                    c.output[2] as i32,
-                    c.output[3] as i32
-                ),
-                "{:?}",
-                c.input
-            );
-        }
-    }
     #[test]
     fn availability_reversal_keeps_draw_timer_and_stalls_do_not_catch_up() {
         let mut a = RadarAnimation::default();

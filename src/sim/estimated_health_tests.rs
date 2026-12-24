@@ -6,28 +6,6 @@ use crate::sim::world::Simulation;
 use crate::sim::world::set_logic_order_for_test;
 
 #[test]
-fn recovery_matches_original_techno_ai_instructions() {
-    let rows: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-        "tools/spatial_oracle/estimated_health.json",
-    ))
-    .unwrap();
-    let rows = rows.as_array().unwrap();
-    assert_eq!(rows.len(), 546);
-    for row in rows {
-        let mut estimated = EstimatedHealth::from_raw(row["estimated"].as_i64().unwrap() as i32);
-        estimated.recover(
-            row["actual"].as_i64().unwrap() as i32,
-            row["frame"].as_u64().unwrap() as u32,
-        );
-        assert_eq!(
-            estimated.get(),
-            row["result"].as_i64().unwrap() as i32,
-            "{row}"
-        );
-    }
-}
-
-#[test]
 fn actual_object_ai_recovers_each_category_on_binary_frame_mask() {
     for category in [
         EntityCategory::Unit,

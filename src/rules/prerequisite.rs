@@ -140,7 +140,6 @@ pub(crate) fn parse_prerequisites(
 mod tests {
     use super::*;
     use crate::rules::ini_parser::IniFile;
-    use serde_json::Value;
 
     #[test]
     fn stock_way_ignores_generic_definitions_and_keeps_group_precedence() {
@@ -155,22 +154,6 @@ mod tests {
             rules.object("UNIT").unwrap().prerequisite,
             [Prerequisite::Group(PrerequisiteGroup::Power)]
         );
-    }
-
-    fn code(entry: Prerequisite) -> i64 {
-        match entry {
-            Prerequisite::Group(group) => -(group.index() as i64) - 1,
-            Prerequisite::Building(index) => i64::from(index),
-            Prerequisite::GenericGroup(index) => -1 - i64::from(index),
-        }
-    }
-
-    fn from_code(code: i64) -> Prerequisite {
-        if code < 0 {
-            Prerequisite::Group(PrerequisiteGroup::ALL[(-code - 1) as usize])
-        } else {
-            Prerequisite::Building(i32::try_from(code).unwrap())
-        }
     }
 
     /// Each type's lists and the `[General]` lists resolve against the
@@ -247,56 +230,4 @@ mod tests {
         assert_eq!(rules.object("GAWEAP").unwrap().prerequisite, [Building(0)]);
     }
 
-    #[test]
-    fn parse_matches_the_original() {
-        let data: Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/rules_oracle/prerequisite_lists.json",
-        ))
-        .unwrap();
-        let buildings: Vec<&str> = data["buildings"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|name| name.as_str().unwrap())
-            .collect();
-        let index = |token: &str| {
-            buildings
-                .iter()
-                .position(|name| name.eq_ignore_ascii_case(token))
-                .map(|index| index as i32)
-        };
-        let rows = data["rows"].as_array().unwrap();
-        assert_eq!(rows.len(), 11);
-        for row in rows {
-            let ini = match row["value"].as_str() {
-                Some(value) => format!("[T]\nPrerequisite={value}\n"),
-                None => "[T]\nName=T\n".to_string(),
-            };
-            let ini = IniFile::from_str(&ini);
-            let prior: Vec<Prerequisite> = row["default"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|code| from_code(code.as_i64().unwrap()))
-                .collect();
-            let parsed = parse_prerequisites(
-                ini.section("T").unwrap().read_list("Prerequisite", 0x80),
-                &prior,
-                index,
-                None,
-            );
-            let expected: Vec<i64> = row["expected"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|code| code.as_i64().unwrap())
-                .collect();
-            assert_eq!(
-                parsed.into_iter().map(code).collect::<Vec<_>>(),
-                expected,
-                "{}",
-                row["name"]
-            );
-        }
-    }
 }

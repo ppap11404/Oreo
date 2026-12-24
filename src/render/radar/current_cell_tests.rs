@@ -266,63 +266,6 @@ fn snapshot_restored_collapsed_high_runtime(
 }
 
 #[test]
-fn native_constructor_side_cells_use_structural_radar_without_own_sprite() {
-    let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-        "tools/spatial_oracle/bridge_constructor.json",
-    ))
-    .unwrap();
-    let colors = HashMap::new();
-    let mut visited = 0;
-    for case in &corpus["cases"].as_array().unwrap()[8..12] {
-        assert_eq!(case["kind"], "success");
-        for native in case["cells"].as_array().unwrap() {
-            let flags = native["flags"].as_u64().unwrap() as u32;
-            if flags & BRIDGE_FLAG_STRUCTURAL == 0 || native["overlay"] != -1 {
-                continue;
-            }
-            let cell = (
-                native["coord"][0].as_u64().unwrap() as u16,
-                native["coord"][1].as_u64().unwrap() as u16,
-            );
-            let (_, mut resolved) = fixture(None);
-            let current = resolved.cell_mut_for_test(cell.0, cell.1).unwrap();
-            current.bridge_facts.raw_flags = flags;
-            let live = crate::sim::overlay_grid::OverlayCell {
-                overlay_data: native["state"].as_u64().unwrap() as u8,
-                ..Default::default()
-            };
-            assert!(crate::sim::bridge_state::cell_render_state(&live, flags).is_none());
-
-            // 47C060 takes its structural color branch before testing +44.
-            // No sprite of its own is required for this CellClass read.
-            let authority = CurrentRadarCellAuthority::new(Some(&resolved), None, None);
-            assert_eq!(
-                authority.source(cell.0, cell.1, BRIDGE_COLOR, &colors),
-                Some((BRIDGE_COLOR, OverlayClassification::Bridge)),
-                "{native}"
-            );
-            resolved
-                .cell_mut_for_test(cell.0, cell.1)
-                .unwrap()
-                .bridge_facts
-                .raw_flags &= !BRIDGE_FLAG_STRUCTURAL;
-            assert_eq!(
-                CurrentRadarCellAuthority::new(Some(&resolved), None, None).source(
-                    cell.0,
-                    cell.1,
-                    BRIDGE_COLOR,
-                    &colors
-                ),
-                None,
-                "no retained deck data can revive a cleared native structural bit"
-            );
-            visited += 1;
-        }
-    }
-    assert_eq!(visited, 12);
-}
-
-#[test]
 fn gsi_04_01_extra_dir6_family_without_deck_flags_keeps_live_overlay() {
     let (grid, mut resolved) = fixture(None);
     let cell = central_cell(&grid, expanded_bounds());

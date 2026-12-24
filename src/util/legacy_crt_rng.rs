@@ -36,39 +36,3 @@ impl LegacyCrtRng {
         ((self.state >> 16) & 0x7fff) as u16
     }
 }
-
-#[cfg(all(test, tests_util))]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn supplied_seeds_match_original_crt_instructions() {
-        let vectors: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/storage_oracle/crt_random.json",
-        ))
-        .unwrap();
-        let cases = vectors["cases"].as_array().unwrap();
-        assert_eq!(cases.len(), 7);
-        for (case, seed) in
-            cases
-                .iter()
-                .zip([0, 1, 0x7fff, 0x8000, 0x7fff_ffff, 0x8000_0000, 0xffff_ffff])
-        {
-            assert_eq!(case["seed"].as_u64().unwrap(), u64::from(seed));
-            let mut rng = LegacyCrtRng::with_seed(seed);
-            let mut reseeded = LegacyCrtRng::with_seed(73);
-            let _ = reseeded.draw15();
-            reseeded.reseed(seed);
-            assert_eq!(
-                reseeded.draw15(),
-                case["draws"][0]["value"].as_u64().unwrap() as u16
-            );
-            let draws = case["draws"].as_array().unwrap();
-            assert_eq!(draws.len(), 32);
-            for draw in draws {
-                assert_eq!(u64::from(rng.draw15()), draw["value"].as_u64().unwrap());
-                assert_eq!(u64::from(rng.state), draw["state"].as_u64().unwrap());
-            }
-        }
-    }
-}

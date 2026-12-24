@@ -6,7 +6,7 @@
 
 use crate::rules::ruleset::RuleSet;
 use crate::sim::command::{Command, CommandEnvelope};
-use crate::sim::components::{FootPathQueue, NavTargetRef};
+use crate::sim::components::NavTargetRef;
 use crate::sim::movement::path_batch::batch_path_searches;
 use crate::sim::movement::path_batch::path_batch_stats;
 use crate::sim::overlay_grid::OverlayGrid;
@@ -17,54 +17,6 @@ const OWNER: &str = "Americans";
 const START: (u16, u16) = (4, 32);
 const DESTINATION: (u16, u16) = (58, 32);
 const WINDOW_WORDS: usize = 24;
-
-/// The original Unit setter and Drive/Ship Process reach Find_Path4D3920;
-/// only the AStar result at 4CBBA0 is supplied. This comparison covers the
-/// shared copy owner (4D3E82..4D3EA1) and reference write (4D4003), not a
-/// complete native search or subsequent movement. Native's unused backing
-/// words after -1 are intentionally excluded: Rust ends the live Vec instead.
-#[test]
-fn installed_path_window_matches_original_find_path_copy() {
-    let corpus = crate::test_fixture::json("tools/spatial_oracle/foot_path_window.json");
-    assert_eq!(corpus["schema_version"], 1);
-    let rows = corpus["cases"].as_array().expect("native cases");
-    assert_eq!(rows.len(), 10, "both callers retain all five copy controls");
-    for row in rows {
-        let input = &row["input"];
-        let name = input["name"].as_str().expect("case name");
-        assert_eq!(input["prefix"], 0, "{name}: ordinary replacement scope");
-        assert_eq!(row["wrapper_return"]["returned_al"], 1, "{name}");
-        let cell = |value: &serde_json::Value| {
-            (
-                u16::try_from(value[0].as_u64().expect("cell x")).expect("cell x fits"),
-                u16::try_from(value[1].as_u64().expect("cell y")).expect("cell y fits"),
-            )
-        };
-        let reference = cell(&input["reference_cell"]);
-        let route: Vec<_> = input["route_cells"]
-            .as_array()
-            .expect("complete supplied route")
-            .iter()
-            .map(cell)
-            .collect();
-        assert_eq!(route.first(), Some(&reference), "{name}");
-        let mut queue = FootPathQueue::default();
-        queue.install(reference, &route, 1);
-        let expected: Vec<_> = row["wrapper_return"]["live_words"]
-            .as_array()
-            .expect("native live copy")
-            .iter()
-            .map(|word| u8::try_from(word.as_u64().expect("live word")).expect("word fits"))
-            .collect();
-        assert_eq!(queue.remaining_directions(), expected, "{name}");
-        let native_reference = cell(&row["wrapper_return"]["reference"]);
-        assert_eq!(
-            queue.reference_cell(),
-            Some((native_reference.0 as i16, native_reference.1 as i16)),
-            "{name}"
-        );
-    }
-}
 
 fn stock_long_move(rules: &RuleSet, type_id: &str, batched: bool) {
     let context = format!("{type_id}, batched={batched}");

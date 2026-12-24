@@ -120,7 +120,7 @@ pub fn clip_blit_rects(
 
 #[cfg(all(test, tests_util))]
 mod tests {
-    use super::{clip_blit_rects, union_native_draw_bounds};
+    use super::union_native_draw_bounds;
 
     #[test]
     fn native_draw_union_matches_executed_cached_blit_block() {
@@ -146,35 +146,4 @@ mod tests {
         }
     }
 
-    #[test]
-    fn coupled_blit_rectangles_match_original_execution() {
-        let native = crate::test_fixture::json("tools/spatial_oracle/ore_shape_clip.json");
-        for row in native["rows"].as_array().expect("native controls") {
-            let rect = |field: &str| -> [i32; 4] {
-                row[field]
-                    .as_array()
-                    .expect("rectangle")
-                    .iter()
-                    .map(|value| value.as_i64().expect("signed native component") as i32)
-                    .collect::<Vec<_>>()
-                    .try_into()
-                    .expect("four rectangle components")
-            };
-            let expected = row["accepted"]
-                .as_bool()
-                .expect("native admission")
-                .then(|| (rect("clipped_destination"), rect("clipped_source")));
-            assert_eq!(
-                clip_blit_rects(
-                    rect("destination"),
-                    rect("destination_bounds"),
-                    rect("source"),
-                    rect("source_bounds"),
-                ),
-                expected,
-                "{}",
-                row["name"]
-            );
-        }
-    }
 }

@@ -1,21 +1,21 @@
 """Give a checkout the machine-local files Git ignores, and report what is missing.
 
 Git never carries `config.toml` (the game folder) or `ini/` (the retail INIs that
-tests and native oracles read), so a fresh clone or worktree starts without them.
+tests read), so a fresh clone or worktree starts without them.
 
 - In a linked worktree, this links `ini` to the main checkout's and copies its
   `config.toml`.
 - In a checkout without `config.toml`, `--ra2-dir` writes one from
   `config.toml.example`.
-- It then reports what the game, retail tests and native oracles need, and how to
-  fix what is missing. Retail tests and oracles read the game folder from the
+- It then reports what the game, retail tests need, and how to
+  fix what is missing. Retail tests read the game folder from the
   `RA2_DIR` environment variable, not from `config.toml`.
 
     python -m tools.prepare_checkout [--ra2-dir GAME_FOLDER]
     python -m tools.prepare_checkout --check      # report only, change nothing
 
 It never replaces an existing file or link. It exits 1 when `config.toml`,
-`RA2_DIR` or `ini/` is not ready; the Python and native-oracle lines are
+`RA2_DIR` or `ini/` is not ready; the Python tool lines are
 informational.
 """
 
@@ -50,7 +50,7 @@ GAME_ARCHIVE = 'ra2md.mix'
 GAME_EXECUTABLE = 'gamemd.exe'
 EXTRACT_INI = 'python -m tools.cargo_run -- build --bin extract-ini'
 RESOLVE_EXTRACT_INI = 'python -m tools.cargo_run --resolve extract-ini --profile debug'
-# The pinned packages of tool tests and native oracles; sidecars record the Unicorn version.
+# The pinned packages of tool tests.
 REQUIREMENTS = REPO / 'tools' / 'requirements-test.txt'
 RA2_DIR_LINE = re.compile(r'(?m)^ra2_dir\s*=.*$')
 
@@ -188,12 +188,12 @@ def report(root: Path, main: Path) -> tuple[list[str], bool]:
         game = line(problem is None, CONFIG, problem or f'ra2_dir {value}',
                     f'set [paths] ra2_dir in {config} to the game folder, with forward slashes')
 
-    # Retail tests (VERA20K_REQUIRE_RETAIL_INI, archive fixtures) and native oracles
+    # Retail tests (VERA20K_REQUIRE_RETAIL_INI, archive fixtures)
     # read RA2_DIR and never config.toml.
     retail_dir = os.environ.get('RA2_DIR')
     if retail_dir is None:
         target = f'"{folder}"' if game else 'the game folder'
-        retail = line(False, 'RA2_DIR', 'unset; retail tests and native oracles read the game folder '
+        retail = line(False, 'RA2_DIR', 'unset; retail tests read the game folder '
                       'from it, not from config.toml', f'set RA2_DIR to {target} in the shell that runs them')
     else:
         problem = game_folder_problem(Path(retail_dir), for_tests=True) if retail_dir else 'set but empty'
@@ -214,7 +214,7 @@ def report(root: Path, main: Path) -> tuple[list[str], bool]:
             fix = f'remove {ini}, then run python -m tools.prepare_checkout'
         else:
             fix = 'python -m tools.prepare_checkout'
-        inis = line(False, f'{INI}/', 'no rulesmd.ini; retail-data tests and oracles read it', fix)
+        inis = line(False, f'{INI}/', 'no rulesmd.ini; retail-data tests read it', fix)
     if (ini / INI).is_symlink():
         lines.append(f'{"note":8}  {ini / INI} is a stray link inside the INI folder; remove it')
 
@@ -223,18 +223,6 @@ def report(root: Path, main: Path) -> tuple[list[str], bool]:
                          if found else f'no {name}' for name, pinned, found in pins)
     line(all(found == pinned for _, pinned, found in pins), 'Python tools',
          f'Python {sys.version.split()[0]}, {packages}', install_command())
-    if importlib.util.find_spec('unicorn') is not None:
-        from tools import native_oracle
-        try:
-            executable = native_oracle.configured_gamemd()
-            native_oracle.image_bytes()
-            line(True, 'native oracles', f'retail gamemd.exe at {executable}')
-        except native_oracle.OracleError as error:
-            # configured_gamemd prefers VERA20K_GAMEMD_EXE over RA2_DIR.
-            line(False, 'native oracles', str(error),
-                 'point VERA20K_GAMEMD_EXE at the retail gamemd.exe, or unset it to use RA2_DIR'
-                 if os.environ.get('VERA20K_GAMEMD_EXE')
-                 else 'point RA2_DIR at the folder with the retail gamemd.exe')
     return lines, game and retail and inis
 
 

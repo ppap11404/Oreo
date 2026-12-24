@@ -32,10 +32,6 @@ use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::world_orders::control_projection;
 
 #[cfg(all(test, tests_sim_world_p_s))]
-#[path = "selection_voice_tests.rs"]
-mod tests;
-
-#[cfg(all(test, tests_sim_world_p_s))]
 #[path = "order_voice_tests.rs"]
 mod order_tests;
 

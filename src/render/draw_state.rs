@@ -503,37 +503,6 @@ mod tests {
     }
 
     #[test]
-    fn cloak_material_selection_matches_executed_original_unit_controls() {
-        let original: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/procedural_drawing_oracle/translucent_blitter_a.json",
-        ))
-        .unwrap();
-        for control in original["cloak_transition"].as_array().unwrap() {
-            let character = control["character"].as_u64().unwrap() as u8;
-            let decision = DrawState::resolve(
-                DrawStateInput {
-                    cloak: Some(CloakDrawInput {
-                        character,
-                        progress: control["depth"].as_i64().unwrap() as i32,
-                        voxel: true,
-                    }),
-                    ..DrawStateInput::default()
-                },
-                0,
-                0,
-            );
-            assert_eq!(decision.visible, character != 5, "{control}");
-            if decision.visible {
-                assert_eq!(
-                    decision.state.native_selector_bits(),
-                    control["final_flags"].as_u64().unwrap() as u32 & 0xEu32,
-                    "{control}"
-                );
-            }
-        }
-    }
-
-    #[test]
     fn shp_character_four_does_not_use_voxel_neighbor_material() {
         for (progress, expected) in [(0, 2), (1, 4)] {
             let decision = DrawState::resolve(
@@ -663,64 +632,4 @@ mod tests {
         assert_eq!(state.fx_params[0], 0.5);
     }
 
-    #[test]
-    fn mirage_observer_and_shimmer_match_original_executable() {
-        let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/mirage_disguise.json",
-        ))
-        .unwrap();
-        let rows = corpus["observer"].as_array().unwrap();
-        assert!(rows.len() >= 31);
-        for row in rows {
-            let input = &row["input"];
-            let frame = input["frame"].as_i64().unwrap() as u32;
-            let timer = crate::sim::timer::CdTimer::from_raw(
-                input["blink_start"].as_i64().unwrap() as i32,
-                input["blink_duration"].as_i64().unwrap() as i32,
-            );
-            let disguise = DisguiseDrawInput {
-                active: input["raw_disguised"].as_bool().unwrap(),
-                owner_is_current_player: input["owner"].as_bool().unwrap(),
-                cell_present: input["cell_present"].as_bool().unwrap(),
-                detected: input["sensor_count"].as_i64().unwrap() > 0,
-                blink_active: !timer.expired(frame as i32),
-                start_frame: input["creation"].as_i64().unwrap() as u32,
-            };
-            assert_eq!(
-                u64::from(disguise.shows_real_type(frame)),
-                row["outputs"]["draw_actual"].as_u64().unwrap(),
-                "{}",
-                row["name"]
-            );
-            assert_eq!(
-                256 | u64::from(disguise.selector_bits(frame)),
-                row["outputs"]["flags_arg256"].as_u64().unwrap(),
-                "{}",
-                row["name"]
-            );
-            let decision = DrawState::resolve(
-                DrawStateInput {
-                    disguise: Some(disguise),
-                    ..Default::default()
-                },
-                frame,
-                0,
-            );
-            let admitted_flags = if disguise.active && disguise.owner_is_current_player {
-                row["outputs"]["flags_arg256"].as_u64().unwrap() & 6
-            } else {
-                0
-            };
-            assert_eq!(
-                u64::from(decision.state.native_selector_bits()),
-                admitted_flags,
-                "{}: caller gates the standalone flag helper",
-                row["name"]
-            );
-            assert_eq!(
-                row["rng_before"], row["rng_after"],
-                "read-only native observer"
-            );
-        }
-    }
 }

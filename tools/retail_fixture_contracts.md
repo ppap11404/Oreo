@@ -47,9 +47,7 @@ root comparisons remain separate from processed scenario-field comparisons.
 The synthetic cumulative-tileset fixture remains synthetic; it is not compared
 to retail tile numbers or presented as native output.
 
-The theater ordinal resolver already has an executed native comparison:
-[theater General reader](rules_oracle/theater_general_reader.md). Its library
-replay protects the reader and ordinal decisions; retail loading checks protect
+Retail loading checks protect
 the connection from loaded theater data to the random-map tile IDs.
 
 These checks do not replace the [full decoder corpus](retail_corpus.md),

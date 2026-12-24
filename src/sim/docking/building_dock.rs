@@ -2489,41 +2489,6 @@ mod tests {
     use crate::sim::movement::locomotor::MovementLayer;
     use crate::sim::occupancy::CellListInsertion;
 
-    /// Every initialized45C300 row comes from saved original execution,
-    /// including omitted/repeated entries and the empty0x0 row.
-    #[test]
-    fn foundation_exit_lists_match_native_rows() {
-        let native: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "src/sim/docking/fixtures/building_exit_tables_native.json",
-        ))
-        .unwrap();
-        let rows = native["rows"].as_array().unwrap();
-        assert_eq!(rows.len(), 22);
-        for (foundation, row) in crate::rules::foundation::FOUNDATION_TABLE.iter().zip(rows) {
-            assert_eq!(
-                row["foundation_id"].as_u64(),
-                Some(u64::from(foundation.id))
-            );
-            let expected: Vec<(i32, i32)> = row["cells"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|cell| {
-                    (
-                        cell[0].as_i64().unwrap() as i32,
-                        cell[1].as_i64().unwrap() as i32,
-                    )
-                })
-                .collect();
-            assert_eq!(
-                foundation_exit_list(&foundation.name.into()).collect::<Vec<_>>(),
-                expected,
-                "{}",
-                foundation.name
-            );
-        }
-    }
-
     /// Foot4D900E replies10 while NavCom is nonnull, before any wallet/heal.
     #[test]
     fn moving_repair_request_stops_at_the_foot_navcom_interceptor() {

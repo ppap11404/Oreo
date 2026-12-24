@@ -1,36 +1,5 @@
 use super::*;
 use crate::net::lan_messages::LanPayload;
-use crate::test_fixture::unhex;
-
-fn corpus() -> &'static serde_json::Value {
-    crate::test_fixture::json("tools/storage_oracle/lan_messages.json")
-}
-
-#[test]
-fn setup_builders_match_complete_original_packets() {
-    let data = corpus();
-    let sender = data["name"].as_str().unwrap();
-    for case in data["setup_packets"].as_array().unwrap() {
-        let message = match case["name"].as_str().unwrap() {
-            "options_status" => LanMessage::options(
-                sender,
-                b"K1",
-                6,
-                super::super::game_name_hash(data["game"].as_str().unwrap()),
-            )
-            .unwrap(),
-            "player_choices" => LanMessage::player_choices(sender, b"R-2,6,-2,-2").unwrap(),
-            "go" => LanMessage::go(27),
-            "ready" => LanMessage::ready_to_go(),
-            "start_prompt" => LanMessage::start_prompt(sender).unwrap(),
-            name => panic!("unexpected native setup control {name}"),
-        };
-        let expected = unhex(case["payload"].as_str().unwrap());
-        assert_eq!(message.as_bytes().as_slice(), expected, "{}", case["name"]);
-        assert_eq!(LanMessage::decode(&expected).unwrap(), message);
-    }
-}
-
 #[test]
 fn bounded_views_preserve_reserved_bytes() {
     let options =

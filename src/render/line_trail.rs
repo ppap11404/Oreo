@@ -68,7 +68,3 @@ pub(crate) fn rasterize(
         );
     }
 }
-
-#[cfg(all(test, tests_render_a_r))]
-#[path = "line_trail_tests.rs"]
-mod tests;

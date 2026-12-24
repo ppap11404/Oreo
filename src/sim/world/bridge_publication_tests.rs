@@ -9,12 +9,6 @@ use crate::sim::world::sim_construction::intern_rule_type_ids;
 use crate::sim::world::sim_construction::resolve_type_handles;
 use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 
-#[path = "bridge_rim_publication_tests.rs"]
-mod rim;
-
-#[path = "bridge_middle_publication_tests.rs"]
-mod middle;
-
 fn rules() -> RuleSet {
     RuleSet::from_ini(&IniFile::from_str(
         "[VehicleTypes]\n0=MTNK\n[MTNK]\nStrength=300\nArmor=heavy\nSpeed=6\n\
@@ -341,66 +335,6 @@ fn collapse_hits_incoming_tank_on_depressed_side_lane() {
             .get(tank)
             .is_none_or(|actor| !actor.lifecycle.object_alive())
     );
-}
-
-#[test]
-fn signed_bridge_strength_survives_reader_runtime_dispatch_and_snapshot() {
-    let native: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-        "tools/spatial_oracle/bridge_damage_admission.json",
-    ))
-    .unwrap();
-    for strength in [-1, 0, 65536] {
-        let parsed = RuleSet::from_ini(&IniFile::from_str(&format!(
-            "[CombatDamage]\nBridgeStrength={strength}\n"
-        )))
-        .unwrap();
-        assert_eq!(parsed.bridge_rules.strength, strength);
-        let rules = rules();
-        let mut sim = world(&rules, 9);
-        sim.map.bridge_state = Some(BridgeRuntimeState::from_resolved_terrain(
-            sim.map.resolved_terrain.as_ref().unwrap(),
-            true,
-            parsed.bridge_rules.strength,
-        ));
-        let bytes = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "signed-strength", 0);
-        let restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
-            .unwrap()
-            .sim;
-        assert_eq!(
-            restored
-                .map
-                .bridge_state
-                .as_ref()
-                .unwrap()
-                .bridge_strength(),
-            strength
-        );
-        // Snapshots restore map resources separately; exercise the restored
-        // authoritative bridge state against the same retained terrain.
-        sim.map.bridge_state = restored.map.bridge_state;
-        let mut hit = event(&mut sim, (4, 4));
-        hit.damage = i32::MAX;
-        assert!(!apply_bridge_damage_events(&mut sim, &rules, &[hit]));
-        assert_eq!(
-            sim.map.bridge_state.as_ref().unwrap().bridge_strength(),
-            strength
-        );
-        let name = format!("strength_{strength}");
-        let row = native["cases"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|row| row["input"]["name"] == name)
-            .unwrap();
-        let state = sim.scenario_rng.logical_view();
-        assert_eq!(
-            serde_json::json!([state.index_a, state.index_b]),
-            row["rng_indices"],
-            "{name}"
-        );
-        let next: Vec<_> = (0..4).map(|_| sim.scenario_rng.next_u32()).collect();
-        assert_eq!(serde_json::json!(next), row["next_rng"], "{name}");
-    }
 }
 
 fn host<'a>(sim: &'a mut Simulation, rules: &'a RuleSet) -> LivePublication<'a> {

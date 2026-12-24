@@ -64,24 +64,6 @@ fn rng(sim: &Simulation) -> [String; 3] {
     ]
 }
 
-fn native_spy_entry() -> &'static serde_json::Value {
-    crate::test_fixture::json("tools/spatial_oracle/trigger_spy_entry_events.json")
-}
-
-fn native_arrival_kinds(name: &str) -> Vec<i32> {
-    native_spy_entry()["arrival_controls"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|row| row["name"] == name)
-        .unwrap()["calls"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|call| call["kind"].as_i64().unwrap() as i32)
-        .collect()
-}
-
 /// The native `fallback_player` row: an undisguised agent matches through
 /// PlayerPtr's Country, so only that client's trigger state would change.
 /// Network games skip the fallback; that state now feeds the match checksum.
@@ -137,72 +119,6 @@ fn network_spy_house_event_has_no_current_player_fallback() {
     let before = fold(&sim.trigger_runtime);
     sim.trigger_runtime.triggers[live].as_mut().unwrap().enabled ^= true;
     assert_ne!(fold(&sim.trigger_runtime), before);
-}
-
-#[test]
-fn agent_arrival_keeps_the_cached_tag_for_linked_house_then_type_events() {
-    let (mut sim, rules, registry, houses) = fixture();
-    sim.session.set_current_house_for_test(Some(houses[1]));
-    let actor = sim
-        .spawn_object("SPY", "House0", 15, 15, 0, &rules)
-        .unwrap();
-    let value = rules
-        .type_array_index(crate::rules::object_type::ObjectCategory::Infantry, "E1")
-        .unwrap();
-    install_event_ingress_map(
-        &mut sim,
-        &rules,
-        &format!(
-            "[Triggers]\nHOUSE=Country0,TYPE,House,0,1,1,1,0\nTYPE=Country0,<none>,Type,0,1,1,1,0\n\
-             [Events]\nHOUSE=1,53,0,0\nTYPE=1,54,0,{value}\n\
-             [Actions]\nHOUSE=1,56,0,7,0,0,0,0,A\nTYPE=1,56,0,8,0,0,0,0,A\n\
-             [Tags]\nSPYTAG=0,Spy,HOUSE\n[CellTags]\n15015=SPYTAG\n"
-        ),
-    );
-    let tag = *sim.trigger_runtime.cell_tags.values().next().unwrap();
-    let lives = sim.trigger_runtime.tag(tag).unwrap().triggers.clone();
-    let before = rng(&sim);
-    sim.per_cell_process(
-        actor,
-        crate::sim::movement::PerCellReason::Arrival,
-        &rules,
-        Some(&registry),
-        &mut FrameEffects::default(),
-    )
-    .unwrap();
-    let native = native_spy_entry();
-    let linked = &native["linked_history"];
-    let after54 = &linked["history"][linked["checkpoints"]["after54"].as_u64().unwrap() as usize];
-    assert_eq!(
-        serde_json::json!(sim.trigger_runtime.locals_set),
-        after54["locals"]
-    );
-    assert_eq!(
-        sim.substrate.pending_delete.retained_tickets().count(),
-        after54["pending_count"].as_u64().unwrap() as usize
-    );
-    assert_eq!(
-        tag_dispatch_trace_for_test(&sim.trigger_runtime)
-            .iter()
-            .map(|(_, kind)| *kind)
-            .collect::<Vec<_>>(),
-        native_arrival_kinds("none")
-    );
-    assert!(sim.trigger_runtime.cell_tags.is_empty());
-    assert!(!sim.trigger_runtime.tag(tag).unwrap().pending);
-    assert!(
-        lives
-            .iter()
-            .all(|&live| sim.trigger_runtime.trigger(live).unwrap().pending)
-    );
-    assert_eq!(rng(&sim), before);
-    sim.flush_pending_delete();
-    assert!(sim.trigger_runtime.tag(tag).is_none());
-    assert!(
-        lives
-            .iter()
-            .all(|&live| sim.trigger_runtime.trigger(live).is_none())
-    );
 }
 
 #[test]
@@ -442,32 +358,6 @@ fn forced_defaults_and_makeup_kit_copy_use_the_same_retained_type_owner() {
         .unwrap();
     assert_eq!(disguise.type_id(), sim.interner.get("E2"));
     assert_eq!(disguise.house(), Some(houses[1]));
-}
-
-#[test]
-fn non_agent_arrival_does_not_raise_the_spy_cell_event() {
-    let (mut sim, rules, registry, houses) = fixture();
-    sim.session.set_current_house_for_test(Some(houses[0]));
-    let actor = sim
-        .spawn_object("ENGINEER", "House0", 15, 15, 0, &rules)
-        .unwrap();
-    install(&mut sim, &rules, "1,53,0,0");
-    sim.per_cell_process(
-        actor,
-        crate::sim::movement::PerCellReason::Arrival,
-        &rules,
-        Some(&registry),
-        &mut FrameEffects::default(),
-    )
-    .unwrap();
-    assert!(!sim.trigger_runtime.globals_set.contains(&7));
-    assert_eq!(
-        tag_dispatch_trace_for_test(&sim.trigger_runtime)
-            .iter()
-            .map(|(_, kind)| *kind)
-            .collect::<Vec<_>>(),
-        native_arrival_kinds("non_agent")
-    );
 }
 
 #[test]

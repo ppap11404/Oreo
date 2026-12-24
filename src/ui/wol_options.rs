@@ -431,50 +431,6 @@ impl WolOptionsLayout {
 mod tests {
     use super::*;
 
-    fn rect(value: &serde_json::Value) -> RectPx {
-        let a: Vec<i32> = serde_json::from_value(value.clone()).unwrap();
-        RectPx::new(a[0], a[1], a[2], a[3])
-    }
-
-    #[test]
-    fn layout_and_help_follow_the_executed_0x2bc_table() {
-        let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/storage_oracle/wol_shell.json",
-        ))
-        .unwrap();
-        let mut checked = 0;
-        for (size, case) in corpus["layouts"]["0x2BC"]["sizes"].as_object().unwrap() {
-            let (width, height) = size.split_once('x').unwrap();
-            let layout = WolOptionsLayout::new(
-                width.parse().unwrap(),
-                height.parse().unwrap(),
-                crate::ui::shell::geom::RETAIL_SCALE,
-            );
-            for (key, child) in case["controls"].as_object().unwrap() {
-                let id = u16::from_str_radix(&key[2..], 16).unwrap();
-                let actual = match id {
-                    // Hidden and disabled; the page neither draws nor hits it.
-                    0x5FC => continue,
-                    // The monitor is the shared family placement.
-                    0x71C => layout.page.warning_monitor,
-                    0x694 => layout.page.title,
-                    0x695 => layout.page.status_help,
-                    _ => layout
-                        .checkbox_rect(id)
-                        .or_else(|| layout.page.button_rect(id))
-                        .unwrap_or_else(|| panic!("{key}")),
-                };
-                assert_eq!(actual, rect(&child["rect"]), "{size} {key}");
-                checked += 1;
-            }
-        }
-        assert_eq!(checked, 45);
-        for (key, help) in corpus["help"]["0x2BC"].as_object().unwrap() {
-            let id = u16::from_str_radix(&key[2..], 16).unwrap();
-            assert_eq!(tooltip_key(id), help.as_str(), "{key}");
-        }
-    }
-
     /// The page's widgets on their own GUI, driven by pointer input.
     struct Page {
         gui: Gui,

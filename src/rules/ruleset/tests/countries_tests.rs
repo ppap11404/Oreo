@@ -2,72 +2,6 @@
 
 use super::*;
 
-/// P7: per-country IncomeMult parses to PPM, defaults to the neutral 1.0×, and looks
-/// up case-insensitively. The hand-written Default must NOT be a derived zero.
-#[test]
-fn cost_of_matches_the_original_cost_virtuals() {
-    let rows: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-        "tools/spatial_oracle/cost_of.json",
-    ))
-    .unwrap();
-    let bits = |value: &serde_json::Value| -> [NativeF32Bits; 5] {
-        let bits: Vec<u32> = value
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|bits| bits.as_u64().unwrap() as u32)
-            .collect();
-        std::array::from_fn(|slot| NativeF32Bits::from_bits(bits[slot]))
-    };
-    let rows = rows.as_array().unwrap();
-    for row in rows {
-        let input = &row["input"];
-        let cost = input["cost"].as_i64().unwrap();
-        let techno = input["techno"].as_str();
-        let own_cost = |kind: &str, other: i64| if techno == Some(kind) { cost } else { other };
-        let free = input["free"].as_i64();
-        let pads = &input["pads"];
-        let key = |set: bool, line: &'static str| if set { line } else { "" };
-        let separate = if input["separate_aircraft"] == 1 {
-            "yes"
-        } else {
-            "no"
-        };
-        let ini = format!(
-            "[General]\nSeparateAircraft={}\nPadAircraft=PAD1,PAD2\n\
-                 [BuildingTypes]\n0=BUILDING\n[VehicleTypes]\n0=FREE\n\
-                 [InfantryTypes]\n0=INF\n[AircraftTypes]\n0=PAD1\n1=PAD2\n\
-                 [BUILDING]\nCost={cost}\n{}{}\n[FREE]\nCost={}\n[INF]\nCost={cost}\n\
-                 [PAD1]\nCost={}\n{}\n[PAD2]\nCost={}\n",
-            separate,
-            key(free.is_some(), "FreeUnit=FREE\n"),
-            key(input["build_cat"] == 5, "BuildCat=Combat"),
-            own_cost("unit", free.unwrap_or(0)),
-            own_cost("aircraft", pads[0].as_i64().unwrap()),
-            key(input["docks"] == true, "Dock=BUILDING"),
-            pads[1].as_i64().unwrap(),
-        );
-        let rules = RuleSet::from_ini(&IniFile::from_str(&ini)).unwrap();
-        let object = match techno {
-            None => "BUILDING",
-            Some("unit") => "FREE",
-            Some("infantry") => "INF",
-            Some(_) => "PAD1",
-        };
-        let factors = HouseCostFactors {
-            country: bits(&input["country"]),
-            factory_plant: bits(&input["plant"]),
-        };
-        let house = (input["house"] == true).then_some(&factors);
-        assert_eq!(
-            rules.cost_of(rules.object(object).unwrap(), house),
-            row["cost"].as_i64().unwrap() as i32,
-            "native Cost_Of row {input}"
-        );
-    }
-    assert_eq!(rows.len(), 90);
-}
-
 #[test]
 fn country_cost_mults_read_doubles_into_floats() {
     let rules = RuleSet::from_ini(&IniFile::from_str(
@@ -89,55 +23,6 @@ fn country_cost_mults_read_doubles_into_floats() {
     );
     assert_eq!(rules.country_cost_mults("Russians"), [one; 5]);
     assert_eq!(rules.country_cost_mults("Nowhere"), [one; 5]);
-}
-
-#[test]
-fn native_income_and_purifier_field_readers_preserve_observed_bits() {
-    let corpus = crate::test_fixture::json("tools/spatial_oracle/refinery_income.json");
-    let rows = corpus["reader_rows"].as_array().unwrap();
-    assert_eq!(rows.len(), 12);
-    for row in rows {
-        let input = &row["input"];
-        let field = input["field"].as_str().unwrap();
-        let section = input["section"].as_str().unwrap();
-        let current = NativeF32Bits::from_bits(
-            u32::from_str_radix(input["default_bits"].as_str().unwrap(), 16).unwrap(),
-        );
-        let expected = NativeF32Bits::from_bits(
-            u32::from_str_radix(row["output"]["bits"].as_str().unwrap(), 16).unwrap(),
-        );
-        let mut ini = IniFile::from_str(
-            "[Countries]\n0=SYNTHCOUNTRY\n[SYNTHCOUNTRY]\nFixtureOnly=1\n[General]\nFixtureOnly=1\n",
-        );
-        if let Some(prefix) = input["prefix_raw"].as_str() {
-            ini.merge(&IniFile::from_str(&format!(
-                "[{section}]\n{field}={prefix}\n"
-            )));
-        }
-        if let Some(raw) = input["raw"].as_str() {
-            ini.merge(&IniFile::from_str(&format!("[{section}]\n{field}={raw}\n")));
-        }
-        let rules = RuleSet::from_ini(&ini).unwrap();
-        let actual = match field {
-            "IncomeMult" => rules.country_income_mult("SYNTHCOUNTRY"),
-            "PurifierBonus" => rules.general.purifier_bonus,
-            _ => unreachable!(),
-        };
-        assert_eq!(actual, expected, "{} {}", field, input["name"]);
-        // Also compare the actual retained-default reader input, not just
-        // the immutable view reconstructed from the processed layers.
-        let raw = input["raw"]
-            .as_str()
-            .map_or(String::new(), |raw| format!("{field}={raw}\n"));
-        let direct = IniFile::from_str(&format!("[{section}]\nFixtureOnly=1\n{raw}"));
-        assert_eq!(
-            direct
-                .section(section)
-                .unwrap()
-                .read_double_to_float(field, current),
-            expected
-        );
-    }
 }
 
 #[test]

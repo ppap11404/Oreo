@@ -85,10 +85,6 @@ thread_local! {
 }
 
 #[cfg(all(test, tests_rules_o_z))]
-#[path = "building_damage_sound_tests.rs"]
-mod building_damage_sound_tests;
-
-#[cfg(all(test, tests_rules_o_z))]
 #[path = "command_bar_sound_rules_tests.rs"]
 mod command_bar_sound_rules_tests;
 

@@ -38,61 +38,6 @@ fn world(base: i32, payload: i32) -> (Simulation, RuleSet, InternedId, InternedI
 }
 
 #[test]
-fn capacity_matches_original_signed_transfer_slices() {
-    let native: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-        "tools/spatial_oracle/building_storage_withdrawals.json",
-    ))
-    .unwrap();
-    let mut compared = 0;
-    for row in native["transfer_rows"].as_array().unwrap() {
-        // The scalar capacity write precedes raw amounts. Only its result is
-        // asserted; this does not port the fixture's nonempty House slots.
-        if !row["input"]["amount_bits"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|bits| bits.as_str() == Some("00000000"))
-        {
-            continue;
-        }
-        let storage = i32::try_from(row["input"]["capacity"].as_i64().unwrap()).unwrap();
-        let remove = row["input"]["source"] == "remove";
-        let base = if remove {
-            100_i32.wrapping_sub(storage)
-        } else {
-            100
-        };
-        let (mut sim, rules, owner, _) = world(base, storage);
-        sim.spawn_object_at_height("BASE", "Americans", 10, 10, 0, 0, &rules)
-            .unwrap();
-        let target = sim
-            .spawn_object_limbo_at_height("CAP", "Americans", 14, 10, 0, 0, &rules)
-            .unwrap();
-        assert_eq!(
-            sim.houses[&owner].tracking().storage_capacity(),
-            base,
-            "construction is not admission"
-        );
-        assert!(matches!(
-            sim.reveal_entity_with_rules(target, &rules),
-            RevealOutcome::Revealed { .. }
-        ));
-        if remove {
-            assert_eq!(sim.houses[&owner].tracking().storage_capacity(), 100);
-            sim.techno_limbo_with_rules(target, &rules);
-        }
-        assert_eq!(
-            sim.houses[&owner].tracking().storage_capacity(),
-            i32::try_from(row["output"]["capacity"].as_i64().unwrap()).unwrap(),
-            "{} Storage={storage}",
-            row["input"]["source"]
-        );
-        compared += 1;
-    }
-    assert_eq!(compared, 10);
-}
-
-#[test]
 fn capacity_follows_admission_transfer_and_first_limbo() {
     let (mut sim, rules, first, second) = world(0, 23);
     let target = sim

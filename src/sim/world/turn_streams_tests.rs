@@ -786,10 +786,26 @@ fn a_building_behind_a_deploying_yard_sleeps_only_holding_its_indicator() {
             let asleep = sim.substrate.entities.sleeps_until(uplink).is_some();
             let was_hidden = hidden(&sim);
             frame(&mut sim, rules);
-            let checksum = sim
-                .multiplayer_frame_checksum_for_test()
-                .expect("a checksum")
-                .value;
+            let checksum = crate::sim::multiplayer_checksum::compute_multiplayer_frame_checksum(
+                &sim.substrate.logic,
+                &sim.substrate.display,
+                &sim.substrate.entities,
+                &sim.substrate.anims,
+                &sim.substrate.voxel_anims,
+                &sim.substrate.spotlights,
+                &sim.substrate.particle_systems,
+                &sim.terrain_objects,
+                &mut sim.scenario_rng,
+                &sim.projectiles,
+                &sim.waves,
+                &sim.houses,
+                sim.map.smudge_grid.as_ref(),
+                &sim.trigger_runtime,
+                &sim.ext_modules,
+                sim.session.binary_frame(),
+            )
+            .expect("a checksum")
+            .value;
             frames.push((sim.state_hash(), checksum));
             if hidden(&sim) {
                 if !was_hidden {

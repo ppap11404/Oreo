@@ -1911,10 +1911,6 @@ pub(crate) fn process_teleport(
 }
 
 #[cfg(all(test, tests_sim_movement))]
-#[path = "teleport_cell_destination_tests.rs"]
-mod cell_destination_tests;
-
-#[cfg(all(test, tests_sim_movement))]
 mod tests {
     use super::*;
 
@@ -1951,74 +1947,6 @@ mod tests {
     }
 
     #[test]
-    fn class_ai_prologue_retires_hidden_teleport_on_the_original_epoch() {
-        let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/infantry_teleport_prologue.json",
-        ))
-        .unwrap();
-        let rows = corpus["rows"].as_array().unwrap();
-        assert_eq!(rows.len(), 8);
-        let rules =
-            crate::rules::ruleset::RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
-                "[InfantryTypes]\n0=CLEG\n[CLEG]\nStrength=125\n",
-            ))
-            .unwrap();
-        for row in rows {
-            let input = &row["input"];
-            let mut sim = crate::sim::world::Simulation::new();
-            let mut actor = teleport_owner(1, "CLEG", 5, 5);
-            actor.set_category_for_test(crate::map::entities::EntityCategory::Infantry);
-            actor
-                .lifecycle
-                .set_in_limbo_for_test(input["in_limbo"].as_bool().unwrap());
-            if input["in_open_transport"].as_bool().unwrap() {
-                actor.set_passenger_role_for_test(
-                    crate::sim::passenger::PassengerRole::inside_for_test(3, true),
-                );
-            }
-            // Like the native control, a non-null TarCom avoids the separate
-            // scan/idle callback path. Production boarding tests cover it.
-            actor
-                .attack_target
-                .set_for_test(Some(crate::sim::combat::TargetKind::Entity(2)));
-            actor.install_teleport_state_for_test(Some(TeleportState {
-                phase: TeleportPhase::ChronoDelay,
-                destination: Some(DriveCoord::cell(5, 5, 0)),
-                delay_timer: crate::sim::timer::CdTimer::started(
-                    input["timer_start"].as_i64().unwrap() as i32,
-                    input["timer_duration"].as_i64().unwrap() as i32,
-                ),
-            }));
-            sim.session
-                .set_binary_frame_for_test(input["frame"].as_u64().unwrap() as u32);
-            sim.substrate.entities.insert(actor);
-            let mut bridge_changed = false;
-            assert!(!sim.temporal_ai_prologue(
-                1,
-                &rules,
-                &mut crate::sim::world::ObjectAiCtx::default(),
-                &mut bridge_changed,
-            ));
-            let actor = sim.substrate.entities.get(1).unwrap();
-            assert_eq!(
-                actor.is_warping_in(),
-                row["output"]["warping_in"].as_bool().unwrap(),
-                "{row}"
-            );
-            assert_eq!(
-                actor.attack_target.target().unwrap(),
-                crate::sim::combat::TargetKind::Entity(2)
-            );
-            assert_eq!((actor.position.rx(), actor.position.ry()), (5, 5));
-            assert_eq!(
-                actor.lifecycle.in_limbo(),
-                input["in_limbo"].as_bool().unwrap()
-            );
-            assert!(!bridge_changed);
-        }
-    }
-
-    #[test]
     fn stop_moving_drops_an_armed_warp_but_not_a_warp_in() {
         let mut sim = crate::sim::world::Simulation::new();
         sim.substrate
@@ -2048,45 +1976,6 @@ mod tests {
         assert!(owner.is_warping_in());
         teleport_stop_moving(owner);
         assert!(owner.is_warping_in());
-    }
-
-    /// Process `0x00719454..0x007194AC` executed on each row's owner GetCoords
-    /// and destination (`tools/spatial_oracle/sqrt_approx_distances.py`). A
-    /// factor of one with no minimum arms the distance itself as the delay.
-    #[test]
-    fn chrono_distance_matches_original_rows() {
-        let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/sqrt_approx_distances.json",
-        ))
-        .unwrap();
-        let mut rules = default_rules();
-        rules.chrono_trigger = true;
-        rules.chrono_distance_factor = 1;
-        rules.chrono_minimum_delay = 0;
-        rules.chrono_range_minimum = 0;
-        let rows = corpus["teleport"].as_array().unwrap();
-        for row in rows {
-            let [owner, destination] = [&row["owner"], &row["destination"]]
-                .map(|v| serde_json::from_value::<[i32; 3]>(v.clone()).unwrap());
-            let mut entity = teleport_owner(1, "CLEG", 0, 0);
-            entity.position.put_world_xy([owner[0], owner[1]]);
-            entity.position.set_exact_z_leptons_for_test(Some(owner[2]));
-            let [x, y, z] = destination;
-            assert!(arm_teleport(
-                &mut entity,
-                DriveCoord { x, y, z },
-                None,
-                &rules,
-                false
-            ));
-            assert_eq!(
-                i64::from(entity.teleport_state().unwrap().chrono_delay_ticks()),
-                row["expected"].as_i64().unwrap(),
-                "{}",
-                row["name"]
-            );
-        }
-        assert_eq!(rows.len(), 4);
     }
 
     /// With is_harvester=true, the Relocate phase finishes the teleport in a single

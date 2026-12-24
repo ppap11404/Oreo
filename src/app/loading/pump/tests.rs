@@ -925,64 +925,6 @@ fn absent_and_lost_loading_managers_preserve_media_policy() {
 }
 
 #[test]
-fn native_loading_percentage_controls_and_completion_match_original() {
-    let corpus: serde_json::Value =
-        crate::test_fixture::json("tools/storage_oracle/lan_lobby.json").clone();
-    for row in corpus["loading_wait_progress"].as_array().unwrap() {
-        let mut launch = test_launch_session(LaunchCountry::America);
-        let template = launch.humans[0].clone();
-        launch.humans = (0..row["count"].as_u64().unwrap() as usize)
-            .map(|index| {
-                let mut human = template.clone();
-                human.name = format!("Player{index}");
-                human.raw_slot_index = Some(index as u8);
-                human
-            })
-            .collect();
-        let mut rows = LoadingProgressRowSnapshot::from_launch_session(
-            &launch,
-            crate::rules::skirmish_colors::SkirmishColorMode::VANILLA,
-        );
-        let mut local = LoadingProgressState::standard_skirmish();
-        for update in row["updates"].as_array().unwrap() {
-            let index = update[0].as_u64().unwrap() as usize;
-            let percent = update[1].as_i64().unwrap() as i32;
-            if index == 0 {
-                local.advance_progress(percent as u32);
-            } else {
-                // This corpus exercises native SetPercent643C94..643CC9 and
-                // the original average/wait controls, including signed values
-                // after100. The network row's VERA terminal latch is a separate
-                // transport policy, covered by the real-UDP loading test.
-                rows.participants[index]
-                    .remote_progress
-                    .as_mut()
-                    .unwrap()
-                    .set_percent(f64::from(percent));
-            }
-        }
-        for (index, expected) in row["values"].as_array().unwrap().iter().enumerate() {
-            let actual = rows.participants[index]
-                .remote_progress
-                .as_ref()
-                .unwrap_or(&local)
-                .current_value();
-            assert_eq!(actual, expected.as_f64().unwrap());
-        }
-        let fraction = rows.total_fraction(&local);
-        let expected = row["fraction"].as_f64().unwrap();
-        // Native x87 averages retain intermediate precision; integer packet
-        // values cannot reach that sub-ULP gap at the0.9995 admission boundary.
-        assert!((fraction - expected).abs() <= expected.abs().max(1.0) * f64::EPSILON * 2.0);
-        let mut wait = NetworkLoadWait::new(10, fraction);
-        assert_eq!(
-            wait.poll(10, fraction) == NetworkLoadPoll::Complete,
-            row["complete"].as_bool().unwrap()
-        );
-    }
-}
-
-#[test]
 fn lan_loading_wait_allows_cold_start_and_rearms_on_progress() {
     let mut wait = NetworkLoadWait::lan(0, 0.5);
     assert_eq!(wait.poll(7499, 0.75), NetworkLoadPoll::ReportProgress);

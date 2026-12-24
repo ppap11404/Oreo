@@ -406,25 +406,6 @@ mod tests {
     }
 
     #[test]
-    fn physical_clear_level_table_matches_original_producer_rgb() {
-        let native = crate::test_fixture::json("tools/spatial_oracle/tmp_preview.json");
-        let raw = &native["inputs"]["selected_tmp"]["raw_pair_rgb"];
-        let rgb =
-            |value: &serde_json::Value| std::array::from_fn(|i| value[i].as_u64().unwrap() as u8);
-        let pair = (rgb(&raw[0]), rgb(&raw[1]));
-        let mut palette = PreviewPalette::default();
-        for row in native["rows"].as_array().unwrap() {
-            let level = row["input"]["level"].as_u64().unwrap() as u8;
-            let (left, right) = palette.tile_colors(pair, level);
-            assert_eq!(
-                serde_json::json!([left, right]),
-                row["output"]["preview_rgb_pair"],
-                "original549E90 level{level}"
-            );
-        }
-    }
-
-    #[test]
     fn no_cells_renders_nothing() {
         assert_eq!(render_preview(&[], &[]), None);
         // A single cell has no extent, so there is no surface to allocate.

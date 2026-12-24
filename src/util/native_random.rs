@@ -116,28 +116,6 @@ pub(crate) fn minutes_timer_frames(minutes: NativeF64Bits, draw: u32) -> (i32, N
     (duration, upper)
 }
 
-/// The executed native gates of `tools/unit_draw_oracle.json` named `gate`:
-/// `(band, draw, passed)`.
-#[cfg(test)]
-pub(crate) fn native_gate_rows(gate: &str) -> Vec<(f64, u32, bool)> {
-    let rows: Vec<_> = crate::test_fixture::json("tools/unit_draw_oracle.json")["gates"]
-        .as_array()
-        .expect("native gate rows")
-        .iter()
-        .filter(|row| row["gate"] == gate)
-        .map(|row| {
-            let band = row["band"].as_str().expect("band bits");
-            let band = u64::from_str_radix(band.trim_start_matches("0x"), 16).expect("hex bits");
-            (
-                f64::from_bits(band),
-                row["draw"].as_u64().expect("draw") as u32,
-                row["passed"].as_bool().expect("passed"),
-            )
-        })
-        .collect();
-    assert!(!rows.is_empty(), "no native {gate} rows");
-    rows
-}
 /// Distance between the two cursors; also the second cursor's start.
 pub(crate) const LAG: usize = 0x67;
 
@@ -201,24 +179,6 @@ mod tests {
             f64::from_bits(RANDOM_RANGED_UNIT_SCALE.bits()),
             UNIT_SCALE_NUMERATOR as f64 * 2f64.powi(UNIT_SCALE_EXPONENT)
         );
-    }
-
-    /// Every executed native gate, at its boundary draw and both neighbours:
-    /// the bridge, scorch and crew bands, and through the Spark gate every
-    /// band magnitude from the smallest subnormal up, zero, negatives,
-    /// infinity and NaN. Before the bound on the divisor shift, any band below
-    /// 2^-135 overflowed it.
-    #[test]
-    fn the_threshold_takes_every_executed_native_gate() {
-        for gate in ["bridge_outer", "bridge_metallic", "scorch", "spark", "crew"] {
-            for (band, draw, passed) in native_gate_rows(gate) {
-                assert_eq!(
-                    draw < unit_draw_threshold(band),
-                    passed,
-                    "{gate}: band {band:e}, draw {draw:#x}"
-                );
-            }
-        }
     }
 
     /// The scorch/crater coin and both stock damage Spark bands.

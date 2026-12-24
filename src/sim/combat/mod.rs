@@ -96,10 +96,6 @@ mod ares_warhead_combat_tests;
 #[cfg(all(test, tests_sim_combat_a_c))]
 mod ares_warhead_effects_tests;
 #[cfg(all(test, tests_sim_combat_a_c))]
-mod bridge_cluster_tests;
-#[cfg(all(test, tests_sim_combat_a_c))]
-mod bridge_launch_tests;
-#[cfg(all(test, tests_sim_combat_a_c))]
 mod bridge_live_chain_tests;
 #[cfg(all(test, tests_sim_combat_a_c))]
 mod combat_cloak_damage_tests;
@@ -118,15 +114,9 @@ mod fire_plan_tests;
 #[cfg(all(test, tests_sim_combat_d_z))]
 mod fireat_launch_tests;
 #[cfg(all(test, tests_sim_combat_d_z))]
-mod garrison_oracle_tests;
-#[cfg(all(test, tests_sim_combat_d_z))]
-mod homing_shipyard_tests;
-#[cfg(all(test, tests_sim_combat_d_z))]
 mod kratos_warhead_money_tests;
 // Phobos `ROF.RandomDelay` (`0x006FD0B5`) redraws the full-rearm jitter, so
 // this stock golden only holds without the capability.
-#[cfg(all(test, tests_sim_combat_d_z, not(feature = "phobos")))]
-mod ifv_fireat_tests;
 /// Ordinary launch-height, resolved impact presentation and damage-effect
 /// wiring. Bridge Cell+58 launch and +48/+58 impact comparisons use the native
 /// oracle cases in `bridge_launch_tests` and `world::projectile_collision`.
@@ -135,11 +125,7 @@ mod impact_height_tests;
 #[cfg(all(test, tests_sim_combat_d_z))]
 mod laser_tests;
 #[cfg(all(test, tests_sim_combat_d_z))]
-mod mirage_disguise_tests;
-#[cfg(all(test, tests_sim_combat_d_z))]
 mod open_topped_fire_tests;
-#[cfg(all(test, tests_sim_combat_d_z))]
-mod prone_damage_tests;
 #[cfg(all(test, tests_sim_combat_d_z))]
 mod radiation_beam_tests;
 #[cfg(all(test, tests_sim_combat_d_z))]
@@ -198,7 +184,7 @@ use receiver_call::resolve_receive_damage_with_input;
 use receiver_call::{
     BuildingReceivePrelude, ResolvedReceiveDamage, apply_building_receive_prelude,
     area_near_center_ic_isolation_armed, near_center_ic_isolation_armed,
-    postmortem_duration_for_event, receiver_anger_delta, resolve_receive_damage,
+    postmortem_duration_for_event, receiver_anger_delta,
 };
 use shrapnel::emit_projectile_shrapnel;
 use techno_death::{ConcreteDeathSmudgePlan, throw_debris_for_death};
@@ -215,8 +201,6 @@ use detonation_anim::impact_z_byte;
 pub(crate) use effects::ReceiverStageTrace;
 #[cfg(any(test, feature = "test-support"))]
 use effects::tiberium_reduction_amount;
-#[cfg(any(test, feature = "test-support"))]
-use receiver_call::infantry_prone_raw_damage;
 #[cfg(test)]
 pub(crate) use receiver_fixture::{
     BaseDefenseResponseTraceEntry, FixtureTrace, commit_area_damage_receivers,

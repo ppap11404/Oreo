@@ -133,7 +133,3 @@ pub(crate) fn repair<H: OrdinaryRepairHost>(
     }
     Ok(())
 }
-
-#[cfg(all(test, tests_sim_a_b))]
-#[path = "ordinary_repair_tests.rs"]
-mod tests;

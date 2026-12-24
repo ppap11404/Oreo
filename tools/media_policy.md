@@ -13,10 +13,8 @@ There is no ambient `Default` or compatibility constructor that reparses argv.
 The interactive parser preserves ASCII case-insensitive substring matching,
 including `-cd`, `-CDROM` and `prefix-CDsuffix`.
 
-[Original instruction evidence](media_policy.native.md) records the pinned
-executable, exact inspection commands, callers, flag write and consumers. This
-is control-flow evidence. No arithmetic, RNG, timer, detach or archive-enumeration
-algorithm changed. Native suffix handling after argument-start + 3 remains a
+The original inspection notes are archived in Git at revision `e9623362f6`.
+Native suffix handling after argument-start + 3 remains a
 separate recorded residual; this change does not claim the whole native `-CD`
 mechanism. Existing OS wildcard enumeration behavior remains unchanged.
 

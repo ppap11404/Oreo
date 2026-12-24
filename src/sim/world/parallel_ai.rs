@@ -224,10 +224,6 @@ pub(super) fn compute_pre_move_batch_with_slots(
     let observe_fire_visit = crate::sim::combat::receiver_fixture::is_observing_fire_visit();
     #[cfg(not(test))]
     let observe_fire_visit = false;
-    #[cfg(test)]
-    let approach_oracle_active = crate::sim::movement::approach_oracle_seam::has_approach_returns();
-    #[cfg(not(test))]
-    let approach_oracle_active = false;
     let frame = view.session.binary_frame();
     let firestorm_possible = view.rules.ares() && view.ares_firestorm.any_active();
     let radiation_possible =
@@ -254,7 +250,6 @@ pub(super) fn compute_pre_move_batch_with_slots(
                     counted_recover,
                     target_check,
                     observe_fire_visit,
-                    approach_oracle_active,
                     firestorm_possible,
                     radiation_possible,
                     house_heal_due_frame,
@@ -275,7 +270,6 @@ fn compute_pre_move_one(
     counted_recover: bool,
     target_check: bool,
     observe_fire_visit: bool,
-    approach_oracle_active: bool,
     firestorm_possible: bool,
     radiation_possible: bool,
     house_heal_due_frame: bool,
@@ -536,7 +530,6 @@ fn compute_pre_move_one(
             stable_id,
             view.rules,
             observe_fire_visit,
-            approach_oracle_active,
         ) else {
             return PreMovePlan::DeferredFullAi;
         };

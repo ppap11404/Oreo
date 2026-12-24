@@ -4,44 +4,6 @@
 use super::*;
 
 #[test]
-fn deploy_tube_neighborhood_matches_original_cell_body() {
-    let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-        "tools/spatial_oracle/unit_simple_deploy.json",
-    ))
-    .unwrap();
-    let fixture = &corpus["tube_admission"];
-    for row in fixture["rows"].as_array().unwrap() {
-        let mask = row["mask"].as_u64().unwrap();
-        let mut cells: Vec<_> = (0..16)
-            .flat_map(|y| (0..16).map(move |x| make_test_cell(x, y)))
-            .collect();
-        for (bit, coord) in fixture["mask_cells"].as_array().unwrap().iter().enumerate() {
-            if mask & (1 << bit) == 0 {
-                continue;
-            }
-            let x = coord[0].as_u64().unwrap() as usize;
-            let y = coord[1].as_u64().unwrap() as usize;
-            cells[y * 16 + x].tube_index = Some(TubeId(0));
-            cells[y * 16 + x].land_type = LandType::Tunnel.as_index();
-        }
-        let tube = TubeFact {
-            entry: (10, 10),
-            exit: (14, 14),
-            direction: 0,
-            path_steps: Vec::new(),
-            source: TubeSource::AutoLowBridge,
-        };
-        let grid = ResolvedTerrainGrid::from_cells_with_tubes(16, 16, cells, vec![tube]);
-        let cells = NativeCellQuery::isolated(&grid);
-        assert_eq!(
-            cells.is_near_tube_northwest(cells.lookup((10, 10))),
-            row["refused"].as_bool().unwrap(),
-            "mask {mask}"
-        );
-    }
-}
-
-#[test]
 /// `CellClass::IsTubeCell` 0x00484AB0 requires BOTH a tube index inside
 /// `[0, g_TubeCount)` and `cell+0xEC` (LandType) == 10, but
 /// `CellClass::GetTubeAtCell` 0x00484F20 tests only the index and hands

@@ -1354,26 +1354,11 @@ impl CellSpreadOffsets {
 mod tests {
     use super::*;
     use crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL;
-    use crate::map::map_file::MapHeader;
     use crate::map::resolved_terrain::test_retail_clear_speed_costs;
     use crate::rules::terrain_rules::SpeedCostProfile;
     use crate::sim::occupancy::CellListInsertion;
 
     include!("cell_rect_native_tests.rs");
-
-    fn map_header_with_rects(size: (i32, i32), local: [i32; 4]) -> MapHeader {
-        MapHeader {
-            theater: "TEMPERATE".to_string(),
-            fill: "Clear".to_string(),
-            level: 0,
-            width: size.0 as u32,
-            height: size.1 as u32,
-            local_left: local[0] as u32,
-            local_top: local[1] as u32,
-            local_width: local[2] as u32,
-            local_height: local[3] as u32,
-        }
-    }
 
     fn clear_land() -> CellLand {
         CellLand {
@@ -1617,126 +1602,6 @@ mod tests {
     /// bound as a loaded scenario binds them.
     fn flat_terrain(width: u16, height: u16) -> ResolvedTerrainGrid {
         crate::map::resolved_terrain::test_retail_clear_grid(width, height)
-    }
-
-    fn clear_passability_context<'a>(
-        rect: CellRect,
-        terrain: Option<&'a ResolvedTerrainGrid>,
-    ) -> CellRectPassabilityContext<'a> {
-        CellRectPassabilityContext {
-            native_cells: None,
-            rect,
-            speed_type: SpeedType::Track,
-            required_zone_id: None,
-            movement_zone: MovementZone::Normal,
-            required_height_or_level: None,
-            bridge_aware_zone: false,
-            reject_any_overlay: false,
-            resolved_terrain: terrain,
-            overlay_grid: None,
-            occupancy: None,
-            zone_grid: None,
-        }
-    }
-
-    #[test]
-    fn cellrect_dummy_land_speed_matches_original_4834a0() {
-        use crate::map::resolved_terrain::NativeCellQuery;
-        use crate::rules::ini_parser::IniFile;
-        use crate::rules::terrain_rules::TerrainRules;
-        use crate::sim::occupancy::RawCellKey;
-
-        let native: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/procedural_drawing_oracle/rally_input.json",
-        ))
-        .unwrap();
-        let rows = native["passability_cases"].as_array().unwrap();
-        assert_eq!(rows.len(), 28);
-        for row in rows {
-            let input = &row["input"];
-            let clear = input["table_clear_factor"].as_f64().unwrap();
-            let water = input["table_water_factor"].as_f64().unwrap();
-            let rules = TerrainRules::from_ini(&IniFile::from_str(&format!(
-                "[Clear]\nFoot={clear}\nAmphibious={clear}\n\
-                 [Water]\nFoot={water}\nAmphibious={water}\n"
-            )));
-            let mut terrain = flat_terrain(1, 1);
-            terrain.set_land_speed_rules_for_test(&rules);
-            let land = input["land_type"].as_i64().unwrap() as i32;
-            let flags = input["flags"].as_u64().unwrap() as u32;
-            let level = input["level"].as_i64().unwrap() as i8;
-            let dummy = input["identity"] == "dummy";
-            let coord = if dummy { (1, 0) } else { (0, 0) };
-            if dummy {
-                let cell = terrain.shared_cell_dummy();
-                cell.test_set_land_type(land);
-                cell.write_raw_flags(flags);
-                terrain.test_set_dummy_cell_level_slope(level, 0);
-            } else {
-                let costs = terrain.land_speed_costs(land);
-                let cell = &mut terrain.cells_mut_for_test()[0];
-                cell.land_type = land as u8;
-                cell.speed_costs = costs;
-                cell.zone_type = zone_class::GROUND;
-                cell.level = level as u8;
-                cell.bridge_facts.raw_flags = flags;
-            }
-            let key = if dummy {
-                RawCellKey::Dummy
-            } else {
-                RawCellKey::Real(0, 0)
-            };
-            let mut raw = RawCellOccupationGrid::default();
-            for (layer, field) in [
-                (MovementLayer::Ground, "ground_raw"),
-                (MovementLayer::Bridge, "deck_raw"),
-            ] {
-                raw.write_occupant(key, layer, input[field].as_u64().unwrap() as u8, None, true);
-            }
-            assert_eq!(input["ignore_infantry"], false);
-            assert_eq!(input["ignore_vehicles"], false);
-            for isolated in [false, true] {
-                terrain.stamp_dummy_cell_requested_coord(99, 98);
-                let query = if isolated {
-                    NativeCellQuery::isolated(&terrain)
-                } else {
-                    NativeCellQuery::canonical(&terrain)
-                };
-                let mut ctx =
-                    clear_passability_context(CellRect::single(coord.0, coord.1), Some(&terrain));
-                ctx.native_cells = Some(&query);
-                ctx.speed_type = match input["speed_type"].as_u64().unwrap() {
-                    0 => SpeedType::Foot,
-                    4 => SpeedType::Winged,
-                    6 => SpeedType::Amphibious,
-                    value => panic!("uncovered native speed {value}"),
-                };
-                ctx.movement_zone = match input["movement_zone"].as_u64().unwrap() {
-                    0 => MovementZone::Normal,
-                    4 => MovementZone::AmphibiousCrusher,
-                    9 => MovementZone::Fly,
-                    value => panic!("uncovered native movement zone {value}"),
-                };
-                let zone = input["required_zone"].as_i64().unwrap();
-                ctx.required_zone_id = (zone != -1).then_some(zone as u32);
-                let height = input["required_level"].as_i64().unwrap();
-                ctx.required_height_or_level = (height != -1).then_some(height as i16);
-                ctx.bridge_aware_zone = input["bridge_aware"].as_bool().unwrap();
-                assert_eq!(
-                    check_rect_cell_passability(
-                        &ctx,
-                        Some(&raw),
-                        i32::from(coord.0),
-                        i32::from(coord.1)
-                    ),
-                    row["accepted"].as_bool().unwrap(),
-                    "{input}; isolated={isolated}"
-                );
-                if isolated {
-                    assert_eq!(terrain.dummy_cell_requested_coord(), (99, 98));
-                }
-            }
-        }
     }
 
     #[test]

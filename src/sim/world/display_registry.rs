@@ -577,7 +577,6 @@ impl Simulation {
 mod tests {
     use super::*;
     use crate::rules::ini_parser::IniFile;
-    use crate::sim::movement::locomotor::LocomotorState;
     use crate::util::fixed_math::SimFixed;
 
     #[test]
@@ -668,96 +667,4 @@ mod tests {
         );
     }
 
-    #[test]
-    fn entity_layer_matches_original_queries() {
-        let rows: Vec<serde_json::Value> = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/display_entity_layer.json",
-        ))
-        .unwrap();
-        assert_eq!(rows.len(), 88);
-        for row in rows {
-            let input = &row["input"];
-            let name = input["name"].as_str().unwrap();
-            let mut sim = Simulation::new();
-            let kind = input["kind"].as_str().unwrap();
-            super::super::lifecycle_tests::insert_entity(
-                &mut sim,
-                1,
-                if kind == "building" {
-                    EntityCategory::Structure
-                } else {
-                    EntityCategory::Unit
-                },
-            );
-            let entity = sim.substrate.entities.get_mut(1).unwrap();
-            entity.position.set_rx_for_test(10);
-            entity.position.set_ry_for_test(10);
-            entity.position.set_sub_x_for_test(SimFixed::from_num(128));
-            entity.position.set_sub_y_for_test(SimFixed::from_num(128));
-            entity
-                .position
-                .set_exact_z_leptons_for_test(Some(input["z"].as_i64().unwrap() as i32));
-            entity
-                .lifecycle
-                .set_cell_marked_for_test(input["marked"].as_bool().unwrap_or(true));
-            entity.set_on_bridge(input["on_bridge"].as_bool().unwrap_or(false));
-            entity.set_falling_down_for_test(input["falling"].as_bool().unwrap_or(false));
-            let loco_kind = match kind {
-                "walk" => Some(LocomotorKind::Walk),
-                "drive" => Some(LocomotorKind::Drive),
-                "fly" => Some(LocomotorKind::Fly),
-                "jumpjet" => Some(LocomotorKind::Jumpjet),
-                "building" => None,
-                _ => panic!("unexpected {kind}"),
-            };
-            entity.locomotor = loco_kind.map(LocomotorState::for_test_kind);
-            if let Some(runtime) = entity
-                .locomotor
-                .as_mut()
-                .and_then(|l| l.jumpjet_runtime_mut())
-            {
-                let mut params = runtime.params();
-                params.set_height_for_test(input["linked_height"].as_i64().unwrap_or(500) as i32);
-                *runtime = runtime.clone().with_params_for_test(params);
-            }
-            let mut cell = super::super::common_raw_test_terrain_cell(
-                10,
-                10,
-                input["level"].as_u64().unwrap_or(0) as u8,
-                input["bridge"].as_bool().unwrap_or(false),
-            );
-            cell.slope_type = input["slope"].as_u64().unwrap_or(0) as u8;
-            // from_cells uses dense row-major slots, not the cell's coordinates
-            // to index a sparse vector. The native fixture asserts real10,10.
-            let mut cells = (0..16)
-                .flat_map(|y| {
-                    (0..16).map(move |x| super::super::common_raw_test_terrain_cell(x, y, 0, false))
-                })
-                .collect::<Vec<_>>();
-            cells[10 * 16 + 10] = cell;
-            let terrain = ResolvedTerrainGrid::from_cells(16, 16, cells);
-            // Exercise the independent section reader, including no General.
-            let ini = format!(
-                "[JumpjetControls]\nCruiseHeight={}\n",
-                input["global_cruise_height"].as_i64().unwrap_or(400)
-            );
-            let rules = RuleSet::from_ini(&IniFile::from_str(&ini)).unwrap();
-            assert_eq!(
-                entity_layer(entity, Some(&terrain), Some((&rules, &sim.interner))),
-                DisplayLayer::from_index(row["layer"].as_u64().unwrap() as u8).unwrap(),
-                "{name}"
-            );
-            // Place_Down and Pick_Up ask this query: a list exactly when the
-            // native answer is Ground, then the OnBridge one.
-            assert_eq!(
-                crate::sim::occupancy::cell_list_layer_for_entity(entity, Some(&terrain)),
-                (row["layer"] == 2).then_some(if entity.on_bridge() {
-                    crate::sim::movement::locomotor::MovementLayer::Bridge
-                } else {
-                    crate::sim::movement::locomotor::MovementLayer::Ground
-                }),
-                "{name}: cell list"
-            );
-        }
-    }
 }

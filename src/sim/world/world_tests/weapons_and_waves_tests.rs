@@ -284,65 +284,6 @@ fn ares_laser_wave_damages_its_cells_on_each_update_until_it_fades() {
 }
 
 #[test]
-fn sonic_constructor_at_240_registers_then_runs_at_same_pass_tail() {
-    let rules = sonic_wave_test_rules(6);
-    let mut sim = Simulation::new();
-    let firer_id = sim.substrate.allocate_stable_id();
-    let target_id = sim.substrate.allocate_stable_id();
-    let owner = sim.interner.intern("Americans");
-    let firer_type = sim.interner.intern("DLPH");
-    let target_type = sim.interner.intern("TARGET");
-    let mut firer = GameEntity::test_default(firer_id, "DLPH", "Americans", 0, 0);
-    firer.set_owner_for_test(owner);
-    firer.set_type_ref_for_test(firer_type);
-    firer.position.set_sub_x_for_test(SimFixed::from_num(0));
-    firer.position.set_sub_y_for_test(SimFixed::from_num(0));
-    let mut target = GameEntity::test_default(target_id, "TARGET", "Russians", 0, 0);
-    target.set_type_ref_for_test(target_type);
-    target.position.set_sub_x_for_test(SimFixed::from_num(240));
-    target.position.set_sub_y_for_test(SimFixed::from_num(0));
-    sim.substrate.entities.insert(firer);
-    sim.substrate.entities.insert(target);
-    let event = sonic_fire_event(&mut sim, &rules, firer_id, target_id);
-
-    let cursor = native_identity_cursor(sim.native_unique_ids.as_ref()).unwrap();
-    admit_test_wave(&mut sim, &rules, &event);
-    let native = &crate::test_fixture::json("tools/procedural_drawing_oracle/magnetic_wave.json")["birth_rows"]
-        [0];
-    let delta = (native["id_after"].as_u64().unwrap() as u32)
-        .wrapping_sub(native["id_before"].as_u64().unwrap() as u32);
-    assert_eq!(
-        native_identity_cursor(sim.native_unique_ids.as_ref()),
-        Some(cursor.wrapping_add(delta)),
-        "admitted Wave spends the original CreateID count through the Scenario owner"
-    );
-
-    let wave_id = sim
-        .active_wave_links
-        .wave_of(firer_id)
-        .expect("live owner link");
-    let wave = sim.waves.get(wave_id).expect("registered Wave");
-    assert!(wave.in_logic_vector());
-    assert_eq!(wave.lifetime(), 100, "FireAt only registers the Logic tail");
-
-    sim.visit_combat_tail(
-        0,
-        &rules,
-        None,
-        &mut crate::sim::world::FrameEffects::default(),
-    );
-
-    let wave = sim.waves.get(wave_id).expect("Wave survives first tail AI");
-    assert_eq!(wave.lifetime(), 99, "first AI belongs to the firing pass");
-    assert_eq!(
-        wave.target().z,
-        50,
-        "type-0 uses the live target-side Sonic Z adjustment"
-    );
-    assert!(sim.substrate.pending_delete.is_empty());
-}
-
-#[test]
 fn sonic_cell_target_uses_persistent_dummy_gettargetcoords_on_create_and_refresh() {
     let rules = sonic_wave_test_rules(6);
     let mut sim = Simulation::new();

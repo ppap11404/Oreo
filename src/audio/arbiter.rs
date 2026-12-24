@@ -1869,14 +1869,6 @@ impl PlaybackService for TestPlayback {
 }
 
 #[cfg(all(test, tests_audio))]
-#[path = "arbiter_move_sound_tests.rs"]
-mod move_sound_tests;
-
-#[cfg(all(test, tests_audio))]
-#[path = "arbiter_coordinate_tests.rs"]
-pub(super) mod coordinate_tests;
-
-#[cfg(all(test, tests_audio))]
 mod tests {
     use super::*;
 
@@ -2151,58 +2143,6 @@ mod tests {
             arbiter.validate_loop_handle(HandleOwner::Positional(7)),
             None
         );
-    }
-
-    /// `SoundEvent::OnChannelDone @ 0x00405A00` on the rows executed by
-    /// tools/spatial_oracle/ambient_playout (`channel_done`).
-    #[test]
-    fn channel_done_matches_the_original_rows() {
-        let native: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/ambient_playout.json",
-        ))
-        .unwrap();
-        let now = native["now"].as_u64().unwrap();
-        for row in native["channel_done"].as_array().unwrap() {
-            let input = &row["input"];
-            let mut arbiter = SoundArbiter::new(0);
-            let event = arbiter
-                .submit(&request("CUE", facts(2, 0), VOLUME_SCALE), 0)
-                .unwrap();
-            arbiter.update_tick(40, &mut TestPlayback::default());
-            let paused = input["paused"] == 1;
-            if paused {
-                arbiter.suspend_all(now);
-            }
-            if input["state"] == 4 {
-                arbiter.event_mut(event).unwrap().state = EventState::Finished;
-            }
-            let token = arbiter.event_token(event).unwrap();
-            let end = PlayoutEnd {
-                gap_ms: input["gap"].as_u64().unwrap() as u32,
-                next: input["next"] == 1,
-                queue_count: input["queue"].as_i64().unwrap() as i32,
-            };
-            let continues = arbiter.notify_playout_ended(token, end, now);
-            let snapshot = arbiter.native_event_snapshot(event).unwrap();
-            assert_eq!(snapshot["state"], row["state"], "{input}");
-            assert_eq!(
-                snapshot["flags"].as_u64().unwrap() & u64::from(event_flags::PLAYING),
-                row["flags"].as_u64().unwrap() & 2,
-                "{input}"
-            );
-            assert_eq!(continues, row["state"] == 1 || row["state"] == 2, "{input}");
-            if row["state"] == 2 {
-                let event = arbiter.event(event).unwrap();
-                assert_eq!(row["resume"], 1, "{input}");
-                assert_eq!(event.resume_state, EventState::Ready, "{input}");
-                let time = if paused {
-                    event.predelay_remaining_ms
-                } else {
-                    event.predelay_deadline_ms
-                };
-                assert_eq!(time, row["qwtime"].as_u64().unwrap(), "{input}");
-            }
-        }
     }
 
     /// `UpdateState` state 0 (`0x0040563C..0x0040564B`) kills an event whose

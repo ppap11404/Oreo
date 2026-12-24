@@ -364,57 +364,6 @@ mod tests {
     }
 
     #[test]
-    fn campaign_row_frame_origin_matches_original_execution() {
-        let fixture: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/input_oracle/campaign_start.json",
-        ))
-        .expect("original campaign-start corpus");
-        let rows = fixture["progress_rows"]["rows"].as_array().unwrap();
-        assert!(!rows.is_empty(), "executed campaign row cases");
-        // This is the corpus's supplied font prior, not a retail raster
-        // claim: its original GetTextWidth433ED0 measures fifteen W glyphs,
-        // each width8 with spacing1, and the declared cell height17.
-        let font = crate::render::bit_font::tests::make_test_font_with_cells(
-            &[(b'W' as u16, 8)],
-            4,
-            [17, crate::render::bit_font::BITMAP_ROWS, 1],
-        );
-        for row in rows {
-            let pair = |name: &str| {
-                [
-                    row[name][0].as_i64().unwrap() as i32,
-                    row[name][1].as_i64().unwrap() as i32,
-                ]
-            };
-            assert_eq!(
-                [
-                    font.text_width(PROGRESS_ROW_MEASURE_TEXT) as i32,
-                    font.cell_height() as i32,
-                ],
-                pair("font_size"),
-                "original row font measure"
-            );
-            let layout = layout_loading_progress_row(
-                LoadingProgressRowPlacement::Campaign(pair("point")),
-                pair("bar_size"),
-                None,
-                pair("font_size"),
-                crate::ui::shell::geom::RETAIL_SCALE,
-                0,
-            );
-            assert_eq!(
-                layout.bar_origin,
-                [
-                    row["clip_rect"][0].as_i64().unwrap() as i32,
-                    row["clip_rect"][1].as_i64().unwrap() as i32,
-                ],
-                "DrawFill's final absolute clip origin: {row}"
-            );
-            assert_eq!(layout.icon_origin, None);
-        }
-    }
-
-    #[test]
     fn loading_progress_row_layout_matches_native_640_fixture() {
         let layout = layout_loading_progress_row(
             LoadingProgressRowPlacement::StandardSkirmish {

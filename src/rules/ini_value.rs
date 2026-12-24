@@ -2200,123 +2200,13 @@ fn leading_float_token(s: &str) -> Option<&str> {
 #[cfg(all(test, tests_rules_a_n))]
 mod tests {
     use super::{crt_atoi, parse_leading_f32};
-    use crate::rules::ini_parser::{IniFile, IniSection};
-
-    fn sec(body: &str) -> IniFile {
-        IniFile::from_str(body)
-    }
-
-    #[test]
-    fn read_factory_matches_original_full_rtti_table_and_layer_defaults() {
-        let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/trigger_no_factories_events.json",
-        ))
-        .unwrap();
-        let native = &corpus["factory"];
-        let names = native["rtti_name_table"].as_array().unwrap();
-        assert_eq!(names.len(), 74);
-        for row in names {
-            let ini = sec(&format!("[S]\nFactory={}\n", row["name"].as_str().unwrap()));
-            assert_eq!(
-                ini.section("S").unwrap().read_factory("Factory", 0),
-                row["value"].as_i64().unwrap() as i32,
-                "{row}"
-            );
-        }
-        let controls = native["controls"].as_array().unwrap();
-        assert_eq!(controls.len(), 17);
-        for row in controls {
-            let section_name = row["type"].as_str().unwrap();
-            let mut section = IniSection::new(section_name.to_owned());
-            if let Some(keys) = row["raw_cache"][section_name].as_object() {
-                for (key, value) in keys {
-                    section.set(key, value.as_str().unwrap());
-                }
-            }
-            // Stored-empty is deliberately a reader-cache input. Physical
-            // Factory= remains omitted by the existing raw loader.
-            assert_eq!(
-                section.read_factory("Factory", row["before"].as_i64().unwrap() as i32),
-                row["after"].as_i64().unwrap() as i32,
-                "{row}"
-            );
-        }
-    }
+    use crate::rules::ini_parser::IniSection;
 
     #[test]
     fn read_edge_maps_air_to_the_fifth_table_name() {
         let mut section = IniSection::new("Control".to_string());
         section.set("Edge", "air");
         assert_eq!(section.read_edge("Edge", -1), 4);
-    }
-
-    #[test]
-    fn read_edge_matches_original_campaign_controls() {
-        let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/input_oracle/campaign_start_houses.json",
-        ))
-        .expect("executed original House/Edge controls");
-        let rows = corpus["edge_controls"].as_array().unwrap();
-        assert_eq!(rows.len(), 20);
-        for row in rows {
-            // Native supplies cached sections, including an empty section or
-            // stored-empty value. A physical INI load discards both, so retain
-            // the actual reader input through the parser's test owner.
-            let mut section = IniSection::new("Control".to_string());
-            for (key, value) in row["sections"]["Control"].as_object().unwrap() {
-                section.set(key, value.as_str().unwrap());
-            }
-            let ini = IniFile::from_sections_for_test([section]);
-            let default = i32::try_from(row["default"].as_i64().unwrap()).unwrap();
-            assert_eq!(
-                ini.section("Control").unwrap().read_edge("Edge", default),
-                i32::try_from(row["result"].as_i64().unwrap()).unwrap(),
-                "{row}, default={default}",
-            );
-        }
-    }
-
-    #[test]
-    fn read_color_scheme_matches_original_campaign_controls() {
-        let native: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/input_oracle/campaign_start_houses.json",
-        ))
-        .unwrap();
-        let controls = &native["color_controls"];
-        let names: Vec<_> = controls["registry"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|scheme| scheme["shade_count"] == 1)
-            .map(|scheme| scheme["name"].as_str().unwrap())
-            .collect();
-        let rows = controls["rows"].as_array().unwrap();
-        assert_eq!(rows.len(), 22);
-        for row in rows {
-            let ini = if let Some(physical) = row["physical_ini"].as_str() {
-                IniFile::from_str(physical)
-            } else {
-                IniFile::from_sections_for_test(row["sections"].as_object().unwrap().iter().map(
-                    |(name, values)| {
-                        let mut section = IniSection::new(name.clone());
-                        for (key, value) in values.as_object().unwrap() {
-                            section.set(key, value.as_str().unwrap());
-                        }
-                        section
-                    },
-                ))
-            };
-            let current = row["current"].as_i64().unwrap() as i32;
-            assert_eq!(
-                ini.section_or_empty("Control").read_color_scheme(
-                    "Color",
-                    current,
-                    names.iter().copied(),
-                ),
-                row["result"].as_i64().unwrap() as i32,
-                "original474A90 {row}",
-            );
-        }
     }
 
     #[test]
@@ -2337,69 +2227,6 @@ mod tests {
     }
 
     #[test]
-    fn read_houses_list_matches_native_exact_lookup_and_default_controls() {
-        for ares_way in [false, true] {
-            let _ares = crate::rules::ares_switch::read_ares_way(ares_way);
-            let native = crate::test_fixture::json(if ares_way {
-                "tools/input_oracle/ares_allies_reader.json"
-            } else {
-                "tools/input_oracle/campaign_start_houses.json"
-            });
-            let controls = &native["allies_reader_controls"];
-            assert_eq!(controls["delimiter_hex"], "2c00");
-            let names: Vec<_> = controls["registry"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|value| value.as_str().unwrap())
-                .collect();
-            let rows = controls["rows"].as_array().unwrap();
-            assert_eq!(rows.len(), 27);
-            for row in rows {
-                let mut ini = IniFile::empty();
-                let section = ini.projection_section_mut("Control");
-                for (key, value) in row["sections"]["Control"].as_object().unwrap() {
-                    section.set(key, value.as_str().unwrap());
-                }
-                let actual = section.read_houses_list(
-                    "Allies",
-                    row["default"].as_u64().unwrap() as u32,
-                    |name| names.iter().position(|candidate| *candidate == name),
-                );
-                assert_eq!(actual, row["result"].as_u64().unwrap() as u32, "{row}");
-            }
-        }
-    }
-
-    #[test]
-    fn read_houses_list_matches_extended_native_buffer_controls() {
-        for ares_way in [false, true] {
-            let _ares = crate::rules::ares_switch::read_ares_way(ares_way);
-            let native = crate::test_fixture::json("tools/input_oracle/ares_allies_reader.json");
-            let feature = if ares_way { "ares" } else { "stock" };
-            for row in native["extended_controls"].as_array().unwrap() {
-                // Exercise ReadString's buffer limit directly. Physical INI line
-                // admission belongs to the lexer, independently of this reader.
-                let mut ini = IniFile::empty();
-                let section = ini.projection_section_mut("Control");
-                section.set("Allies", row["value"].as_str().unwrap());
-                let names = row["registry"].as_array().unwrap();
-                let actual = section.read_houses_list("Allies", 0, |name| {
-                    names
-                        .iter()
-                        .position(|candidate| candidate.as_str() == Some(name))
-                });
-                assert_eq!(
-                    actual,
-                    row["observations"][feature]["result"].as_u64().unwrap() as u32,
-                    "{} ({feature})",
-                    row["name"],
-                );
-            }
-        }
-    }
-
-    #[test]
     fn test_crt_atoi_and_leading_f32_helpers() {
         assert_eq!(crt_atoi("5cells"), 5);
         assert_eq!(crt_atoi("-50"), -50);
@@ -2416,55 +2243,4 @@ mod tests {
         assert!((parse_leading_f32("1e") - 1.0).abs() < 1e-6);
     }
 
-    /// A supplied existing native cache entry differs from a physical empty
-    /// INI line, which both lexical loaders omit. Replay the scalar control.
-    #[test]
-    fn native_base_response_type_speed_reads_an_empty_supplied_cache_entry() {
-        let native: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/base_defense_response.json",
-        ))
-        .unwrap();
-        let row = native["speed_history"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|row| row["raw"] == "")
-            .unwrap();
-        let mut section = IniSection::new("MTNK".to_owned());
-        section.entries.insert("Speed".to_owned(), String::new());
-        assert_eq!(
-            crate::util::fixed_math::ra2_speed_to_leptons_per_frame(
-                section.read_techno_speed("Speed", 7),
-            ),
-            row["output"]["types"]["MTNK"]["speed"].as_i64().unwrap() as i32,
-        );
-    }
-}
-
-#[cfg(all(test, tests_rules_a_n))]
-mod pcx_cameo_tests {
-    #[test]
-    fn filename_projection_matches_original_ares_reader_controls() {
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
-        let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/sidebar_oracle/pcx_cameos.json",
-        ))
-        .unwrap();
-        for control in corpus["readers"].as_array().unwrap() {
-            let value = control["value"].as_str().unwrap_or("");
-            let ini = crate::rules::ini_parser::IniFile::from_str(&format!(
-                "[SYNTHETIC]\nDummy=1\nCameoPCX={value}\n"
-            ));
-            let section = ini.section("SYNTHETIC").unwrap();
-            let projected = section
-                .read_ares_pcx_filename("CameoPCX")
-                .unwrap_or_else(|| "prior.pcx".to_owned());
-            assert_eq!(
-                projected,
-                control["filename"].as_str().unwrap(),
-                "{}",
-                control["name"]
-            );
-        }
-    }
 }

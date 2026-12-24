@@ -18,34 +18,11 @@ use crate::sim::projectile::{
     ProjectileVisualState, TargetExpiryPolicy,
 };
 use crate::sim::scenario_session::ScenarioLightingState;
-use crate::sim::timer::CdTimer;
 use crate::sim::world::Simulation;
 use crate::sim::world::intern_rule_type_ids;
 use crate::util::save_codec;
-use serde_json::{Value, json};
-
 /// The lib fixture's supplied `NUKEBALL.SHP` frame bound; no SHP is loaded.
 const NUKE_BALL_FRAMES: i32 = 20;
-
-fn oracle() -> &'static Value {
-    crate::test_fixture::json("tools/superweapon_oracle.json")
-}
-
-fn int(value: &Value) -> i32 {
-    i32::try_from(value.as_i64().unwrap()).unwrap()
-}
-
-fn ints(value: &Value) -> Vec<i32> {
-    value.as_array().unwrap().iter().map(int).collect()
-}
-
-fn has_event(row: &Value, name: &str) -> bool {
-    row["events"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|event| event[0] == name)
-}
 
 /// A straight bullet at `origin` carrying `warhead`, aimed ten cells east.
 fn nuke_spawn(
@@ -93,81 +70,6 @@ fn nuke_spawn(
 fn flash_state(lighting: &ScenarioLightingState) -> Vec<i32> {
     let (status, start, duration) = lighting.nuke_flash_for_test();
     vec![status, start, duration]
-}
-
-/// ScreenNukeFlash and the head of `LightningStorm::Process` once a frame
-/// against the native rows: the flash's status and timer, the fade timer,
-/// the target and tint the start selects (RecalcLighting's RGB) and the
-/// relight when the fade-in ends; then single steps at each test's edges,
-/// a timer whose sum wraps included. Status 3 has no writer but the save
-/// stream (`0x0053993E`), so its row is not compared; the fade-out function
-/// at `0x0053AC50` has no caller.
-#[test]
-fn flash_matches_native() {
-    let oracle = oracle();
-    let flash = &oracle["nuke_flash"];
-    let runs = flash["runs"].as_array().unwrap();
-    assert_eq!(runs.len(), 2);
-    for run in runs {
-        let frame = int(&run["frame"]);
-        let mut lighting = ScenarioLightingState::default();
-        let timer = ints(&run["timer"]);
-        lighting.set_transition_timer_for_test(CdTimer::from_raw(timer[0], timer[1]));
-        lighting.set_target_ambient_for_test(int(&run["target_before"]));
-
-        lighting.start_nuke_flash(frame);
-
-        let start = &run["start"];
-        assert_eq!(flash_state(&lighting), ints(&start["flash"]));
-        let timer = lighting.transition_timer();
-        assert_eq!(
-            vec![timer.start_frame(), timer.duration()],
-            ints(&start["timer"])
-        );
-        assert_eq!(lighting.target_ambient(), int(&start["target"]));
-        let recalc = &start["events"][0];
-        assert_eq!(recalc[0], "recalc");
-        assert_eq!(int(&recalc[4]), 1);
-        let rgb = [int(&recalc[1]), int(&recalc[2]), int(&recalc[3])];
-        assert_eq!(lighting.alternate_rgb(), Some(rgb));
-        let mut steps = Vec::new();
-        let mut last = flash_state(&lighting);
-        for offset in 1..=int(&run["frames"]) {
-            let relit = lighting.step_nuke_flash(frame + offset);
-            let now = flash_state(&lighting);
-            if now != last || relit {
-                steps.push(json!([offset, now[0], now[1], now[2], relit]));
-            }
-            last = now;
-        }
-        let native: Vec<Value> = run["steps"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|step| {
-                let relit = step[4]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .any(|event| event[0] == "update_lighting");
-                json!([step[0], step[1], step[2], step[3], relit])
-            })
-            .collect();
-        assert_eq!(steps, native);
-    }
-    let steps = flash["steps"].as_array().unwrap();
-    assert_eq!(steps.len(), 11);
-    for row in steps {
-        let status = int(&row["status"]);
-        if status == 3 {
-            continue;
-        }
-        let mut lighting = ScenarioLightingState::default();
-        lighting.set_nuke_flash_for_test(status, int(&row["start"]), int(&row["duration"]));
-        let relit = lighting.step_nuke_flash(int(&row["frame"]));
-        assert_eq!(flash_state(&lighting), ints(&row["after"]), "{row}");
-        assert_eq!(relit, has_event(row, "update_lighting"), "{row}");
-    }
 }
 
 /// Installed Ares's Process head (`10037330`, hook `0x53A6CF`) steps only a

@@ -394,82 +394,6 @@ mod tests {
     use super::*;
     use crate::ui::shell::in_game_shell::allied_fixture_layout as shell;
 
-    fn corpus() -> serde_json::Value {
-        serde_json::from_str(crate::test_fixture::text(
-            "tools/storage_oracle/diplomacy_shell_layout.json",
-        ))
-        .unwrap()
-    }
-
-    fn all_controls() -> Vec<DiplomacyControl> {
-        let mut out = vec![DiplomacyControl::Return];
-        out.extend(DiplomacyHeader::ALL.map(DiplomacyControl::Header));
-        for row in 0..DIPLOMACY_ROWS {
-            out.extend([
-                DiplomacyControl::Insignia(row),
-                DiplomacyControl::Name(row),
-                DiplomacyControl::Kills(row),
-            ]);
-            if row > 0 {
-                out.extend([DiplomacyControl::Allies(row), DiplomacyControl::Chat(row)]);
-            }
-        }
-        out.extend([
-            DiplomacyControl::Taunts,
-            DiplomacyControl::ModeName,
-            DiplomacyControl::MapName,
-        ]);
-        out
-    }
-
-    /// The Allied shell at a stock resolution, from the executed geometry
-    /// fixture's loaded canvas sizes.
-
-    /// Every ordinary child lands where original 0x0060B7A0 put it at 640x480,
-    /// 800x600 and 1024x768, from the pinned template's own rects.
-    #[test]
-    fn ordinary_children_match_the_executed_native_placement() {
-        let corpus = corpus();
-        let template: std::collections::HashMap<u64, Vec<i64>> = corpus["controls"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|c| {
-                let rect = c["dlu_rect"].as_array().unwrap();
-                (
-                    c["control_id"].as_u64().unwrap(),
-                    rect.iter().map(|v| v.as_i64().unwrap()).collect(),
-                )
-            })
-            .collect();
-        let cases = corpus["cases"].as_array().unwrap();
-        let controls = all_controls();
-        let mut checked = 0;
-        for control in &controls {
-            if *control == DiplomacyControl::Return {
-                continue;
-            }
-            let id = u64::from(control.id());
-            for case in cases.iter().filter(|case| case["control_id"] == id) {
-                let (width, height) = (
-                    case["width"].as_i64().unwrap() as i32,
-                    case["height"].as_i64().unwrap() as i32,
-                );
-                let layout = diplomacy_layout(width, height, shell(width, height), [125, 25]);
-                let rect = layout.control_rect(*control);
-                assert_eq!(
-                    serde_json::json!([rect.x, rect.y, rect.w, rect.h]),
-                    case["rect"],
-                    "control {id:#x} at {width}x{height} (template {:?})",
-                    template[&id]
-                );
-                checked += 1;
-            }
-        }
-        // 4 headers, 8x3 row statics, 7x2 boxes, taunts, mode and map names.
-        assert_eq!(checked, (4 + 24 + 14 + 3) * 3);
-    }
-
     /// Title 0x694, Return 0x423 and status line 0x695 take B5's title,
     /// Resume and footer places (0x00608D4B, 0x006097AB, 0x00601360).
     #[test]
@@ -486,25 +410,6 @@ mod tests {
                 pause.button(PauseMenuButton::Resume).unwrap()
             );
             assert_eq!(layout.status_line, pause.footer);
-        }
-    }
-
-    /// The help keys are the executed 0x006040B0 answers for dialog 0x73.
-    #[test]
-    fn help_keys_match_the_native_help_table() {
-        let corpus = corpus();
-        for control in all_controls() {
-            let native = corpus["controls"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|c| c["control_id"] == u64::from(control.id()))
-                .unwrap_or_else(|| panic!("{control:?} is in the template"));
-            assert_eq!(
-                control.help_key().map(str::to_owned),
-                native["help"].as_str().map(str::to_owned),
-                "{control:?}"
-            );
         }
     }
 

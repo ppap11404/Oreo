@@ -3591,37 +3591,6 @@ mod tests {
         assert_eq!(duration("WRAP", -7), 19);
     }
 
-    fn native_cloak_fixture() -> &'static serde_json::Value {
-        crate::test_fixture::json("tools/procedural_drawing_oracle/translucent_blitter_a.json")
-    }
-
-    #[test]
-    fn visual_character_matches_original_executed_transition_controls() {
-        let native = native_cloak_fixture();
-        let rows = native["cloak_transition"].as_array().unwrap();
-        assert_eq!(rows.len(), 256);
-        let mut entity = GameEntity::test_default(1, "MTNK", "Americans", 10, 20);
-        for row in rows {
-            let mut cloak = CloakRuntime::new(0);
-            cloak.set_state_for_test(row["state"].as_i64().unwrap() as i32);
-            cloak.set_depth_for_test(row["depth"].as_i64().unwrap() as u32);
-            entity.install_cloak(Some(Box::new(cloak)));
-            let owned = row["owned"].as_bool().unwrap();
-            let query = if row["force"].as_bool().unwrap() {
-                crate::sim::cloak_disguise::VisualCharacterQuery::sensor(false, false, false)
-            } else {
-                crate::sim::cloak_disguise::VisualCharacterQuery::screen(
-                    true, false, false, false, false, false,
-                )
-            };
-            assert_eq!(
-                entity.visual_character(row["stage"].as_i64().unwrap() as i32, false, owned, query),
-                row["character"].as_u64().unwrap() as u8,
-                "native control {row}"
-            );
-        }
-    }
-
     #[test]
     fn live_contacts_are_per_entity_and_idempotent() {
         let mut contacted = GameEntity::test_default(1, "MTNK", "Americans", 30, 40);

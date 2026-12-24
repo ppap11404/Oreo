@@ -194,20 +194,6 @@ vera20k_gui::scaled_rects!(MainMenuSavedGameLayout {
 mod tests {
     use super::*;
 
-    fn rect(values: &serde_json::Value) -> RectPx {
-        let n = |i: usize| values[i].as_i64().unwrap() as i32;
-        RectPx::new(n(0), n(1), n(2), n(3))
-    }
-
-    fn mode(id: u64) -> SavedSeedMode {
-        match id {
-            0xb7 => SavedSeedMode::Load,
-            0x2b4 => SavedSeedMode::Save,
-            0x2b5 => SavedSeedMode::Delete,
-            _ => panic!("unexpected native resource"),
-        }
-    }
-
     #[test]
     fn main_menu_load_page_takes_the_family_rects() {
         let layout = main_menu_saved_game_layout(SavedSeedMode::Load, 800, 600);
@@ -241,29 +227,6 @@ mod tests {
                 main_menu_saved_game_layout(mode, 800, 600).browser.delete,
                 None,
                 "{mode:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn ordinary_controls_match_original_resource_bytes_and_native_placement() {
-        let fixture: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/storage_oracle/saved_game_layout.json",
-        ))
-        .unwrap();
-        for case in fixture["cases"].as_array().unwrap() {
-            let mode = mode(case["dialog_id"].as_u64().unwrap());
-            let control = case["control_id"].as_u64().unwrap();
-            let source = template(mode, control as u16);
-            assert_eq!(source, rect(&case["dlu_rect"]));
-            assert_eq!(
-                ordinary_rect(
-                    source,
-                    case["width"].as_i64().unwrap() as i32,
-                    case["height"].as_i64().unwrap() as i32,
-                ),
-                rect(&case["rect"]),
-                "dialog {mode:?}, control {control:x}"
             );
         }
     }

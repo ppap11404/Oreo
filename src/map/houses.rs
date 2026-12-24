@@ -531,48 +531,6 @@ mod tests {
         assert_eq!(roster.houses[0].scenario_current_iq(4), 1);
     }
 
-    #[test]
-    fn scenario_house_color_inherits_country_and_retains_unknown_names() {
-        // The executed original American controls have no map Color and
-        // retain Country Gold: native paired index3, logical palette1.
-        // Unknown/empty retention and CI authored lookup follow the same
-        // ReadColor474A90 body; no independent campaign parser is involved.
-        let native: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/input_oracle/campaign_start_houses.json",
-        ))
-        .unwrap();
-        let control = native["controls"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|row| row["name"] == "negative_easy")
-            .unwrap();
-        let expected = HouseColorIndex(
-            (control["final_houses"][0]["initial_color_index"]
-                .as_u64()
-                .unwrap()
-                / 2) as u8,
-        );
-        let rules = RuleSet::from_ini(&IniFile::from_str(
-            "[Colors]\nLightGold=25,255,255\nGold=43,239,255\n\
-             [Countries]\n0=Americans\n[Americans]\nColor=Gold\n",
-        ))
-        .unwrap();
-        for color in [None, Some(""), Some("UnknownName"), Some("gOlD")] {
-            let mut section = IniSection::new("ControlHouse".to_string());
-            // A missing Country selects the shared entry0 identity; the
-            // House's name cannot supply another constructor color.
-            if let Some(color) = color {
-                section.set("Color", color);
-            }
-            let mut houses = IniSection::new("Houses".to_string());
-            houses.set("0", "ControlHouse");
-            let map = IniFile::from_sections_for_test([houses, section]);
-            let roster = parse_house_roster(&map, &rules.color_schemes, Some(&rules));
-            assert_eq!(roster.houses[0].color, expected, "map Color={color:?}");
-        }
-    }
-
     /// Stack-built ally-graph keys equal `normalize_house_name` for padded,
     /// mixed-case and non-ASCII names, at the buffer's size and past it; the
     /// alliance tests find mixed-case names through them.

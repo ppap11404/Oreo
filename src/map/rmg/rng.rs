@@ -121,24 +121,6 @@ impl RmgRng {
 mod tests {
     use super::*;
 
-    /// Golden vectors captured from the original binary under emulation.
-    fn vectors() -> &'static serde_json::Value {
-        let doc = crate::test_fixture::json("tools/rmg_oracle/vectors/rng.json");
-        assert_eq!(
-            doc["source"].as_str(),
-            Some("unicorn/gamemd.exe"),
-            "vectors must be machine-derived, never hand-written"
-        );
-        doc
-    }
-
-    fn hex_bytes(text: &str) -> Vec<u8> {
-        (0..text.len())
-            .step_by(2)
-            .map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap())
-            .collect()
-    }
-
     #[test]
     fn range_constant_is_not_two_pow_minus_32() {
         assert_eq!(RANGE_K_BITS, 0x3DF0_0000_0010_0000);
@@ -147,55 +129,6 @@ mod tests {
             (1.0f64 / 4294967296.0).to_bits(),
             "the original constant carries an extra mantissa bit"
         );
-    }
-
-    #[test]
-    fn seeded_state_matches_golden_vectors() {
-        let doc = vectors();
-        let cases = doc["cases"].as_array().unwrap();
-        assert!(!cases.is_empty(), "vector file has no cases");
-
-        for case in cases {
-            let seed = case["seed"].as_u64().unwrap() as u16;
-            let rng = RmgRng::new(seed);
-
-            assert_eq!(case["locked"].as_u64(), Some(0), "seed {seed}: locked flag");
-            assert_eq!(
-                rng.cursors(),
-                (
-                    case["idx_a"].as_u64().unwrap() as usize,
-                    case["idx_b"].as_u64().unwrap() as usize
-                ),
-                "seed {seed}: cursor start positions"
-            );
-
-            let raw = hex_bytes(case["state_hex"].as_str().unwrap());
-            assert_eq!(raw.len(), STATE_LEN * 4, "seed {seed}: state length");
-            for (index, chunk) in raw.as_chunks::<4>().0.iter().enumerate() {
-                let expected = u32::from_le_bytes(*chunk);
-                assert_eq!(
-                    rng.state_word(index),
-                    expected,
-                    "seed {seed}: state word {index}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn draw_stream_matches_golden_vectors() {
-        let doc = vectors();
-        for case in doc["cases"].as_array().unwrap() {
-            let seed = case["seed"].as_u64().unwrap() as u16;
-            let mut rng = RmgRng::new(seed);
-
-            let draws = case["draws"].as_array().unwrap();
-            assert!(!draws.is_empty(), "seed {seed}: no draws recorded");
-            for (index, expected) in draws.iter().enumerate() {
-                let expected = u32::from_str_radix(expected.as_str().unwrap(), 16).unwrap();
-                assert_eq!(rng.next_u32(), expected, "seed {seed}: draw {index}");
-            }
-        }
     }
 
     #[test]

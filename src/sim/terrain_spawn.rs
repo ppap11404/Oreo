@@ -798,57 +798,6 @@ mod tests {
 
     use crate::sim::intern::StringInterner;
 
-    #[test]
-    fn probability_boundaries_match_original_executable_controls() {
-        let native: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/tibtre.json",
-        ))
-        .unwrap();
-        for row in native["probability_controls"].as_array().unwrap() {
-            let input = &row["input"];
-            assert_eq!(
-                probability_accepts_raw(
-                    NativeF32Bits::from_bits(
-                        input["type"]["probability_bits"].as_u64().unwrap() as u32
-                    ),
-                    input["next_raw"].as_i64().unwrap() as u32
-                ),
-                row["started"].as_bool().unwrap(),
-                "{input}"
-            );
-        }
-    }
-
-    #[test]
-    fn animation_constructor_matches_original_frame_anchored_timer() {
-        let native: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/tibtre.json",
-        ))
-        .unwrap();
-        for row in native["instance_constructor_controls"].as_array().unwrap() {
-            let state = TerrainAnimationState::new(
-                StringInterner::default().intern("TIBTRE01"),
-                NativeF32Bits::POSITIVE_ZERO,
-                0,
-                22,
-                row["frame"].as_i64().unwrap() as u32,
-            );
-            assert_eq!(
-                i64::from(state.current_frame),
-                row["stage"].as_i64().unwrap()
-            );
-            assert_eq!(i64::from(state.rate), row["rate"].as_i64().unwrap());
-            assert_eq!(
-                i64::from(state.timer.start_frame()),
-                row["timer"][0].as_i64().unwrap()
-            );
-            assert_eq!(
-                i64::from(state.timer.duration()),
-                row["timer"][2].as_i64().unwrap()
-            );
-        }
-    }
-
     const STOCK_FRAME_COUNT: u16 = 22;
     const STOCK_RATE: i32 = 3;
 

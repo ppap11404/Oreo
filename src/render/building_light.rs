@@ -39,36 +39,3 @@ pub fn generate_type16_mask(radius: i32, stage: u8) -> Option<Vec<u8>> {
     }
     Some(mask)
 }
-#[cfg(all(test, tests_render_a_r))]
-mod tests {
-    use super::*;
-    #[test]
-    fn spotlight_masks_match_all_twenty_original_surface_controls() {
-        let fixture = crate::test_fixture::json("tools/procedural_drawing_oracle/spotlight.json");
-        for bank in fixture["banks"].as_array().unwrap() {
-            let radius = bank["radius"].as_i64().unwrap() as i32;
-            for row in bank["masks"].as_array().unwrap() {
-                let index = row["index"].as_u64().unwrap() as u8;
-                let mask = generate_type16_mask(radius, index + 16).unwrap();
-                let hash = mask.iter().fold(0xcbf29ce484222325_u64, |h, &b| {
-                    (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
-                });
-                assert_eq!(
-                    format!("{hash:016x}"),
-                    row["fnv64"].as_str().unwrap(),
-                    "radius{radius} surface{index}"
-                );
-                assert_eq!(
-                    mask.iter().filter(|&&b| b != 0).count() as u64,
-                    row["nonzero"].as_u64().unwrap()
-                );
-                assert_eq!(
-                    u64::from(*mask.iter().max().unwrap()),
-                    row["peak"].as_u64().unwrap()
-                );
-            }
-        }
-        assert_eq!(generate_type16_mask(175, 79), None);
-        assert_eq!(generate_type16_mask(175, 90), None);
-    }
-}

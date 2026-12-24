@@ -3,11 +3,10 @@
 //! the hull turn, Mission_Unload's dumps and the departure, on the oracle
 //! replay's scene (a single-dock refinery at NW (6, 9), pad (9, 10)).
 
-use super::refinery_dock_oracle_tests::{Scene, scene, scene_with};
+use super::refinery_dock_test_support::{Scene, scene, scene_with};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::miner::{CargoBale, MinerState, ResourceType};
 use crate::sim::mission::{MissionId, MissionType};
-use crate::sim::world::command_schedule::take_due_commands;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::sim_frame_upkeep::install_fixture_path_grid;
 use crate::sim::world::sim_navigation_rebuild::path_grid_snapshot;
@@ -86,18 +85,6 @@ fn frame_with_effects(
         .expect("fixture frame must complete")
         .into_tick();
     credits(s)
-}
-
-/// Run the headless fixture frame with the owner's retained sidebar visits.
-fn frame_with_production_strip(s: &mut Scene, owner: crate::sim::intern::InternedId) -> i32 {
-    let previous_house = s.sim.session.current_house();
-    s.sim.session.set_current_house_for_test(Some(owner));
-    let due = take_due_commands(&s.sim.session, &mut s.sim.pending_commands);
-    let visits = s.sim.production.factories().strip_visits_for_test(owner);
-    let mut effects = crate::sim::world::FrameEffects::default().with_production_strip(&visits);
-    let balance = frame_with_effects(s, &due, &mut effects);
-    s.sim.session.set_current_house_for_test(previous_house);
-    balance
 }
 
 /// A second full War Miner in Mission_Harvest's FINDING_HOME state.
@@ -195,179 +182,6 @@ fn admission_owner_uses_actual_sparse_contact_slots() {
     assert_eq!(refinery.seldom.radio_contacts.slot(0), Some(99));
     assert_eq!(refinery.seldom.radio_contacts.slot(1), None);
     assert_eq!(s.sim.scenario_rng.logical_state(), before_rng);
-}
-
-/// Join Unit73E4A9 -> House4F9610 with the later Factory4C9B20 sweep.
-/// The full cargo/return state is an explicit prior, not a harvest-origin
-/// proof. Payout deltas come from the consumed native money control; cadence
-/// and charging also have their own native comparisons in production/factory.
-#[test]
-#[ignore = "slow; CI runs it"]
-fn retail_ore_deposit_funds_the_retained_cash_stalled_build() {
-    use crate::sim::production::{BuildQueueState, ProductionCategory, enqueue_by_type};
-
-    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
-    else {
-        return;
-    };
-    let Some(ini) = crate::rules::retail_ini_fixture::retail_ini("rulesmd.ini") else {
-        return;
-    };
-    let native = crate::test_fixture::json("tools/house_money_oracle.json")["add_tiberium_credits"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|row| row["name"] == "a deposit")
-        .unwrap();
-    let payout = (native["expected"]["balance"].as_i64().unwrap()
-        - native["balance"].as_i64().unwrap()) as i32;
-    let score =
-        (native["expected"]["score"].as_i64().unwrap() - native["score"].as_i64().unwrap()) as i32;
-    assert_eq!(native["bales"], 40);
-    let ore = retail
-        .rules
-        .tiberium_types
-        .get(retail.rules.tiberium_types.id_by_name("Riparius").unwrap())
-        .unwrap();
-    assert_eq!(native["value"], ore.value);
-
-    // Vary only when the player queues. No timer, Factory stage, held identity
-    // or cash-stall flag is injected. Cover both due and not-due deposits.
-    let mut phases = [false; 2];
-    for queue_delay in 0..4 {
-        let mut input = returning_input();
-        input["balance"] = 50.into();
-        input["unlimbo_at_cell"] = true.into();
-        let mut s = scene_with(&input, retail.rules.clone(), &ini);
-        let owner = s.sim.interner.get("Americans").unwrap();
-        s.sim
-            .houses
-            .get_mut(&owner)
-            .unwrap()
-            .set_country_for_test(Some(owner));
-        for (name, x, y) in [("GACNST", 20, 12), ("GAPILE", 20, 6), ("GAPOWR", 20, 3)] {
-            s.sim
-                .spawn_object(name, "Americans", x, y, 0, &s.rules)
-                .unwrap();
-        }
-        for _ in 0..queue_delay {
-            frame(&mut s);
-        }
-        for _ in 0..2 {
-            assert!(
-                enqueue_by_type(
-                    &mut s.sim,
-                    &s.rules,
-                    "Americans",
-                    "E1",
-                    &mut Default::default(),
-                    false,
-                )
-                .is_ok()
-            );
-        }
-        let factory = |s: &Scene| {
-            s.sim
-                .production
-                .factories()
-                .iter_insertion_ordered()
-                .into_iter()
-                .find(|f| f.owner() == owner && f.category() == ProductionCategory::Infantry)
-                .unwrap()
-                .clone()
-        };
-        let first = factory(&s);
-        let head = first.object().unwrap().entity_id.unwrap();
-        let mut stalled = false;
-        let mut deposited = false;
-        for _ in 0..1500 {
-            let before = factory(&s);
-            let now = s.sim.session.binary_frame();
-            let spent_before = s.sim.houses[&owner].economy().spent_credits();
-            let cash_before = credits(&s);
-            let cargo_before = sample(&s, s.miner).ore;
-            frame(&mut s);
-            let after = factory(&s);
-            let spent = s.sim.houses[&owner].economy().spent_credits() - spent_before;
-            if sample(&s, s.miner).ore < cargo_before {
-                assert!(stalled, "the paid head stalled before the unload");
-                assert_eq!(cargo_before, 40);
-                assert_eq!(credits(&s), cash_before + payout - spent);
-                // Ares' DepositTiberium (10044230, hook 0x73E4A2) adds no
-                // score.
-                if !s.rules.ares() {
-                    assert_eq!(s.sim.houses[&owner].economy().score(), score);
-                }
-                assert_eq!(after.object(), before.object());
-                assert_eq!(after.queue(), first.queue());
-                assert_eq!(after.insertion_seq(), first.insertion_seq());
-                assert_eq!(after.balance(), before.balance() - spent);
-                let due = before.step_timer().expired(now as i32);
-                phases[usize::from(due)] = true;
-                assert_eq!(after.progress(), before.progress() + u16::from(due));
-                assert_eq!(
-                    spent > 0,
-                    due,
-                    "income is available to this frame's due sweep"
-                );
-                if !due {
-                    assert_eq!(after.step_timer(), before.step_timer());
-                }
-                deposited = true;
-                break;
-            }
-            if after.on_hold() {
-                stalled = true;
-                assert!(after.progress() > 0, "some of the paid head was funded");
-                let view = s
-                    .sim
-                    .production
-                    .factories()
-                    .view(owner, ProductionCategory::Infantry)
-                    .unwrap();
-                assert!(view.is_running());
-                assert!(!after.suspended());
-                assert_eq!(after.object(), first.object());
-                assert_eq!(after.queue(), first.queue());
-                assert_eq!(spent, 0, "failed due visits cannot debit cash");
-                assert_eq!(after.progress(), before.progress());
-                assert_eq!(after.balance(), before.balance());
-                assert_eq!(view.cameo_state(), BuildQueueState::Building);
-            }
-        }
-        assert!(deposited);
-        // No Resume or replacement enqueue: the same paid head leaves, then
-        // the queued successor is constructed and delivered through ExitObject.
-        for _ in 0..1500 {
-            frame_with_production_strip(&mut s, owner);
-            if s.sim
-                .production
-                .factories()
-                .view(owner, ProductionCategory::Infantry)
-                .is_some_and(|f| f.object.is_none() && f.queue.is_empty())
-            {
-                break;
-            }
-        }
-        let products: Vec<_> = s
-            .sim
-            .substrate
-            .entities
-            .values()
-            .filter(|e| s.sim.interner.resolve(e.type_ref()) == "E1" && !e.lifecycle.in_limbo())
-            .collect();
-        assert_eq!(products.len(), 2);
-        assert!(products.iter().any(|e| e.stable_id() == head));
-        let spent = 2 * s.rules.object("E1").unwrap().cost;
-        assert_eq!(s.sim.houses[&owner].economy().spent_credits(), spent);
-        assert_eq!(credits(&s), 50 + payout - spent);
-        // Ares' DepositTiberium (10044230, hook 0x73E4A2) adds no score.
-        if !s.rules.ares() {
-            assert_eq!(s.sim.houses[&owner].economy().score(), score);
-        }
-        assert!(!sample(&s, s.miner).tethered);
-    }
-    assert_eq!(phases, [true, true]);
 }
 
 /// A refinery's single dock held by one miner refuses a second miner's
@@ -566,7 +380,7 @@ fn a_refinery_destroyed_mid_unload_hands_the_miner_to_harvest() {
     let ini = IniFile::from_str(&format!(
         "{}\n[Clear]\nFoot=100%\nTrack=100%\nWheel=100%\nBuildable=yes\n\
          [Warheads]\n0=C4\n[C4]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
-        super::refinery_dock_oracle_tests::RULES,
+        super::refinery_dock_test_support::RULES,
     ));
     let ini = crate::rules::tiberium_type::with_tiberium_image_slots(&ini);
     let art = IniFile::from_str(

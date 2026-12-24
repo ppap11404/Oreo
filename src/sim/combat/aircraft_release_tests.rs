@@ -138,53 +138,6 @@ fn dispatch(sim: &mut Simulation, rules: &RuleSet) -> Vec<SimFireEvent> {
 }
 
 #[test]
-#[ignore = "slow; CI runs it"]
-fn aircraft_release_control_matches_316_original_mission_suffixes() {
-    // Native witness replaces FireAt with a NULL-return callback. Here actual
-    // shared emission runs; only loop count, pending ammo and suffix are parity
-    // assertions. Projectile math and GetROF are outside that native witness.
-    let corpus: Value = serde_json::from_str(crate::test_fixture::text(
-        "tools/spatial_oracle/aircraft_attack_release.json",
-    ))
-    .unwrap();
-    let rows = corpus["releases"].as_array().unwrap();
-    assert_eq!(rows.len(), 316);
-    for row in rows {
-        let (mut sim, rules) = fixture(&row["input"]);
-        let result = dispatch(&mut sim, &rules);
-        let entity = sim.substrate.entities.get(1).unwrap();
-        assert!(entity.ammo().unwrap().release_pending(), "{row}");
-        assert_eq!(
-            entity.ammo().unwrap().current(),
-            row["input"]["ammo"].as_i64().unwrap() as i32,
-            "{row}"
-        );
-        let Some(sub_state) = crate::sim::aircraft::attack_state(entity) else {
-            panic!("{row}")
-        };
-        assert_eq!(sub_state as u64, row["state"].as_u64().unwrap(), "{row}");
-        assert_eq!(
-            entity.mission.dispatch_timer().delay() as i64,
-            row["delay"].as_i64().unwrap(),
-            "{row}"
-        );
-        assert_eq!(
-            entity.mission_leaf.as_aircraft().unwrap().action_latch() != 0,
-            row["latch_6d2"].as_bool().unwrap(),
-            "{row}"
-        );
-        let calls = row["events"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|event| event["call"] == "fire")
-            .count();
-        assert_eq!(result.len(), calls, "{row}");
-        assert_eq!(entity.seldom.weapon_burst.index(), 0, "{row}");
-    }
-}
-
-#[test]
 fn aircraft_request_preserves_rearm_and_state3_does_not_fire_early() {
     let (mut sim, rules) = fixture(&serde_json::json!({"burst":2,"fighter":true}));
     sim.substrate

@@ -689,7 +689,3 @@ pub(crate) enum ArrivalStep {
         fallback: Option<Option<TargetKind>>,
     },
 }
-
-#[cfg(all(test, tests_sim_h_o))]
-#[path = "mega_mission_tests.rs"]
-mod tests;

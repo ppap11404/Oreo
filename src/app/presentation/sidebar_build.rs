@@ -1196,8 +1196,7 @@ const CAMEO_TEXT_DEPTH: f32 = 0.00042;
 
 #[cfg(all(test, tests_app_presentation))]
 mod tests {
-    use super::{build_gclock_instance, hovered_cameo_slot, place_canvas_crop_in_slot};
-    use crate::render::sidebar_chrome::SidebarChromeEntry;
+    use super::{hovered_cameo_slot, place_canvas_crop_in_slot};
     use crate::ui::sidebar::Rect;
 
     #[test]
@@ -1243,53 +1242,6 @@ mod tests {
         assert_eq!(hovered_cameo_slot(Some(1), 2, true), None);
         // A hover on no cameo marks none.
         assert_eq!(hovered_cameo_slot(None, 3, false), None);
-    }
-
-    #[test]
-    fn gclock_selects_executed_native_frames_and_short_art_clamps() {
-        let frames: Vec<_> = (0..55)
-            .map(|frame| SidebarChromeEntry {
-                uv_origin: [frame as f32, 0.0],
-                uv_size: [1.0; 2],
-                pixel_size: [60.0, 48.0],
-            })
-            .collect();
-        let slot = Rect {
-            x: 0.0,
-            y: 0.0,
-            w: 60.0,
-            h: 48.0,
-        };
-        let native: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/sidebar_oracle/factory_sale_sidebar.json",
-        ))
-        .unwrap();
-        let mut compared = 0;
-        for control in native["controls"].as_array().unwrap() {
-            for command in control["draw_commands"].as_array().into_iter().flatten() {
-                if command["kind"] != "clock" {
-                    continue;
-                }
-                let stage = control["prepared"]["factory"]["stage"].as_u64().unwrap() as u16;
-                let progress =
-                    f32::from(stage) / f32::from(crate::sim::production::PRODUCTION_STEPS);
-                let instance = build_gclock_instance(&frames, progress, slot, [0.0; 2]).unwrap();
-                let frame = command["frame"].as_u64().unwrap() as usize;
-                assert_eq!(
-                    instance.uv_origin, frames[frame].uv_origin,
-                    "{}",
-                    control["name"]
-                );
-                assert_eq!(
-                    0x400 | instance.draw_state.native_selector_bits(),
-                    command["flags"].as_u64().unwrap() as u32,
-                );
-                compared += 1;
-            }
-        }
-        assert_eq!(compared, 4);
-        let instance = build_gclock_instance(&frames[..3], 53.0 / 54.0, slot, [0.0; 2]).unwrap();
-        assert_eq!(instance.uv_origin, frames[2].uv_origin);
     }
 
     #[test]

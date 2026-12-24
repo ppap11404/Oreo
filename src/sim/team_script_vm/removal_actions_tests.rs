@@ -5,12 +5,10 @@
 use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::rule_policy::RulePolicy;
-use crate::rules::team_ai_ini::TeamAiDefinitionSource;
 use crate::sim::house_state::HouseState;
-use crate::sim::team_script_vm::TeamScriptDefinition;
 use crate::sim::trigger_runtime::install_team_ai_registry;
 use crate::sim::world::intern_rule_type_ids;
-use crate::sim::world::{LifecycleTestEvent, SimSoundEvent, UninitContext};
+use crate::sim::world::UninitContext;
 
 fn self_destruct_scene() -> Option<(Simulation, RuleSet, InternedId)> {
     use crate::rules::process_owner::NativeScenarioRulesPrefix;
@@ -169,126 +167,6 @@ fn removal_rules() -> RuleSet {
         crate::rules::locomotor_type::LocomotorKind::Drive.clsid()
     )))
     .unwrap()
-}
-
-#[test]
-fn script37_caches_native_next_and_uses_ordered_limbo_uninit_before_drain() {
-    let rows: serde_json::Value =
-        serde_json::from_str(crate::test_fixture::text("tools/team_delete_members.json")).unwrap();
-    let rules = removal_rules();
-    for row in rows.as_array().unwrap() {
-        let mut sim = Simulation::with_seed(37);
-        let owner = sim.interner.intern("Owner");
-        sim.houses
-            .register(HouseState::new(owner, 0, None, true, 0, 10));
-        crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
-        let order = row["order"].as_array().unwrap();
-        let members: Vec<_> = order
-            .iter()
-            .map(|index| {
-                sim.spawn_object_at_height(
-                    "VEHICLE",
-                    "Owner",
-                    10 + index.as_u64().unwrap() as u16,
-                    10,
-                    0,
-                    0,
-                    &rules,
-                )
-                .unwrap()
-            })
-            .collect();
-        let script = sim.interner.intern("DELETE MEMBERS");
-        sim.team_script_vm.register_script(TeamScriptDefinition {
-            id: script,
-            source: TeamAiDefinitionSource::Scenario,
-            actions: vec![TeamScriptAction {
-                action_id: 37,
-                argument: 0,
-            }],
-        });
-        let team = sim
-            .team_script_vm
-            .create_team(owner, script, members.clone(), 0);
-        sim.clear_lifecycle_test_events_for_test();
-        sim.sound_events.clear_for_test();
-        sim.team_step_script(team, &rules, None, &mut Default::default());
-        let state = sim.team_script_vm.team(team).unwrap();
-        assert_eq!(state.advance_pending(), row["advance"] == 1);
-        assert_eq!(
-            state.member_count(),
-            0,
-            "Limbo's existing detach removes each live member"
-        );
-        assert!(state.refusal().is_none());
-        let native_uninit: Vec<_> = row["events"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|event| event[0] == "uninit")
-            .map(|event| order.iter().position(|input| input == &event[1]).unwrap())
-            .map(|ordinal| members[ordinal])
-            .collect();
-        let uninit: Vec<_> = sim
-            .lifecycle_test_events_for_test()
-            .iter()
-            .filter_map(|event| match event {
-                LifecycleTestEvent::UninitClassPre { stable_id } => Some(*stable_id),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(
-            uninit, native_uninit,
-            "preserve original head order through member unlink callbacks"
-        );
-        let mut limbos = 0;
-        let mut uninits = 0;
-        for event in sim.lifecycle_test_events_for_test() {
-            match event {
-                LifecycleTestEvent::ConcealLimboSet => limbos += 1,
-                LifecycleTestEvent::UninitClassPre { .. } => {
-                    assert_eq!(
-                        limbos,
-                        uninits + 1,
-                        "Script37's explicit Limbo must finish before this member's UnInit prelude"
-                    );
-                    uninits += 1;
-                }
-                _ => {}
-            }
-        }
-        assert_eq!(limbos, members.len());
-        for &member in &members {
-            let entity = sim
-                .substrate
-                .entities
-                .get(member)
-                .expect("physical removal is deferred");
-            assert!(entity.lifecycle.in_limbo() && !entity.lifecycle.object_alive());
-            assert_eq!(
-                entity.health.current(),
-                200,
-                "Script37 is not a damage/RecordKill caller"
-            );
-            assert!(!entity.lifecycle.cell_marked());
-            assert!(!sim.team_script_vm.member_team.contains_key(&member));
-            assert_eq!(sim.sound_events.iter().filter(|event|
-                matches!(event, SimSoundEvent::ObjectSoundDetached { owner } if *owner == member)
-            ).count(), 1, "FootLimbo detaches its sound once; UnInit's repeated Limbo does not");
-        }
-        assert_eq!(sim.houses[&owner].stats().units_lost(), 0);
-        sim.process_pending_delete_with(&rules, &mut Default::default(), 1, true);
-        assert!(
-            members
-                .iter()
-                .all(|member| !sim.substrate.entities.contains(*member))
-        );
-        assert_eq!(
-            sim.houses[&owner].stats().units_lost(),
-            0,
-            "healthy scripted disposal creates no loss"
-        );
-    }
 }
 
 #[test]

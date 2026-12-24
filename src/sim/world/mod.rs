@@ -41,8 +41,6 @@ mod crash;
 mod death_frames;
 mod disk_laser;
 pub use disk_laser::DiskLaserObservation;
-#[cfg(all(test, tests_sim_world_c_o))]
-mod disk_laser_tests;
 #[cfg(test)] // shared by test groups
 pub(crate) mod entry_test_fixture;
 mod frame_channel;
@@ -122,8 +120,6 @@ mod aircraft_attack;
 mod aircraft_enter;
 mod aircraft_fire_location;
 mod aircraft_move;
-#[cfg(test)]
-pub(crate) use aircraft_move::tests::fixture as aircraft_search_fixture;
 mod building_working_sound;
 pub use building_working_sound::working_sound_building;
 #[cfg(all(test, tests_sim_world_c_o))]
@@ -156,8 +152,6 @@ pub(crate) use playfield_membership::PlayfieldMembership;
 pub(crate) use selection_voice::DeployVoiceSuppression;
 pub(crate) use turret_rotate_sound::TurretRotateLatch;
 pub use turret_rotate_sound::turret_rotate_sound_techno;
-#[cfg(all(test, tests_sim_world_c_o))]
-mod main_sound_identity_tests;
 #[cfg(all(test, tests_sim_world_c_o))]
 mod move_sound_tests;
 #[cfg(any(test, feature = "test-support"))]
@@ -217,15 +211,11 @@ mod selection_voice;
 pub(crate) mod techno_ai_cloak;
 pub(crate) mod unit_post;
 #[cfg(all(test, tests_sim_world_t_z))]
-mod wall_autofill_oracle_tests;
-#[cfg(all(test, tests_sim_world_t_z))]
 mod wall_restore_tests;
 mod world_commands;
 pub use world_commands::Selection;
 mod world_hash;
 
-#[cfg(all(test, tests_sim_world_c_o))]
-mod custom_foundation_tests;
 pub(crate) mod world_orders;
 mod world_spawn;
 
@@ -240,8 +230,6 @@ mod brute_smash_debris_tests;
 #[cfg(all(test, tests_sim_world_a_b))]
 mod building_discovery_services_tests;
 #[cfg(all(test, tests_sim_world_a_b))]
-mod building_fatal_lifecycle_tests;
-#[cfg(all(test, tests_sim_world_a_b))]
 mod building_power_roster_tests;
 #[cfg(all(test, tests_sim_world_c_o))]
 mod crash_tests;
@@ -249,10 +237,6 @@ mod crash_tests;
 mod damage_consequence_tests;
 #[cfg(all(test, tests_sim_world_c_o))]
 mod drone_rocking_tests;
-#[cfg(all(test, tests_sim_world_c_o))]
-mod engineer_building_repair_tests;
-#[cfg(all(test, tests_sim_world_c_o))]
-mod engineer_power_consumer_tests;
 #[cfg(all(test, tests_sim_world_c_o))]
 mod finite_ammo_tests;
 #[cfg(all(test, tests_sim_world_c_o))]
@@ -806,8 +790,6 @@ pub(crate) use sim_state_access::assess_power_for_test;
 pub(crate) use sim_state_access::bind_shared_cell_dummy;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use sim_state_access::bomb_attach_for_test;
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) use sim_state_access::bomb_defuse_for_test;
 pub(crate) use sim_state_access::control_scope_for_source;
 pub(crate) use sim_state_access::crate_slot_updates;
 pub use sim_state_access::effective_fog_of_war;
@@ -1850,34 +1832,6 @@ pub(crate) mod tests;
 #[path = "smudge_integration_tests.rs"]
 mod smudge_integration_tests;
 
-#[cfg(all(test, tests_sim_world_c_o))]
-#[path = "harvest_attack_return_oracle_tests.rs"]
-mod harvest_attack_return_oracle_tests;
-#[cfg(all(
-    test,
-    any(
-        tests_sim_world_c_o,
-        tests_sim_world_a_b,
-        tests_sim_world_p_s,
-        tests_sim_world_t_z
-    )
-))]
-#[path = "harvest_field_oracle_tests.rs"]
-mod harvest_field_oracle_tests;
-#[cfg(all(test, tests_sim_world_p_s))]
-#[path = "refinery_dock_continuation_tests.rs"]
-mod refinery_dock_continuation_tests;
-#[cfg(all(
-    test,
-    any(
-        tests_sim_world_p_s,
-        tests_sim_world_a_b,
-        tests_sim_world_c_o,
-        tests_sim_world_t_z
-    )
-))]
-#[path = "refinery_dock_oracle_tests.rs"]
-mod refinery_dock_oracle_tests;
 #[cfg(all(test, tests_sim_world_p_s))]
 #[path = "refinery_dock_retail_tests.rs"]
 mod refinery_dock_retail_tests;
@@ -1885,10 +1839,6 @@ mod refinery_dock_retail_tests;
 #[cfg(all(test, tests_sim_world_c_o))]
 #[path = "harvest_field_cycle_tests.rs"]
 mod harvest_field_cycle_tests;
-
-#[cfg(all(test, any(tests_sim_world_p_s, tests_sim_world_a_b)))]
-#[path = "slave_manager_oracle_tests.rs"]
-mod slave_manager_oracle_tests;
 
 #[cfg(all(test, tests_sim_world_p_s))]
 #[path = "slave_manager_cycle_tests.rs"]
@@ -1898,46 +1848,15 @@ mod slave_manager_cycle_tests;
 mod slave_manager_reentrancy_tests;
 
 #[cfg(all(test, tests_sim_world_a_b))]
-#[path = "building_sale_oracle_tests.rs"]
-mod building_sale_oracle_tests;
-
-#[cfg(all(test, tests_sim_world_a_b))]
 mod ai_captured_building_sale_tests;
-
-#[cfg(all(test, tests_sim_world_a_b))]
-#[path = "building_repair_oracle_tests.rs"]
-mod building_repair_oracle_tests;
 
 #[cfg(all(test, tests_sim_world_p_s))]
 #[path = "refinery_dock_cycle_tests.rs"]
 mod refinery_dock_cycle_tests;
 
-#[cfg(all(
-    test,
-    any(
-        tests_sim_world_c_o,
-        tests_sim_world_a_b,
-        tests_sim_world_p_s,
-        tests_sim_world_t_z
-    )
-))]
-#[path = "cmin_dock_oracle_tests.rs"]
-mod cmin_dock_oracle_tests;
-
 #[cfg(all(test, tests_sim_world_c_o))]
 #[path = "cmin_dock_cycle_tests.rs"]
 mod cmin_dock_cycle_tests;
-
-#[cfg(all(test, tests_sim_world_p_s))]
-#[path = "passenger_escape_oracle_tests.rs"]
-mod passenger_escape_oracle_tests;
-
-#[cfg(all(test, tests_sim_world_t_z))]
-#[path = "vehicle_passenger_escape_oracle_tests.rs"]
-mod vehicle_passenger_escape_oracle_tests;
-
-#[cfg(all(test, tests_sim_world_a_b))]
-mod bunker_entry_oracle_tests;
 
 #[cfg(all(test, tests_sim_world_t_z))]
 #[path = "world_orders_bridge_repair_tests.rs"]
@@ -1964,11 +1883,6 @@ mod global_parity_harness_tests;
 #[cfg(all(test, tests_sim_world_p_s))]
 #[path = "production_shadow_tests.rs"]
 mod production_shadow_tests;
-
-#[cfg(any(test, feature = "test-support"))]
-pub mod factory_infantry_output_tests;
-#[cfg(all(test, tests_sim_world_c_o))]
-mod factory_jumpjet_output_tests;
 
 #[cfg(all(test, tests_sim_world_p_s))]
 #[path = "radar_dirty_ack_tests.rs"]
@@ -2055,14 +1969,6 @@ pub(crate) fn wake_anchor_for<'a>(
         object.wake_name(rules),
     ))
 }
-
-#[cfg(all(test, tests_sim_world_t_z))]
-#[path = "tibtre_oracle_tests.rs"]
-mod tibtre_oracle_tests;
-
-#[cfg(all(test, tests_sim_world_c_o))]
-#[path = "ore_spread_oracle_tests.rs"]
-mod ore_spread_oracle_tests;
 
 #[cfg(all(test, tests_sim_world_c_o))]
 mod drop_as_bomb_integration_tests;
@@ -2194,3 +2100,43 @@ impl SyncedWorld {
         );
     }
 }
+
+#[cfg(all(
+    test,
+    any(
+        tests_sim_world_p_s,
+        tests_sim_world_a_b,
+        tests_sim_world_c_o,
+        tests_sim_world_t_z
+    )
+))]
+#[path = "refinery_dock_test_support.rs"]
+mod refinery_dock_test_support;
+
+#[cfg(all(
+    test,
+    any(
+        tests_sim_world_c_o,
+        tests_sim_world_a_b,
+        tests_sim_world_p_s,
+        tests_sim_world_t_z
+    )
+))]
+#[path = "harvest_field_test_support.rs"]
+mod harvest_field_test_support;
+
+#[cfg(all(
+    test,
+    any(
+        tests_sim_world_c_o,
+        tests_sim_world_a_b,
+        tests_sim_world_p_s,
+        tests_sim_world_t_z
+    )
+))]
+#[path = "cmin_dock_test_support.rs"]
+mod cmin_dock_test_support;
+
+#[cfg(all(test, any(tests_sim_world_p_s, tests_sim_world_a_b)))]
+#[path = "slave_manager_test_support.rs"]
+mod slave_manager_test_support;

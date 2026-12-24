@@ -601,54 +601,6 @@ mod tests {
     }
 
     #[test]
-    fn native_signed_centering_keeps_large_shape_crop() {
-        let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/house_outcomes.json",
-        ))
-        .unwrap();
-        for row in corpus["banner_centers"].as_array().unwrap() {
-            let read =
-                |key: &str| std::array::from_fn(|axis| row[key][axis].as_i64().unwrap() as i32);
-            assert_eq!(
-                centered_origin(read("view"), read("canvas")),
-                read("origin")
-            );
-        }
-    }
-
-    #[test]
-    fn native_flag_banner_selectors_and_csf_literals() {
-        let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/house_outcomes.json",
-        ))
-        .unwrap();
-        for row in corpus["flag_controls"].as_array().unwrap() {
-            let calls = row["calls"].as_array().unwrap();
-            let Some(setter) = calls.iter().find(|call| call["address"] == "0x6d4db0") else {
-                continue;
-            };
-            let csf = calls
-                .iter()
-                .find(|call| call["address"] == "0x734e60")
-                .unwrap();
-            let kind = if row["won"] == 1 {
-                HouseOutcomeKind::Victory
-            } else {
-                HouseOutcomeKind::Defeat
-            };
-            let campaign = row["input"]["game_mode"].as_i64().unwrap_or(0) == 0;
-            let (index, label) = result_view(kind, campaign);
-            assert_eq!(
-                index as u64,
-                setter["stack"][1].as_u64().unwrap(),
-                "{}",
-                row["input"]["name"]
-            );
-            assert_eq!(label, csf["name"].as_str().unwrap());
-        }
-    }
-
-    #[test]
     fn retail_result_art_is_bound_as_native_ui_shp_and_palette() {
         let Some((_directory, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
             return;

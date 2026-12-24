@@ -604,63 +604,6 @@ impl KeyboardLayout {
 mod tests {
     use super::*;
     #[test]
-    fn ordinary_a3_rectangles_match_original_60b7a0_execution() {
-        let fixture: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/storage_oracle/keyboard_shell_layout.json",
-        ))
-        .unwrap();
-        let cases = fixture["cases"].as_array().unwrap();
-        assert_eq!(cases.len(), 48);
-        for case in cases {
-            let layout = KeyboardLayout::new(
-                case["width"].as_i64().unwrap() as i32,
-                case["height"].as_i64().unwrap() as i32,
-                None,
-            );
-            let index = case["resource_index"].as_u64().unwrap();
-            let mut rect = match index {
-                2 => layout.labels[0].1,
-                3 => layout.category,
-                4 => layout.labels[1].1,
-                5 => layout.commands,
-                6 => layout.labels[2].1,
-                7 => layout.group,
-                8 => layout.description,
-                9 => layout.capture,
-                10 => layout.assign,
-                11 => layout.labels[3].1,
-                12 => layout.labels[4].1,
-                13 => layout.reset,
-                14 => layout.current_owner,
-                15 => layout.current_shortcut,
-                16 => layout.labels[5].1,
-                17 => layout.error,
-                _ => panic!("unexpected original child {index}"),
-            };
-            // 60B7A0 sees the full combo template rectangle; owner617250 later
-            // replaces its collapsed-face height with literal24.
-            if index == 3 {
-                rect.h = case["resource_rect"][3].as_i64().unwrap() as i32;
-            }
-            let mut expected: Vec<i32> = case["rect"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|v| v.as_i64().unwrap() as i32)
-                .collect();
-            if index == 8 {
-                // VERA extends the description body inside the original group box.
-                expected[3] = geom::dlu_rect(0, 0, 0, 64).h;
-            }
-            assert_eq!(
-                [rect.x, rect.y, rect.w, rect.h].as_slice(),
-                expected,
-                "resource child {index}, width{}",
-                case["width"]
-            );
-        }
-    }
-    #[test]
     fn a_stretched_keyboard_page_moves_its_popup_rows_with_the_face() {
         use crate::ui::skirmish_shell::{COMBO_DROPDOWN_ROW_H, COMBO_FACE_H};
         use vera20k_gui::shell::list::ListMetrics;

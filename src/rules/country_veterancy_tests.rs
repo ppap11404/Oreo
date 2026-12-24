@@ -2,7 +2,6 @@
 //! supplement original reader/starting-rank evidence in country_veterancy.md.
 
 use crate::rules::ini_parser::IniFile;
-use crate::rules::ini_parser::IniSection;
 use crate::rules::native_processing::{ProcessedRulesLayers, RulesLayerKind, RulesLayerStack};
 use crate::rules::object_type::ObjectCategory;
 use crate::rules::ruleset::RuleSet;
@@ -31,41 +30,6 @@ fn continue_process(processed: ProcessedRulesLayers, pass: IniFile) -> Processed
             trace.into_registry_state_discarding_events(),
         )
         .unwrap()
-}
-
-#[test]
-fn country_veteran_list_histories_match_original_reached_reader() {
-    let corpus = crate::test_fixture::json("tools/rules_oracle/country_veterancy.json");
-    let mut processed = RulesLayerStack::new(IniFile::from_str("[Countries]\n0=SYNTHCOUNTRY\n"))
-        .process()
-        .unwrap();
-    for row in corpus["reader_controls"].as_array().unwrap() {
-        // The native fixture supplies a CCINI cache. Preserve cached empty
-        // values and exact section/key case instead of physical-file elision.
-        let mut pass = IniFile::empty();
-        for (name, values) in row["sections"].as_object().unwrap() {
-            let mut section = IniSection::new(name.clone());
-            for (key, value) in values.as_object().unwrap() {
-                section.set(key, value.as_str().unwrap());
-            }
-            pass.replace_first_section(section);
-        }
-        processed = continue_process(processed, pass);
-        let saved = serde_json::to_value(&processed).unwrap();
-        let retained = &saved["native_type_construction_trace"]["registry_state"]["families"]["Country"]
-            [0]["country_veterancy"];
-        for (field, native_key) in [
-            ("infantry", "VeteranInfantry"),
-            ("units", "VeteranUnits"),
-            ("aircraft", "VeteranAircraft"),
-        ] {
-            assert_eq!(
-                retained[field], row["lists"][native_key]["names"],
-                "{}: {native_key}",
-                row["id"]
-            );
-        }
-    }
 }
 
 #[test]

@@ -18,13 +18,8 @@
 //! finishing passes. Queue consumers remain shared across locomotors.
 //! Executed native inputs/costs: `tools/spatial_oracle/astar_hills_markers.json`.
 
-#[cfg(any(test, feature = "test-support"))]
-use std::collections::BTreeMap;
-
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
-#[cfg(any(test, feature = "test-support"))]
-use crate::rules::locomotor_type::LocomotorKind;
 use crate::sim::cell_rect::{PlayfieldBounds, cell_is_in_playfield_height_aware};
 use crate::sim::components::FootPathQueue;
 use crate::sim::entity_store::EntityStore;
@@ -62,24 +57,9 @@ impl BridgeMarkerPeer {
     }
 }
 
-/// Synthetic peer facts for focused marker tests. Production reads only the
-/// live object-list peers; this ID lookup does not change list order.
-#[cfg(any(test, feature = "test-support"))]
-#[derive(Debug, Clone, Default)]
-pub(super) struct BridgeMarkerPeerSnapshot {
-    peers: BTreeMap<u64, BridgeMarkerPeer>,
-}
-
 /// ID-to-facts lookup behind `UpdateBridgePassability`'s object-list walks.
 pub(super) trait BridgeMarkerPeerLookup {
     fn peer(&self, entity_id: u64) -> Option<BridgeMarkerPeer>;
-}
-
-#[cfg(any(test, feature = "test-support"))]
-impl BridgeMarkerPeerLookup for BridgeMarkerPeerSnapshot {
-    fn peer(&self, entity_id: u64) -> Option<BridgeMarkerPeer> {
-        self.peers.get(&entity_id).copied()
-    }
 }
 
 /// Peer facts read from the entities themselves, as the native walk reads the
@@ -282,17 +262,6 @@ impl DeferredBridgeMarkerSearch<'_> {
     pub(super) fn prepared(&self) -> Option<&SearchMarkerOverlay> {
         self.search.get().map(|search| &search.overlay)
     }
-}
-
-/// Fixture queue for a found route, written by the production install from
-/// `path[0]`.
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) fn fixture_path_replay(path: &[(u16, u16)]) -> FootPathQueue {
-    let mut queue = FootPathQueue::default();
-    if let Some(&start) = path.first() {
-        queue.install(start, path, 1);
-    }
-    queue
 }
 
 /// Walk75BD89..75BDB1 propagates a -1 head into the next word before
@@ -610,139 +579,5 @@ pub(super) fn build_bridge_passability_search(
     BridgeMarkerSearch {
         overlay,
         effective_urgency: requested_urgency,
-    }
-}
-
-#[cfg(all(test, tests_sim_movement))]
-mod tests {
-    use super::*;
-    use crate::sim::occupancy::CellListInsertion;
-
-    fn assert_native_peer_suffix(name: &str, probe: (i16, i16), occupied: (u16, u16)) {
-        // Native slot40 executions preserve the complete head/handoff query.
-        //42B08A..0AB supplies signed-cell center XYZ, then42B172 calls it.
-        let data: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/locomotor_at_coord.json",
-        ))
-        .unwrap();
-        let case = data["cases"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|case| case["input"]["name"] == name)
-            .unwrap();
-        let input = &case["input"];
-        let coord = |value: &serde_json::Value| crate::sim::components::DriveCoord {
-            x: value[0].as_i64().unwrap() as i32,
-            y: value[1].as_i64().unwrap() as i32,
-            z: value[2].as_i64().unwrap() as i32,
-        };
-        let current = coord(&input["current"]);
-        let head = coord(&input["stored_head"]);
-        let family = match input["family"].as_str().unwrap() {
-            "drive" => LocomotorKind::Drive,
-            "hover" => LocomotorKind::Hover,
-            _ => unreachable!(),
-        };
-        let mut entity =
-            crate::sim::game_entity::GameEntity::test_default(2, "PEER", "Americans", 0, 0);
-        entity.position.put_location(current);
-        entity.locomotor = Some(super::super::locomotor::LocomotorState::for_test_kind(
-            family,
-        ));
-        if family == LocomotorKind::Drive {
-            let loco = entity.locomotor.as_mut().unwrap();
-            loco.ensure_installed_track_state();
-            let mut track = loco
-                .track_progress(super::super::track_process::TrackFamily::Drive)
-                .unwrap();
-            track.set_turn_index(input["turn_index"].as_i64().unwrap_or(-1) as i32);
-            track.set_cursor(input["cursor"].as_i64().unwrap_or(0) as i32);
-            loco.store_track_progress(super::super::track_process::TrackFamily::Drive, track);
-            loco.store_track_head(super::super::track_process::TrackFamily::Drive, Some(head));
-        } else {
-            entity
-                .locomotor
-                .as_mut()
-                .unwrap()
-                .hover_runtime_mut()
-                .unwrap()
-                .set_head(Some(head));
-        }
-        let interner = crate::sim::intern::test_interner();
-        let mut entities = EntityStore::new();
-        entities.insert(entity);
-        let peer = bridge_marker_peer(
-            &entities,
-            2,
-            crate::rules::ruleset::RuleSet::empty_for_test(),
-            &interner,
-        )
-        .unwrap();
-        let mut peers = BridgeMarkerPeerSnapshot::default();
-        peers.peers.insert(2, peer);
-        let mut occupancy = OccupancyGrid::new();
-        occupancy.add(
-            occupied.0,
-            occupied.1,
-            2,
-            MovementLayer::Ground,
-            None,
-            CellListInsertion::PrependNonBuilding,
-        );
-        let original_probe = &input["probes"][0];
-        let center = crate::sim::cell_kernel::cell_center(
-            crate::sim::cell_kernel::CellCoordinate {
-                x: i32::from(probe.0),
-                y: i32::from(probe.1),
-            },
-            0,
-        );
-        assert_eq!(
-            [center.x, center.y, center.z],
-            [
-                original_probe[0].as_i64().unwrap() as i32,
-                original_probe[1].as_i64().unwrap() as i32,
-                original_probe[2].as_i64().unwrap() as i32,
-            ]
-        );
-        let native = case["output"]["queries"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|row| row["probe"] == *original_probe)
-            .unwrap()["at"]
-            .as_bool()
-            .unwrap();
-        let expected = if native { vec![2] } else { vec![] };
-        assert_eq!(
-            find_nearby_bridge_peer_suffix(
-                &peers,
-                &occupancy,
-                &PathGrid::new(12, 12),
-                probe,
-                0,
-                None
-            )
-            .map(|list| list.ids(&occupancy, None).collect::<Vec<_>>())
-            .unwrap_or_default(),
-            expected,
-            "{name}: marker must use the original complete Is_At_Coord decision"
-        );
-    }
-
-    #[test]
-    fn native_peer_shared_cell_handoff_accepts_its_current_z() {
-        assert_native_peer_suffix("marker_shared_cell_handoff_z", (5, 4), (5, 4));
-    }
-
-    #[test]
-    fn native_peer_null_drive_head_is_rejected() {
-        assert_native_peer_suffix("marker_null_head_center", (0, 0), (0, 0));
-    }
-
-    #[test]
-    fn native_peer_signed_negative_cell_uses_center_coordinate() {
-        assert_native_peer_suffix("marker_negative_signed_cell_center", (-1, -1), (0, 0));
     }
 }

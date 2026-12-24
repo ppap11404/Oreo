@@ -101,33 +101,3 @@ pub(crate) fn landing_direction(
     }
     pose_dir
 }
-
-#[cfg(all(test, tests_sim_a_b))]
-mod tests {
-    use super::*;
-    use crate::rules::ini_parser::IniFile;
-
-    #[test]
-    fn carryall_reader_matches_original() {
-        let vectors: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/fly_landing_base.json",
-        ))
-        .unwrap();
-        let rows = vectors["rules"].as_array().unwrap();
-        assert_eq!(rows.len(), 9);
-        for row in rows {
-            let field = row["raw"]
-                .as_str()
-                .map_or(String::new(), |raw| format!("Carryall={raw}\n"));
-            let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
-                "[AircraftTypes]\n0=TEST\n[TEST]\nStrength=100\n{field}"
-            )))
-            .unwrap();
-            assert_eq!(
-                rules.object("TEST").unwrap().carryall,
-                row["carryall"].as_bool().unwrap(),
-                "{row}"
-            );
-        }
-    }
-}

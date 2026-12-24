@@ -1,10 +1,13 @@
 # Process audio catalog ownership
 
+References to original executable comparisons below refer to the historical
+checks at revision `e9623362f6`. These checks have been retired.
+
 `ProcessAssets` selects immutable `AudioDefinitions` and one sample lookup
 owner when it first acquires retail assets. A game without `ares.mix` selects one
 BAG pair; a game that ships `ares.mix` (`AssetManager::ships_ares`) admits the
 ordered multi-BAG catalog described in
-[the bounded Ares evidence](rules_oracle/ares_audio_bags.md).
+the bounded Ares evidence.
 `NativeRulesProcessOwner` binds sound
 references through the exact same `Arc<SoundRegistry>` as app playback. Native
 Rules remains resident while the asset manager is leased. Map success, failure,
@@ -63,9 +66,7 @@ not from executing Windows startup or interpreting Ghidra labels:
   The constructed index retains BAG for `4016F0`. Constructor EDX=0 leaves
   optional per-sample directory fallback disabled (`4013C8..4013CE`).
 
-Reinspect using the indexed [native inspector](native_inspect.md), e.g.
-`python -m tools.native_inspect disasm 0x48CCC0 --bytes 524`, and the bounded
-functions/addresses above. A direct-call sweep is not proof of universal
+A direct-call sweep is not proof of universal
 unreachability: indirect calls and undecoded bytes remain. Current physical
 retail IDX and BAG both resolve to `langmd.mix -> audiomd.mix`.
 
@@ -91,21 +92,6 @@ Relevant owners are `rules::audio_sources::tests`, `app::process_assets::tests`,
 `app::loading::pump::tests`, `assets::asset_manager::tests`,
 `rules::sound_ini::tests`, `rules::process_owner::sinking_sound_tests`,
 `audio::sfx::tests` and `app::match_audio::tests`.
-
-For the existing checked native sound witness, extract SOUNDMD.INI, ARTMD.INI,
-SMOKEY2.SHP, TWLT026.SHP and TWLT036.SHP through `asset extract` into one input
-directory, then set both `VERA20K_BRIDGE_CHILD_SOUND_ASSETS` and
-`VERA20K_BRIDGE_ANIM_ASSETS` to that directory and run:
-
-```sh
-python -m tools.rules_oracle.bridge_child_sound --check
-```
-
-That check executes original `7510D0/4063B0/750440` for physical Defaults and
-Explosion06/ExplosionShard, plus Anim Report binding/release/stop. It supplies
-cached INI nodes, allocator/TLS, ready flag=1 and fixture-local sample indices.
-It does **not** execute physical INI IO, archive selection, complete registry
-startup, device-disabled startup or mixing. No goldens are regenerated.
 
 Production `asset sound` uses the same selected-pair loader and reports consumed
 IDX/BAG identities. App startup logs its consumed SOUNDMD/EVAMD and sample-index
