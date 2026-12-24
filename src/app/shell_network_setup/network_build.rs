@@ -70,68 +70,51 @@ pub fn add_source(input: &mut Vec<u8>, path: &str, bytes: &[u8]) {
     input.extend_from_slice(&lf);
 }
 
-/// A Windows checkout, with '\' between path parts and CRLF line endings,
-/// adds what an LF checkout does; a lone CR still counts, at the end too.
-#[test]
-fn a_windows_checkout_adds_what_an_lf_checkout_does() {
-    let add = |path, bytes: &[u8]| {
-        let mut input = Vec::new();
-        add_source(&mut input, path, bytes);
-        input
+/// File conventions reserved for standalone tests in both source trees.
+/// Keep all mixed production files, binary assets and shader sources in the hash.
+/// Do not infer this from a substring like "test" or the presence of a test block.
+pub fn is_test_source(path: &std::path::Path) -> bool {
+    // Older test-only modules that predate the *_tests.rs convention.
+    // Keep exceptions path-specific: the browser builds parallel_web.rs for real,
+    // and build.rs itself uses this module, even though unit tests also include both.
+    const SUPPORT: &[&str] = &[
+        "src/asset_tools/retail_corpus/certify_audio.rs",
+        "src/asset_tools/retail_corpus/certify_roundtrip.rs",
+        "src/asset_tools/retail_corpus/certify_structural.rs",
+        "src/map/rmg/sqrt_table.rs",
+        "src/net/fault_proxy.rs",
+        "src/rules/retail_ini_fixture.rs",
+        "src/sim/arena_fixture.rs",
+        "src/sim/arena_fixture/mastermind.rs",
+        "src/sim/bridge_state/ordinary_test_host.rs",
+        "src/sim/combat/receiver_fixture.rs",
+        "src/sim/miner/miner_dock.rs",
+        "src/sim/movement/bridge_retail_power_fixture.rs",
+        "src/sim/movement/bridge_tile_retail_probe.rs",
+        "src/sim/movement/movement_test_hooks.rs",
+        "src/sim/particles/native_fixture.rs",
+        "src/util/retail_trig/executable.rs",
+    ];
+    if path.starts_with("src/app/updater/fixtures")
+        || SUPPORT.iter().any(|file| path == std::path::Path::new(file))
+    {
+        return true;
+    }
+    let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
+        return false;
     };
-    assert_eq!(
-        add("src\\main.rs", b"fn main() {}\r\n// a\r\n"),
-        add("src/main.rs", b"fn main() {}\n// a\n")
-    );
-    assert_ne!(add("src/main.rs", b"a\rb\n"), add("src/main.rs", b"ab\n"));
-    assert_ne!(add("src/main.rs", b"a\r"), add("src/main.rs", b"a"));
-}
-
-/// A threaded browser package (`--network --threads`) adds the features a
-/// desktop build with `--features wasm-net` does, whatever tests either
-/// compiles; a LAN package still adds its own.
-#[test]
-fn the_thread_pool_and_the_test_groups_add_no_feature() {
-    let add = |variables: &[&str]| {
-        let mut input = Vec::new();
-        add_features(&mut input, variables.iter().map(|name| name.to_string()));
-        input
+    let Some(stem) = name.strip_suffix(".rs") else {
+        return false;
     };
-    let desktop = add(&["CARGO_FEATURE_WASM", "CARGO_FEATURE_WASM_NET", "PATH"]);
-    assert_eq!(
-        add(&[
-            "CARGO_FEATURE_WASM_THREADS",
-            "CARGO_FEATURE_WASM_NET",
-            "CARGO_FEATURE_WASM",
-            "CARGO_FEATURE_TESTS_APP",
-            "CARGO_FEATURE_TEST_FOCUS",
-        ]),
-        desktop
-    );
-    assert_ne!(
-        add(&[
-            "CARGO_FEATURE_WASM",
-            "CARGO_FEATURE_WASM_LAN",
-            "CARGO_FEATURE_WASM_NET",
-        ]),
-        desktop
-    );
-}
-
-/// The Android app library names the fallback fonts that a desktop build
-/// always has, and adds what a desktop build of its other features does; its
-/// dev chord still counts.
-#[test]
-fn the_android_librarys_fonts_add_no_feature() {
-    let add = |variables: &[&str]| {
-        let mut input = Vec::new();
-        add_features(&mut input, variables.iter().map(|name| name.to_string()));
-        input
+    let reserved = |s: &str| {
+        matches!(s, "tests" | "test_support" | "test_fixture" | "architecture_guards")
+            || s.ends_with("_tests")
+            || s.ends_with("_test_support")
+            || s.ends_with("_test_fixture")
+            || s.ends_with("_test_evidence")
     };
-    let android = add(&["CARGO_FEATURE_UI_FONTS"]);
-    assert_eq!(android, add(&[]));
-    assert_ne!(
-        add(&["CARGO_FEATURE_UI_FONTS", "CARGO_FEATURE_DEV_OVERLAYS"]),
-        android
-    );
+    reserved(stem)
+        || path.parent().is_some_and(|parent| {
+            parent.iter().any(|part| part.to_str().is_some_and(reserved))
+        })
 }

@@ -1,5 +1,7 @@
 # Telemetry dashboard and offline debug build
 
+Install the 3D vendor libraries first with `python -m tools.dev_extras extras`.
+
 The dashboard observes a running VERA20k match: populations, production, AI
 teams, map positions, selected paths, frame timing and process logs. The dashboard
 design and initial implementation were contributed by

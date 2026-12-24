@@ -1501,6 +1501,7 @@ mod tests {
         assert!(previous.removed_fields.is_empty());
     }
 
+    #[cfg_attr(not(oreo_save_fixtures), ignore = "requires Oreo-DevExtras.zip")]
     #[test]
     fn pre_derelict_manager_store_save_retains_the_original_world_bytes() {
         crate::test_fixture::on_game_stack(|| {
@@ -1556,6 +1557,7 @@ mod tests {
         });
     }
 
+    #[cfg_attr(not(oreo_save_fixtures), ignore = "requires Oreo-DevExtras.zip")]
     #[test]
     fn previous_factory_completion_bytes_migrate_without_a_factory_error() {
         crate::test_fixture::on_game_stack(|| {
@@ -1572,6 +1574,7 @@ mod tests {
         });
     }
 
+    #[cfg_attr(not(oreo_save_fixtures), ignore = "requires Oreo-DevExtras.zip")]
     #[test]
     fn migration_preserves_the_normal_palette_footer() {
         crate::test_fixture::on_game_stack(|| {

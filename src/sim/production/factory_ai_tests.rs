@@ -1191,6 +1191,7 @@ fn commander_and_module_keep_their_own_building_delivery_across_a_claim() {
     });
 }
 
+#[cfg_attr(not(oreo_save_fixtures), ignore = "requires Oreo-DevExtras.zip")]
 #[test]
 fn legacy_brutal_save_keeps_its_ore_bonus_and_finishes_its_factory_order() {
     use crate::sim::snapshot::{GameSnapshot, migration};
