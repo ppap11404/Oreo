@@ -2775,7 +2775,17 @@ fn fixture_violations(
             let literal = argument.strip_prefix('"').and_then(|a| a.strip_suffix('"'));
             if let Some(file) = literal.filter(|file| !file.contains('"')) {
                 let path = root.join(file);
-                if !path.is_file()
+                // Optional historical saves are indexed even in a slim checkout.
+                // A partial installation must still report missing files.
+                let archived = !cfg!(oreo_save_fixtures)
+                    && file.strip_prefix("tools/save_compatibility/fixtures/").is_some_and(|name| {
+                        name.ends_with(".sav")
+                            && std::fs::read_to_string(root.join("tools/save_compatibility/fixtures/SHA256SUMS"))
+                                .expect("read historical save index")
+                                .lines()
+                                .any(|line| line.split_whitespace().nth(1) == Some(name))
+                    });
+                if !path.is_file() && !archived
                     && !(file.ends_with(".json") && path.with_extension("json.gz").is_file())
                 {
                     missing.push(format!("{rel}: {file}"));

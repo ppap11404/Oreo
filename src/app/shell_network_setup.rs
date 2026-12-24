@@ -15,6 +15,8 @@ pub(crate) use cooperative::{
 pub(crate) mod maps;
 #[cfg(all(test, tests_app))]
 mod network_build;
+#[cfg(all(test, tests_app))]
+mod network_build_tests;
 mod service;
 pub(crate) use service::{
     HostOptions, NetworkSetupEvent, accept_network_map_source, accept_network_random_map_preview,

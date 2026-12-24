@@ -13,6 +13,7 @@ macro_rules! released_saves {
     ($( $case:ident: $tag:literal, $layout:literal, $mode:ident; )+) => {
         const RELEASES: &[&str] = &[$($tag),+];
         $(
+            #[cfg_attr(not(oreo_save_fixtures), ignore = "requires Oreo-DevExtras.zip")]
             #[test]
             fn $case() {
                 crate::test_fixture::on_game_stack(|| {
@@ -75,6 +76,7 @@ const ALPHA_FIXTURE: &str = "v0.4.0-alpha";
 const SEQUENCE_FIXTURE: &str = "v0.4.0-sequence";
 const IMAGE_FIXTURE: &str = "main-eb05f451e-images";
 
+#[cfg_attr(not(oreo_save_fixtures), ignore = "requires Oreo-DevExtras.zip")]
 #[test]
 fn every_frozen_save_has_a_load_case() {
     use std::collections::BTreeSet;
@@ -123,6 +125,7 @@ fn fixture(release: &str) -> Vec<u8> {
     bytes
 }
 
+#[cfg_attr(not(oreo_save_fixtures), ignore = "requires Oreo-DevExtras.zip")]
 #[test]
 fn current_writer_has_a_frozen_player_save() {
     let latest = RELEASES.last().unwrap();
@@ -231,6 +234,7 @@ fn exercise(
     assert!(next.into_parts().0.reads_ares_way());
 }
 
+#[cfg_attr(not(oreo_save_fixtures), ignore = "requires Oreo-DevExtras.zip")]
 #[test]
 fn ra2_save_with_unbound_impact_hash_restores_the_current_animation() {
     crate::test_fixture::on_game_stack(|| {
@@ -424,6 +428,7 @@ fn resume_and_save_again(release: &str, layout: u32, mode: ScenarioGameMode) {
     );
 }
 
+#[cfg_attr(not(oreo_save_fixtures), ignore = "requires Oreo-DevExtras.zip")]
 #[test]
 fn released_animation_sequence_rules_resume_and_save_with_the_current_hash() {
     crate::test_fixture::on_game_stack(|| {
@@ -433,6 +438,7 @@ fn released_animation_sequence_rules_resume_and_save_with_the_current_hash() {
     });
 }
 
+#[cfg_attr(not(oreo_save_fixtures), ignore = "requires Oreo-DevExtras.zip")]
 #[test]
 fn historical_anim_and_overlay_image_rules_resume_and_save_with_the_current_hash() {
     crate::test_fixture::on_game_stack(|| {
@@ -475,6 +481,7 @@ fn keep_fixture_apcs_alive(sim: &mut Simulation) {
     house.make_multiplay_passive();
 }
 
+#[cfg_attr(not(oreo_save_fixtures), ignore = "requires Oreo-DevExtras.zip")]
 #[test]
 fn released_alpha_shapes_retain_their_owners_and_purge_only_the_expired_glow() {
     crate::test_fixture::on_game_stack(|| {
@@ -505,6 +512,7 @@ fn released_alpha_shapes_retain_their_owners_and_purge_only_the_expired_glow() {
     });
 }
 
+#[cfg_attr(not(oreo_save_fixtures), ignore = "requires Oreo-DevExtras.zip")]
 #[test]
 fn released_transit_reaches_one_exit_and_saves_again() {
     crate::test_fixture::on_game_stack(check_released_transit);

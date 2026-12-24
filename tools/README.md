@@ -1,5 +1,19 @@
 # Repository tools
 
+## Optional developer files
+
+Use `python -m tools.dev_extras extras` for test maps, historical save fixtures,
+map observation, the shell and tactical checks, Ghidra annotations and the 3D
+dashboard vendor files. Restore these before using the corresponding tools.
+Save fixture tests are ignored when the package is absent. A partial installation
+with missing saves still fails validation.
+
+Use `python -m tools.dev_extras depth` for the original building depth archive.
+Both packages are available from [GitHub Releases](https://github.com/ppap11404/Oreo/releases/tag/oreo-dev-assets-617ea0e8).
+For local downloads use `python -m tools.dev_extras all --from-dir <folder>`.
+The installer verifies the archives and refuses to replace changed files.
+Restored files are ignored by Git. The game build needs neither package.
+
 Start here before writing a session-local helper. Run commands from the checkout
 root with Python 3.12 or newer (the build runner alone supports 3.11).
 

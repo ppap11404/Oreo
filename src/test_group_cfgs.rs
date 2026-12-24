@@ -14,6 +14,21 @@ pub fn emit() {
     )
     .join("Cargo.toml");
     println!("cargo::rerun-if-changed={}", manifest.display());
+    // The standalone archive can be installed or removed between test runs.
+    let package = manifest.parent().unwrap();
+    let repo = if env!("CARGO_PKG_NAME") == "vera20k-core" {
+        package.parent().unwrap()
+    } else {
+        package
+    };
+    let saves = repo.join("tools/save_compatibility/fixtures");
+    println!("cargo::rustc-check-cfg=cfg(oreo_save_fixtures)");
+    println!("cargo::rerun-if-changed={}", saves.display());
+    if saves.is_dir() && std::fs::read_dir(&saves).expect("read fixture directory").any(|entry| {
+        entry.expect("read fixture entry").path().extension().is_some_and(|ext| ext == "sav")
+    }) {
+        println!("cargo::rustc-cfg=oreo_save_fixtures");
+    }
     let text = std::fs::read_to_string(&manifest).expect("read package manifest");
     let focus = std::env::var_os("CARGO_FEATURE_TEST_FOCUS").is_some();
     println!("cargo::rustc-check-cfg=cfg(test_focus)");

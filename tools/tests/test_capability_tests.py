@@ -40,6 +40,8 @@ def uncovered_core_features(root: dict, core: dict[str, list[str]]) -> set[str]:
     # Client tests enable test-support through their core dev-dependency.
     for table in ("dependencies", "dev-dependencies"):
         forwarded.update(root.get(table, {}).get("vera20k-core", {}).get("features", ()))
+    # command_check compiles the benchmark separately from the client.
+    forwarded.update(capability_tests.BENCH_FEATURES)
     if "default" in core:
         forwarded.add("default")
     pending, covered = list(forwarded), set()
@@ -102,6 +104,16 @@ class CapabilityRegistryTests(unittest.TestCase):
         for combination in COMBINATIONS:
             for feature in features_of(combination):
                 self.assertIn(feature, self.features, f"combination feature {feature!r}")
+
+    def test_benchmark_features_are_compile_checked(self):
+        with (
+            mock.patch.object(capability_tests, "CAPABILITIES", ()),
+            mock.patch.object(capability_tests, "COMBINATIONS", ()),
+            mock.patch.object(capability_tests, "run_cargo", return_value=0) as cargo,
+        ):
+            capability_tests.command_check([], soft_tests=True)
+            cargo.assert_any_call(["check", "-p", "vera20k-core", "--bin", "sim-bench",
+                                   "--features", ",".join(capability_tests.BENCH_FEATURES)])
 
     def test_core_only_feature_cannot_skip_coverage(self):
         root = {"features": {"video": ["vera20k-core/video"]}}

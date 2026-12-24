@@ -47,6 +47,7 @@ fn current_layout_roundtrips_every_manager_store_and_its_entity_cache() {
     assert_eq!(target.cloak(), source.cloak());
 }
 
+#[cfg_attr(not(oreo_save_fixtures), ignore = "requires Oreo-DevExtras.zip")]
 #[test]
 fn a_previous_layout_moves_every_cache_into_the_store_block() {
     use crate::sim::bomb::Bomb;
@@ -202,6 +203,7 @@ fn a_manager_store_id_past_the_saved_interner_refuses_the_load() {
     );
 }
 
+#[cfg_attr(not(oreo_save_fixtures), ignore = "requires Oreo-DevExtras.zip")]
 #[test]
 fn a_failed_conversion_does_not_leak_decoded_bombs_into_the_next_one() {
     use crate::sim::bomb::Bomb;

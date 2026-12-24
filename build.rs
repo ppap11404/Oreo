@@ -38,16 +38,19 @@ fn main() {
 /// and features therefore give the same hash on every platform.
 fn multiplayer_build_identity() {
     use std::path::{Path, PathBuf};
-    fn sources(directory: &Path, files: &mut Vec<PathBuf>) {
+    fn sources(root: &Path, directory: &Path, files: &mut Vec<PathBuf>) {
         for entry in std::fs::read_dir(directory).expect("read build source directory") {
             let entry = entry.expect("read build source entry");
             let kind = entry.file_type().expect("read build source type");
             if kind.is_dir() {
-                sources(&entry.path(), files);
+                sources(root, &entry.path(), files);
             } else if kind.is_file() && !entry.file_name().to_string_lossy().starts_with('.') {
                 // Compiled lookup tables and shader sources are inputs too.
                 // Restricting this walk to Rust misses include_bytes!/include_str!.
-                files.push(entry.path());
+                let path = entry.path();
+                if !network_build::is_test_source(path.strip_prefix(root).expect("source root")) {
+                    files.push(path);
+                }
             }
         }
     }
@@ -56,7 +59,7 @@ fn multiplayer_build_identity() {
     let mut files = Vec::new();
     for directory in ["src", "services/relay-protocol/src"] {
         println!("cargo::rerun-if-changed={directory}");
-        sources(&root.join(directory), &mut files);
+        sources(&root, &root.join(directory), &mut files);
     }
     for file in [
         "Cargo.toml",

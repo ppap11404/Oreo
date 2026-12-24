@@ -1,10 +1,6 @@
-"""Pin the committed test maps to the commands that regenerate them.
+"""Pin regenerated maps to the original data, including on CI without extras."""
 
-Each entry in tools/run_test_map.py records its `tools.scale_map` invocation; this
-runs that invocation and requires byte-identical output, so a hand-edited map
-fails instead of silently diverging from the shape its entry documents.
-"""
-
+import hashlib
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -14,6 +10,14 @@ from tools.scale_map import build_map
 from tools.run_test_map import MAPS
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+MAP_SHA256 = {
+    "tests/maps/flat.map": "b4f50439ce92ecc6a17dac0cdb956c553328e8bd559fa916b3a4825c900de314",
+    "tests/maps/match.map": "ebdd099295aa38396e540904870a0c08bb8b57c60c562aad01075a6cd59a3261",
+    "tests/maps/battle.map": "902c88d68cd99b7eb70a1a7eb545bbd67b20d9cc410611d891eba665a38293cb",
+    "tests/maps/airstrike.map": "705acfcd94985999e1fe24af08b902dfbc3920838fcede4bbb6ad6bebcd4156c",
+}
 
 
 def regenerate(entry) -> bytes:
@@ -41,18 +45,14 @@ def regenerate(entry) -> bytes:
 
 class TestMapRegistryTests(unittest.TestCase):
     def test_every_registered_map_matches_its_regeneration_command(self):
+        self.assertEqual(set(MAP_SHA256), {entry.path for entry in MAPS})
         for entry in MAPS:
             with self.subTest(map=entry.name):
+                data = regenerate(entry)
+                self.assertEqual(hashlib.sha256(data).hexdigest(), MAP_SHA256[entry.path])
                 path = ROOT / entry.path
-                self.assertTrue(path.is_file(), f"{entry.path} is missing")
-                committed = path.read_bytes()
-                committed.decode("ascii")  # scale_map writes ASCII
-                self.assertEqual(
-                    committed,
-                    regenerate(entry),
-                    f"{entry.path} does not match its recorded command "
-                    f"({' '.join(entry.regenerate)})",
-                )
+                if path.exists():
+                    self.assertEqual(path.read_bytes(), data)
 
     def test_map_names_are_unique(self):
         names = [entry.name for entry in MAPS]
@@ -63,12 +63,14 @@ class TestMapRegistryTests(unittest.TestCase):
             self.assertTrue(entry.scenario, entry.name)
             self.assertIn("tools.scale_map", " ".join(entry.regenerate), entry.name)
 
-    def test_documented_headless_command_forwards_scenario_and_ticks(self):
+    @mock.patch.object(Path, "is_file", return_value=True)
+    def test_documented_headless_command_forwards_scenario_and_ticks(self, _is_file):
         with mock.patch.object(run_test_map, "headless", return_value=7) as headless:
             self.assertEqual(run_test_map.main(["match", "--ticks", "300"]), 7)
             headless.assert_called_once_with(MAPS[1], "match", True, ["--ticks", "300"])
 
-    def test_documented_interactive_command_selects_client(self):
+    @mock.patch.object(Path, "is_file", return_value=True)
+    def test_documented_interactive_command_selects_client(self, _is_file):
         with mock.patch.object(run_test_map, "interactive", return_value=0) as interactive:
             self.assertEqual(run_test_map.main(["flat", "--interactive"]), 0)
             interactive.assert_called_once_with(MAPS[0], [])

@@ -22,6 +22,7 @@ fn snapshot(description: &str, timestamp: u64) -> Vec<u8> {
     GameSnapshot::save_validated(&simulation, 1, 2, description, timestamp)
 }
 
+#[cfg_attr(not(oreo_save_fixtures), ignore = "requires Oreo-DevExtras.zip")]
 #[test]
 #[cfg(not(any(feature = "phobos", feature = "verax")))]
 fn conversion_overwrites_only_the_selected_slot_and_keeps_its_path() {
@@ -93,6 +94,7 @@ fn conversion_overwrites_only_the_selected_slot_and_keeps_its_path() {
     std::fs::remove_dir_all(repository.directory()).unwrap();
 }
 
+#[cfg_attr(not(oreo_save_fixtures), ignore = "requires Oreo-DevExtras.zip")]
 #[test]
 #[cfg(not(any(feature = "phobos", feature = "verax")))]
 fn conversion_preserves_the_replaced_slot_and_takes_the_current_rules() {

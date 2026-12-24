@@ -1,6 +1,5 @@
 {
   "runtime": {
-    "RenderAssets/BuildingDepth.zip": "58b9b156929621023a6a9c3ac1c23c8816a24f099fcb94c8a848749f0e81e3ca",
     "RenderAssets/DefaultPreset.ini": "bf3a7872c3534551e14dc7ff4264599309fe201b02338c5bf24fce3061440995",
     "RenderAssets/reshade-shaders/Textures/4141-normal.jpg": "e14e42b1b5ae8f22da64e5a569fc8e9916b1e1cc0134046ecc6aaec0b05f1db3",
     "RenderAssets/reshade-shaders/Textures/cloud_map.jpg": "87c073fec372bfcc69a152c47501ba30116ffa255ecae5e06ca297b97b63e317",
