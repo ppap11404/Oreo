@@ -79,6 +79,9 @@ fn only_standalone_rust_tests_are_excluded() {
         "src/app/updater/fixtures/manifest.json",
         "src/architecture_guards/inputs.rs",
         "services/relay-protocol/src/tests/handshake.rs",
+        "services/relay-protocol/src/netsim/mod.rs",
+        "services/relay-protocol/src/netsim/appendix_a.rs",
+        "services/relay-protocol/src/netsim/inspect/v3.rs",
     ] {
         assert!(is_test_source(Path::new(file)), "{file}");
     }
@@ -93,6 +96,7 @@ fn only_standalone_rust_tests_are_excluded() {
         "src/app/shell_wol/test_service.rs",
         "src/render/tests/shader.wgsl",
         "services/relay-protocol/src/session.rs",
+        "services/relay-protocol/src/sequenced/pack.rs",
     ] {
         assert!(!is_test_source(Path::new(file)), "{file}");
     }

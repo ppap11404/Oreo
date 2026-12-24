@@ -212,7 +212,6 @@ tools/vendor-eval/
 /tools/map_observation/examples/v3_rocket_pitch.map
 /tools/map_observation_inspect.py
 /tools/map_render.py
-/tools/run_test_map.py
 /tools/save_compatibility/fixtures/brutal-queues-a4464d4c8.sav
 /tools/save_compatibility/fixtures/brutal-queues-e54fc3786.sav
 /tools/save_compatibility/fixtures/current-npatch-side.sav
@@ -306,4 +305,3 @@ tools/vendor-eval/
 /tools/tests/test_map_render.py
 /tools/tests/test_shell_capture_diff.py
 /tools/tests/test_shell_scroll_rate.py
-/tools/tests/test_test_map.py

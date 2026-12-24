@@ -113,7 +113,9 @@ pub fn is_test_source(path: &std::path::Path) -> bool {
             || s.ends_with("_test_fixture")
             || s.ends_with("_test_evidence")
     };
-    reserved(stem)
+    // relay-protocol only enables the network simulator for tests or test-support.
+    path.starts_with("services/relay-protocol/src/netsim")
+        || reserved(stem)
         || path.parent().is_some_and(|parent| {
             parent.iter().any(|part| part.to_str().is_some_and(reserved))
         })

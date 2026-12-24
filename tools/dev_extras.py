@@ -24,7 +24,10 @@ def restore(root: Path, name: str, archive: bytes) -> int:
         files = {'RenderAssets/BuildingDepth.zip': archive}
     else:
         with zipfile.ZipFile(BytesIO(archive)) as package:
-            files = {p: package.read(p) for p in package.namelist()}
+            # The original snapshot also included these two scripts. CI uses the
+            # current tracked versions even in a checkout without the optional maps.
+            tracked = {"tools/run_test_map.py", "tools/tests/test_test_map.py"}
+            files = {p: package.read(p) for p in package.namelist() if p not in tracked}
     pending = {}
     root = root.resolve()
     for path, data in files.items():

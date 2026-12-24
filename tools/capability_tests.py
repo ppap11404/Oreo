@@ -48,6 +48,7 @@ from tools.cargo_run import invoke
 
 ROOT = Path(__file__).resolve().parents[1]
 CORE = "vera20k-core"
+BENCH_FEATURES = ("unit-ai-split",)
 CLIENT = "vera20k"
 
 
@@ -249,6 +250,10 @@ def command_check(extra: Sequence[str], soft_tests: bool = False) -> int:
     for combination in COMBINATIONS:
         current = command_build(combination)
         status = status or current
+    # This instrumentation is used by the standalone benchmark only.
+    current = run_cargo(["check", "-p", CORE, "--bin", "sim-bench",
+                         "--features", ",".join(BENCH_FEATURES)])
+    status = status or current
     # The shipping configuration: no default features at all.
     current = run_cargo(["check", "--workspace", "--lib", "--no-default-features"])
     status = status or current
