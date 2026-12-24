@@ -92,12 +92,12 @@ impl CorrectionUniform {
     }
 }
 
-fn shader_source() -> String {
-    format!(
+fn shader_source() -> anyhow::Result<String> {
+    Ok(format!(
         "{}\n{}",
         super::webgl::srgb_wgsl(),
-        include_str!("color_vision.wgsl")
-    )
+        display_shader!("color_vision.wgsl")
+    ))
 }
 
 /// GPU resources derived from the frame's format and extent. A resize replaces
@@ -112,13 +112,13 @@ struct Resources {
 }
 
 pub(crate) struct ColorVisionPass {
-    resources: Mutex<Option<Resources>>,
+    resources: Mutex<Result<Option<Resources>, ()>>,
 }
 
 impl ColorVisionPass {
     pub(crate) fn new() -> Self {
         Self {
-            resources: Mutex::new(None),
+            resources: Mutex::new(Ok(None)),
         }
     }
 
@@ -136,9 +136,7 @@ impl ColorVisionPass {
     ) {
         self.ensure(device, target);
         let resources_guard = lock(&self.resources);
-        let resources = resources_guard
-            .as_ref()
-            .expect("colour-vision resources match the target");
+        let Ok(Some(resources)) = &*resources_guard else { return };
         queue.write_buffer(
             &resources.uniform,
             0,
@@ -175,13 +173,23 @@ impl ColorVisionPass {
         let format = target.format();
         let extent = target.size();
         let mut cached = lock(&self.resources);
-        if cached
+        let Ok(current) = &*cached else { return };
+        if current
             .as_ref()
             .is_some_and(|resources| resources.format == format && resources.extent == extent)
         {
             return;
         }
 
+        *cached = super::display_pipeline(device, "Color vision", || {
+            Self::build(device, format, extent)
+        }).map(Some).ok_or(());
+    }
+
+    fn build(
+        device: &wgpu::Device, format: wgpu::TextureFormat, extent: wgpu::Extent3d,
+    ) -> anyhow::Result<Resources> {
+        let source = shader_source()?;
         let scratch = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Color vision snapshot"),
             size: extent,
@@ -242,7 +250,7 @@ impl ColorVisionPass {
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Color vision"),
-            source: wgpu::ShaderSource::Wgsl(shader_source().into()),
+            source: wgpu::ShaderSource::Wgsl(source.into()),
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Color vision"),
@@ -278,14 +286,14 @@ impl ColorVisionPass {
             cache: None,
         });
 
-        *cached = Some(Resources {
+        Ok(Resources {
             group,
             pipeline,
             uniform,
             scratch,
             format,
             extent,
-        });
+        })
     }
 }
 
@@ -386,7 +394,7 @@ mod tests {
     #[test]
     fn color_vision_shader_compiles() {
         use wgpu::naga;
-        let source = shader_source();
+        let source = shader_source().unwrap();
         let module =
             naga::front::wgsl::parse_str(&source).expect("the colour-vision shader parses");
         naga::valid::Validator::new(

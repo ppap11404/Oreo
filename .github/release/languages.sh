@@ -26,3 +26,11 @@ done
 depth="$1/RenderAssets/BuildingDepth"
 mkdir -p "$depth"
 cp "$source"/../RenderAssets/BuildingDepth/*.png "$depth/"
+
+# Ship the desktop filters and their water/cloud inputs without user presets.
+mkdir -p "$1/RenderFilters/Core" "$1/RenderAssets/reshade-shaders/Textures"
+cp "$source"/../RenderFilters/*.wgsl "$1/RenderFilters/"
+cp "$source"/../RenderFilters/Core/*.wgsl "$1/RenderFilters/Core/"
+cp "$source"/../RenderAssets/DefaultPreset.ini "$1/RenderAssets/"
+cp "$source"/../RenderAssets/reshade-shaders/Textures/{4141-normal.jpg,cloud_map.jpg,sky.png} \
+  "$1/RenderAssets/reshade-shaders/Textures/"

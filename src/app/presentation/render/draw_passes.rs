@@ -1091,7 +1091,7 @@ pub(super) fn dispatch_draw_passes(
             use super::draw_plan_lowering::ObjectTexture;
             use crate::render::reshade_qgr::SurfaceDraw;
             let mut surfaces = Vec::new();
-            if effects.indexed_bloom_enabled() && !data.qgr_emitters.is_empty() {
+            if effects.needs_model_surfaces(!data.qgr_emitters.is_empty()) {
                 let units = match_state.match_presentation.unit_atlas.as_ref();
                 let sprites = match_state.match_presentation.sprite_atlas.as_ref();
                 // Same instance ranges and display order as the battlefield.

@@ -93,6 +93,7 @@ impl QgrWater {
         frame: &wgpu::BindGroupLayout,
         mask: &wgpu::BindGroupLayout,
         vertex: &wgpu::ShaderModule,
+        files: &super::filter_sources::ShaderFiles,
     ) -> Result<Self> {
         let device = gpu.device();
         let format = gpu.surface_format();
@@ -179,12 +180,9 @@ impl QgrWater {
             bind_group_layouts: &[Some(frame), Some(mask), Some(&layout)],
             immediate_size: 0,
         });
-        let source = concat!(
-            include_str!("reshade_water_mask.wgsl"),
-            include_str!("reshade_qgr_water.wgsl"),
-        );
+        let source = files.join(&["reshade_water_mask.wgsl", "reshade_qgr_water.wgsl"])?;
         let load = |entry, target| {
-            create_pipeline(device, target, &pipeline_layout, vertex, source, entry)
+            create_pipeline(device, target, &pipeline_layout, vertex, &source, entry)
         };
         let horizontal = load("QgrWaterHorizontal", INTERMEDIATE_FORMAT)?;
         let vertical = load("QgrWaterVertical", format)?;

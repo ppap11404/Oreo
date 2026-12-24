@@ -1,6 +1,8 @@
-// @oreo {"elevation":true,"live_lighting":true,"parameters":[{"id":"hour","en":"Solar hour at start","zh":"起始太阳时刻","range":[0,24],"default":8.6,"step":0.1},{"id":"cycle","en":"Day length in game seconds (0 holds time)","zh":"昼夜周期（游戏秒，0 固定）","range":[0,1200],"default":480,"step":1},{"id":"blast","en":"Explosion light","zh":"爆炸照明","range":[0,2],"default":1,"step":0.05}]}
+// @oreo {"elevation":true,"live_lighting":true,"parameters":[{"id":"hour","unit":"hours","en":"Start time","zh":"起始时刻","range":[0,24],"default":8.6,"step":0.016666667},{"id":"cycle","unit":"seconds","en":"Day length (0 = fixed)","zh":"昼夜周期（0 固定）","range":[0,1200],"default":480,"step":1},{"id":"blast","en":"Explosion light","zh":"爆炸照明","range":[0,2],"default":1,"step":0.05}]}
 @group(3) @binding(0) var scene: texture_2d<f32>;
 @group(3) @binding(1) var atlas: texture_2d<u32>;
+// Depth-tested VXL and GLB poses, encoded as in animation_spill.wgsl.
+@group(3) @binding(2) var model_surfaces: texture_2d<u32>;
 const CE = 0.8660254;
 const UP = vec3f(0., CE, .5);
 fn record(i: u32) -> vec4f {
@@ -81,6 +83,10 @@ fn main(input:VeraPixel)->@location(0) vec4f {
     let ambient=mix(vec3f(.15,.19,.27),vec3f(.64,.67,.73),day);
     let sunshine=mix(vec3f(1.,.99,.96),vec3f(1.06,.87,.69),1.-smoothstep(15.,52.,altitude));
     let pixel=vec2i(input.position.xy);
+    let posed=textureLoad(model_surfaces,pixel,0);
+    // Explicitly unlit GLB materials retain their authored color.
+    if posed.r==255u {return src;}
+    let model=posed.r>0u && posed.r<=225u;
     let ground=terrain_lift(pixel)/CE;
     let dzx=(terrain_lift(pixel+vec2i(1,0))-terrain_lift(pixel-vec2i(1,0)))*frame.camera.z*.5;
     let dzy=(terrain_lift(pixel+vec2i(0,1))-terrain_lift(pixel-vec2i(0,1)))*frame.camera.z*.5;
@@ -89,7 +95,11 @@ fn main(input:VeraPixel)->@location(0) vec4f {
     var mat=0u;
     var depth=-1e10;
     var owner=0xffffffffu;
-    for(var i=0u;i<bin.y;i++) {
+    if model {
+        n=oreo_pose_normal(posed.r);
+        z=(f32(posed.g|(posed.b<<8u))-32768.)/CE;
+    }
+    for(var i=0u;!model && i<bin.y;i++) {
         let b=record(bin.x+i);
         if b.w>0. {continue;}
         let local=p-b.xy;
@@ -118,6 +128,9 @@ fn main(input:VeraPixel)->@location(0) vec4f {
     }
     let direct=beam*(1.-.90*shade);
     var rgb=base*(ambient+sunshine*direct*select(.32+.19*max(0.,dot(n,sun)),.10+max(0.,dot(n,sun)),mat!=0u));
+    if model {
+        rgb=oreo_model_sunlight(base,ambient,sunshine*direct,n,sun);
+    }
     if mat!=0u {rgb+=sunshine*direct*specular(n,sun,mat);}
     if mat==3u {rgb+=mix(vec3f(.009,.016,.029),vec3f(.019,.026,.041),day)*smoothstep(-.2,.94,dot(reflect(vec3f(0,0,-1),n),UP));}
     for(var i=0u;i<bin.y;i++) {

@@ -34,6 +34,29 @@ pub mod building_zshape;
 pub mod cell_window;
 pub mod chrome_atlas;
 pub(crate) mod chrono_screen;
+// Browser and mobile builds have no desktop resource folder.
+macro_rules! display_shader {
+    ($file:literal) => {{
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        let text = crate::render::filter_sources::ShaderFiles::new(None).read($file)?;
+        #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+        let text = include_str!(concat!("../../RenderFilters/Core/", $file));
+        text
+    }};
+}
+
+fn display_pipeline<T>(
+    device: &wgpu::Device,
+    label: &str,
+    build: impl FnOnce() -> anyhow::Result<T>,
+) -> Option<T> {
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    let result = filter_sources::validated(device, label, build);
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+    let result = { let _ = device; build() };
+    result.inspect_err(|error| log::warn!("{label} unavailable: {error:#}")).ok()
+}
+
 pub(crate) mod antialiasing;
 pub(crate) mod color_vision;
 pub mod combat_light;
@@ -77,6 +100,8 @@ pub mod pixel_fx_sparkles;
 pub mod radar;
 pub(crate) mod radial_indicator;
 pub(crate) mod radiation_beam;
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+mod filter_sources;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub(crate) mod live_light;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]

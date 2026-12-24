@@ -172,7 +172,7 @@ pub(crate) struct DiagnosticsState {
     /// The debug overlay switches the dev chord and the dashboard flip.
     pub(crate) overlays: DebugOverlays,
     pub(crate) frame_step: DebugFrameStep,
-    #[cfg(all(feature = "dev-overlays", any(windows, target_os = "linux", target_os = "macos")))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     pub(crate) render_tuner: super::render_tuner::RenderTuner,
     /// Optional per-tick parity digest capture (diagnostics; never perturbs
     /// the run being measured).
@@ -214,7 +214,7 @@ impl DiagnosticsState {
             presentation_clock: PresentationClock::Wall,
             overlays: DebugOverlays::default(),
             frame_step: DebugFrameStep::default(),
-            #[cfg(all(feature = "dev-overlays", any(windows, target_os = "linux", target_os = "macos")))]
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             render_tuner: Default::default(),
             parity_digest_sink,
             frame_timer: FrameTimer::new(),

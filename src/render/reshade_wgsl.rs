@@ -63,7 +63,7 @@ pub(crate) struct Parameter {
 }
 
 impl Parameter {
-    #[cfg(feature = "dev-overlays")]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     pub fn set_fraction(&mut self, fraction: f32) {
         let [min, max] = self.range;
         let units = ((max - min) * fraction / self.step).round();

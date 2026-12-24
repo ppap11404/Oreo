@@ -365,6 +365,19 @@
     "RenderAssets/reshade-shaders/Textures/4141-normal.jpg": "e14e42b1b5ae8f22da64e5a569fc8e9916b1e1cc0134046ecc6aaec0b05f1db3",
     "RenderAssets/reshade-shaders/Textures/cloud_map.jpg": "87c073fec372bfcc69a152c47501ba30116ffa255ecae5e06ca297b97b63e317",
     "RenderAssets/reshade-shaders/Textures/sky.png": "30060834b66cd4f7fc92d6f4057934d4cf8798a1a11ef6a7d4f30bafed49935d",
+    "RenderFilters/Core/color_vision.wgsl": "a3195aa75c39245d4be4b84857a75f3deb11f15ac4576ee2eddf7db50cf65681",
+    "RenderFilters/Core/fxaa.wgsl": "18614bc96645da165ce7699d20c01d606a5b59cf54fb80cebe1922e8edb840fb",
+    "RenderFilters/Core/reshade_cloud.wgsl": "d7eb24c38f72ad5751fd96d4ef303ec23877a7d8a918fe2e11bf59172b70c824",
+    "RenderFilters/Core/reshade_preset.wgsl": "ef5beb7c49e8628649b7f626f3c191e6ef233758ae3a612ef833aac52a5830e6",
+    "RenderFilters/Core/reshade_qgr_cloud.wgsl": "fa8aa13c2d2c0b9e2b4e9ecfead83027de66743f20d48bc6bd7263d463dc5264",
+    "RenderFilters/Core/reshade_qgr_water.wgsl": "1d05469a047f5d75c41ce8c1c3c40885b93ee1340b1d188d195a0d7771cd8a8d",
+    "RenderFilters/Core/reshade_snow.wgsl": "b9e0e4171162dd5bcaf4b07c38be65c352e7b355cecad638695f8b79e0ddb9b4",
+    "RenderFilters/Core/reshade_water.wgsl": "584f7efa46ab80d89583baee2ba9267bc71e2c7f6e8e721f06a2ab5bf7d3d85d",
+    "RenderFilters/Core/reshade_water_mask.wgsl": "4c3331e03105461846d18a46611c85fc09fce40aa0f58efc08da8c5e98e606d2",
+    "RenderFilters/Core/smaa_blend.wgsl": "bfc28a8372542b7f322bd7530072b46467555f1b89e6a06d83eb27b798c41bf1",
+    "RenderFilters/Core/smaa_edges.wgsl": "6e8e92fc4bfca09ba1e84c6581c707c7850925702aa8ad97715f4ec51ecbb6d2",
+    "RenderFilters/Core/smaa_weights.wgsl": "7852bb3d5753b7adaa45a868eee44ff5dc5dca268a4a4a70e237ab2c0900a408",
+    "RenderFilters/LiveBuildingLight.wgsl": "5a6a2e915c387ef94fee93a416e8f485d95d377336149170389a1919174877c6",
     "RenderFilters/battlefield-embers.wgsl": "d4bd51987a0d32c7490992ed5e566c139fbf322d6e329b9fa6c3de8240d2f016",
     "RenderFilters/cherry-blossoms.wgsl": "d9caa407ba9c69560e3c5def742191a79fbf223fde615b69789a18b45a61d16f",
     "RenderFilters/dappled-moonlight.wgsl": "8dde1366c0388dca85d45938c354907d7d9c2e3038c047a39d1977014ac8c0a2",
@@ -372,9 +385,6 @@
     "RenderFilters/rain.wgsl": "9c0f361de0e2394bc52d0893406bb0f32eec5a5383d29141c3f172a7f08bdd5b",
     "RenderFilters/sandstorm.wgsl": "f60f7a88b47b295b5042e44a3725705a7fe3d28f9c0859fe68205730cf7360e1",
     "RenderFilters/volumetric-fog.wgsl": "c7435cb1c1a813c6ed03e0971ddd01a3c45644ad74e65b9ef87b085088982478"
-  },
-  "reference": {
-    "RenderFilters/LiveBuildingLight.wgsl": "b92a66fc9b2b9cb1a9e421271f1a5caf5a4ca800c24a3c1536dd44b0798bc9c2"
   },
   "examples": {
     "RenderAssets/Presets/moonlight.json": "6db237e12213409fc64e69cfb10320cb5179d7dd7ce3ecb57fa651a183ba65a5"

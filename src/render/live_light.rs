@@ -102,6 +102,7 @@ pub(super) fn upload(gpu: &GpuContext, texture: &wgpu::Texture, bytes: &[u8], he
 
 pub(super) struct LiveData {
     pub(super) group: wgpu::BindGroup,
+    pub(super) normals: wgpu::TextureView,
     scene: wgpu::Texture,
     atlas: wgpu::TextureView,
     loaded: Option<bool>,
@@ -132,11 +133,12 @@ impl LivePlane {
                 entries: &[
                     entry(0, wgpu::TextureSampleType::Float { filterable: false }),
                     entry(1, wgpu::TextureSampleType::Uint),
+                    entry(2, wgpu::TextureSampleType::Uint),
                 ],
             });
         let placeholder = texture(gpu.device(), 1, 1, wgpu::TextureFormat::Rgba8Uint);
         let view = placeholder.create_view(&Default::default());
-        let data = RefCell::new(Self::allocate(gpu, &layout, view, 1, None));
+        let data = RefCell::new(Self::allocate(gpu, &layout, view.clone(), 1, None, view));
         Ok(Self {
             layout,
             data,
@@ -169,7 +171,7 @@ impl LivePlane {
         };
         match load() {
             Ok(atlas) => {
-                *data = Self::allocate(gpu, &self.layout, atlas, 1, Some(true));
+                *data = Self::allocate(gpu, &self.layout, atlas, 1, Some(true), data.normals.clone());
                 true
             }
             Err(error) => {
@@ -219,6 +221,7 @@ impl LivePlane {
         atlas: wgpu::TextureView,
         rows: u32,
         loaded: Option<bool>,
+        normals: wgpu::TextureView,
     ) -> LiveData {
         let scene = texture(
             gpu.device(),
@@ -226,8 +229,25 @@ impl LivePlane {
             rows,
             wgpu::TextureFormat::Rgba32Float,
         );
+        let group = Self::bind(gpu.device(), layout, &scene, &atlas, &normals);
+        LiveData {
+            group,
+            normals,
+            scene,
+            atlas,
+            loaded,
+        }
+    }
+
+    fn bind(
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        scene: &wgpu::Texture,
+        atlas: &wgpu::TextureView,
+        normals: &wgpu::TextureView,
+    ) -> wgpu::BindGroup {
         let view = scene.create_view(&Default::default());
-        let group = gpu.device().create_bind_group(&wgpu::BindGroupDescriptor {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Live building lighting"),
             layout,
             entries: &[
@@ -237,16 +257,36 @@ impl LivePlane {
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&atlas),
+                    resource: wgpu::BindingResource::TextureView(atlas),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(normals),
                 },
             ],
-        });
-        LiveData {
-            group,
-            scene,
-            atlas,
-            loaded,
+        })
+    }
+
+    // One full-resolution surface for both solar lighting and local glow.
+    // The caller clears it every active frame, including empty views.
+    pub(super) fn resize_normals(&self, device: &wgpu::Device, size: wgpu::Extent3d) {
+        let mut data = self.data.borrow_mut();
+        if data.normals.texture().size() == size
+            && data.normals.texture().usage().contains(wgpu::TextureUsages::RENDER_ATTACHMENT)
+        {
+            return;
         }
+        data.normals = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Visible model normals and lift"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Uint,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        }).create_view(&Default::default());
+        data.group = Self::bind(device, &self.layout, &data.scene, &data.atlas, &data.normals);
     }
 
     pub(crate) fn update(&self, gpu: &GpuContext, grid: LightGrid, tick: u32) {
@@ -259,7 +299,7 @@ impl LivePlane {
         records.resize(rows as usize * WIDTH, [0.; 4]);
         let mut data = self.data.borrow_mut();
         if rows > data.scene.height() {
-            *data = Self::allocate(gpu, &self.layout, data.atlas.clone(), rows, data.loaded);
+            *data = Self::allocate(gpu, &self.layout, data.atlas.clone(), rows, data.loaded, data.normals.clone());
         }
         upload(
             gpu,

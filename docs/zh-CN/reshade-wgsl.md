@@ -1,6 +1,13 @@
 # ReShade 与 QGR 战场特效
 
-Oreo 桌面版默认开启动画泛光和附近建筑、VXL 与 GLB 模型受光。其他战场特效按预设启用。着色器用 WGSL 编写，由 wgpu 在游戏启动时加载。内置激光和水面效果参考 TouM 的《ReShade for Yuri’s Revenge》2022-09-26 默认预设。
+Oreo 桌面版默认开启动画泛光和附近建筑、VXL 与 GLB 模型受光。其他战场特效按预设启用。着色器用 WGSL 编写，由 wgpu 在游戏启动时加载。激光滤镜和水面效果参考 TouM 的《ReShade for Yuri’s Revenge》2022-09-26 默认预设。
+
+## 桌面版外置文件
+
+- `RenderFilters/*.wgsl` 是面板中可选的独立滤镜。设置目录优先，同名文件缺失时读取安装目录。修改后从面板重新加载。参数仍保存在 `oreo-render-preset.json`。
+- `RenderFilters/Core/` 保存水面、水面蒙版、云层、积雪、激光滤镜、FXAA、SMAA 和色觉校正的着色器。这里的文件不进入滤镜列表。改完重启游戏即可，无需编译。抗锯齿和色觉校正读取安装目录，其余特效允许在设置目录按同名文件覆盖。浏览器与移动端继续随程序提供显示校正和抗锯齿。
+- QGR 水面和云层同时使用 `RenderAssets/DefaultPreset.ini` 与 `RenderAssets/reshade-shaders/Textures/`。缺失或编译失败时查看日志，其他可用的效果继续运行。
+- 动画泛光、光束照明、VXL 和 GLB 法线投影、模型光照响应以及共享着色器接口随引擎编译。移走滤镜包后，默认泛光和模型动态受光仍可运行。昼夜时间、环境色和太阳方向由外置 `LiveBuildingLight.wgsl` 控制。建筑数据纹理仍从 `RenderAssets/BuildingDepth/` 加载。
 
 ## VXL 渲染档
 
@@ -23,7 +30,7 @@ $env:VERA20K_RESHADE = '1'
 
 ## 自定义着色器
 
-按 Ctrl+Shift+F7 打开 WGSL 滤镜，选择文件后进入“滤镜参数”。点击滑块右侧的数值可直接输入，百分比输入 `85` 即为 85%，角度可输入负数。按 Enter 或点击别处确认，Esc 取消，Tab 和 Shift+Tab 确认并切换到下一项或上一项。数值按参数范围和步长调整。
+Windows、Linux 和 macOS 桌面版在未暂停的对局中按 Ctrl+Shift+F7 打开渲染调节，选择“WGSL 滤镜”后进入“滤镜参数”。即使构建使用了 `--no-default-features`，也可以调节和保存滤镜，无需启用开发者叠加层。要调节昼夜，请从面板选择 `LiveBuildingLight.wgsl`。点击滑块右侧的数值可直接输入，百分比输入 `85` 即为 85%，角度可输入负数。按 Enter 或点击别处确认，Esc 取消，Tab 和 Shift+Tab 确认并切换到下一项或上一项。数值按参数范围和步长调整。
 
 确认输入、松开滑块或恢复默认值时，游戏自动记住该文件的参数，包括饱和度、色相和亮度。关闭、切换或重启后，再选同名文件即可恢复。不同滤镜的同名参数互相独立。
 
@@ -68,13 +75,13 @@ $env:VERA20K_QGR_BLOOM_ART = 'D:\QGR\artmd.ini'
 
 ## 动态建筑受光与投影
 
-桌面版使用 [LiveBuildingLight.wgsl](../../RenderFilters/LiveBuildingLight.wgsl) 按当前视野和建筑位置计算日照、投影与爆炸光。将文件放在设置目录的 `RenderFilters` 下，从 WGSL 滤镜菜单选用或在游戏目录指定绝对路径。
+桌面版使用 [LiveBuildingLight.wgsl](../../RenderFilters/LiveBuildingLight.wgsl) 按当前视野和建筑位置计算日照、投影与爆炸光。可见的 VXL（含精细 2×）和 GLB 表面使用当前姿态的法线响应太阳方向，并接收建筑投影。关闭动画泛光仍然保留日照。GLB 中显式标记为不受光的材质保留原色。该滤镜需要与支持模型法线的程序配套更新。从 WGSL 滤镜菜单选用或在游戏目录指定绝对路径。
 
 ~~~powershell
 $env:VERA20K_RESHADE_WGSL = (Resolve-Path .\RenderFilters\LiveBuildingLight.wgsl).Path
 .\vera20k.exe -WIN
 ~~~
 
-`hour` 调节起始太阳时刻，`cycle` 调节昼夜周期秒数，设为 0 可固定时间。`blast` 调节该滤镜额外提供的爆炸照明和炫光，设为 0 仅关闭这部分。滤镜使用模拟帧计时。只有接入的可见爆炸动画会提供光源。
+起始时刻（`hour`）接受 `18:30` 这样的时分输入。昼夜周期（`cycle`）以游戏秒计，默认 480 秒。要固定在黄昏，请把周期设为 0，起始时刻设为 `18:30`。`blast` 调节该滤镜额外提供的爆炸照明和炫光，设为 0 仅关闭这部分。滤镜使用模拟帧计时。只有接入的可见爆炸动画会提供光源。
 
 外置数据纹理包含 361 种建筑和工事。给新建筑添加或替换受光数据时，将 [导出的单栋 PNG](../../tools/shp_depth/README.md) 放在设置目录的 `RenderAssets\BuildingDepth\<Rules ID>.png` 后重新启动游戏。设置目录中的有效文件优先，缺失或损坏时可使用安装目录中的同名文件。没有匹配几何、建造中、出售中或不符合主体帧条件的建筑保留原投影。效果在战场画面上合成，遮挡区间会近似填充空腔，精细结构、动画帧和复杂坡面的光影可能有偏差。

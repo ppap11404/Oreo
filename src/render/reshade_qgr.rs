@@ -1,7 +1,7 @@
 //! The two QGR stages that need resources beyond the battlefield color.
 
 mod beams;
-mod surfaces;
+pub(super) mod surfaces;
 pub(crate) use surfaces::SurfaceDraw;
 
 use std::cell::RefCell;
@@ -233,7 +233,6 @@ struct Cloud {
 struct BloomTargets {
     beams: wgpu::Texture,
     raw: wgpu::TextureView,
-    normals: wgpu::TextureView,
     extent: wgpu::Extent3d,
     extracted: wgpu::TextureView,
     horizontal: wgpu::TextureView,
@@ -242,7 +241,6 @@ struct BloomTargets {
 }
 
 struct Bloom {
-    surfaces: surfaces::Surfaces,
     art: HashMap<String, Emission>,
     extract: wgpu::RenderPipeline,
     beam: wgpu::RenderPipeline,
@@ -278,6 +276,7 @@ impl QgrEffects {
         gpu: &GpuContext,
         frame_layout: &wgpu::BindGroupLayout,
         vertex: &wgpu::ShaderModule,
+        files: &super::filter_sources::ShaderFiles,
         local_cloud: Option<&Path>,
         batch: &super::batch::BatchRenderer,
         live_layout: &wgpu::BindGroupLayout,
@@ -376,7 +375,10 @@ impl QgrEffects {
                     size,
                 );
                 Ok(Cloud {
-                    pipeline: pipeline(&aux_pipeline, gpu.surface_format(), "CloudMapMag")?,
+                    pipeline: create_pipeline(
+                        device, gpu.surface_format(), &aux_pipeline, vertex,
+                        &files.read("reshade_qgr_cloud.wgsl")?, "CloudMapMag",
+                    )?,
                     source: effects.aux_group(device, &texture.create_view(&Default::default())),
                 })
             };
@@ -447,7 +449,6 @@ impl QgrEffects {
                 });
                 Ok(Bloom {
                     art,
-                    surfaces: surfaces::Surfaces::new(device, batch),
                     extract: pipeline(&atlas_pipeline, BLOOM_FORMAT, "IndexedEmit")?,
                     horizontal: pipeline(&aux_pipeline, BLOOM_FORMAT, "BloomHorizontal")?,
                     vertical: pipeline(&aux_pipeline, BLOOM_FORMAT, "BloomVertical")?,
@@ -545,8 +546,7 @@ impl QgrEffects {
         emitters: &[Emitter],
         tuning: Tuning,
         batch: &super::batch::BatchRenderer,
-        depth: &wgpu::TextureView,
-        surfaces: &[SurfaceDraw<'_>],
+        normals: &wgpu::TextureView,
         receivers: &wgpu::BindGroup,
         custom: impl FnOnce(&mut wgpu::CommandEncoder, Option<&wgpu::Texture>) -> bool,
     ) {
@@ -603,13 +603,6 @@ impl QgrEffects {
             };
             *targets = Some(BloomTargets {
                 extent: size,
-                normals: texture(
-                    device,
-                    "Visible model normals and lift",
-                    size,
-                    wgpu::TextureFormat::Rgba8Uint,
-                    wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-                ).create_view(&Default::default()),
                 beams: beams::texture(device, 1),
                 raw: make(half),
                 extracted: make(half),
@@ -620,15 +613,6 @@ impl QgrEffects {
         }
         let targets = targets.as_mut().expect("allocated for this extent");
         let beam_view = beams::upload(gpu, size, emitters, &mut targets.beams);
-        bloom.surfaces.encode(
-            device,
-            encoder,
-            batch,
-            &targets.normals,
-            depth,
-            viewport,
-            surfaces,
-        );
         encoder.copy_texture_to_texture(target.as_image_copy(), scene.as_image_copy(), size);
         // Preserve the unblurred sources until the wide animation spill has
         // been resolved. Spatial beams contribute only to the tight halo.
@@ -652,7 +636,7 @@ impl QgrEffects {
                             let Some(page) = atlas.page(id) else { continue };
                             &page.texture.source_indices
                         }
-                        EmissionPage::VisibleModels => &targets.normals,
+                        EmissionPage::VisibleModels => normals,
                     };
                     let group = groups.entry(index).or_insert_with(|| {
                         device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -722,7 +706,7 @@ impl QgrEffects {
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
-                    resource: wgpu::BindingResource::TextureView(&targets.normals),
+                    resource: wgpu::BindingResource::TextureView(normals),
                 },
                 wgpu::BindGroupEntry {
                     binding: 3,

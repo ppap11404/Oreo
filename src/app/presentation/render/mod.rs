@@ -1541,7 +1541,7 @@ fn upload_to_gpu(
         tooltip_text.extend(texts);
     }
 
-    #[cfg(all(feature = "dev-overlays", any(windows, target_os = "linux", target_os = "macos")))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     if state.diag.render_tuner.open()
         && state.frontend.screen == crate::ui::game_screen::GameScreen::InGame
         && !state.match_state.paused()

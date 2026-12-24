@@ -19,7 +19,7 @@ Oreo 是基于 vera2mod20k 的 Mod 开发分支，用于开发和测试《红色
 
 建筑光照和遮挡数据全部外置。随程序分发 RenderAssets/BuildingDepth/ 下的 361 张 PNG，替换单栋文件后重启即可。没有对应数据的建筑沿用原投影。
 
-[渲染清单](RenderAssets.json) 列出相对路径及 SHA-256。打包时将 runtime 组按原路径放在 Oreo.exe 旁，保留 RenderAssets 与 RenderFilters 两个目录。reference 组的 LiveBuildingLight.wgsl 用于着色器回归测试。examples 组的月光示例可复制为设置目录下的 oreo-render-preset.json，已有预设请先备份。更新贴图或 WGSL 后同步更新清单，文本哈希使用 LF 换行。
+[渲染清单](RenderAssets.json) 列出相对路径及 SHA-256。打包时将 runtime 组按原路径放在 Oreo.exe 旁，保留 RenderAssets 与 RenderFilters 两个目录。桌面版从 RenderFilters 加载可选滤镜，从 Core 子目录加载水面、云、雪、激光滤镜、抗锯齿与色觉校正。动画泛光、模型法线及受光计算保留在引擎中。examples 组的月光示例可复制为设置目录下的 oreo-render-preset.json，已有预设请先备份。更新贴图或 WGSL 后同步更新清单，文本哈希使用 LF 换行。
 
 默认开发构建中，战局内按 Ctrl+Shift+F7 打开渲染窗口。按 Ctrl+Shift+F6 编辑布局，点击保存写入当前阵营的布局，再按一次快捷键或按 Esc 取消未保存的修改。布局快捷键需要 dev-overlays。
 
