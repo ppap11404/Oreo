@@ -12,10 +12,6 @@ use assets::Geometry;
 
 use super::gpu::GpuContext;
 
-mod built_in {
-    include!("live_building_ids.rs");
-}
-
 pub(super) const WIDTH: usize = 256;
 const TILE: f32 = 128.0;
 
@@ -114,7 +110,7 @@ pub(crate) struct LivePlane {
     pub(super) layout: wgpu::BindGroupLayout,
     pub(super) data: RefCell<LiveData>,
     assets: Option<PathBuf>,
-    overrides: RefCell<HashMap<String, Geometry>>,
+    geometry: RefCell<HashMap<String, Geometry>>,
     roofs: RefCell<Vec<roof::Roof>>,
 }
 impl LivePlane {
@@ -144,8 +140,8 @@ impl LivePlane {
         Ok(Self {
             layout,
             data,
-            assets: settings.map(|dir| dir.join("RenderAssets/BuildingDepth")),
-            overrides: RefCell::new(HashMap::new()),
+            assets: settings.map(|dir| dir.join(assets::DIRECTORY)),
+            geometry: RefCell::new(HashMap::new()),
             roofs: RefCell::new(Vec::new()),
         })
     }
@@ -156,18 +152,11 @@ impl LivePlane {
             return loaded;
         }
         let load = || -> anyhow::Result<wgpu::TextureView> {
-            let mut image =
-                image::load_from_memory(include_bytes!("live-buildings.png"))?.into_rgba8();
             let limit = gpu.device().limits().max_texture_dimension_2d;
-            anyhow::ensure!(
-                image.width().max(image.height()) <= limit,
-                "GPU texture limit is {limit}"
-            );
-            if let Some(path) = &self.assets {
-                let (combined, overrides) = assets::append(image, path, limit)?;
-                image = combined;
-                *self.overrides.borrow_mut() = overrides;
-            }
+            let (image, geometry) = assets::load(self.assets.as_deref(), limit)?;
+            log::info!("Loaded {} external building textures ({}x{})",
+                geometry.len(), image.width(), image.height());
+            *self.geometry.borrow_mut() = geometry;
             *self.roofs.borrow_mut() = roof::Roof::decode(&image);
             let atlas = texture(
                 gpu.device(),
@@ -211,18 +200,17 @@ impl LivePlane {
     }
 
     pub(crate) fn lookup(&self, id: &str) -> Option<Geometry> {
-        let overrides = self.overrides.borrow();
-        overrides
+        let geometry = self.geometry.borrow();
+        geometry
             .get(id)
             .copied()
             .or_else(|| {
                 if id.bytes().any(|c| c.is_ascii_lowercase()) {
-                    overrides.get(&id.to_ascii_uppercase()).copied()
+                    geometry.get(&id.to_ascii_uppercase()).copied()
                 } else {
                     None
                 }
             })
-            .or_else(|| built_in::lookup(id))
     }
 
     fn allocate(

@@ -44,6 +44,7 @@ def signed_fixture(data):
 
 
 def package_fixture(package):
+    shutil.copytree(SOURCE.parents[3] / signing.DEPTH_DIR, package / signing.DEPTH_DIR)
     (package / signing.LANGUAGES).mkdir(parents=True)
     (package / "Maps").mkdir()
     (package / "Maps/Arctic_Circle_16_Ice_Passages.map").write_bytes(b"ice crossings")
