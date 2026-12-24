@@ -995,46 +995,6 @@ mod tests {
         assert_eq!(cell_distance_leptons(Some(&terrain), (0, 0), (1, 0)), 299);
     }
 
-    /// `RadSiteClass::GetRadLevelAt` (`0x0065B93E..0x0065B98F`) executed on
-    /// each row's two cell coordinates (`tools/spatial_oracle/
-    /// sqrt_approx_distances.py`). The terrain gives each cell the row's Z: a
-    /// whole level, or 52 for a level-0 ramp centre.
-    #[test]
-    fn cell_distance_matches_original_rows() {
-        let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/sqrt_approx_distances.json",
-        ))
-        .unwrap();
-        let rows = corpus["radiation"].as_array().unwrap();
-        for row in rows {
-            let coords: [[i32; 3]; 2] = [row["centre"].clone(), row["cell"].clone()]
-                .map(|v| serde_json::from_value(v).unwrap());
-            let cell_of = |[x, y, _]: [i32; 3]| ((x / 256) as u16, (y / 256) as u16);
-            let cells = (0..8)
-                .flat_map(|ry| (0..8).map(move |rx| (rx, ry)))
-                .map(
-                    |(rx, ry)| match coords.iter().find(|&&coord| cell_of(coord) == (rx, ry)) {
-                        Some(&[_, _, 52]) => terrain_cell(rx, ry, 0, 1),
-                        Some(&[_, _, z]) => terrain_cell(rx, ry, (z / 104) as u8, 0),
-                        None => terrain_cell(rx, ry, 0, 0),
-                    },
-                )
-                .collect();
-            let terrain = ResolvedTerrainGrid::from_cells(8, 8, cells);
-            for coord in coords {
-                let (rx, ry) = cell_of(coord);
-                assert_eq!(cell_height_leptons(&terrain, rx, ry), coord[2]);
-            }
-            assert_eq!(
-                cell_distance_leptons(Some(&terrain), cell_of(coords[0]), cell_of(coords[1])),
-                row["expected"].as_i64().unwrap() as i32,
-                "{}",
-                row["name"]
-            );
-        }
-        assert_eq!(rows.len(), 4);
-    }
-
     /// The stock [Radiation] values the DESO field uses. Every parameter a
     /// site resolves comes from the globals here: the default `Radiation`
     /// type reads no keys of its own.

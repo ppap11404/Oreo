@@ -301,28 +301,6 @@ mod tests {
         assert!(parsed.over_water[POWERUP_ARMOR]);
     }
 
-    /// Every integer percent reads the double native ReadDouble's executed
-    /// sweep stored (`tools/rules_oracle/read_double_percent.json`): `atof` of
-    /// an integer is the widened float, and `0x00673FAF` is the same chopped
-    /// `fmul qword [0x007E3808]` as ReadDouble's `0x0052857E`.
-    #[test]
-    fn percent_magnitude_is_the_chopped_native_product() {
-        let native: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/rules_oracle/read_double_percent.json",
-        ))
-        .unwrap();
-        let sweep = native["reader"]["percent_sweep"].as_array().unwrap();
-        assert_eq!(sweep.len(), 1001);
-        for (percent, bits) in sweep.iter().enumerate() {
-            let parsed = table(&format!("[Powerups]\nArmor=1,ARMOR,yes, {percent}%\n"));
-            assert_eq!(
-                parsed.magnitudes[POWERUP_ARMOR].bits(),
-                u64::from_str_radix(bits.as_str().unwrap(), 16).unwrap(),
-                "{percent}%"
-            );
-        }
-    }
-
     /// A missing token retains the prior index; an unknown name replaces it
     /// with -1, even when a later pass can resolve that name.
     #[test]

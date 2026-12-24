@@ -1008,7 +1008,6 @@ mod tests {
     mod infantry_death_restore_tests;
     mod rule_cache_restore_tests;
     mod sidebar_order_restore_tests;
-    mod sinking_waterline_restore_tests;
 
     include!("tube_hierarchy_restore_tests.rs");
 

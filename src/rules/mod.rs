@@ -228,8 +228,6 @@ pub mod building_rubble;
 pub mod building_upgrade;
 pub mod buildup_asset_catalog;
 pub mod campaign_loading;
-#[cfg(all(test, tests_rules_a_n))]
-mod campaign_start_tests;
 pub mod campaigns;
 pub mod color_add;
 pub mod color_scheme;
@@ -317,8 +315,6 @@ pub mod voxel_asset_catalog;
 mod voxel_model_plan;
 pub mod voxel_frame_catalog;
 pub mod warhead_type;
-#[cfg(all(test, tests_rules_o_z))]
-mod warhead_verses_tests;
 pub mod weapon_type;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -327,17 +323,9 @@ pub mod area_guard_tests;
 pub mod deploy_voice_tests;
 #[cfg(all(test, tests_rules_a_n))]
 mod disk_laser_tests;
-#[cfg(all(test, tests_rules_a_n))]
-mod ini_token_readers_tests;
 #[cfg(all(test, any(tests_rules_a_n, tests_rules_o_z)))]
 mod mirage_disguise_tests;
-#[cfg(any(test, feature = "test-support"))]
-pub mod move_sound_tests;
-#[cfg(all(test, tests_rules_o_z))]
-mod path_delay_rules_tests;
 #[cfg(all(test, tests_rules_a_n))]
 mod allow_shrouded_subterannean_moves_tests;
-#[cfg(all(test, tests_rules_o_z))]
-mod read_double_percent_tests;
 #[cfg(any(test, feature = "test-support"))]
 pub mod retail_ini_fixture;

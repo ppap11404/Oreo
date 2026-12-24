@@ -15,10 +15,6 @@ use crate::map::entities::EntityCategory;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::intern::InternedId;
 
-#[cfg(all(test, tests_app_input_a_c))]
-#[path = "ground_command_native_tests.rs"]
-mod ground_command_native_tests;
-
 /// Intern a string (owner name or type id) against the live simulation's
 /// interner, returning its InternedId. Returns the default ID when there is
 /// no simulation yet.

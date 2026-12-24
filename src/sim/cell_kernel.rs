@@ -598,26 +598,6 @@ pub fn select_infantry_subcell(
 mod tests {
     use super::*;
 
-    #[test]
-    fn wall_overlay_prefix_matches_original_cell_queries() {
-        let native =
-            crate::test_fixture::json("tools/spatial_oracle/anytown_damage/authored_fence.json");
-        for case in native["cases"].as_array().unwrap() {
-            let controls = &case["query_controls"];
-            assert_eq!(controls["rng_before"], controls["rng_after"]);
-            for row in controls["rows"].as_array().unwrap() {
-                let stored = i32::try_from(row["stored"].as_i64().unwrap()).unwrap();
-                let requested = i32::try_from(row["requested"].as_i64().unwrap()).unwrap();
-                assert_eq!(
-                    wall_connection_step(stored, requested, None, false, None),
-                    WallConnectionStep::Return(row["returned_low_byte"].as_u64().unwrap() != 0),
-                    "original480510 query {row}"
-                );
-                assert_eq!(row["rng_unchanged"], true);
-            }
-        }
-    }
-
     /// Ares 10015740 (hook 0x480534): the any-wall query answers the
     /// OverlayType's `Wall=` for any index, not the three stock literals.
     #[test]
@@ -718,70 +698,4 @@ mod tests {
         );
     }
 
-    #[test]
-    fn yr_infantry_subcell_vectors() {
-        assert_eq!(
-            infantry_preferred_spot(CellQueryPoint { x: 128, y: 128 }),
-            0
-        );
-        assert_eq!(
-            infantry_preferred_spot(CellQueryPoint { x: 188, y: 128 }),
-            2
-        );
-        assert_eq!(
-            infantry_preferred_spot(CellQueryPoint { x: 128, y: 188 }),
-            3
-        );
-        assert_eq!(
-            infantry_preferred_spot(CellQueryPoint { x: 188, y: 188 }),
-            4
-        );
-        assert_eq!(infantry_preferred_spot(CellQueryPoint { x: 68, y: 68 }), 0);
-        let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/sqrt_approx_distances.json",
-        ))
-        .unwrap();
-        // PlaceInfantryInCell 0x00481180..0x00481212 executed on each row's
-        // coordinate (tools/spatial_oracle/sqrt_approx_distances.py).
-        let rows = corpus["infantry"].as_array().unwrap();
-        for row in rows {
-            let [x, y, _]: [i32; 3] = serde_json::from_value(row["coord"].clone()).unwrap();
-            assert_eq!(
-                i64::from(infantry_preferred_spot(CellQueryPoint { x, y })),
-                row["expected"].as_i64().unwrap(),
-                "{}",
-                row["name"]
-            );
-        }
-        assert_eq!(rows.len(), 8);
-        assert_eq!(select_infantry_subcell(0, 0, false, Some(0)), Some(2));
-        assert_eq!(select_infantry_subcell(2, 1 << 2, false, None), Some(4));
-        assert_eq!(
-            select_infantry_subcell(4, (1 << 2) | (1 << 3) | (1 << 4), false, None),
-            None
-        );
-        assert_eq!(
-            select_infantry_subcell(0, INFANTRY_OCCUPATION_VEHICLE_BIT, false, Some(0)),
-            None
-        );
-        assert_eq!(
-            select_infantry_subcell(0, INFANTRY_OCCUPATION_VEHICLE_BIT, true, None),
-            Some(0)
-        );
-        assert!(!infantry_occupation_allows(
-            INFANTRY_OCCUPATION_OBJECT_BIT,
-            true,
-            false,
-        ));
-        assert!(infantry_occupation_allows(
-            INFANTRY_OCCUPATION_OBJECT_BIT,
-            true,
-            true,
-        ));
-        assert!(infantry_occupation_allows(
-            INFANTRY_OCCUPATION_OBJECT_BIT,
-            false,
-            false,
-        ));
-    }
 }

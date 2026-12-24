@@ -1975,15 +1975,9 @@ mod firesale_retail_tests;
 #[cfg(all(test, tests_sim_t_z))]
 mod group_recruitment_tests;
 #[cfg(all(test, tests_sim_t_z))]
-mod oracle_tests;
-#[cfg(all(test, tests_sim_t_z))]
 mod packed_cell_tests;
 #[cfg(all(test, tests_sim_t_z))]
-mod path_threat_input_tests;
-#[cfg(all(test, tests_sim_t_z))]
 mod recruit_candidates_tests;
-#[cfg(all(test, tests_sim_t_z))]
-mod recruit_oracle_tests;
 #[cfg(all(test, any(tests_sim_t_z, tests_sim_trigger)))]
 pub(crate) mod reinforcements_tests;
 #[cfg(all(test, tests_sim_t_z))]

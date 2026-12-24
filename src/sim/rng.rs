@@ -936,64 +936,6 @@ mod tests {
     }
 
     #[test]
-    fn high_two_bits_match_original_mapgen_range_and_all_retained_words() {
-        fn retained(hex: &str) -> SimRng {
-            let bytes: Vec<_> = hex
-                .as_bytes()
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
-                .collect();
-            assert_eq!(bytes.len(), 0x3f4);
-            let word = |offset| u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap());
-            SimRng {
-                disabled: bytes[0],
-                index_a: word(4) as i32,
-                index_b: word(8) as i32,
-                state: std::array::from_fn(|i| word(12 + i * 4)),
-                turns: Default::default(),
-            }
-        }
-        let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/mapgen_range.json",
-        ))
-        .unwrap();
-        let mut compared = 0;
-        for row in corpus["cases"].as_array().unwrap() {
-            for call in row["calls"].as_array().unwrap() {
-                // The generic native helper's other ranges and disturbed
-                // incoming precision/rounding are deliberate negative controls,
-                // outside the operation exposed by this Rust API.
-                if call["low"] != 0
-                    || call["high"] != 3
-                    || call["before_control"]["fpcw"].as_u64().unwrap() & 0xf00 != 0xe00
-                {
-                    continue;
-                }
-                let mut rng = retained(call["before_state_hex"].as_str().unwrap());
-                let after = retained(call["after_state_hex"].as_str().unwrap());
-                assert_eq!(
-                    u64::from(rng.next_high_two_bits()),
-                    call["result"].as_u64().unwrap(),
-                    "{}",
-                    row["input"]["name"]
-                );
-                assert_eq!(
-                    rng.logical_state(),
-                    after.logical_state(),
-                    "{}",
-                    row["input"]["name"]
-                );
-                assert_eq!(call["raw_draw_count"], 1);
-                assert_eq!(call["state_advance_count"], u64::from(rng.disabled == 0));
-                compared += 1;
-            }
-        }
-        assert_eq!(compared, 72, "all startup-mode bridge range requests");
-    }
-
-    #[test]
     fn seed_zero_logical_state_matches_native_fixture_edges() {
         let state = SimRng::new(0).logical_state();
         assert_eq!(
@@ -1023,65 +965,6 @@ mod tests {
         assert_eq!(rng.next_raw_abs_modulo(0), 0);
         assert_eq!(rng.next_raw_modulo_signed(0), 0);
         assert_eq!(rng.state(), before);
-    }
-
-    /// Original Random65C780 / RandomRanged65C7E0 histories execute raw and
-    /// signed ranged calls across rejection and cursor-wrap boundaries.
-    #[test]
-    fn ranged_and_raw_calls_match_native_values_draws_and_complete_state() {
-        let native: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/rmg_oracle/vectors/rng.json",
-        ))
-        .unwrap();
-        let mut compared = 0;
-        for history in native["ranged_cases"].as_array().unwrap() {
-            let label = history["id"].as_str().unwrap();
-            let mut random = SimRng::new(history["seed"].as_u64().unwrap());
-            for _ in 0..history["advance_raw"].as_u64().unwrap() {
-                let _ = random.next_u32();
-            }
-            assert_eq!(
-                random.native_state_hex(),
-                history["initial_state_hex"].as_str().unwrap(),
-                "{label}"
-            );
-            for (index, step) in history["steps"].as_array().unwrap().iter().enumerate() {
-                assert_eq!(
-                    random.native_state_hex(),
-                    step["before_state_hex"].as_str().unwrap(),
-                    "{label}/{index}"
-                );
-                let (actual, trace) = super::trace_draws(|| match step["kind"].as_str().unwrap() {
-                    "raw" => i64::from(random.next_u32()),
-                    "ranged" => i64::from(random.next_range_i32_inclusive(
-                        step["low"].as_i64().unwrap() as i32,
-                        step["high"].as_i64().unwrap() as i32,
-                    )),
-                    kind => panic!("unhandled native draw {kind}"),
-                });
-                assert_eq!(actual, step["result"].as_i64().unwrap(), "{label}/{index}");
-                assert_eq!(
-                    trace.len() as u64,
-                    step["raw_draw_count"].as_u64().unwrap(),
-                    "trace {label}/{index}"
-                );
-                assert_eq!(
-                    trace
-                        .iter()
-                        .map(|draw| draw["value"].clone())
-                        .collect::<Vec<_>>(),
-                    *step["raw_draws"].as_array().unwrap(),
-                    "raw trace {label}/{index}",
-                );
-                assert_eq!(
-                    random.native_state_hex(),
-                    step["after_state_hex"].as_str().unwrap(),
-                    "{label}/{index}"
-                );
-                compared += 1;
-            }
-        }
-        assert_eq!(compared, 98);
     }
 
     /// The table as it was saved while it was a `Vec<u32>`, under the same

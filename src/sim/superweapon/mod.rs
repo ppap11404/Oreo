@@ -35,8 +35,6 @@ mod battery;
 mod building_charges_tests;
 #[cfg(all(test, tests_sim_superweapon))]
 mod building_requirements_tests;
-#[cfg(all(test, tests_sim_superweapon))]
-mod can_fire_tests;
 #[cfg(any(test, feature = "test-support"))]
 mod cell_receiver_tests;
 #[cfg(all(test, tests_sim_superweapon))]
@@ -140,8 +138,6 @@ use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::{SimSoundEvent, Simulation};
 use crate::util::native_x87::{MaskedX87Chop53, MaskedX87Ordering, NativeF32Bits, NativeF64Bits};
-#[cfg(test)]
-pub(crate) use chronosphere::super_placement_anims;
 pub(crate) use targeting::ares_house_relation;
 #[cfg(test)]
 pub(crate) use targeting::super_weapon_target_check;

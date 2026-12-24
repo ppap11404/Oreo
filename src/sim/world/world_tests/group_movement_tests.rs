@@ -1090,7 +1090,7 @@ fn group_spread(sim: &Simulation, rules: &RuleSet, ids: &[u64]) -> Vec<(u16, u16
 /// the target.
 #[test]
 fn a_group_spread_asks_each_members_can_enter_cell_at_the_target_height() {
-    use crate::sim::movement::fresh_oracle_seam::{self, FreshCallRecord};
+    use crate::sim::movement::movement_test_hooks::{self, FreshCallRecord};
     let Some((mut sim, rules, _)) = stacking_world(32) else {
         return;
     };
@@ -1108,9 +1108,9 @@ fn a_group_spread_asks_each_members_can_enter_cell_at_the_target_height() {
         .spawn_object("MTNK", "Americans", 8, 6, 64, &rules)
         .expect("tank spawns");
 
-    fresh_oracle_seam::install(vec![7, 0], Vec::new());
+    movement_test_hooks::install(vec![7, 0], Vec::new());
     let targets = group_spread(&sim, &rules, &[west, east]);
-    let (records, unused) = fresh_oracle_seam::finish();
+    let (records, unused) = movement_test_hooks::finish();
 
     let asked = |cell, code| FreshCallRecord::CanEnter {
         cell,
@@ -1131,7 +1131,7 @@ fn a_group_spread_asks_each_members_can_enter_cell_at_the_target_height() {
 /// keeps the target.
 #[test]
 fn a_group_spread_asks_infantry_with_a_flagged_targets_deck_height() {
-    use crate::sim::movement::fresh_oracle_seam::{self, FreshCallRecord};
+    use crate::sim::movement::movement_test_hooks::{self, FreshCallRecord};
     let Some((mut sim, rules, _)) = stacking_world(32) else {
         return;
     };
@@ -1151,9 +1151,9 @@ fn a_group_spread_asks_infantry_with_a_flagged_targets_deck_height() {
         .spawn_object("E1", "Americans", 8, 6, 0, &rules)
         .expect("infantry spawns");
 
-    fresh_oracle_seam::install(vec![0; 6], Vec::new());
+    movement_test_hooks::install(vec![0; 6], Vec::new());
     let targets = group_spread(&sim, &rules, &[west, east]);
-    let (records, unused) = fresh_oracle_seam::finish();
+    let (records, unused) = movement_test_hooks::finish();
 
     assert_eq!(unused, 0, "six probes, one Can_Enter_Cell each");
     for record in &records {

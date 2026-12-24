@@ -6,7 +6,7 @@
 use super::*;
 use crate::rules::{ini_parser::IniFile, overlay_types::OverlayTypeRegistry, ruleset::RuleSet};
 use crate::sim::intern::InternedId;
-use crate::sim::movement::{fresh_oracle_seam, ground_pose};
+use crate::sim::movement::{movement_test_hooks, ground_pose};
 use crate::sim::trigger_runtime::lifecycle::shared_trigger_tag;
 use crate::sim::world::UninitContext;
 
@@ -343,7 +343,7 @@ fn restore130_still_repairs_only_existing_buildings() {
 fn foot_and_building_clearance_submit_the_same_native_nearby_arguments() {
     use crate::rules::locomotor_type::{MovementZone, SpeedType};
     use crate::sim::find_nearby_cell::NearbyFootprint;
-    use fresh_oracle_seam::FreshCallRecord;
+    use movement_test_hooks::FreshCallRecord;
     for building in [false, true] {
         let (mut sim, rules, registry, houses) = fixture();
         let old = spawn(&mut sim, &rules, houses[1], "TAGUNIT", (15, 15));
@@ -358,7 +358,7 @@ fn foot_and_building_clearance_submit_the_same_native_nearby_arguments() {
         // Supplied callee answer; expected arguments come from458CE0..458D2D
         // and4DF71A..4DF76A. FNPC reads argument 12 (literal 1 at 458CEF and
         // 4DF729) as its bridge allow flag at 0x0056DE6C.
-        fresh_oracle_seam::install_nearby_only(vec![Some((16, 15))]);
+        movement_test_hooks::install_nearby_only(vec![Some((16, 15))]);
         let placed = if building {
             sim.place_building_with_cleared_foundation(
                 created,
@@ -378,7 +378,7 @@ fn foot_and_building_clearance_submit_the_same_native_nearby_arguments() {
                 &mut FrameEffects::default(),
             )
         };
-        let (records, unused) = fresh_oracle_seam::finish();
+        let (records, unused) = movement_test_hooks::finish();
         assert_eq!(placed, Some(created));
         assert_eq!(unused, 0);
         let calls: Vec<_> = records

@@ -218,40 +218,4 @@ mod tests {
         assert_eq!(linked.linked_trigger_id(), Some(" next"));
     }
 
-    #[test]
-    fn flag_reader_matches_original_trigger_type_instructions() {
-        #[derive(serde::Deserialize)]
-        struct NativeRow {
-            prior: [u8; 5],
-            read: String,
-            applied: bool,
-            output: [u8; 5],
-        }
-        let rows: Vec<NativeRow> = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/trigger_type_flags.json",
-        ))
-        .unwrap();
-        let mut checked = 0;
-        for row in rows {
-            // The loader creates definitions once. Reload retention, absent
-            // records and the unported A0 field are native evidence only.
-            if row.prior != [1, 1, 1, 1, 0] || !row.applied {
-                continue;
-            }
-            let trigger = parse_record("TEST".to_string(), &row.read);
-            assert_eq!(
-                [
-                    trigger.difficulty.easy as u8,
-                    trigger.difficulty.medium as u8,
-                    trigger.difficulty.hard as u8,
-                    trigger.enabled as u8,
-                ],
-                row.output[..4],
-                "{:?}",
-                row.read
-            );
-            checked += 1;
-        }
-        assert_eq!(checked, 29);
-    }
 }

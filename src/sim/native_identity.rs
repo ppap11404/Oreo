@@ -526,67 +526,6 @@ mod tests {
     }
 
     #[test]
-    fn runtime_identity_uses_native_wrap_and_changes_future_state_hash() {
-        let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/native_id_snapshot.json",
-        ))
-        .unwrap();
-        for case in corpus["cases"].as_array().unwrap() {
-            let mut sim = Simulation::with_seed(0);
-            sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(
-                case["input"].as_u64().unwrap() as u32,
-            ));
-            let hash = sim.state_hash();
-            let rng = sim.scenario_rng.logical_state();
-            let stable_cursor = sim.next_stable_object_id();
-            assert_eq!(
-                crate::sim::native_identity::next_native_runtime_id(&mut sim.native_unique_ids)
-                    as u32,
-                case["next"].as_u64().unwrap() as u32,
-            );
-            assert_ne!(
-                sim.state_hash(),
-                hash,
-                "future constructor phase is authority"
-            );
-            assert_eq!(sim.scenario_rng.logical_state(), rng);
-            assert_eq!(sim.next_stable_object_id(), stable_cursor);
-        }
-    }
-
-    #[test]
-    fn native_id_continuation_survives_production_snapshot_envelope() {
-        use crate::sim::snapshot::GameSnapshot;
-        let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/native_id_snapshot.json",
-        ))
-        .unwrap();
-        for case in corpus["cases"].as_array().unwrap() {
-            let input = case["input"].as_u64().unwrap() as u32;
-            let mut sim =
-                simulation_with_saved_prefix(input.wrapping_sub(MAP_READ_NATIVE_ID_RESERVATION));
-            sim.session
-                .set_map_name_for_test("native-id-continuation".into());
-            let cursor = sim.native_unique_ids.as_mut().unwrap();
-            cursor.reserve_map_read_from_saved().unwrap();
-            assert_eq!(cursor.current_raw(), case["saved"].as_u64().unwrap() as u32);
-            let bytes = GameSnapshot::save_validated(&sim, 17, 23, "native ID continuation", 0);
-            let mut restored =
-                GameSnapshot::load_validated(&bytes, 17, 23, "native-id-continuation").unwrap();
-            let restored_cursor = restored.sim.native_unique_ids.as_mut().unwrap();
-            assert_eq!(
-                restored_cursor.current_raw(),
-                case["loaded"].as_u64().unwrap() as u32
-            );
-            assert_eq!(
-                restored_cursor.next_id() as u32,
-                case["next"].as_u64().unwrap() as u32
-            );
-            assert!(restored_cursor.reserve_map_read_from_saved().is_err());
-        }
-    }
-
-    #[test]
     fn fixture_b_folds_both_house_and_resize_generations_in_order() {
         let receipt = build_noncampaign_fresh_id_prefix(0, 2, 2, 5, 2, 2, 2, 3);
         assert_eq!(

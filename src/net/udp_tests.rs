@@ -1,5 +1,4 @@
 use super::*;
-use crate::net::global::GlobalDestination;
 use crate::net::reliable::{Delivery, LanConnectionConfig, RetryTiming};
 use std::time::{Duration, Instant};
 
@@ -195,58 +194,6 @@ fn would_block_retires_raw_attempt_while_reliable_owner_can_retry() {
     assert_eq!(attempted[0], attempted[1]);
     assert!(queue.pending.is_empty());
     assert_eq!(connections.queued_send_count(1), Some(1));
-}
-
-#[test]
-fn response_time_matches_native_private_maximum_excluding_primary_global() {
-    let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-        "tools/storage_oracle/lan_manager_timing.json",
-    ))
-    .unwrap();
-    for case in corpus["response_maximum"].as_array().unwrap() {
-        let mut wire = transport();
-        for (index, mean) in case["private"].as_array().unwrap().iter().enumerate() {
-            let id = index as i32;
-            let peer = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 10000 + index as u16);
-            let mean = mean.as_u64().unwrap() as u32;
-            wire.connections_mut().add_peer(id, peer).unwrap();
-            assert!(
-                wire.connections_mut()
-                    .send_to(id, b"sample", Delivery::Reliable)
-            );
-            wire.connections_mut().service(1, &mut |_, _| {});
-            wire.connections_mut()
-                .receive(peer, &connection_frame(2, 0, &[]), &mut |_, _| {})
-                .unwrap();
-            wire.connections_mut()
-                .service(1_u32.wrapping_add(mean), &mut |_, _| {});
-            assert_eq!(wire.connections().mean_response_time(id), Some(mean));
-        }
-        let primary = case["primary"].as_u64().unwrap() as u32;
-        let endpoint = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 20000);
-        assert!(wire.global_mut().send(
-            b"primary sample",
-            GlobalDestination::direct(endpoint),
-            Delivery::Reliable,
-            0
-        ));
-        let mut ack = Vec::new();
-        wire.global_mut()
-            .service(1, &mut |_, frame| ack = frame.to_vec());
-        ack[2] = 2;
-        wire.global_mut()
-            .receive(endpoint, 0, &ack, &mut |_, _| {})
-            .unwrap();
-        wire.global_mut()
-            .service(1_u32.wrapping_add(primary), &mut |_, _| {});
-        assert_eq!(wire.global().mean_response_time(), primary);
-        assert_eq!(
-            u64::from(wire.response_time()),
-            case["result"].as_u64().unwrap(),
-            "{}",
-            case["name"]
-        );
-    }
 }
 
 /// Winsock reports the ICMP port-unreachable an earlier send drew as

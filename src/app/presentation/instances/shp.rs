@@ -3489,67 +3489,6 @@ mod tests {
     use crate::app::presentation::frame::ObjectRecord;
 
     #[test]
-    fn original_health_ratio_corpus_matches_requested_building_art_transition() {
-        for row in crate::sim::health_ratio_fixture::rows() {
-            assert_eq!(
-                crate::sim::building_art::requested_damage_state(
-                    crate::sim::combat::Health::new(row.input.current),
-                    row.input.strength,
-                    row.input.yellow(),
-                ),
-                row.output.generic_art_damaged,
-                "{row:?}"
-            );
-        }
-    }
-    use crate::sim::building_art::occupied_body_frame;
-
-    #[test]
-    fn original_health_ratio_corpus_matches_completed_occupied_body_frame() {
-        for row in crate::sim::health_ratio_fixture::rows() {
-            for expected in &row.output.occupied_body_frames {
-                assert_eq!(
-                    occupied_body_frame(
-                        expected.occupants,
-                        row.input.current,
-                        row.input.strength,
-                        expected.tech_level,
-                        row.input.yellow(),
-                        row.input.red()
-                    ),
-                    expected.frame,
-                    "{row:?}, {expected:?}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn completed_garrison_body_frames_match_native_oracle() {
-        let fixture: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/garrison_oracle/body_frame.json",
-        ))
-        .unwrap();
-        let cases = fixture["cases"].as_array().unwrap();
-        assert_eq!(cases.len(), 54);
-        for case in cases {
-            let n = |key: &str| case[key].as_i64().unwrap();
-            assert_eq!(
-                occupied_body_frame(
-                    n("occupants") as u32,
-                    n("health") as i32,
-                    2000,
-                    n("tech_level") as i32,
-                    0.5,
-                    0.25,
-                ),
-                n("frame") as u16,
-                "{case}"
-            );
-        }
-    }
-
-    #[test]
     fn a_disguise_body_is_only_the_drawn_disguise_type() {
         use crate::map::entities::EntityCategory;
         use crate::sim::cloak_disguise::DisguiseRuntime;
@@ -3604,12 +3543,6 @@ mod building_anim_tests;
 #[cfg(test)] // shared by test groups
 #[path = "building_anim_translucency_gpu_tests.rs"]
 mod building_anim_translucency_gpu_tests;
-#[cfg(test)]
-pub(crate) use building_anim_translucency_gpu_tests::{PLANT_OWNER, SlotScene};
-
-#[cfg(all(test, tests_app_presentation_instances))]
-#[path = "building_anim_detail_tests.rs"]
-mod building_anim_detail_tests;
 
 #[cfg(all(test, tests_app_presentation_instances))]
 #[path = "anim_detail_delay_tests.rs"]

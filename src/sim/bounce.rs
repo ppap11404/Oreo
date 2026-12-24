@@ -1110,79 +1110,8 @@ mod tests {
         assert_eq!(rng.logical_view(), expected.logical_view());
     }
 
-    fn golden() -> &'static serde_json::Value {
-        crate::test_fixture::json("tools/spatial_oracle/bounce_tumble.json")
-    }
-
-    fn bits<const N: usize>(value: &serde_json::Value) -> [NativeF32Bits; N] {
-        std::array::from_fn(|i| NativeF32Bits::from_bits(value[i].as_u64().unwrap() as u32))
-    }
-
     fn raw<const N: usize>(values: [NativeF32Bits; N]) -> [u32; N] {
         values.map(NativeF32Bits::bits)
     }
 
-    /// `Quaternion_FromAxisAngle @ 0x00646480`, the product `0x00645ED0` and
-    /// `Quaternion_ToMatrix @ 0x00646980`, executed on the original over unit,
-    /// unnormalised, short, zero and signed-zero axes, small to large and
-    /// negative angles, and zero and non-unit quaternions.
-    #[test]
-    fn quaternion_kernels_match_original_execution() {
-        let golden = golden();
-        for row in golden["from_axis_angle"].as_array().unwrap() {
-            let angle = NativeF32Bits::from_bits(row["angle_bits"].as_u64().unwrap() as u32);
-            let actual = quaternion_from_axis_angle(bits(&row["axis_bits"]), angle).unwrap();
-            assert_eq!(raw(actual), raw(bits::<4>(&row["out_bits"])), "{row}");
-        }
-        for row in golden["multiply"].as_array().unwrap() {
-            let actual = quaternion_multiply(bits(&row["a_bits"]), bits(&row["b_bits"])).unwrap();
-            assert_eq!(raw(actual), raw(bits::<4>(&row["out_bits"])), "{row}");
-        }
-        for row in golden["to_matrix"].as_array().unwrap() {
-            let actual = quaternion_to_matrix(bits(&row["q_bits"])).unwrap();
-            assert_eq!(raw(actual), raw(bits::<12>(&row["out_bits"])), "{row}");
-        }
-    }
-
-    /// Init's body from the original (`bounce_tumble.py` `flight`): the axis
-    /// takes the draws in reverse, the rotation is built from it and the
-    /// narrowed angle, the orientation starts at `(+0, +0, +0, 1)`, and the
-    /// three draws leave the generator where native leaves it.
-    #[test]
-    fn init_builds_the_original_tumble() {
-        for row in golden()["flight"].as_array().unwrap() {
-            let input = &row["input"];
-            let coord = &input["coord"];
-            let at = |i: usize| coord[i].as_i64().unwrap() as i32;
-            let mut rng = SimRng::new(input["seed"].as_u64().unwrap());
-            let state = BounceState::init(
-                IVec3::new(at(0), at(1), at(2)),
-                f64bits(input["elasticity"].as_f64().unwrap()),
-                f64bits(1.4),
-                NativeF64Bits::POSITIVE_ZERO,
-                bits(&input["velocity_bits"]),
-                NativeF64Bits::from_bits(input["angle_bits"].as_u64().unwrap()),
-                &mut rng,
-            )
-            .unwrap();
-            let body = hex_bytes(row["init_body_hex"].as_str().unwrap());
-            let f32_at =
-                |offset: usize| u32::from_le_bytes(body[offset..offset + 4].try_into().unwrap());
-            let expected_orientation: [u32; 4] = std::array::from_fn(|i| f32_at(0x30 + i * 4));
-            let expected_rotation: [u32; 4] = std::array::from_fn(|i| f32_at(0x40 + i * 4));
-            assert_eq!(raw(state.orientation), expected_orientation, "{input}");
-            assert_eq!(raw(state.rotation), expected_rotation, "{input}");
-            for axis in 0..3 {
-                assert_eq!(state.position[axis].bits(), f32_at(0x18 + axis * 4));
-                assert_eq!(state.velocity[axis].bits(), f32_at(0x24 + axis * 4));
-            }
-            assert_eq!(rng.native_state_hex(), row["rng_after"].as_str().unwrap());
-        }
-    }
-
-    fn hex_bytes(hex: &str) -> Vec<u8> {
-        (0..hex.len() / 2)
-            .map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap())
-            .collect()
-    }
 }

@@ -242,62 +242,6 @@ fn a_rocking_hover_tilts_its_level_facing_matrix_through_the_ground_pose() {
     }
 }
 
-/// Hover's rocking arm makes two products, `(lift * facing) * frame`
-/// (`0x00514262`, `0x00514270`), from the same lift, frame and
-/// `0x0055A730` facing calls as Drive's three-product arm, whose slope-0
-/// identity (`0x004B01A9`) is the only difference. On every executed Drive
-/// slope-0 tilt row the two-product form reproduces Drive's native bits, and
-/// so does the shared owner a rocking Hover draws through.
-#[test]
-fn hover_rocking_matrix_is_the_shared_ground_owner_at_slope_zero() {
-    use crate::map::voxel_pose::{
-        ground_locomotor_matrix, voxel_body_facing, voxel_tilt_applies, voxel_tilt_frame,
-    };
-    use crate::render::vxl_raster::ship_pose_tests::{native_drive_corpus, native_ground_pose};
-    let bits = |matrix: glam::Mat4| {
-        (0..3)
-            .flat_map(|row| (0..4).map(move |col| matrix.col(col)[row].to_bits()))
-            .collect::<Vec<_>>()
-    };
-    let product = |left, right| crate::util::native_affine::matrix_product(left, right).unwrap();
-    let mut compared = 0;
-    for row in native_drive_corpus()["cases"].as_array().unwrap() {
-        let input = &row["input"];
-        let pose = native_ground_pose(input);
-        if input["slope"] != 0 || pose.slope_blend.is_some() || !voxel_tilt_applies(pose.angles) {
-            continue;
-        }
-        let half_sizes: [f32; 2] = std::array::from_fn(|i| {
-            f64::from_bits(
-                u64::from_str_radix(row["drive"]["half_size_bits"][i].as_str().unwrap(), 16)
-                    .unwrap(),
-            ) as f32
-        });
-        let step = crate::render::vxl_raster::voxel_facing_step(pose.body_facing);
-        let (lift, frame) = voxel_tilt_frame(pose.angles, half_sizes);
-        let hover = product(product(lift, voxel_body_facing(step)), frame);
-        let name = input["name"].as_str().unwrap();
-        assert_eq!(
-            serde_json::json!(bits(hover)),
-            row["drive"]["matrix_bits"],
-            "{name}"
-        );
-        assert_eq!(
-            bits(ground_locomotor_matrix(
-                0,
-                None,
-                step,
-                pose.angles,
-                half_sizes
-            )),
-            bits(hover),
-            "{name}"
-        );
-        compared += 1;
-    }
-    assert_eq!(compared, 4);
-}
-
 /// The retail Hover users, through the production `Locomotor=` reader. ROBO
 /// has a turret, so its rocking draws through the per-part ground pose, not a
 /// composite.

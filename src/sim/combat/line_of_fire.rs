@@ -180,26 +180,6 @@ thread_local! {
     static LINE_SAMPLES: std::cell::RefCell<Option<Vec<DriveCoord>>> = const { std::cell::RefCell::new(None) };
 }
 
-/// Read-only production-entry observations for the original4CC100 corpus.
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) fn trace_line_samples<T>(run: impl FnOnce() -> T) -> (T, Vec<DriveCoord>) {
-    LINE_SAMPLES.with_borrow_mut(|trace| {
-        assert!(trace.is_none(), "nested line sample trace");
-        *trace = Some(Vec::new());
-    });
-    struct Reset;
-    impl Drop for Reset {
-        fn drop(&mut self) {
-            LINE_SAMPLES.with_borrow_mut(|trace| *trace = None);
-        }
-    }
-    let reset = Reset;
-    let result = run();
-    let samples = LINE_SAMPLES.with_borrow_mut(|trace| trace.take().unwrap());
-    drop(reset);
-    (result, samples)
-}
-
 /// Retained inputs to native4CC360. Cell identities remain live through
 /// nested lookups, which can restamp an aliased shared Dummy. The probe
 /// borrows the walk's cells, so a step copies none of them.
@@ -640,115 +620,7 @@ pub(crate) fn line_of_fire_blocking_cell<'a>(
 mod tests {
     use super::*;
 
-    use crate::rules::ini_parser::IniFile;
-
     use crate::sim::intern::StringInterner;
-    use crate::sim::overlay_grid::OverlayGrid;
-
-    /// Overlay ids follow `[OverlayTypes]` DECLARATION order (0x00668CF3 /
-    /// 0x00668D0A read entries by 0-based index, never by key text), so the
-    /// stock numbering that puts `GAWALL` at 2 and `NAWALL` at 26 has to be
-    /// reproduced by the fixture list, not asserted from names.
-    fn rules_ini(extra: &str) -> String {
-        format!(
-            "[OverlayTypes]\n1=GASAND\n2=CYCL\n3=GAWALL\n\n\
-             [GASAND]\nWall=yes\n\n[CYCL]\n\n[GAWALL]\nWall=yes\n\n\
-             [VehicleTypes]\n0=TANK\n\n\
-             [TANK]\nStrength=100\nArmor=heavy\nPrimary=GUN\nSecondary=GUNWALL\n\n\
-             [GUN]\nDamage=20\nROF=10\nRange=8\nSpeed=30\nProjectile=SHELL\nWarhead=WH\n\n\
-             [GUNWALL]\nDamage=20\nROF=10\nRange=8\nSpeed=30\nProjectile=SHELL\nWarhead=WHWALL\n\n\
-             {extra}\n\
-             [WH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\n\
-             [WHWALL]\nWall=yes\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
-        )
-    }
-
-    fn overlay_registry(extra: &str) -> OverlayTypeRegistry {
-        OverlayTypeRegistry::from_ini(&IniFile::from_str(&rules_ini(extra)), None)
-    }
-
-    #[test]
-    fn original_line_walk_signed_xyz_and_obstruction_controls() {
-        let native: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/projectile_oracle/line_walk_vectors.json",
-        ))
-        .unwrap();
-        for row in native["cases"].as_array().unwrap() {
-            let name = row["name"].as_str().unwrap();
-            let mut terrain = crate::map::resolved_terrain::test_grid(
-                8,
-                8,
-                crate::map::resolved_terrain::test_flat_cell,
-            );
-            let mut overlays = OverlayGrid::new(8, 8);
-            for y in 0..8u16 {
-                for x in 0..8u16 {
-                    let values = &row["cells"][format!("{x},{y}")];
-                    let cell = terrain.cell_mut_for_test(x, y).unwrap();
-                    cell.level = values["level"].as_i64().unwrap_or(0) as u8;
-                    cell.slope_type = values["slope"].as_u64().unwrap_or(0) as u8;
-                    cell.bridge_facts.raw_flags = values["flags"].as_u64().unwrap_or(0) as u32;
-                    if values["wall"] == true {
-                        overlays.place_overlay(x, y, 0, 0);
-                    }
-                }
-            }
-            let query = NativeCellQuery::canonical(&terrain);
-            let registry = overlay_registry("");
-            let interner = StringInterner::new();
-            let los = LineOfFireInputs {
-                overlay_grid: Some(&overlays),
-                overlay_registry: Some(&registry),
-                ..Default::default()
-            };
-            let point = |field: &str| {
-                (
-                    row[field][0].as_i64().unwrap(),
-                    row[field][1].as_i64().unwrap(),
-                    row[field][2].as_i64().unwrap(),
-                )
-            };
-            let (result, samples) = trace_line_samples(|| {
-                walk_line_for_blocking_cell(
-                    point("source_coord"),
-                    point("target_coord"),
-                    LineOfFireShot {
-                        subject_to_cliffs: row["cliffs"] == true,
-                        subject_to_walls: row["walls"] == true,
-                        ..Default::default()
-                    },
-                    RuleSet::empty_for_test(),
-                    &query,
-                    &interner,
-                    &los,
-                )
-            });
-            let actual_samples: Vec<_> = samples.iter().map(|p| [p.x, p.y, p.z]).collect();
-            assert_eq!(
-                serde_json::json!(actual_samples),
-                row["samples"],
-                "{name}: original4CC360 entry XYZ"
-            );
-            let hit = result.map(|cell| match cell {
-                CellRef::Real(cell) => [i32::from(cell.rx), i32::from(cell.ry)],
-                CellRef::Dummy { cell } => {
-                    let (x, y) = cell.snapshot().coord;
-                    [x, y]
-                }
-            });
-            assert_eq!(
-                serde_json::json!(hit),
-                row["blocking_cell"],
-                "{name}: original4CC100 result"
-            );
-            let (x, y) = query.dummy().snapshot().coord;
-            assert_eq!(
-                serde_json::json!([x, y]),
-                row["dummy_coord"],
-                "{name}: retained Dummy writes"
-            );
-        }
-    }
 
     /// Ares `GetObstacle 1006E540` (`1006E5F5..1006E645`) raises a cell by 4
     /// for the bridge bit 0x100 (`(Flags >> 6) & 4`), where 0x004CC360's

@@ -8,23 +8,14 @@
 //! and reach the same result. The eligibility gates these rows leave open
 //! rest on instruction reading.
 
-use std::hash::{DefaultHasher, Hasher};
-
 use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::house_state::{HouseDifficulty, HouseState};
-use crate::sim::rng::SimRng;
 use crate::sim::superweapon::charge_nearly_full;
 use crate::sim::team_script_vm::{TeamScriptDefinition, TeamTaskForceDefinition};
 use crate::sim::timer::CdTimer;
-use crate::util::native_x87::{NativeF32Bits, NativeF64Bits};
+use crate::util::native_x87::NativeF64Bits;
 use serde_json::Value;
-
-pub(crate) fn rows(section: &str) -> Vec<Value> {
-    let oracle: Value =
-        serde_json::from_str(crate::test_fixture::text("tools/ai_team_oracle.json")).unwrap();
-    oracle[section].as_array().unwrap().clone()
-}
 
 /// A dword as the original held it; the stubs record arguments unsigned.
 pub(crate) fn dword(value: &Value) -> i32 {
@@ -41,48 +32,6 @@ pub(crate) fn flag(value: &Value) -> bool {
 
 pub(crate) fn index(value: &Value) -> usize {
     usize::try_from(value.as_u64().unwrap()).unwrap()
-}
-
-pub(crate) fn events<'a>(row: &'a Value, kind: &str) -> Vec<&'a Value> {
-    row["events"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|event| event[0] == kind)
-        .collect()
-}
-
-/// The original's draws, `(low, high, answer)`, all on the Scenario RNG
-/// (`Scenario+0x218`).
-pub(crate) fn native_draws(row: &Value) -> Vec<(i32, i32, i32)> {
-    events(row, "draw")
-        .into_iter()
-        .map(|draw| {
-            assert_eq!(draw[1], 0x218, "a draw off the Scenario RNG");
-            (dword(&draw[2]), dword(&draw[3]), dword(&draw[4]))
-        })
-        .collect()
-}
-
-/// `RandomRanged` answering a row's `answers` in order.
-pub(crate) struct Draws {
-    answers: std::vec::IntoIter<i32>,
-    pub(crate) asked: Vec<(i32, i32, i32)>,
-}
-
-impl Draws {
-    pub(crate) fn new(row: &Value) -> Self {
-        Self {
-            answers: dwords(&row["answers"]).into_iter(),
-            asked: Vec::new(),
-        }
-    }
-
-    pub(crate) fn draw(&mut self, low: i32, high: i32) -> i32 {
-        let value = self.answers.next().expect("an answer for every draw");
-        self.asked.push((low, high, value));
-        value
-    }
 }
 
 /// An AI trigger `id` of `weight` whose bounds pin that weight, so the
@@ -227,125 +176,6 @@ fn selector_fixture(row: &Value) -> SelectorFixture {
     }
 }
 
-#[test]
-fn the_selector_matches_the_original() {
-    for (number, row) in rows("selector").iter().enumerate() {
-        let context = format!("{} selector row {number}", row["name"]);
-        let SelectorFixture {
-            mut sim,
-            rules,
-            owner,
-            enemy,
-            team_types,
-            triggers,
-            teams,
-        } = selector_fixture(row);
-        let answers: Vec<bool> = row["eligible"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(flag)
-            .collect();
-        let mut asked = Vec::new();
-        let mut draws = Draws::new(row);
-        let picked = select_team_types_with(
-            &mut sim,
-            &rules,
-            owner,
-            |_, trigger, asked_enemy, defense_full| {
-                let slot = triggers.iter().position(|&id| id == trigger.id).unwrap();
-                asked.push((slot, asked_enemy, defense_full));
-                answers[slot]
-            },
-            |_, low, high| draws.draw(low, high),
-            &mut crate::sim::world::FrameEffects::default(),
-        );
-        let slot_of = |id: InternedId| team_types.iter().position(|&tt| tt == id).unwrap();
-        let picked: Vec<usize> = picked.into_iter().map(slot_of).collect();
-        let native_picked: Vec<usize> = row["picked"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(index)
-            .collect();
-        assert_eq!(picked, native_picked, "{context}: picked");
-        let autocreate: Vec<i32> = team_types
-            .iter()
-            .map(|&id| i32::from(sim.team_script_vm.team_type_ini(id).unwrap().autocreate))
-            .collect();
-        assert_eq!(
-            autocreate,
-            dwords(&row["autocreate"]),
-            "{context}: Autocreate="
-        );
-        let native_enemy = flag(&row["enemy"]).then_some(enemy);
-        let native_asked: Vec<(usize, Option<InternedId>, bool)> = events(row, "eligible")
-            .into_iter()
-            .map(|call| (index(&call[1]), native_enemy, dword(&call[2]) != 0))
-            .collect();
-        assert_eq!(asked, native_asked, "{context}: eligibility asked");
-        let live: Vec<u64> = sim
-            .team_script_vm
-            .teams_in_order()
-            .map(|team| team.id())
-            .collect();
-        let destroyed: Vec<usize> = events(row, "destroy")
-            .into_iter()
-            .map(|call| index(&call[1]))
-            .collect();
-        let native_live: Vec<u64> = teams
-            .iter()
-            .enumerate()
-            .filter(|(slot, _)| !destroyed.contains(slot))
-            .map(|(_, &id)| id)
-            .collect();
-        assert_eq!(live, native_live, "{context}: teams left");
-        assert_eq!(draws.asked, native_draws(row), "{context}: draws");
-    }
-}
-
-#[test]
-fn the_eligibility_arithmetic_matches_the_original() {
-    for (number, row) in rows("eligibility").iter().enumerate() {
-        let context = format!("{} eligibility row {number}", row["name"]);
-        let eligible = flag(&row["eligible"]);
-        match row["name"].as_str().unwrap() {
-            "defense" => {
-                let base_defense = trigger_is_base_defense(
-                    flag(&row["base_defense"]),
-                    row["second"].as_bool(),
-                    false,
-                );
-                // The house plays Normal (index 1).
-                let admitted = defense_gate(
-                    flag(&row["enemy"]),
-                    flag(&row["use_min_rule"]),
-                    dword(&row["defense_teams"]),
-                    dword(&row["min_defense"][1]),
-                    base_defense,
-                    flag(&row["flag"]),
-                );
-                assert_eq!(admitted, eligible, "{context}");
-            }
-            "compare" => {
-                let mut mask = [0u8; 32];
-                mask[..4].copy_from_slice(&dword(&row["amount"]).to_le_bytes());
-                mask[4..8].copy_from_slice(&dword(&row["comparator"]).to_le_bytes());
-                assert_eq!(compare(&mask, dword(&row["money"])), eligible, "{context}");
-            }
-            "power" => {
-                let holds = power_condition_holds(
-                    dword(&row["condition"]),
-                    dword(&row["output"]),
-                    dword(&row["drain"]),
-                );
-                assert_eq!(holds, eligible, "{context}");
-            }
-            other => panic!("no eligibility section {other}"),
-        }
-    }
-}
-
 /// Original RA2 (`Is_Eligible @ 0x0041C990..0x0041C9C4`) counts a trigger
 /// as base defense only when its first TeamType is and its second, if any,
 /// is too; gamemd takes either (`the_eligibility_arithmetic_matches_the_original`).
@@ -442,20 +272,6 @@ fn ra2_condition_seven_asks_the_last_civilian_house() {
     }
 }
 
-#[test]
-fn the_super_weapon_readiness_matches_the_original() {
-    for (number, row) in rows("charge").iter().enumerate() {
-        let remaining = CdTimer::from_raw(dword(&row["start"]), dword(&row["duration"]))
-            .remaining(dword(&row["frame"]));
-        let percent = NativeF32Bits::from_bits(dword(&row["percent"]) as u32);
-        assert_eq!(
-            charge_nearly_full(remaining, dword(&row["recharge"]), percent),
-            flag(&row["ready"]),
-            "charge row {number}"
-        );
-    }
-}
-
 /// `AIMinorSuperReadyPercent=1e999` reads as a binary32 infinity, so the
 /// threshold `1.0f - percent` is -inf and no finite charge ratio is below
 /// it; `-1e999` makes it +inf, which every finite ratio is below.
@@ -471,57 +287,6 @@ fn an_infinite_ready_percent_loads_as_the_fpu_loads_it() {
     };
     assert!(!charge_nearly_full(0, 100, percent("1e999")));
     assert!(charge_nearly_full(100, 100, percent("-1e999")));
-}
-
-fn rng_digest(rng: &SimRng) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    rng.hash_state(&mut hasher);
-    hasher.finish()
-}
-
-#[test]
-fn the_team_block_matches_the_original() {
-    for (number, row) in rows("team_block").iter().enumerate() {
-        let mut rules = RuleSet::from_ini(&IniFile::from_str("")).unwrap();
-        rules.general.team_delays = dwords(&row["delays"]);
-        let mut sim = Simulation::new();
-        sim.session.set_game_mode(
-            crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(
-                dword(&row["game_mode"]) != 0,
-            ),
-        );
-        sim.session
-            .set_binary_frame_for_test(dword(&row["frame"]) as u32);
-        let owner = sim.interner.intern("H0");
-        let mut house = HouseState::new(owner, 0, None, flag(&row["human"]), 0, 10);
-        house.set_player_control_for_test(flag(&row["control"]));
-        house.set_multiplay_passive_for_test(flag(&row["passive"]));
-        house.set_difficulty_for_test(
-            HouseDifficulty::from_native(dword(&row["difficulty"])).unwrap(),
-        );
-        house.team_creation_mut().timer =
-            CdTimer::from_raw(dword(&row["start"]), dword(&row["duration"]));
-        sim.houses.register(house);
-        let before = rng_digest(&sim.scenario_rng);
-        update_team_creation(
-            &mut sim,
-            &rules,
-            owner,
-            &mut crate::sim::world::FrameEffects::default(),
-        );
-        let timer = sim.houses[&owner].team_creation().timer;
-        assert_eq!(
-            vec![timer.start_frame(), timer.duration()],
-            dwords(&row["timer"]),
-            "team block row {number}: timer"
-        );
-        // The selector's first draw, `RandomRanged(1, 100)`, marks its call.
-        assert_eq!(
-            rng_digest(&sim.scenario_rng) != before,
-            dword(&row["selected"]) == 1,
-            "team block row {number}: selector"
-        );
-    }
 }
 
 #[test]

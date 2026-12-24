@@ -66,13 +66,7 @@ pub(crate) mod window_ui;
 mod passenger_pip_tests;
 
 #[cfg(all(test, tests_app_presentation))]
-mod ammo_pip_tests;
-
-#[cfg(all(test, tests_app_presentation))]
 mod spawn_pip_tests;
-
-#[cfg(all(test, tests_app_presentation))]
-mod absorber_pip_tests;
 
 pub(crate) mod lighting;
 

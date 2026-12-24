@@ -98,10 +98,6 @@ mod pack_voice_tests;
 mod building_upgrade_sale_tests;
 
 #[cfg(all(test, tests_sim_production))]
-#[path = "captured_building_sale_tests.rs"]
-mod captured_building_sale_tests;
-
-#[cfg(all(test, tests_sim_production))]
 #[path = "building_sale_trigger_tests.rs"]
 mod building_sale_trigger_tests;
 

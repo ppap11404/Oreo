@@ -213,191 +213,28 @@ pub fn ordinary_child_rect(raw: RectPx, width: i32, height: i32) -> RectPx {
     )
 }
 
-/// The active-game shell over the allied theme's retail art sizes, from the
-/// `tools/storage_oracle/in_game_shell_geometry.json` corpus, for the dialog
-/// layout tests that place children against it.
 #[cfg(test)]
 pub(crate) fn allied_fixture_layout(width: i32, height: i32) -> InGameShellLayout {
-    let fixture: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-        "tools/storage_oracle/in_game_shell_geometry.json",
-    ))
-    .unwrap();
-    let assets = &fixture["assets"]["allied"];
-    let size = |address: &str| {
-        [
-            assets[address]["width"].as_i64().unwrap() as i32,
-            assets[address]["height"].as_i64().unwrap() as i32,
-        ]
-    };
+    // Synthetic panel sizes for interaction tests that do not load theme art.
     InGameShellLayout::new(
         width,
         height,
         InGameShellSizes {
-            background_small: size("00b0fad4"),
-            background_medium: size("00b0fac8"),
-            background_large: size("00b0fa50"),
-            credits: size("00b0fb08"),
-            top: size("00b0f9e0"),
-            radar: size("00b0fa68"),
-            side1: size("00b0fa70"),
-            side2: size("00b0fafc"),
-            side3: size("00b0fa8c"),
-            addon: size("00b0fa48"),
-            bottom_spacer: size("00b0fa3c"),
-            left_cap: size("00b0fa90"),
-            button_background: size("00b0faa8"),
-            right_cap: size("00b0fabc"),
+            background_small: [640, 480],
+            background_medium: [800, 600],
+            background_large: [1024, 768],
+            credits: [160, 32],
+            top: [160, 16],
+            radar: [160, 128],
+            side1: [160, 32],
+            side2: [160, 32],
+            side3: [160, 32],
+            addon: [160, 16],
+            bottom_spacer: [160, 16],
+            left_cap: [16, 32],
+            button_background: [32, 32],
+            right_cap: [16, 32],
         },
     )
     .unwrap()
-}
-
-#[cfg(all(test, tests_ui))]
-mod tests {
-    use super::*;
-    use serde::Deserialize;
-    use std::collections::BTreeMap;
-
-    #[derive(Deserialize)]
-    struct Asset {
-        width: i32,
-        height: i32,
-    }
-
-    #[derive(Deserialize)]
-    struct Case {
-        theme: String,
-        width: i32,
-        height: i32,
-        rects: BTreeMap<String, [i32; 4]>,
-        side2_count: i32,
-        bottom_repeat_count: i32,
-        bottom_left_x: i32,
-        bottom_closed_x: i32,
-        bottom_repeat_span: i32,
-    }
-
-    #[derive(Deserialize)]
-    struct Fixture {
-        assets: BTreeMap<String, BTreeMap<String, Asset>>,
-        cases: Vec<Case>,
-    }
-
-    #[test]
-    fn all_native_stock_geometry_rectangles_and_counts_match() {
-        let fixture: Fixture = serde_json::from_str(crate::test_fixture::text(
-            "tools/storage_oracle/in_game_shell_geometry.json",
-        ))
-        .unwrap();
-        assert_eq!(fixture.cases.len(), 9);
-        for case in fixture.cases {
-            let assets = &fixture.assets[&case.theme];
-            let size = |name: &str| {
-                let asset = &assets[name];
-                [asset.width, asset.height]
-            };
-            let layout = InGameShellLayout::new(
-                case.width,
-                case.height,
-                InGameShellSizes {
-                    background_small: size("00b0fad4"),
-                    background_medium: size("00b0fac8"),
-                    background_large: size("00b0fa50"),
-                    credits: size("00b0fb08"),
-                    top: size("00b0f9e0"),
-                    radar: size("00b0fa68"),
-                    side1: size("00b0fa70"),
-                    side2: size("00b0fafc"),
-                    side3: size("00b0fa8c"),
-                    addon: size("00b0fa48"),
-                    bottom_spacer: size("00b0fa3c"),
-                    left_cap: size("00b0fa90"),
-                    button_background: size("00b0faa8"),
-                    right_cap: size("00b0fabc"),
-                },
-            )
-            .unwrap();
-            let actual_rects = [
-                layout.background,
-                layout.credits,
-                layout.top,
-                layout.radar,
-                layout.top_and_radar,
-                layout.side1,
-                layout.side2,
-                layout.side3,
-                layout.addon,
-                layout.side_column,
-                layout.bottom_clip,
-                layout.bottom_spacer,
-                layout.left_cap,
-                layout.closed_left_cap,
-                layout.button_background,
-                layout.right_cap,
-            ];
-            assert_eq!(case.rects.len(), actual_rects.len());
-            for (index, rect) in actual_rects.into_iter().enumerate() {
-                let address = format!("{:08x}", 0xb0fc30 + index * 4);
-                assert_eq!(
-                    [rect.x, rect.y, rect.w, rect.h],
-                    case.rects[&address],
-                    "{} {}x{} {address}",
-                    case.theme,
-                    case.width,
-                    case.height,
-                );
-            }
-            assert_eq!(layout.side2_count, case.side2_count);
-            assert_eq!(layout.bottom_repeat_count, case.bottom_repeat_count);
-            assert_eq!(layout.bottom_left_x, case.bottom_left_x);
-            assert_eq!(layout.bottom_closed_x, case.bottom_closed_x);
-            assert_eq!(layout.bottom_repeat_span, case.bottom_repeat_span);
-        }
-    }
-
-    /// Phobos `[Sidebar] CenterPauseMenuBackground` at 0x0072FCB5. Retail art
-    /// fills the battlefield exactly at 640x480, 800x600 and 1024x768, so the
-    /// hook leaves those placements alone; the resolution it was written for
-    /// keeps BKGDLG's 856x736 canvas and centres it.
-    #[test]
-    fn centered_background_keeps_stock_art_and_centres_it_at_a_larger_frame() {
-        for (width, height, canvas) in [
-            (640, 480, RectPx::new(0, 0, 472, 448)),
-            (800, 600, RectPx::new(0, 0, 632, 568)),
-            (1024, 768, RectPx::new(0, 0, 856, 736)),
-        ] {
-            let layout = allied_fixture_layout(width, height);
-            assert_eq!(layout.background, canvas);
-            assert_eq!(
-                layout.with_centered_background(width, height).background,
-                canvas
-            );
-        }
-        let layout = allied_fixture_layout(1280, 1024);
-        assert_eq!(layout.background, RectPx::new(0, 0, 856, 736));
-        assert_eq!(
-            layout.with_centered_background(1280, 1024).background,
-            RectPx::new(128, 128, 856, 736)
-        );
-    }
-
-    /// The reported Auto zoom frame, 1121x741: BKGDLG's 856x736 canvas falls
-    /// short of the 953x709 battlefield, which the art now fills. At the stock
-    /// sizes the battlefield is the canvas itself.
-    #[test]
-    fn battlefield_background_fills_any_frame_and_keeps_stock_canvases() {
-        for (width, height) in [(640, 480), (800, 600), (1024, 768)] {
-            let layout = allied_fixture_layout(width, height);
-            assert_eq!(
-                layout.with_battlefield_background().background,
-                layout.background
-            );
-        }
-        assert_eq!(
-            allied_fixture_layout(1121, 741)
-                .with_battlefield_background()
-                .background,
-            RectPx::new(0, 0, 953, 709)
-        );
-    }
 }

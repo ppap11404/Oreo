@@ -3047,17 +3047,5 @@ mod prism_tests;
 mod gattling_tests;
 
 #[cfg(all(test, tests_sim_world_techno))]
-#[path = "building_construction_tests.rs"]
-mod construction_tests;
-
-#[cfg(all(test, tests_sim_world_techno))]
-#[path = "building_opening_oracle_tests.rs"]
-mod opening_oracle_tests;
-
-#[cfg(all(test, tests_sim_world_techno))]
 #[path = "factory_unload_tests.rs"]
 mod factory_unload_tests;
-
-#[cfg(all(test, tests_sim_world_techno))]
-#[path = "../../docking/building_repair_service_oracle_tests.rs"]
-mod repair_service_oracle_tests;

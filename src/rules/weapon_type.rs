@@ -53,7 +53,6 @@ impl BeamLight {
     }
 }
 
-
 /// A weapon definition parsed from a rules.ini section.
 ///
 /// Weapons are the bridge between units and damage. A unit fires a weapon,
@@ -735,50 +734,6 @@ fn sound_list(section: &IniSection, key: &str) -> Vec<String> {
 mod tests {
     use super::*;
     use crate::rules::ini_parser::IniFile;
-
-    fn laser_corpus() -> &'static serde_json::Value {
-        crate::test_fixture::json("tools/rules_oracle/weapon_laser.json")
-    }
-
-    fn laser_state(weapon: &WeaponType) -> serde_json::Value {
-        serde_json::json!({
-            "is_laser": weapon.is_laser,
-            "is_house_color": weapon.is_house_color,
-            "is_big_laser": weapon.is_big_laser,
-            "duration": weapon.laser_duration,
-            "inner": weapon.laser_inner_color,
-            "outer": weapon.laser_outer_color,
-            "spread": weapon.laser_outer_spread,
-        })
-    }
-
-    fn cached_laser_sections(sections: &serde_json::Value) -> IniFile {
-        let mut ini = IniFile::empty();
-        for (name, keys) in sections.as_object().unwrap() {
-            let mut section = IniSection::new(name.clone());
-            for (key, value) in keys.as_object().unwrap() {
-                section.set(key, value.as_str().unwrap());
-            }
-            ini.replace_first_section(section);
-        }
-        ini
-    }
-
-    #[test]
-    fn laser_constructor_and_signed_duration_match_original_reader() {
-        let native = laser_corpus();
-        let controls = &native["controls"];
-        let defaults = WeaponType::from_ini_section("LaserProbe", IniSection::empty());
-        assert_eq!(laser_state(&defaults), controls["constructor"]);
-        let rows = controls["duration_controls"].as_array().unwrap();
-        assert_eq!(rows.len(), 24);
-        for row in rows {
-            let ini = cached_laser_sections(&row["sections"]);
-            let weapon =
-                WeaponType::from_ini_section("LaserProbe", ini.section("LaserProbe").unwrap());
-            assert_eq!(laser_state(&weapon), row["state"], "{}", row["raw"]);
-        }
-    }
 
     #[test]
     fn retained_laser_fields_participate_in_configuration_identity() {

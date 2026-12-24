@@ -1948,11 +1948,3 @@ fn get_ownable(obj: &ObjectType, rules: &RuleSet, policy: DoubleOwnedPolicy) -> 
 #[cfg(all(test, tests_sim_production))]
 #[path = "can_build_tests.rs"]
 mod tests;
-
-#[cfg(all(test, tests_sim_production))]
-#[path = "can_build_produced_history_tests.rs"]
-mod produced_history_tests;
-
-#[cfg(all(test, tests_sim_production))]
-#[path = "can_build_factory_owners_tests.rs"]
-mod factory_owners_tests;

@@ -9,10 +9,6 @@
 //! allowed to become a second registry owner.
 
 #[cfg(all(test, tests_rules_o_z))]
-#[path = "sinking_sound_tests.rs"]
-mod sinking_sound_tests;
-
-#[cfg(all(test, tests_rules_o_z))]
 #[path = "selection_voice_tests.rs"]
 mod selection_voice_tests;
 

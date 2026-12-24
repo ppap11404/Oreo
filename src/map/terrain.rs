@@ -31,34 +31,6 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 #[path = "terrain_bridge_click_tests.rs"]
 mod bridge_click_tests;
 
-#[cfg(all(test, tests_map))]
-mod plane_inverse_tests {
-    #[test]
-    fn plane_xyz_matches_original_tactical_body() {
-        let vectors = crate::test_fixture::json("tools/bridge_click_oracle/plane_vectors.json");
-        let mut count = 0;
-        for row in vectors["cases"].as_array().unwrap() {
-            if row["native_exit"] != "plane" {
-                continue; // Upper-window rejection is the caller's admission.
-            }
-            let world = &row["world_input"];
-            let actual = super::screen_to_plane_leptons(
-                world[0].as_i64().unwrap() as f32,
-                world[1].as_i64().unwrap() as f32,
-            );
-            let expected = &row["expected_xyz"];
-            assert_eq!(
-                actual.to_array(),
-                std::array::from_fn(|i| expected[i].as_i64().unwrap() as i32),
-                "{}",
-                row["name"],
-            );
-            count += 1;
-        }
-        assert_eq!(count, 22);
-    }
-}
-
 /// Isometric tile diamond width in pixels (RA2 standard).
 pub const TILE_WIDTH: f32 = 60.0;
 

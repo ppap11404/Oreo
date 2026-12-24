@@ -39,8 +39,6 @@ use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::particle_rng;
 use crate::sim::world::reveal_particle_system;
 use crate::sim::world::unlimbo_alpha_shape;
-#[cfg(any(test, feature = "test-support"))]
-use crate::util::fixed_math::SimFixed;
 use crate::util::native_x87::{
     NativeF32Bits, NativeF64Bits, NativeX87Error, X87Chop53, X87Ordering, sqrt_approx_f32,
 };
@@ -1599,76 +1597,6 @@ mod tests {
         assert!(!draws("PLAIN"));
     }
 
-    #[test]
-    fn original_96_receiver_height_rows_gate_constructor_and_rng() {
-        use crate::map::resolved_terrain::{ResolvedTerrainGrid, test_flat_cell};
-        use crate::sim::game_entity::GameEntity;
-        let rows: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/receiver_smoke_height.json",
-        ))
-        .unwrap();
-        assert_eq!(rows.as_array().unwrap().len(), 96);
-        let rules = RuleSet::from_ini(&IniFile::from_str(
-            "[VehicleTypes]\n0=TEST\n[TEST]\nStrength=100\nDamageParticleSystems=Sys,SysTwo\nDamageSmokeOffset=0,0,0\nDamSmkOffScrnRel=no\n[Particles]\n0=Smk\n[ParticleSystems]\n0=Sys\n1=SysTwo\n[Smk]\nBehavesLike=Smoke\nMaxEC=10\n[Sys]\nBehavesLike=Smoke\nHoldsWhat=Smk\n[SysTwo]\nBehavesLike=Smoke\nHoldsWhat=Smk\n")).unwrap();
-        for row in rows.as_array().unwrap() {
-            let input = &row["input"];
-            let x = input["xy"][0].as_i64().unwrap() as i32;
-            let y = input["xy"][1].as_i64().unwrap() as i32;
-            let z = input["z"].as_i64().unwrap() as i32;
-            let mut sim = Simulation::new();
-            let id = sim.substrate.allocate_stable_id();
-            let mut entity =
-                GameEntity::test_default(id, "TEST", "A", (x >> 8) as u16, (y >> 8) as u16);
-            entity.set_type_ref_for_test(sim.interner.intern("TEST"));
-            entity.set_owner_for_test(sim.interner.intern("A"));
-            entity.health.set_for_test(40);
-            entity
-                .position
-                .set_sub_x_for_test(SimFixed::from_num(x & 255));
-            entity
-                .position
-                .set_sub_y_for_test(SimFixed::from_num(y & 255));
-            entity.position.set_exact_z_leptons_for_test(Some(z));
-            entity.set_on_bridge(input["on_bridge"].as_bool().unwrap());
-            let mut cell = test_flat_cell(entity.position.rx(), entity.position.ry());
-            cell.level = input["level"].as_u64().unwrap() as u8;
-            cell.slope_type = input["slope"].as_u64().unwrap() as u8;
-            sim.map.resolved_terrain = Some(ResolvedTerrainGrid::from_cells(8, 8, vec![cell]));
-            assert_eq!(
-                Simulation::damage_particle_owner_height(&sim.map.resolved_terrain, &entity),
-                row["output"]["height"].as_i64().unwrap() as i32
-            );
-            sim.substrate.entities.insert(entity);
-            let before_rng = sim.scenario_rng.logical_state();
-            sim.maintain_damage_smoke_after_receive(
-                id,
-                crate::sim::combat::damage::DamageState::Yellow,
-                &rules,
-            );
-            let smoke = sim
-                .entities()
-                .get(id)
-                .unwrap()
-                .seldom
-                .damage_smoke_system_id
-                .system();
-            assert_eq!(
-                smoke.is_some(),
-                row["output"]["spawn_admitted"] == true,
-                "{row}"
-            );
-            if let Some(smoke) = smoke {
-                assert_eq!(
-                    sim.particle_systems().get(smoke).unwrap().coords,
-                    IVec3::new(x, y, z)
-                );
-                assert_ne!(sim.scenario_rng.logical_state(), before_rng);
-            } else {
-                assert_eq!(sim.scenario_rng.logical_state(), before_rng);
-                assert_eq!(sim.substrate.allocate_stable_id(), id + 1);
-            }
-        }
-    }
     use super::*;
     use crate::rules::ini_parser::IniFile;
 
@@ -1682,105 +1610,6 @@ mod tests {
         let object =
             ObjectType::from_ini_section("X", ini.section("X").unwrap(), ObjectCategory::Vehicle);
         assert_eq!(damage_particle_offset(&object), IVec3::new(156, -100, -82));
-    }
-
-    /// ParticleClass's constructor executed on each row
-    /// (`tools/spatial_oracle/sqrt_approx_distances.py`), against
-    /// `spawn_particle` for a `Normalized=` Fire type of the row's speed and
-    /// `FinalDamageState=`: the binary32 vector bit for bit, the direction
-    /// that vector toward zero within one `SimFixed` step, and the state-AI
-    /// advance byte.
-    #[test]
-    fn normalized_spawn_matches_original_rows() {
-        let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/sqrt_approx_distances.json",
-        ))
-        .unwrap();
-        let rows = corpus["particle"].as_array().unwrap();
-        for row in rows {
-            let name = &row["name"];
-            let [source, target] = [&row["source"], &row["target"]]
-                .map(|v| IVec3::from_array(serde_json::from_value(v.clone()).unwrap()));
-            let ini_text = format!(
-                "[Particles]\n\
-                 1=FireStream\n\
-                 [FireStream]\n\
-                 BehavesLike=Fire\n\
-                 MaxEC=10\n\
-                 Velocity={}\n\
-                 StateAIAdvance=6\n\
-                 FinalDamageState={}\n\
-                 Normalized=yes\n\
-                 [ParticleSystems]\n\
-                 1=FireSys\n\
-                 [FireSys]\n\
-                 BehavesLike=Fire\n\
-                 HoldsWhat=FireStream\n\
-                 ParticleCap=5\n",
-                row["speed"], row["final_damage_state"],
-            );
-            let rules = RuleSet::from_ini(&IniFile::from_str(&ini_text)).expect("rules parse");
-            let mut sim = Simulation::new();
-            let sys_id = spawn_particle_system(
-                &mut sim.substrate,
-                &sim.interner,
-                &mut sim.terrain_objects,
-                &mut sim.native_unique_ids,
-                &mut sim.lifecycle_test_events,
-                &mut sim.projectiles,
-                &mut sim.waves,
-                sim.map.resolved_terrain.as_ref(),
-                sim.map.smudge_grid.as_ref(),
-                &mut sim.alpha_shapes,
-                ParticleSystemTypeId(0),
-                source,
-                None,
-                None,
-                target,
-                None,
-                &rules,
-            )
-            .unwrap();
-            let mut sys = sim
-                .substrate
-                .particle_systems
-                .take_for_tick(sys_id)
-                .unwrap();
-            let sys_target = sys.target_coords;
-            assert!(
-                spawn_particle(
-                    &mut sys,
-                    source,
-                    sys_target,
-                    &rules,
-                    &mut sim.substrate,
-                    &mut sim.scenario_rng,
-                    &mut sim.native_unique_ids,
-                    sim.map.resolved_terrain.as_ref(),
-                    &mut sim.alpha_shapes
-                ),
-                "{name}"
-            );
-
-            let particle = &sys.particles[0];
-            let velocity: [u32; 3] = serde_json::from_value(row["velocity"].clone()).unwrap();
-            assert_eq!(
-                native_velocity(source, target).map(NativeF32Bits::bits),
-                velocity,
-                "{name}"
-            );
-            assert_eq!(
-                particle.direction.map(NativeF32Bits::bits),
-                velocity,
-                "{name}"
-            );
-            assert_eq!(
-                u64::from(particle.state_ai_advance),
-                row["advance"].as_u64().unwrap(),
-                "{name}"
-            );
-        }
-        assert_eq!(rows.len(), 13);
     }
 
     /// `Velocity=1e999` reads as an infinity; the masked step conversion

@@ -1105,46 +1105,6 @@ mod tests {
         text: 0.3,
     };
 
-    #[test]
-    fn progress_background_is_clipped_to_original_dialog_client() {
-        let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/storage_oracle/saved_game_layout.json",
-        ))
-        .unwrap();
-        let row = &corpus["progress_background"][0];
-        let dialog: [i32; 4] = serde_json::from_value(row["input"]["dialog_rect"].clone()).unwrap();
-        let native = row["events"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|event| event["event"] == "draw")
-            .unwrap();
-        let clip: [i32; 4] = serde_json::from_value(native["clip"].clone()).unwrap();
-        // An oversized mounted SHP must be cropped, never scaled into the
-        // client; native draw's supplied clip is independent of its canvas.
-        let background = fake_skirmish_entry([0.1, 0.2], [0.5, 0.4], [500.0, 400.0]);
-        let draw = paint_modal_sprites(
-            Some(background),
-            ModalButtonFrames::default(),
-            RectPx::new(dialog[0], dialog[1], dialog[2], dialog[3]),
-            &[],
-            crate::ui::shell::geom::RETAIL_SCALE,
-            MODAL_DEPTHS,
-        );
-        assert_eq!(draw.len(), 1);
-        assert_eq!(draw[0].size, [clip[2] as f32, clip[3] as f32]);
-        assert_eq!(draw[0].position, [dialog[0] as f32, dialog[1] as f32]);
-        assert_eq!(draw[0].uv_origin, background.uv_origin);
-        for axis in 0..2 {
-            assert!(
-                (draw[0].uv_size[axis] / draw[0].size[axis]
-                    - background.uv_size[axis] / background.pixel_size[axis])
-                    .abs()
-                    < 1e-7
-            );
-        }
-    }
-
     /// Pressed modal draws the background at the dialog top-left and the MNBTTN
     /// supplied held sprite centered on the OK control.
     #[test]

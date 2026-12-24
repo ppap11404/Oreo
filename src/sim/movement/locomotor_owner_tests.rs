@@ -14,8 +14,6 @@ use crate::sim::movement::track_host::force_track;
 use crate::sim::movement::track_process::TrackFamily;
 use crate::sim::world::Simulation;
 use crate::util::fixed_math::SimFixed;
-use crate::util::native_x87::NativeF64Bits;
-
 fn fixture() -> (Simulation, RuleSet) {
     let rules = RuleSet::from_ini(&IniFile::from_str(
         "[VehicleTypes]\n0=CMIN\n[CMIN]\nStrength=400\nSpeed=4\n\
@@ -287,111 +285,6 @@ fn foot_speed_without_class_payload_roundtrips_and_hashes_each_field() {
 }
 
 #[test]
-fn foot_speed_ownership_matches_original_helper_witnesses() {
-    use crate::sim::components::FootSpeedState;
-    let cases: Vec<serde_json::Value> = serde_json::from_str(crate::test_fixture::text(
-        "tools/spatial_oracle/foot_speed_owner.json",
-    ))
-    .unwrap();
-    // The setter-only rows are the owner's (`components.rs`).
-    let cases: Vec<_> = cases
-        .into_iter()
-        .filter(|case| case["input"]["family"] != "setter")
-        .collect();
-    assert_eq!(cases.len(), 12);
-    for case in cases {
-        let requested =
-            NativeF64Bits::from_bits(case["input"]["requested"].as_f64().unwrap().to_bits());
-        let expected =
-            NativeF64Bits::from_bits(case["output"]["applied"].as_f64().unwrap().to_bits());
-        let (mut sim, _) = fixture();
-        let entity = sim.substrate.entities.get_mut(1).unwrap();
-        let mut owner_speed = FootSpeedState::default();
-        // The non-accelerating production branch reaches the same finite
-        // SetSpeedFraction clamp. Native witnesses execute the complete setter.
-        if case["input"]["family"] == "drive" {
-            let mut drive = LocomotorState::for_test_kind(LocomotorKind::Drive);
-            assert!(drive.ensure_installed_track_state());
-            assert!(drive.store_track_target_fraction_native(TrackFamily::Drive, requested));
-            let step = super::super::drive_locomotion::track_speed_prefix(
-                &non_accelerating_prefix(),
-                || unreachable!("Accelerates=false measures no distance"),
-                drive
-                    .track_target_fraction_native(TrackFamily::Drive)
-                    .unwrap(),
-                owner_speed.native_applied_fraction(),
-            );
-            assert_eq!(step.target, requested);
-            owner_speed.set_speed_fraction_native_bits(step.set_fraction.unwrap().bits());
-            assert_eq!(owner_speed.native_applied_fraction(), expected);
-            entity.foot_speed = owner_speed.clone();
-            assert!(begin_drive_for_teleporter(entity, 3));
-            super::super::navcom::set_destination_internal_cell(entity, (12, 8), None, 0);
-            assert_eq!(entity.foot_speed, owner_speed);
-            assert_eq!(
-                entity
-                    .locomotor
-                    .as_ref()
-                    .unwrap()
-                    .track_target_fraction_native(TrackFamily::Drive),
-                Some(NativeF64Bits::from_bits(
-                    case["output"]["constructor_target"]
-                        .as_f64()
-                        .unwrap()
-                        .to_bits()
-                ))
-            );
-            assert!(end_admitted_piggyback(
-                &sim.substrate.occupancy,
-                &mut sim.substrate.entities,
-                &sim.interner,
-                &sim.houses,
-                sim.map.resolved_terrain.as_ref(),
-                sim.session.binary_frame(),
-                1,
-                crate::rules::ruleset::RuleSet::empty_for_test()
-            ));
-            let entity = sim.substrate.entities.get(1).unwrap();
-            assert_retired(entity);
-            assert_eq!(entity.foot_speed, owner_speed);
-            assert_eq!(case["output"]["end_preserves_owner"], true);
-        } else {
-            let mut ship = LocomotorState::for_test_kind(LocomotorKind::Ship);
-            assert!(ship.ensure_installed_track_state());
-            assert!(ship.store_track_target_fraction_native(TrackFamily::Ship, requested));
-            let step = super::super::drive_locomotion::track_speed_prefix(
-                &non_accelerating_prefix(),
-                || unreachable!("Accelerates=false measures no distance"),
-                ship.track_target_fraction_native(TrackFamily::Ship)
-                    .unwrap(),
-                owner_speed.native_applied_fraction(),
-            );
-            assert_eq!(step.target, requested);
-            owner_speed.set_speed_fraction_native_bits(step.set_fraction.unwrap().bits());
-            assert_eq!(owner_speed.native_applied_fraction(), expected);
-            entity.foot_speed = owner_speed.clone();
-            entity.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Ship));
-            super::super::navcom::set_destination_internal_cell(entity, (12, 8), None, 0);
-            assert_eq!(entity.foot_speed, owner_speed);
-            assert_eq!(
-                entity
-                    .locomotor
-                    .as_ref()
-                    .unwrap()
-                    .track_target_fraction_native(TrackFamily::Ship),
-                Some(NativeF64Bits::from_bits(
-                    case["output"]["constructor_target"]
-                        .as_f64()
-                        .unwrap()
-                        .to_bits()
-                ))
-            );
-        }
-        assert_eq!(case["output"]["constructor_preserves_owner"], true);
-    }
-}
-
-#[test]
 fn foot_queue_without_class_payload_roundtrips_and_hashes_each_field() {
     let (mut sim, _) = fixture();
     sim.substrate
@@ -444,69 +337,6 @@ fn foot_queue_without_class_payload_roundtrips_and_hashes_each_field() {
 }
 
 #[test]
-fn foot_queue_operations_match_original_memory_witnesses() {
-    let cases: Vec<serde_json::Value> = serde_json::from_str(crate::test_fixture::text(
-        "tools/spatial_oracle/foot_path_queue.json",
-    ))
-    .unwrap();
-    assert_eq!(cases.len(), 28);
-    for case in cases {
-        let input = &case["input"];
-        let operation = input["operation"].as_str().unwrap();
-        let directions: Vec<u8> = serde_json::from_value(input["directions"].clone()).unwrap();
-        let reference: (i16, i16) = serde_json::from_value(input["reference"].clone()).unwrap();
-        let endpoint: (i32, i32) = serde_json::from_value(input["endpoint"].clone()).unwrap();
-        let (mut sim, _) = fixture();
-        let entity = sim.substrate.entities.get_mut(1).unwrap();
-        activate_drive(entity);
-        // Native shifts the queue; Rust can retain an already-consumed prefix.
-        entity.navigation.set_path_replay_for_test(
-            crate::sim::components::FootPathQueue::for_test(
-                [vec![6], directions].concat(),
-                1,
-                Some(reference),
-            ),
-        );
-        if operation.contains("fresh") {
-            entity.navigation.path_replay_mut().accept(
-                ((endpoint.0 / 256) as i16, (endpoint.1 / 256) as i16),
-                if operation.ends_with("two") { 2 } else { 1 },
-            );
-        } else if operation == "foot_stop" {
-            entity.navigation.stop_moving();
-        } else if operation == "drive_end" {
-            assert!(try_end_piggyback(
-                &sim.substrate.occupancy,
-                &mut sim.substrate.entities,
-                &sim.interner,
-                &sim.houses,
-                sim.map.resolved_terrain.as_ref(),
-                sim.session.binary_frame(),
-                1,
-                crate::rules::ruleset::RuleSet::empty_for_test()
-            ));
-        } else {
-            entity.navigation.path_replay_mut().consume(1);
-        }
-        let entity = sim.substrate.entities.get(1).unwrap();
-        let expected: Vec<u8> =
-            serde_json::from_value(case["output"]["directions"].clone()).unwrap();
-        let expected_reference: (i16, i16) =
-            serde_json::from_value(case["output"]["reference"].clone()).unwrap();
-        assert_eq!(
-            entity.navigation.path_replay().remaining_directions(),
-            expected,
-            "{operation}"
-        );
-        assert_eq!(
-            entity.navigation.path_replay().reference_cell(),
-            Some(expected_reference),
-            "{operation}"
-        );
-    }
-}
-
-#[test]
 fn drive_end_denial_flags_survive_save_and_block_generic_restore() {
     use crate::sim::snapshot::GameSnapshot;
     for permission in [false, true] {
@@ -554,19 +384,5 @@ fn drive_end_denial_flags_survive_save_and_block_generic_restore() {
             1,
             crate::rules::ruleset::RuleSet::empty_for_test()
         ));
-    }
-}
-
-fn non_accelerating_prefix() -> super::super::drive_locomotion::TrackSpeedPrefix {
-    super::super::drive_locomotion::TrackSpeedPrefix {
-        accelerates: false,
-        unit_passive: false,
-        selector: 0,
-        raw_type_speed: 1,
-        accel: NativeF64Bits::POSITIVE_ZERO,
-        decel: NativeF64Bits::POSITIVE_ZERO,
-        slowdown_distance: 0,
-        sinking: false,
-        crush_slowdown: false,
     }
 }

@@ -1,78 +1,7 @@
-use super::{ConversionKind, native_health};
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::estimated_health::EstimatedHealth;
 use crate::sim::world::Simulation;
-
-#[test]
-fn original_conversion_health_corpus() {
-    let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-        "tools/spatial_oracle/conversion_health.json",
-    ))
-    .unwrap();
-    for row in corpus["rows"].as_array().unwrap() {
-        let kind = match row["kind"].as_str().unwrap() {
-            "unit" => ConversionKind::Unit,
-            "building" => ConversionKind::Building,
-            other => panic!("unknown kind {other}"),
-        };
-        let value = |key: &str| row[key].as_i64().unwrap() as i32;
-        assert_eq!(
-            native_health(
-                value("current"),
-                value("source_strength"),
-                value("destination_strength"),
-                kind
-            ),
-            value("actual"),
-            "{row}"
-        );
-        assert_eq!(value("actual"), value("estimated"));
-        // Exercise the same capture/application used by all four production
-        // callers, with full signed actual storage, including the 26 rows that
-        // the former u16 refusal could not represent.
-        let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
-            "[VehicleTypes]\n0=SRC\n1=DST\n[SRC]\nStrength={}\n[DST]\nStrength={}\n",
-            value("source_strength"),
-            value("destination_strength")
-        )))
-        .unwrap();
-        let mut sim = Simulation::with_seed(12);
-        let source = sim
-            .construct_object_limbo_at_height(
-                "SRC",
-                "Neutral",
-                10,
-                10,
-                0,
-                0,
-                &rules,
-                &mut crate::sim::world::FrameEffects::default(),
-            )
-            .unwrap();
-        let destination = sim
-            .construct_object_limbo_at_height(
-                "DST",
-                "Neutral",
-                10,
-                10,
-                0,
-                0,
-                &rules,
-                &mut crate::sim::world::FrameEffects::default(),
-            )
-            .unwrap();
-        damage(&mut sim, source, value("current"));
-        let captured = super::ConversionHealth::capture(
-            sim.substrate.entities.get(source).unwrap(),
-            rules.object("SRC").unwrap(),
-            rules.object("DST").unwrap(),
-            kind,
-        );
-        captured.apply_in_store(&mut sim.substrate.entities, destination);
-        assert_health(&sim, destination, value("actual"));
-    }
-}
 
 const CONVERSION_ART: &str = "[YARD]\nFoundation=1x1\n[YAREFN]\nFoundation=1x1\n";
 

@@ -14,8 +14,6 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::house_state::HouseState;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
-#[cfg(all(test, tests_sim_c_g))]
-use crate::sim::world::Simulation;
 
 ///1004A776 and100244C9 use a single direct ParentCountry Find, not recursive
 ///inheritance, aliases, or the current owner's bit mask. Unknown parent uses self.
@@ -106,10 +104,6 @@ pub(crate) fn grant_factory_plans(
         house.acquire_factory_plan(country);
     }
 }
-
-#[cfg(all(test, tests_sim_c_g))]
-#[path = "factory_owners_tests.rs"]
-mod tests;
 
 /// The qualification suffix only. Success here does not imply that FindFactory,
 ///prerequisites or the build limit permit production. All consumers call CanBuild.

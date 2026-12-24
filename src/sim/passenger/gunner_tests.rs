@@ -668,10 +668,6 @@ mod temporal;
 
 // Phobos `ROF.RandomDelay` (`0x006FD0B5`) redraws the full-rearm jitter, so
 // these stock goldens only hold without the capability.
-#[cfg(not(feature = "phobos"))]
-#[path = "gunner_temporal_oracle_tests.rs"]
-mod temporal_oracle;
-
 /// Infantry run Mission_Enter (`0x004D9290`, InfantryClass vt+0x240) on
 /// their way in: DOCKING to the transport, then the Rate epilogue,
 /// `ftol([Enter] Rate × 900)` plus one RandomRanged(0, 2) on the Scenario

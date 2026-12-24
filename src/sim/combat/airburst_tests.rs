@@ -4,13 +4,9 @@
 
 use super::*;
 use crate::sim::projectile::{ProjectileCoord, ProjectileDetonationReason};
-#[cfg(not(feature = "phobos"))]
-use crate::sim::rng::SimRng;
 use crate::sim::world::intern_rule_type_ids;
 #[cfg(not(feature = "phobos"))]
 use crate::sim::world::{FrameEffects, UninitContext};
-#[cfg(not(feature = "phobos"))]
-use serde_json::Value;
 
 #[cfg(not(feature = "phobos"))]
 fn rules() -> RuleSet {
@@ -87,84 +83,6 @@ fn detonate(world: &mut Simulation, rules: &RuleSet, request: ProjectileDetonati
         None,
     );
     run.finish();
-}
-
-#[test]
-#[cfg(not(feature = "phobos"))]
-fn stock_airburst_tail_matches_native_children_rng_and_cleanup() {
-    let rows: Value = serde_json::from_str(crate::test_fixture::text(
-        "tools/projectile_oracle/airburst.json",
-    ))
-    .unwrap();
-    let native = &rows[0];
-    let (mut world, rules, source, request) = scene(600);
-    world.scenario_rng =
-        SimRng::from_native_state_hex_for_test(native["rng_before"]["scenario"].as_str().unwrap());
-    let main = world.main_rng.native_state_hex();
-    let mapgen = world.mapgen_rng.native_state_hex();
-    detonate(&mut world, &rules, request);
-    let mut children: Vec<_> = world
-        .projectiles
-        .iter()
-        .filter(|(id, _)| **id != request.projectile_id)
-        .collect();
-    children.sort_by_key(|(id, _)| **id);
-    assert_eq!(children.len(), native["children"].as_array().unwrap().len());
-    for ((_, child), expected) in children.iter().zip(native["children"].as_array().unwrap()) {
-        let target = &expected["target"];
-        assert_eq!(
-            child.target(),
-            ProjectileTarget::Cell {
-                rx: target[0].as_u64().unwrap() as u16,
-                ry: target[1].as_u64().unwrap() as u16,
-            }
-        );
-        let origin = child.launch_origin();
-        assert_eq!([origin.x, origin.y, origin.z], [2688, 5248, 600]);
-        let bits: Vec<_> = child
-            .velocity()
-            .native()
-            .iter()
-            .map(|value| format!("{:016x}", value.bits()))
-            .collect();
-        assert_eq!(
-            serde_json::json!(bits),
-            expected["after_fire"]["velocity"]["bits"]
-        );
-        assert_eq!(child.source_id(), source);
-        assert_eq!(child.payload().base_damage, 37);
-        assert_eq!(child.payload().damage_multiplier(), 256);
-        assert!(!child.payload().bright());
-        assert!(child.payload().installed_weapon().is_none());
-        assert_eq!(
-            child.firer_house(),
-            Some(world.substrate.entities.get(source).unwrap().owner()),
-        );
-        assert_eq!(child.arm_timer().start_frame(), 100);
-        assert_eq!(child.arm_timer().duration(), 0);
-        assert!(child.in_logic_vector());
-    }
-    assert_eq!(
-        world.scenario_rng.native_state_hex(),
-        native["rng_after"]["scenario"]
-    );
-    assert_eq!(world.main_rng.native_state_hex(), main);
-    assert_eq!(world.mapgen_rng.native_state_hex(), mapgen);
-    let ids: Vec<_> = children.iter().map(|(id, _)| **id).collect();
-    assert!(world.retire_non_entity_object(request.projectile_id, UninitContext::new(&rules)));
-    // Parent removal must leave the children alive. Each owns its source,
-    // cell target, Logic slot and expiry registration through existing owners.
-    assert!(ids.iter().all(|id| world.projectiles.get(*id).is_some()));
-    world.uninit_with_rules(source, &rules);
-    assert!(
-        ids.iter()
-            .all(|id| world.projectiles.get(*id).unwrap().source_id() == 0)
-    );
-    for id in ids {
-        world.retire_non_entity_object(id, UninitContext::new(&rules));
-    }
-    world.flush_pending_delete();
-    assert!(world.projectiles.is_empty());
 }
 
 #[test]

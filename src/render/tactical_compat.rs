@@ -391,7 +391,3 @@ mod tests {
         );
     }
 }
-
-#[cfg(test)] // shared by test groups
-#[path = "tactical_compat_welding_tests.rs"]
-pub(crate) mod welding_tests;

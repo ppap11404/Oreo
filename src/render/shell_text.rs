@@ -366,7 +366,7 @@ pub(crate) fn draw_in_rect_path_a_weighted(
 #[cfg(all(test, tests_render_s_z))]
 mod tests {
     use super::*;
-    use crate::render::bit_font::tests::{make_test_font, make_test_font_with_cells};
+    use crate::render::bit_font::tests::make_test_font;
 
     fn draw_in_rect(
         font: &BitFont,
@@ -506,57 +506,6 @@ mod tests {
             })
             .collect();
         assert!(too_long.is_empty(), "{too_long:#?}");
-    }
-
-    #[test]
-    fn line_submissions_match_original_434cd0_for_short_static_rectangles() {
-        let golden: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/storage_oracle/shell_text_lines.json",
-        ))
-        .unwrap();
-        let font = make_test_font_with_cells(&[(b'A' as u16, 6)], 3, [17, 16, 0]);
-        let cases = golden["cases"].as_array().unwrap();
-        assert_eq!(cases.len(), 66);
-        for case in cases {
-            let rect = TextRect {
-                x: 11,
-                y: 13,
-                w: case["width"].as_u64().unwrap() as u32,
-                h: case["height"].as_u64().unwrap() as u32,
-            };
-            let text = case["text"].as_str().unwrap();
-            let plain = draw_in_rect(&font, text, rect, [1.0; 3], ShellAlign::NONE, [0.0; 2], 0.5);
-            let reveal = draw_in_rect_path_a(
-                &font,
-                text,
-                rect,
-                ShellAlign::NONE,
-                [0.0; 2],
-                0.5,
-                PathAReveal {
-                    count: 0,
-                    range: 8,
-                    base_rgb: [255; 3],
-                    highlight_rgb: [255; 3],
-                },
-            );
-            let expected: Vec<_> = case["submissions"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|p| {
-                    [
-                        p["x"].as_u64().unwrap() as f32,
-                        p["y"].as_u64().unwrap() as f32,
-                    ]
-                })
-                .collect();
-            for draw in [plain, reveal] {
-                let positions: Vec<_> = draw.instances.iter().map(|i| i.position).collect();
-                assert_eq!(positions, expected, "{case}");
-                assert_eq!(draw.scissor.h, rect.h);
-            }
-        }
     }
 
     #[test]

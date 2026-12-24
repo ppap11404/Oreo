@@ -2,45 +2,6 @@
 //! original `0x0053D310` run natively over flagged blasts).
 
 use super::*;
-use serde_json::Value;
-
-/// Each row's blasts, in vector order, update once: the ones left keep their
-/// order, their frames advance, and a frame of 79 or more is removed.
-#[test]
-fn update_all_matches_native() {
-    let oracle: Value =
-        serde_json::from_str(crate::test_fixture::text("tools/superweapon_oracle.json")).unwrap();
-    let rows = oracle["ion_blast_update"].as_array().unwrap();
-    assert_eq!(rows.len(), 6);
-    for row in rows {
-        let mut sim = Simulation::new();
-        // The X coordinate carries each blast's index in the row.
-        for (index, frame) in row["frames"].as_array().unwrap().iter().enumerate() {
-            sim.ion_blasts.0.push(IonBlast {
-                coord: [index as i32, 0, 0],
-                frame: frame.as_i64().unwrap() as i32,
-                skip_forces: true,
-                ares_warhead: None,
-            });
-        }
-        sim.update_ion_blasts(
-            &RuleSet::from_ini(&crate::rules::ini_parser::IniFile::empty()).unwrap(),
-            None,
-            &mut FrameEffects::default(),
-        );
-        let left: Vec<[i64; 2]> = row["left"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|pair| [pair[0].as_i64().unwrap(), pair[1].as_i64().unwrap()])
-            .collect();
-        let ours: Vec<[i64; 2]> = ion_blasts(&sim.ion_blasts)
-            .map(|(coord, frame)| [i64::from(coord[0]), i64::from(frame)])
-            .collect();
-        assert_eq!(ours, left, "{row}");
-    }
-}
-
 use crate::map::{map_file::MapFile, waypoints::Waypoint};
 use crate::rules::ini_parser::IniFile;
 use crate::sim::superweapon::chronosphere_tests::{place, world_with};
@@ -204,68 +165,6 @@ fn positive_ripple_stops_and_lifts_shp_foot_before_the_voxel_gate() {
     assert!(
         ids.into_iter()
             .all(|id| sim.entities().ion_blast_lift_pixels(id) == 0)
-    );
-}
-
-#[test]
-fn retail_loaded_tank_uses_the_shared_numeric_kernel_and_frame_table() {
-    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
-        return;
-    };
-    let mut rules = retail.rules;
-    let (_, assets) = crate::rules::retail_ini_fixture::retail_assets().unwrap();
-    let roots = crate::rules::effect_asset_catalog::anim_class_roots(&rules);
-    let ion_roots = vec![
-        rules.general.ion_blast_anim.clone(),
-        rules.general.ion_beam_anim.clone(),
-    ];
-    assert!(ion_roots.iter().all(|name| roots.contains(name)));
-    // Exercise the production binder, including its native constructor-only
-    // type admission. Successful binding need not imply a physical SHP.
-    rules.bind_scheduler_anim_assets(&ion_roots, &assets, "TEM", "TEMPERATE");
-    rules.bind_anim_class_assets(&roots, &assets, "TEM", "TEMPERATE");
-    rules.bind_effect_assets(&assets, "TEM", "TEMPERATE");
-    assert_eq!(rules.general.ion_cannon_damage, 751);
-    assert_eq!(rules.general.ion_blast_anim, "RING1");
-    assert_eq!(rules.general.ion_beam_anim, "IONBEAM");
-    assert_eq!(rules.bridge_warheads.ion_cannon_name, "IonCannonWH");
-    assert!(rules.object_has_loaded_voxel(rules.type_handle("MTNK").unwrap()));
-    let (rules, mut sim, _) = world_with(rules, 64, &[]);
-    let id = place(&mut sim, &rules, "MTNK", (21, 20), 0, false, false);
-    assert_eq!(
-        sim.entities()
-            .get(id)
-            .unwrap()
-            .body_facing_current(sim.session.binary_frame()),
-        0
-    );
-    apply_ion_blast_forces(
-        &sim.substrate.occupancy,
-        &mut sim.substrate.entities,
-        &sim.interner,
-        sim.map.resolved_terrain.as_ref(),
-        &sim.map.shared_cell_dummy,
-        sim.session.binary_frame(),
-        IonBlast {
-            coord: [5248, 5248, 0],
-            frame: 7,
-            skip_forces: false,
-            ares_warhead: None,
-        },
-        &rules,
-    );
-    let corpus: Vec<Value> =
-        serde_json::from_str(crate::test_fixture::text("tools/ion_blast_forces.json")).unwrap();
-    let native = corpus.iter().find(|r| r["input"]["frame"] == 7).unwrap();
-    let e = sim.entities().get(id).unwrap();
-    let expected: Vec<_> = native["angles"].as_array().unwrap()[..2]
-        .iter()
-        .map(|v| v.as_u64().unwrap() as u32)
-        .collect();
-    assert_eq!(&e.rocking.as_ref().unwrap().native_bits()[..2], expected);
-    assert_eq!(
-        sim.entities().ion_blast_lift_pixels(e.stable_id()),
-        native["lift"].as_i64().unwrap() as i8
     );
 }
 

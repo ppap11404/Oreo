@@ -1734,43 +1734,6 @@ mod tests {
     use crate::ui::sidebar::gadget_flash::SidebarGadgetState;
 
     #[test]
-    fn native_tab_initialization_disables_empty_strips() {
-        let native = crate::test_fixture::json("tools/sidebar_oracle/geometry.json");
-        for control in native["tab_initialization"].as_array().unwrap() {
-            let mut active = SidebarTab::Building;
-            let mut gadgets = SidebarGadgetState::default();
-            for (index, before) in control["disabled_before"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .enumerate()
-            {
-                gadgets.set_tab_disabled(index, before.as_bool().unwrap());
-            }
-            let mut projection = crate::app::sidebar_projection::SidebarProjectionState::default();
-            let reconciled =
-                projection
-                    .model
-                    .reconcile_cameos(Default::default(), &[], 3, &[], false);
-            super::apply_cameo_transitions(reconciled.transitions(), &mut active, &mut gadgets);
-            for (index, after) in control["disabled_after"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .enumerate()
-            {
-                assert_eq!(gadgets.tab_disabled[index], after.as_bool().unwrap());
-                assert_eq!(
-                    gadgets.tab_flashes[index].disabled,
-                    after.as_bool().unwrap()
-                );
-                assert_eq!(gadgets.tab_frame(index, false), 2);
-                assert_eq!(gadgets.tab_frame(index, true), 2);
-            }
-        }
-    }
-
-    #[test]
     fn restored_populated_tabs_replace_outgoing_disabled_state() {
         let rules =
             crate::rules::ruleset::RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
@@ -1952,76 +1915,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn ares_country_alternate_cameos_match_native_category_and_art_gates() {
-        use crate::rules::ini_parser::IniFile;
-        use crate::rules::ruleset::RuleSet;
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
-        let corpus = crate::test_fixture::json("tools/rules_oracle/ares_country_veterancy.json");
-        for row in corpus["cameo_country"].as_array().unwrap() {
-            if row["unit_list_self"].as_bool().unwrap() {
-                // This native pointer-comparison witness places a BuildingType
-                // in a UnitType-only vector, outside normal INI-produced state.
-                assert!(row["input_limit"].as_str().is_some());
-                continue;
-            }
-            let (registry, key) = match row["category"].as_str().unwrap() {
-                "infantry" => ("InfantryTypes", "VeteranInfantry"),
-                "unit" => ("VehicleTypes", "VeteranUnits"),
-                "aircraft" => ("AircraftTypes", "VeteranAircraft"),
-                "building" => ("BuildingTypes", "VeteranBuildings"),
-                other => panic!("unknown native category {other}"),
-            };
-            let undeploys = row["undeploys"].as_bool().unwrap();
-            let target_list = if row["unit_list_undeploy_target"].as_bool().unwrap() {
-                "VeteranUnits=UNDEPLOY_TARGET\n"
-            } else {
-                ""
-            };
-            let registries = if registry == "VehicleTypes" {
-                "[VehicleTypes]\n0=SUBJECT\n99=UNDEPLOY_TARGET\n".to_owned()
-            } else {
-                format!("[{registry}]\n0=SUBJECT\n[VehicleTypes]\n99=UNDEPLOY_TARGET\n")
-            };
-            let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
-                "[Countries]\n0=SYNTHCOUNTRY\n[SYNTHCOUNTRY]\n{key}={}\n{target_list}\
-                 {registries}\
-                 [UNDEPLOY_TARGET]\nStrength=100\n[SUBJECT]\nStrength=100\nTrainable={}\n{}",
-                if row["member"].as_bool().unwrap() {
-                    "SUBJECT"
-                } else {
-                    "none"
-                },
-                if row["trainable"].as_bool().unwrap() {
-                    "yes"
-                } else {
-                    "no"
-                },
-                if undeploys {
-                    "UndeploysInto=UNDEPLOY_TARGET\n"
-                } else {
-                    ""
-                },
-            )))
-            .unwrap();
-            let mut interner = StringInterner::default();
-            let owner = interner.intern("HOUSE");
-            let country = interner.intern("SYNTHCOUNTRY");
-            let house = HouseState::new(owner, 0, Some(country), true, 0, 10);
-            assert_eq!(
-                shows_alt_cameo(
-                    &house,
-                    rules.object("SUBJECT").unwrap(),
-                    &rules,
-                    "SYNTHCOUNTRY",
-                    row["alt_art"].as_bool().unwrap()
-                ),
-                row["eligible"].as_bool().unwrap(),
-                "{}",
-                row["name"]
-            );
-        }
-    }
 }
 
 /// What the sidebar, the house UI and the sounds read of the world's

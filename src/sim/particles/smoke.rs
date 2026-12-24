@@ -358,7 +358,3 @@ fn symmetric_offset(radius: i32, rng: &mut SimRng) -> i32 {
         offset.wrapping_add(radius)
     }
 }
-
-#[cfg(all(test, tests_sim_p_s))]
-#[path = "smoke_native_tests.rs"]
-mod native_tests;

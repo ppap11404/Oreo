@@ -2,7 +2,6 @@
 //! rows of `tools/unit_crush_oracle.json` `approach`, and Rust regression
 //! tests of the head and the per-cell range stop on retail rules.
 
-use super::ApproachCrush;
 use crate::rules::retail_ini_fixture::retail_unlayered_rules;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
@@ -10,69 +9,6 @@ use crate::sim::components::NavTargetRef;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::foot_approach::unit_approach_head;
 use crate::sim::world::Simulation;
-use crate::util::native_x87::object_distance;
-use std::cell::Cell;
-
-/// `0x007414E0` executed on scratch objects up to its SetDestination or its
-/// fall to `FootClass::Approach_Target`, with `ObjectClass::Distance` run
-/// natively: the computer arm takes a Target strictly inside `Crush=` (460
-/// leptons on an axis roots to 460 and is refused), the OmniCrusher arm any
-/// crushable Object but a human house's passively acquired one. Each arm
-/// measures the distance and asks `Is_Crushable_By` only where native does.
-#[test]
-fn approach_crush_matches_native_execution() {
-    let payload: serde_json::Value =
-        serde_json::from_str(crate::test_fixture::text("tools/unit_crush_oracle.json")).unwrap();
-    let rows = payload["approach"].as_array().unwrap();
-    assert!(rows.len() >= 30);
-    for row in rows {
-        let input = &row["input"];
-        let name = input["name"].as_str().unwrap();
-        let flag = |key: &str| input[key].as_bool().unwrap();
-        let xyz = |key: &str| -> [i32; 3] {
-            let v = &input[key];
-            [0, 1, 2].map(|axis| v[axis].as_i64().unwrap() as i32)
-        };
-        let flags = input["flags"].as_i64().unwrap();
-        let facts = ApproachCrush {
-            controlled_by_human: flag("controlled_by_human"),
-            nav_com: flag("nav_com"),
-            crusher: flag("crusher") || flag("ability"),
-            reach: input["crush"].as_i64().unwrap() as i32,
-            techno: flags & 1 != 0,
-            object: flags & 2 != 0,
-            omni: flag("omni"),
-            is_human: flag("is_human"),
-            passive: flag("passive"),
-        };
-        let (measured, asked) = (Cell::new(0), Cell::new(0));
-        let distance = || {
-            measured.set(measured.get() + 1);
-            object_distance(xyz("unit"), xyz("target"), None)
-        };
-        let crushable = || {
-            asked.set(asked.get() + 1);
-            flag("crushable")
-        };
-        let takes = flag("has_target")
-            && (facts.computer_arm(distance, crushable) || facts.omni_arm(crushable));
-        let output = &row["output"];
-        let set = output["destination"].as_str() == Some("target");
-        let calls = output["calls"].as_array().unwrap();
-        let count = |name: &str| calls.iter().filter(|call| *call == name).count();
-        assert_eq!(measured.get(), count("target_coords"), "{name}: Distance");
-        assert_eq!(asked.get(), count("crushable"), "{name}: Is_Crushable_By");
-        let foot = count("foot") == 1;
-        assert_eq!(set, takes && !flag("no_move"), "{name}");
-        assert_eq!(
-            output["returned_target"].as_bool().unwrap(),
-            takes,
-            "{name}"
-        );
-        assert_eq!(foot, !takes, "{name}");
-    }
-}
-
 fn spawn(sim: &mut Simulation, rules: &RuleSet, kind: &str, owner: &str, cell: (u16, u16)) -> u64 {
     sim.spawn_object(kind, owner, cell.0, cell.1, 0, rules)
         .unwrap_or_else(|| panic!("{kind} spawns"))

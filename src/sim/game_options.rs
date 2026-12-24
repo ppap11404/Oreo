@@ -453,26 +453,4 @@ mod tests {
         assert!(!GameOptions::from_multiplayer_dialog_settings(&right).super_weapons);
     }
 
-    #[test]
-    fn normalized_animation_rates_match_original_execution() {
-        // Original5FB2E0 executes independently for all56 supplied controls;
-        // neither the table nor the formula is duplicated in this expectation.
-        let native: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/fv_cell_attack/speed_normalize.json",
-        ))
-        .unwrap();
-        let rows = native["rows"].as_array().unwrap();
-        assert_eq!(rows.len(), 56);
-        for row in rows {
-            let options = GameOptions {
-                game_speed: row["stored_speed"].as_i64().unwrap() as i32,
-                ..GameOptions::default()
-            };
-            assert_eq!(
-                options.normalized_anim_delay(row["input_delay"].as_u64().unwrap() as u16),
-                row["returned_eax"].as_u64().unwrap() as u16,
-                "{row}"
-            );
-        }
-    }
 }

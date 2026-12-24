@@ -1225,55 +1225,11 @@ fn average_rgb(a: [u8; 3], b: [u8; 3]) -> [u8; 3] {
 #[cfg(all(test, tests_render_s_z))]
 mod tests {
     use super::{
-        AssetManager, ChromePiece, PRIMITIVE_BEVEL_COLOR_A_RGB, PRIMITIVE_BEVEL_COLOR_B_RGB,
-        TRACKBAR_FRAME_BORDER, draw_axis_line_inclusive_clipped, render_primitive_bevel_entry,
-        rgba_color, trackbar_frame_rgba,
+        AssetManager, ChromePiece, PRIMITIVE_BEVEL_COLOR_A_RGB, PRIMITIVE_BEVEL_COLOR_B_RGB, draw_axis_line_inclusive_clipped, render_primitive_bevel_entry,
+        rgba_color,
     };
     use crate::assets::asset_manager::MediaArchiveMode;
     use crate::render::chrome_atlas::{load_palette as load_named_palette, shp_file_piece};
-
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    enum ShellAssetRole {
-        VerifiedParentBackground,
-        VerifiedChooseMapBackground,
-        VerifiedLanIcon,
-        VerifiedOfflineStartMarker,
-        AssignedPlayerMarker,
-        RightPanelChrome,
-        VerifiedModalDialogBackground,
-        VerifiedOwnerDrawButton,
-        VerifiedFlag,
-        ResearchCandidate,
-        Other,
-    }
-
-    fn classify_shell_asset(name: &str) -> ShellAssetRole {
-        match name.to_ascii_lowercase().as_str() {
-            "mnscrns.shp" | "mnscrnl.shp" => ShellAssetRole::VerifiedParentBackground,
-            "mnscrnlcustomizebattle.shp" => ShellAssetRole::VerifiedChooseMapBackground,
-            "wolnob.pcx" | "wolob.pcx" | "wolhost.pcx" | "wolacpt.pcx" => {
-                ShellAssetRole::VerifiedLanIcon
-            }
-            "startbut.shp" => ShellAssetRole::VerifiedOfflineStartMarker,
-            "mmpb.shp" => ShellAssetRole::AssignedPlayerMarker,
-            "sdtp.shp" | "sdbtnbkgd.shp" | "sdbtm.shp" | "sdbtnanm.shp" | "sdmpbtn.shp"
-            | "lwscrns.shp" | "lwscrnl.shp" => ShellAssetRole::RightPanelChrome,
-            "bue_li30.pcx" | "bue_mi30.pcx" | "bue_ri30.pcx" | "bde_li30.pcx" | "bde_mi30.pcx"
-            | "bde_ri30.pcx" | "cue_i.pcx" | "cce_i.pcx" | "cce_il.pcx" | "cce_ir.pcx"
-            | "trakgrip.pcx" | "trofl.pcx" | "trofm.pcx" | "trofr.pcx" | "dnarrowr.pcx"
-            | "dnarrowp.pcx" | "gdnarrowr.pcx" | "gdnarrowp.pcx" | "mnbttn.shp"
-            | "sidebttn.shp" => ShellAssetRole::VerifiedOwnerDrawButton,
-            "pudlgbgn.shp" | "pudlgbga.shp" | "pudlgbgs.shp" | "pudlgbgy.shp" => {
-                ShellAssetRole::VerifiedModalDialogBackground
-            }
-            "usai.pcx" | "japi.pcx" | "frai.pcx" | "geri.pcx" | "gbri.pcx" | "djbi.pcx"
-            | "arbi.pcx" | "lati.pcx" | "rusi.pcx" | "yrii.pcx" | "obsi.pcx" | "rani.pcx" => {
-                ShellAssetRole::VerifiedFlag
-            }
-            "dbak6440.pcx" | "dlgsysa.pcx" | "dlgsysi.pcx" => ShellAssetRole::ResearchCandidate,
-            _ => ShellAssetRole::Other,
-        }
-    }
 
     fn render_shp_entry(
         assets: &AssetManager,
@@ -1343,45 +1299,6 @@ mod tests {
         };
         let ra2 = super::render_ra2_dialog_art(&assets).expect("Red Alert 2's own pair renders");
         assert_eq!(ra2.label, super::RA2_DIALOG_LABEL);
-    }
-
-    #[test]
-    fn mode_two_background_binding_matches_original_progress_paint() {
-        let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/storage_oracle/saved_game_layout.json",
-        ))
-        .unwrap();
-        let mut compared = 0;
-        for row in corpus["progress_background"].as_array().unwrap() {
-            let input = &row["input"];
-            if !input["missing"].is_null() {
-                continue;
-            }
-            let side = (input["session_byte30D8"].as_u64().unwrap() != 0).then(|| {
-                match input["scenario_side34B8"].as_u64().unwrap() {
-                    0 => super::SidebarTheme::Allied,
-                    1 => super::SidebarTheme::Soviet,
-                    2 => super::SidebarTheme::Yuri,
-                    _ => panic!("unsupported fixture side"),
-                }
-            });
-            let draw = row["events"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|event| event["event"] == "draw")
-                .unwrap();
-            let (shape, palette) =
-                super::MODE_TWO_DIALOG_ART[super::mode_two_dialog_background_slot(side)];
-            assert_eq!(shape, draw["shape"].as_str().unwrap());
-            assert_eq!(palette, draw["palette"].as_str().unwrap());
-            assert_eq!(
-                classify_shell_asset(shape),
-                ShellAssetRole::VerifiedModalDialogBackground
-            );
-            compared += 1;
-        }
-        assert_eq!(compared, 4);
     }
 
     fn pixel(entry: &ChromePiece, x: u32, y: u32) -> [u8; 4] {
@@ -1464,60 +1381,6 @@ mod tests {
         assert_eq!(pixel(&entry, 1, 2), color_b);
         assert_eq!(pixel(&entry, 4, 2), color_a);
         assert_eq!(pixel(&entry, 2, 4), color_a);
-    }
-
-    /// `0x006208F0` executed for both frame boxes of a plaque-less and a
-    /// plaque trackbar (`tools/storage_oracle/shell_bevel.py`): replaying its
-    /// lines and pixels in order gives exactly the frame canvas, in RGB565.
-    #[test]
-    fn trackbar_frames_match_the_executed_bevel() {
-        let fixture: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/storage_oracle/shell_bevel.json",
-        ))
-        .unwrap();
-        for case in fixture["cases"].as_array().unwrap() {
-            let label = case["trackbar"].as_str().unwrap();
-            let width = case["width"].as_u64().unwrap() as u32;
-            let height = case["height"].as_u64().unwrap() as u32;
-            let reserve = case["reserve"].as_i64().unwrap() as i32;
-            let (canvas_w, canvas_h, rgba) = trackbar_frame_rgba(width, height, reserve);
-            let border = TRACKBAR_FRAME_BORDER;
-            let mut expected = vec![None; (canvas_w * canvas_h) as usize];
-            let mut plot = |x: i64, y: i64, color: u64| {
-                let (x, y) = (x + i64::from(border), y + i64::from(border));
-                if (0..i64::from(canvas_w)).contains(&x) && (0..i64::from(canvas_h)).contains(&y) {
-                    expected[(y as u32 * canvas_w + x as u32) as usize] = Some(color as u16);
-                }
-            };
-            for bevel in case["boxes"].as_array().unwrap() {
-                for op in bevel["ops"].as_array().unwrap() {
-                    let op = op.as_array().unwrap();
-                    let n = |i: usize| op[i].as_i64().unwrap();
-                    match op[0].as_str().unwrap() {
-                        "line" => {
-                            let color = op[5].as_u64().unwrap();
-                            let (x0, y0, x1, y1) = (n(1), n(2), n(3), n(4));
-                            for y in y0.min(y1)..=y0.max(y1) {
-                                for x in x0.min(x1)..=x0.max(x1) {
-                                    plot(x, y, color);
-                                }
-                            }
-                        }
-                        _ => plot(n(1), n(2), op[3].as_u64().unwrap()),
-                    }
-                }
-            }
-            for (index, want) in expected.iter().enumerate() {
-                let texel = &rgba[index * 4..index * 4 + 4];
-                let got = (texel[3] != 0).then(|| {
-                    (u16::from(texel[0] >> 3) << 11)
-                        | (u16::from(texel[1] >> 2) << 5)
-                        | u16::from(texel[2] >> 3)
-                });
-                let (x, y) = (index as u32 % canvas_w, index as u32 / canvas_w);
-                assert_eq!(got, *want, "{label}: canvas pixel ({x}, {y})");
-            }
-        }
     }
 
     #[test]

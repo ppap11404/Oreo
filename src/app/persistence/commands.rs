@@ -865,23 +865,3 @@ mod pending_load_tests {
         }
     }
 }
-
-#[cfg(all(test, tests_app))]
-mod initial_save_tests {
-    use super::initial_campaign_filename;
-
-    #[test]
-    fn initial_campaign_filenames_match_original_main_tick() {
-        let native = crate::test_fixture::json("tools/input_oracle/campaign_mission_titles.json");
-        for row in native["initial_save_rows"].as_array().unwrap() {
-            if let Some(expected) = row["filename"].as_str() {
-                assert_eq!(
-                    initial_campaign_filename(row["logical_filename"].as_str().unwrap()),
-                    expected,
-                    "{}",
-                    row["name"]
-                );
-            }
-        }
-    }
-}

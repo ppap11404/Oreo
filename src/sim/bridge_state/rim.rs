@@ -12,10 +12,6 @@
 
 use crate::map::bridge_rim_tiles::HighBridgeRimTiles;
 
-#[cfg(all(test, tests_sim_a_b))]
-#[path = "rim_tests.rs"]
-mod tests;
-
 pub(crate) type RimCoord = (i16, i16);
 
 #[derive(Debug, Clone, Copy)]

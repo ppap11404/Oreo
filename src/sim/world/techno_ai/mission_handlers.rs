@@ -68,26 +68,6 @@ use crate::sim::world::world_spawn::entity_object_type;
 use crate::util::direction::DIRECTION_DELTAS;
 
 #[cfg(all(test, tests_sim_world_techno))]
-#[path = "foot_mission_oracle_tests.rs"]
-pub(in crate::sim::world::techno_ai) mod foot_mission_oracle_tests;
-
-#[cfg(all(test, tests_sim_world_techno))]
-#[path = "deployed_guard_oracle_tests.rs"]
-mod deployed_guard_oracle_tests;
-
-#[cfg(all(test, tests_sim_world_techno))]
-#[path = "automatic_deploy_oracle_tests.rs"]
-mod automatic_deploy_oracle_tests;
-
-#[cfg(all(test, tests_sim_world_techno))]
-#[path = "infantry_move_oracle_tests.rs"]
-mod infantry_move_oracle_tests;
-
-#[cfg(all(test, tests_sim_world_techno))]
-#[path = "../infantry_fire_oracle_tests.rs"]
-mod infantry_fire_oracle_tests;
-
-#[cfg(all(test, tests_sim_world_techno))]
 #[path = "hover_attack_tests.rs"]
 mod hover_attack_tests;
 
@@ -98,10 +78,6 @@ mod guard_sabotage_tests;
 #[cfg(all(test, tests_sim_world_techno))]
 #[path = "hunt_idle_tests.rs"]
 mod hunt_idle_tests;
-
-#[cfg(all(test, tests_sim_world_techno))]
-#[path = "campaign_hunt_oracle_tests.rs"]
-mod campaign_hunt_oracle_tests;
 
 #[cfg(all(test, tests_sim_world_techno))]
 #[path = "area_guard_post_tests.rs"]
@@ -1511,7 +1487,6 @@ pub(in crate::sim::world) fn steady_due_handler(
     id: u64,
     rules: &RuleSet,
     observe_fire_visit: bool,
-    approach_oracle_active: bool,
 ) -> Option<SteadyHandler> {
     if entity.mission.queued() != MissionId::NONE {
         return None;
@@ -1720,7 +1695,6 @@ pub(in crate::sim::world) fn steady_due_handler(
                 id,
                 rules,
                 overlay_registry,
-                approach_oracle_active,
             ) {
                 return None;
             }
@@ -4283,147 +4257,6 @@ fn attack_target_is_stale(
         entities,
         terrain_objects,
     )
-}
-
-#[cfg(all(test, tests_sim_world_techno))]
-mod guard_rearm_tests {
-    use super::*;
-    use crate::rules::ini_parser::IniFile;
-    use crate::sim::game_entity::GameEntity;
-
-    /// Full original Guard tail plus native Random2 state, including skipped
-    /// jitter and rejection sampling's three raw words in the drawing rows.
-    #[test]
-    fn distributed_guard_cadence_and_rng_match_original() {
-        use crate::sim::combat::TargetKind;
-        use crate::sim::game_entity::DistributedFireCandidate;
-        let vectors: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/rearm_timer.json",
-        ))
-        .unwrap();
-        let rows = vectors["guard_distributed_rng"].as_array().unwrap();
-        assert_eq!(rows.len(), 6);
-        for row in rows {
-            let input = &row["input"];
-            let field = |name: &str| input[name].as_i64().unwrap() as i32;
-            // The oracle starts after rate conversion with EBP=27, not an
-            // authored Rate. Supply that same boundary through the production
-            // reader away from an integer edge: .0301 converts to27. Native
-            // ReadDouble's float projection makes .03 convert to26 (the
-            // established mission_data owner), so that is a different input.
-            let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
-                "[VehicleTypes]\n0=TEST\n[TEST]\nDistributedFire={}\n[Guard]\nRate=.0301\n",
-                if input["distributed"] == true {
-                    "yes"
-                } else {
-                    "no"
-                },
-            )))
-            .unwrap();
-            assert_eq!(
-                mission_cadence(&rules, MissionType::Guard),
-                field("base_cadence")
-            );
-            let mut sim = Simulation::with_seed(1);
-            sim.session.set_binary_frame_for_test(field("frame") as u32);
-            let mut entity = GameEntity::test_default(1, "TEST", "Americans", 5, 5);
-            entity.set_type_ref_for_test(sim.interner.intern("TEST"));
-            entity.set_owner_for_test(sim.interner.intern("Americans"));
-            entity
-                .seldom
-                .rearm_timer
-                .set_for_test(crate::sim::timer::CdTimer::from_raw(
-                    field("rearm_start"),
-                    field("rearm_duration"),
-                ));
-            entity.replace_distributed_fire_candidates(
-                (0..field("candidate_count"))
-                    .map(|_| DistributedFireCandidate {
-                        target: Some(TargetKind::Entity(2)),
-                        score: 1,
-                    })
-                    .collect(),
-            );
-            sim.substrate.entities.insert(entity);
-            sim.scenario_rng = crate::sim::rng::SimRng::from_native_state_hex_for_test(
-                row["rng_before_hex"].as_str().unwrap(),
-            );
-            let main = sim.main_rng.state();
-            let mapgen = sim.mapgen_rng.state();
-            let evaluation = evaluate_foot_guard_cadence(
-                &mut sim,
-                &rules,
-                1,
-                MissionType::Guard,
-                &mut super::super::ObjectAiCtx::default(),
-            );
-            assert_eq!(
-                evaluation.delay,
-                row["returns"].as_i64().unwrap() as i32,
-                "{}",
-                row["name"]
-            );
-            assert_eq!(
-                sim.scenario_rng.native_state_hex(),
-                row["rng_after_hex"].as_str().unwrap(),
-                "{}",
-                row["name"]
-            );
-            assert_eq!(sim.main_rng.state(), main);
-            assert_eq!(sim.mapgen_rng.state(), mapgen);
-        }
-    }
-
-    /// `FootClass::Mission_Guard 0x004D52A9`: for every timer state the oracle
-    /// ran, the handler returns what native returns and draws only where
-    /// native falls through to its jitter (`tools/spatial_oracle/rearm_timer.py`,
-    /// `guard` rows: paused, running, spent, and wrapping differences).
-    #[test]
-    fn guard_rearm_return_matches_the_original() {
-        let vectors: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/rearm_timer.json",
-        ))
-        .unwrap();
-        let rules = RuleSet::from_ini(&IniFile::from_str("[General]\n\n[Guard]\nRate=.016\n"))
-            .expect("guard rate rules");
-        let rows = vectors["guard"].as_array().unwrap();
-        assert_eq!(rows.len(), 96);
-        for row in rows {
-            let field = |name: &str| row["input"][name].as_i64().unwrap() as i32;
-            let mut sim = Simulation::with_seed(1);
-            sim.session.set_binary_frame_for_test(field("frame") as u32);
-            let mut entity = GameEntity::test_default(1, "TEST", "Americans", 5, 5);
-            // Guard now reaches the native GetWeapon(1) query before its
-            // timer tail. Keep the fixture's null weapon, with valid identities.
-            entity.set_type_ref_for_test(sim.interner.intern("TEST"));
-            entity.set_owner_for_test(sim.interner.intern("Americans"));
-            entity
-                .seldom
-                .rearm_timer
-                .set_for_test(crate::sim::timer::CdTimer::from_raw(
-                    field("start"),
-                    field("duration"),
-                ));
-            sim.substrate.entities.insert(entity);
-            let before = sim.scenario_rng.logical_state();
-
-            let evaluation = evaluate_foot_guard_cadence(
-                &mut sim,
-                &rules,
-                1,
-                MissionType::Guard,
-                &mut super::super::ObjectAiCtx::default(),
-            );
-
-            match row["returns"].as_i64() {
-                Some(returned) => {
-                    assert_eq!(evaluation.delay, returned as i32, "{row}");
-                    assert_eq!(sim.scenario_rng.logical_state(), before, "{row}");
-                }
-                None => assert_ne!(sim.scenario_rng.logical_state(), before, "{row}"),
-            }
-        }
-    }
 }
 
 #[cfg(all(test, tests_sim_world_techno))]

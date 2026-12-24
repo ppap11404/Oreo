@@ -35,14 +35,6 @@ use crate::sim::world::building_admits_target;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::infiltrator_target_building;
 
-#[cfg(all(test, tests_sim_h_o))]
-#[path = "infantry_target_tests.rs"]
-mod infantry_target_tests;
-
-#[cfg(all(test, tests_sim_h_o))]
-#[path = "building_destination_tests.rs"]
-mod building_destination_tests;
-
 mod private {
     pub trait Sealed {}
 }

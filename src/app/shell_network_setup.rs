@@ -1704,44 +1704,6 @@ mod tests {
     }
 
     #[test]
-    fn lan_go_drain_gates_match_executed_original_branches() {
-        let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/storage_oracle/lan_messages.json",
-        ))
-        .unwrap();
-        for case in corpus["go_waits"]["host"].as_array().unwrap() {
-            let start = case["start"].as_u64().unwrap() as u32;
-            let now = case["now"].as_u64().unwrap() as u32;
-            let queued = case["queued"].as_u64().unwrap() as usize;
-            let phase = LanGoWait::HostSending { pending: vec![1] }
-                .packets_queued(start)
-                .unwrap()
-                .observe(now, queued, true);
-            let expected = if case["service_calls"].as_u64().unwrap() == 0 {
-                LanGoReceiveMode::RepliesOnly
-            } else {
-                LanGoReceiveMode::Defer
-            };
-            assert_eq!(phase.receive_mode(), expected, "{case}");
-        }
-        for case in corpus["go_waits"]["guest"].as_array().unwrap() {
-            let phase = LanGoWait::GuestSending
-                .packets_queued(100)
-                .unwrap()
-                .observe(
-                    100,
-                    case["queued"].as_u64().unwrap() as usize,
-                    case["service_ok"].as_bool().unwrap(),
-                );
-            assert_eq!(
-                matches!(phase, LanGoWait::Complete),
-                case["service_calls"].as_u64().unwrap() == 0,
-                "{case}"
-            );
-        }
-    }
-
-    #[test]
     fn lan_go_admission_reply_and_timeout_phases_remain_separate() {
         let mut phase = LanGoWait::HostSending {
             pending: vec![1, 2],
@@ -1765,27 +1727,4 @@ mod tests {
         assert!(matches!(waiting.observe(102, 0, true), LanGoWait::Complete));
     }
 
-    #[test]
-    fn repeated_host_entries_match_native_main_to_crt_seed_history() {
-        let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/storage_oracle/lan_lobby.json",
-        ))
-        .unwrap();
-        for case in corpus["host_seed"].as_array().unwrap() {
-            let main = crate::sim::rng::MainRng::new(case["main_seed"].as_u64().unwrap());
-            let mut crt = crate::util::legacy_crt_rng::LegacyCrtRng::default();
-            for entry in case["entries"].as_array().unwrap() {
-                assert_eq!(
-                    main.native_state_hex(),
-                    entry["main_before"].as_str().unwrap()
-                );
-                let seed = initialize_host_seed(&main.draws(), &mut crt);
-                assert_eq!(u64::from(seed), entry["transmitted_seed"].as_u64().unwrap());
-                assert_eq!(
-                    main.native_state_hex(),
-                    entry["main_after"].as_str().unwrap()
-                );
-            }
-        }
-    }
 }

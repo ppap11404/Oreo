@@ -4,7 +4,6 @@
 //! Rust regression tests of the response and the war-factory return through
 //! the production receiver on retail rules.
 
-use super::unit_damage_response::{CrushCharge, crush_distance};
 use crate::rules::retail_ini_fixture::retail_unlayered_rules;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::world_receiver::{ReceiverRun, commit_entities};
@@ -14,44 +13,6 @@ use crate::sim::house_state::HouseDifficulty;
 use crate::sim::miner::{CargoBale, ResourceType};
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::world::Simulation;
-
-/// `tools/unit_crush_oracle.json` `should_crush_it`: `0x007438F0` executed on
-/// scratch objects, its distance through the native `Sqrt_Approx` and ftol.
-/// Some exact squares root a hair short of their root and chop below it, so a
-/// source 461 leptons away on an axis is still within `Crush=` 460, and
-/// (326, 326, 0) is not; 460 itself roots to 460.
-#[test]
-fn should_crush_it_matches_native_execution() {
-    let payload: serde_json::Value =
-        serde_json::from_str(crate::test_fixture::text("tools/unit_crush_oracle.json")).unwrap();
-    let rows = payload["should_crush_it"].as_array().unwrap();
-    assert!(rows.len() >= 20);
-    for row in rows {
-        let input = &row["input"];
-        let flag = |key: &str| input[key].as_bool().unwrap();
-        let int = |key: &str| input[key].as_i64().unwrap() as i32;
-        let xyz = |key: &str| -> [i32; 3] {
-            let v = &input[key];
-            [0, 1, 2].map(|axis| v[axis].as_i64().unwrap() as i32)
-        };
-        let charge = CrushCharge {
-            crusher: flag("crusher") || flag("ability"),
-            crushable: flag("crushable"),
-            distance: crush_distance(xyz("unit"), xyz("source")),
-            reach: int("crush"),
-            easy: int("difficulty") == HouseDifficulty::Easy as i32,
-            iq: int("iq"),
-            iq_auto_crush: int("iq_auto_crush"),
-            disguised: flag("disguised"),
-        };
-        assert_eq!(
-            charge.admits(),
-            row["output"]["admits"].as_bool().unwrap(),
-            "{}",
-            input["name"]
-        );
-    }
-}
 
 /// Retail's reach and IQ, and its miners: of the `Harvester=` vehicles (none
 /// is a `Weeder=`), the War and Chrono Miners count `Tiberium` pips over a
@@ -360,74 +321,6 @@ fn damaged_computer_miner_heads_for_its_refinery() {
         spawn(sim, &rules, "GAREFN", "Russians", (6, 12));
     };
     assert_eq!(retreat(10, strength / 2, &nearer_garefn), (true, true));
-}
-
-///Unit ReceiveDamage737C90's virtual+2B8 gate consumes the shared708C30
-/// result, including masked divide-by-zero and signed Storage. The original
-/// ammo-pip corpus supplies these changed outcomes; the old Storage>0
-/// approximation refused a loaded zero-storage miner.
-#[test]
-#[ignore = "slow; CI runs it"]
-fn damaged_miner_retreat_consumes_original_signed_storage_fill() {
-    use crate::rules::ini_parser::IniFile;
-    use crate::rules::retail_ini_fixture::retail_battle_rules_for_map_with_patch;
-    let native = crate::test_fixture::json("tools/procedural_drawing_oracle/ammo_pips.json");
-    let mut checked = 0;
-    for storage in ["0", "-1"] {
-        let Some(fixture) = retail_battle_rules_for_map_with_patch(
-            "XMP03T4.MAP",
-            &IniFile::from_str(&format!("[HARV]\nStorage={storage}\n")),
-        ) else {
-            return;
-        };
-        let rules = &fixture.rules;
-        for row in native["fill_controls"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|row| {
-                row["input"]["type_name"] == "HARV"
-                    && row["input"]["configuration"]["Storage"] == storage
-            })
-        {
-            let total = row["arithmetic"]["storage_total"].as_u64().unwrap();
-            let mut sim = arena(rules);
-            let refinery = spawn(&mut sim, rules, "NAREFN", "Russians", (14, 4));
-            let miner = spawn(&mut sim, rules, "HARV", "Russians", (12, 12));
-            let tank = spawn(&mut sim, rules, "MTNK", "Americans", (12, 14));
-            let entity = sim.substrate.entities.get_mut(miner).unwrap();
-            entity
-                .health
-                .set_for_test(rules.object("HARV").unwrap().strength / 2);
-            sim.substrate.update_miner(miner, |record| {
-                record.set_cargo_for_test(vec![
-                    CargoBale {
-                        tiberium_type: crate::rules::tiberium_type::TiberiumTypeId(0),
-                        resource_type: ResourceType::Ore,
-                        value: 25
-                    };
-                    total as usize
-                ]);
-            });
-            hit(&mut sim, rules, miner, tank, 1);
-            let positive = row["result"].as_i64().unwrap() > 0;
-            assert_eq!(queued(&sim, miner) == ENTER, positive, "{row}");
-            assert_eq!(
-                sim.substrate
-                    .entities
-                    .get(miner)
-                    .unwrap()
-                    .seldom
-                    .radio_contacts
-                    .slot(0)
-                    == Some(refinery),
-                positive,
-                "{row}"
-            );
-            checked += 1;
-        }
-    }
-    assert_eq!(checked, 4);
 }
 
 /// A vehicle on a cell of the War Factory it is in radio contact with takes

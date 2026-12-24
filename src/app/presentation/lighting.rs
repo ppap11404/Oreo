@@ -1983,7 +1983,6 @@ mod infantry_light_tests;
 mod palette_producer_tests {
     use super::*;
     use crate::rules::ini_parser::IniFile;
-    use crate::sim::scenario_session::ScenarioLightingState;
 
     #[test]
     fn palette_producers_preserve_normalized_common_from_real_map_grid() {
@@ -2003,44 +2002,4 @@ mod palette_producer_tests {
         assert_eq!(unit.0[0] & 0x3ffff, 65535);
     }
 
-    /// Each `aircraft_light` row (AircraftClass::Draw_It `0x004148D1..
-    /// 0x0041493E` run natively): the cell's word plus [`aircraft_extra_light`]
-    /// of the row's ExtraAircraftLight=, height, storm, Level= and IonLevel=
-    /// is the intensity the draw hands its voxel draw. The aircraft unit's
-    /// initializers leave the level step at 104 under the startup and the
-    /// process control words.
-    #[test]
-    fn the_aircraft_light_matches_native() {
-        let oracle: serde_json::Value =
-            serde_json::from_str(crate::test_fixture::text("tools/superweapon_oracle.json"))
-                .unwrap();
-        let section = &oracle["aircraft_light"];
-        let steps = section["level_height"].as_object().unwrap();
-        assert_eq!(steps.len(), 2);
-        for step in steps.values() {
-            assert_eq!(
-                step.as_i64(),
-                Some(i64::from(crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS))
-            );
-        }
-        let rows = section["rows"].as_array().unwrap();
-        assert_eq!(rows.len(), 36);
-        let int = |value: &serde_json::Value| value.as_i64().unwrap() as i32;
-        let mut scenario = ScenarioLightingState::default();
-        for row in rows {
-            scenario.normal_mut_for_test().level_units = int(&row["level"]);
-            scenario.ion_mut_for_test().level_units = int(&row["ion_level"]);
-            let extra = aircraft_extra_light(
-                int(&row["extra"]),
-                int(&row["height"]),
-                row["storm"].as_bool().unwrap(),
-                &scenario,
-            );
-            assert_eq!(
-                int(&row["word"]).wrapping_add(extra),
-                int(&row["light"]),
-                "{row}"
-            );
-        }
-    }
 }

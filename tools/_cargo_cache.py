@@ -190,6 +190,11 @@ def _inspect_cached(store: Path, binary: Path, revision: str, preserved, counter
     path = store / 'inspections' / (key + '.json')
     stamp = {'binary': str(binary), 'identity': list(identity),
              'revision': revision, 'expected_sha256': expected}
+    candidates = ()
+    if binary.suffix.lower() in ('.dll', '.exe') or _magic(binary)[:2] == b'MZ':
+        from tools._cargo_pe import sidecars
+        candidates = sidecars(binary)
+        stamp['pdb_identities'] = [list(_dependency_identity(pdb) or ()) for pdb in candidates]
     if identity[1] and path.exists():
         record = _json(path)
         if not isinstance(record, dict):
@@ -211,6 +216,9 @@ def _inspect_cached(store: Path, binary: Path, revision: str, preserved, counter
             from tools.cargo_run import preserved_artifact
             preserved_artifact(*preserved)
         refs = _dependencies(binary)
+        if candidates and stamp['pdb_identities'] != [
+                list(_dependency_identity(pdb) or ()) for pdb in candidates]:
+            raise ValueError(f'PDB changed during inspection: {binary}')
         if _identity(binary) != identity:
             raise ValueError(f'Executable changed during inspection: {binary}')
     except (OSError, ValueError, subprocess.SubprocessError, UnicodeError) as error:
@@ -663,9 +671,10 @@ def _dependencies(binary: Path) -> set[Path]:
         return dependencies(binary)
     if magic[:2] == b'MZ':
         from tools._cargo_pe import embedded_dwarf
-        if embedded_dwarf(binary):
+        refs = set()
+        if embedded_dwarf(binary, refs):
             _embedded_dwarf(binary, 'objdump', '--dwarf=', required=True)
-        return set()
+        return refs
     if magic == b'\x7fELF':
         # GNU readelf supports this complete DWARF/link inspection. llvm-readelf
         # does not expose --debug-dump=info; do not infer compatible options.
@@ -956,6 +965,10 @@ def trim_locked(root: Path, store: Path, policy: CachePolicy, *, dry_run=False) 
                 owner = idle.get(binary)
                 if owner is not None and (binary in images or not links.eligible(binary)):
                     owner = None
+                if binary in images or _magic(binary)[:2] == b'MZ':
+                    from tools._cargo_pe import sidecars
+                    for pdb in sidecars(binary):
+                        watched.setdefault(pdb, _dependency_identity(pdb))
                 for dependency in _inspect_cached(store, binary, revision,
                                                   preserved_checks.get(binary), receipt['inspection_cache']):
                     previously_seen = dependency in watched

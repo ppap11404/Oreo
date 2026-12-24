@@ -1959,7 +1959,7 @@ pub(crate) fn scatter_cell_contacts(
     rules: &RuleSet,
 ) {
     #[cfg(test)]
-    if super::fresh_oracle_seam::substitute(super::fresh_oracle_seam::FreshCallRecord::Scatter {
+    if super::movement_test_hooks::substitute(super::movement_test_hooks::FreshCallRecord::Scatter {
         cell,
         no_kidding,
         deck,
@@ -2170,7 +2170,7 @@ fn track_override(
     rules: &RuleSet,
 ) {
     #[cfg(test)]
-    if super::fresh_oracle_seam::substitute(super::fresh_oracle_seam::FreshCallRecord::Override {
+    if super::movement_test_hooks::substitute(super::movement_test_hooks::FreshCallRecord::Override {
         target,
     }) {
         return;

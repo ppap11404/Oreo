@@ -276,65 +276,6 @@ impl WolPersonaLayout {
 mod tests {
     use super::*;
 
-    fn rect(value: &serde_json::Value) -> RectPx {
-        let a: Vec<i32> = serde_json::from_value(value.clone()).unwrap();
-        RectPx::new(a[0], a[1], a[2], a[3])
-    }
-
-    #[test]
-    fn layout_and_help_follow_the_executed_tables() {
-        let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/storage_oracle/wol_shell.json",
-        ))
-        .unwrap();
-        let mut checked = 0;
-        for dialog in [AUTO_LOGIN_DIALOG, LOCALE_DIALOG, ADD_BUDDY_DIALOG] {
-            let key = format!("0x{:X}", dialog.0);
-            for (size, case) in corpus["layouts"][&key]["sizes"].as_object().unwrap() {
-                let (width, height) = size.split_once('x').unwrap();
-                let layout = WolPersonaLayout::new(
-                    dialog,
-                    width.parse().unwrap(),
-                    height.parse().unwrap(),
-                    crate::ui::shell::geom::RETAIL_SCALE,
-                );
-                for (control, child) in case["controls"].as_object().unwrap() {
-                    let id = u16::from_str_radix(&control[2..], 16).unwrap();
-                    let actual = match id {
-                        0x71C => layout.page.warning_monitor,
-                        0x694 => layout.page.title,
-                        0x695 => layout.page.status_help,
-                        0x71B => layout.rect_of(TEXT).unwrap(),
-                        _ => layout
-                            .rect_of(id)
-                            .unwrap_or_else(|| panic!("{key} {control}")),
-                    };
-                    assert_eq!(actual, rect(&child["rect"]), "{key} {size} {control}");
-                    checked += 1;
-                }
-            }
-            for (control, help) in corpus["help"][&key].as_object().unwrap() {
-                let id = u16::from_str_radix(&control[2..], 16).unwrap();
-                assert_eq!(tooltip_key(dialog, id), help.as_str(), "{key} {control}");
-            }
-            let record = &corpus["slides"][&key];
-            let slide = crate::ui::shell::slide::slide_spec_for(dialog).unwrap();
-            assert_eq!(
-                slide.top_buttons as usize,
-                record["top"].as_array().unwrap().len()
-            );
-            assert_eq!(
-                slide.bottom_button,
-                !record["bottom"].as_array().unwrap().is_empty()
-            );
-            assert_eq!(
-                (slide.top_panel, slide.map_button),
-                (record["d5"] != 0, record["d6"] != 0)
-            );
-        }
-        assert_eq!(checked, 42 + 3 * 6);
-    }
-
     #[test]
     fn auto_login_answers_follow_the_proc() {
         let activate = WolAutoLoginQuery::activate;

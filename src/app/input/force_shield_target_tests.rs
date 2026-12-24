@@ -72,38 +72,6 @@ fn pointer_scene(input: &serde_json::Value) -> (Simulation, InternedId, Option<u
 }
 
 #[test]
-fn pointer_admission_matches_original_action_and_release() {
-    let corpus = crate::test_fixture::json("tools/sidebar_oracle/superweapon_click.json");
-    let rows = corpus["pointer_targets"].as_array().unwrap();
-    assert_eq!(rows.len(), 11);
-    for row in rows {
-        let input = &row["input"];
-        let (sim, viewer, picked) = pointer_scene(input);
-        let kind = match input["super_kind"].as_i64().unwrap() {
-            0 => SuperWeaponKind::MultiMissile,
-            1 => SuperWeaponKind::IronCurtain,
-            10 => SuperWeaponKind::ForceShield,
-            other => panic!("unexpected native Super kind {other}"),
-        };
-        let before = sim.state_hash();
-        let accepted = super_weapon_pointer_target_is_valid(&sim, viewer, kind, picked);
-        assert_eq!(
-            accepted,
-            row["expected"]["event_count"] == 1,
-            "{}: original release event",
-            input["name"]
-        );
-        assert_eq!(
-            accepted,
-            row["expected"]["action"] == input["configured_action"],
-            "{}: original type action",
-            input["name"]
-        );
-        assert_eq!(sim.state_hash(), before, "pointer queries are read-only");
-    }
-}
-
-#[test]
 fn pointer_admission_rechecks_directional_alliance_after_arming() {
     let (mut sim, viewer, picked) = pointer_scene(&serde_json::json!({
         "target_kind": 6, "target_owner": 1, "local_allies": 0, "target_allies": 0

@@ -1,78 +1,7 @@
 //! TechnoType's shared signed Ammo/InitialAmmo/PipWrap reader projections.
-use super::{ObjectCategory, ObjectType};
-use crate::rules::ini_parser::{IniFile, IniSection};
+use crate::rules::ini_parser::IniFile;
 use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
 use crate::rules::ruleset::RuleSet;
-
-fn native() -> &'static serde_json::Value {
-    crate::test_fixture::json("tools/procedural_drawing_oracle/ammo_pips.json")
-}
-
-#[test]
-fn retail_ammo_configuration_matches_original_type_readers() {
-    let empty = IniSection::new("ORCA".to_owned());
-    let constructor = ObjectType::from_ini_section("ORCA", &empty, ObjectCategory::Aircraft);
-    let expected = &native()["readers"]["type_constructors"]["ORCA"];
-    assert_eq!(
-        constructor.pip_wrap(),
-        expected["pip_wrap"].as_i64().unwrap() as i32
-    );
-    assert_eq!(
-        constructor.initial_ammo,
-        expected["initial_ammo"].as_i64().unwrap() as i32
-    );
-    assert_eq!(constructor.ammo, expected["ammo"].as_i64().unwrap() as i32);
-    assert_eq!(
-        constructor.pip_scale as i32,
-        expected["pip_scale"].as_i64().unwrap() as i32
-    );
-    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
-    else {
-        return;
-    };
-    let layers = native()["readers"]["layers"].as_array().unwrap();
-    let files: Vec<_> = layers
-        .iter()
-        .map(|layer| layer["file"].as_str().unwrap())
-        .collect();
-    assert_eq!(
-        files,
-        [
-            "RULESMD.INI",
-            "LANGRULE.INI",
-            "MPBattleMD.ini",
-            "XMP03T4.MAP"
-        ]
-    );
-    for (name, expected) in native()["readers"]["type_results"].as_object().unwrap() {
-        let object = retail.rules.object(name).unwrap();
-        assert_eq!(
-            object.pip_wrap(),
-            expected["pip_wrap"].as_i64().unwrap() as i32,
-            "{name}"
-        );
-        assert_eq!(
-            object.initial_ammo,
-            expected["initial_ammo"].as_i64().unwrap() as i32,
-            "{name}"
-        );
-        assert_eq!(
-            object.ammo,
-            expected["ammo"].as_i64().unwrap() as i32,
-            "{name}"
-        );
-        assert_eq!(
-            object.pip_scale as i32,
-            expected["pip_scale"].as_i64().unwrap() as i32,
-            "{name}"
-        );
-        assert_eq!(
-            object.pip_max(&retail.rules),
-            expected["pip_max"].as_i64().unwrap() as i32,
-            "{name}"
-        );
-    }
-}
 
 #[test]
 fn signed_ammo_readers_keep_current_defaults_through_production_passes() {

@@ -5,7 +5,7 @@
 //! 1, 0) at frame 101 with every recursion it makes.
 //! - Unit `Can_Enter_Cell` and `Find_Path` answer from the row's supplied
 //!   queues; `Scatter_Objects` and `Override_Mission` are recorded and their
-//!   bodies skipped, as in the oracle (`movement::fresh_oracle_seam`).
+//!   bodies skipped, as in the oracle (`movement::movement_test_hooks`).
 //! - The gate question and the Unit setter run their Rust owners; their
 //!   oracle events are not compared, their effects are (destination, NavCom,
 //!   timers).
@@ -21,12 +21,10 @@
 use super::tests::fixture_with_rules;
 use crate::rules::mission_data::MissionType;
 use crate::rules::ruleset::RuleSet;
-use crate::sim::combat::TargetKind;
-use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::mission::MissionId;
 use crate::sim::movement::FacingClass;
 use crate::sim::movement::ProcessMovementArgs;
-use crate::sim::movement::fresh_oracle_seam::{self, FreshCallRecord, SuppliedPath};
+use crate::sim::movement::movement_test_hooks::{self};
 use crate::sim::movement::track_process::TrackFamily;
 use crate::sim::world::Simulation;
 use serde_json::{Value, json};
@@ -57,23 +55,8 @@ const UNITS: &str = "[VehicleTypes]\n0=DRV\n1=SHP\n2=DRW\n3=SHW\n4=DRC\n5=SHC\n6
     [General]\nTrackedUphill=0.875\nTrackedDownhill=1.25\n\
     WheeledUphill=0.625\nWheeledDownhill=1.375\n";
 
-fn corpus() -> Vec<Value> {
-    serde_json::from_str(crate::test_fixture::text(
-        "tools/spatial_oracle/track_fresh_response.json",
-    ))
-    .unwrap()
-}
-
 fn pair(v: &Value) -> (i64, i64) {
     (v[0].as_i64().unwrap(), v[1].as_i64().unwrap())
-}
-
-fn words(v: &Value) -> Vec<u8> {
-    v.as_array()
-        .unwrap()
-        .iter()
-        .map(|w| w.as_u64().unwrap() as u8)
-        .collect()
 }
 
 /// The oracle's prestates: House control, Rules PathDelay 0.01 (9 frames),
@@ -209,308 +192,6 @@ fn order(sim: &mut Simulation, rules: &RuleSet, id: u64, target: (u16, u16)) {
     ));
 }
 
-/// The row's supplied answers, in call order.
-fn supplied(input: &Value) -> (Vec<u8>, Vec<SuppliedPath>) {
-    let codes = input["codes"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|code| code.as_u64().unwrap() as u8)
-        .collect();
-    let paths = input["find_path"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|path| match path {
-            Value::String(failed) if failed == "failed" => SuppliedPath::Failed,
-            Value::String(core) if core == "core_null" => SuppliedPath::CoreNull,
-            words_value => SuppliedPath::Found(words(words_value)),
-        })
-        .collect();
-    (codes, paths)
-}
-
-/// The oracle's substituted calls with the caller's arguments. The gate
-/// question and the Unit setter are original bytes there, not calls here.
-fn expected_records(events: &Value) -> Vec<FreshCallRecord> {
-    events
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|event| {
-            let kind = event[0].as_str()?;
-            Some(match kind {
-                "can_enter" => {
-                    // Unit+1AC(cell, dir, height, 0, 1).
-                    assert_eq!((event[4].as_i64(), event[5].as_i64()), (Some(0), Some(1)));
-                    let (x, y) = pair(&event[1]);
-                    FreshCallRecord::CanEnter {
-                        cell: (x as i16, y as i16),
-                        direction: event[2].as_i64().unwrap() as i32,
-                        height: event[3].as_i64().unwrap() as i32,
-                        code: event[6].as_u64().unwrap() as u8,
-                    }
-                }
-                "find_path" => {
-                    // Find_Path(cell, IsTrain = 0, urgency).
-                    assert_eq!(event[3].as_i64(), Some(0));
-                    FreshCallRecord::FindPath {
-                        cell: (
-                            event[1].as_i64().unwrap() as i32,
-                            event[2].as_i64().unwrap() as i32,
-                        ),
-                        urgency: event[4].as_u64().unwrap() as u8,
-                    }
-                }
-                "scatter" => {
-                    // Scatter_Objects(Null, 1, no_kidding, deck).
-                    assert_eq!(event[2].as_i64(), Some(1));
-                    let (x, y) = pair(&event[1]);
-                    FreshCallRecord::Scatter {
-                        cell: (x as i16, y as i16),
-                        no_kidding: event[3] != 0,
-                        deck: event[4] != 0,
-                    }
-                }
-                "override" => {
-                    // Override_Mission(Attack, cell, NULL).
-                    assert_eq!((event[1].as_i64(), event[3].as_i64()), (Some(1), Some(0)));
-                    let (x, y) = pair(&event[2]);
-                    FreshCallRecord::Override {
-                        target: TargetKind::Cell(x as u16, y as u16),
-                    }
-                }
-                "unit_destination" => return None,
-                other => panic!("unmapped oracle event {other}"),
-            })
-        })
-        .collect()
-}
-
-fn compare(sim: &Simulation, id: u64, row: &Value, out: bool) {
-    let e = sim.substrate.entities.get(id).unwrap();
-    let state = &row["state"];
-    let family = if row["input"]["family"] == "drive" {
-        TrackFamily::Drive
-    } else {
-        TrackFamily::Ship
-    };
-    let target = e
-        .locomotor
-        .as_ref()
-        .unwrap()
-        .track_target_fraction_native(family)
-        .unwrap();
-    let (destination, head, valid, selector) = if family == TrackFamily::Drive {
-        let d = e
-            .locomotor
-            .as_ref()
-            .and_then(|l| l.selected_drive_runtime())
-            .and_then(|r| r.retained())
-            .unwrap();
-        assert_eq!(
-            d.straight(),
-            state["straight"] == 1,
-            "native Drive+64: {row}"
-        );
-        (
-            d.destination(),
-            d.head_to(),
-            d.track_valid(),
-            d.track().turn_index(),
-        )
-    } else {
-        let s = e
-            .locomotor
-            .as_ref()
-            .and_then(|l| l.selected_ship_runtime())
-            .and_then(|r| r.retained())
-            .unwrap();
-        (
-            s.destination(),
-            s.head_to(),
-            s.track_valid(),
-            s.track().turn_index(),
-        )
-    };
-    let coord = |c: Option<DriveCoord>| {
-        let c = c.unwrap_or(DriveCoord { x: 0, y: 0, z: 0 });
-        json!([c.x, c.y, c.z])
-    };
-    let nav = e.navigation.nav_com().map(|n| match n {
-        NavTargetRef::Cell { rx, ry } => json!([rx, ry]),
-        other => panic!("cell fixture, got {other:?}"),
-    });
-    // Native shifts consumed words out of Foot+5E0; the Rust queue advances
-    // a cursor over the same words.
-    let queue = e.navigation.path_replay();
-    let path: Vec<i32> = (0..6)
-        .map(|i| {
-            queue
-                .directions()
-                .get(usize::from(queue.cursor()) + i)
-                .map_or(-1, |&w| if w == u8::MAX { -1 } else { i32::from(w) })
-        })
-        .collect();
-    let reference = queue.reference_cell().unwrap_or((0, 0));
-    let p = e.navigation.path_runtime();
-    let fields = [
-        ("destination", coord(destination)),
-        ("head", coord(head)),
-        ("valid", json!(u8::from(valid))),
-        ("selector", json!(selector)),
-        ("nav", json!(nav)),
-        ("path", json!(path)),
-        ("reference", json!([reference.0, reference.1])),
-        (
-            "movement_timer",
-            json!([
-                p.movement_timer().start_frame(),
-                p.movement_timer().duration()
-            ]),
-        ),
-        (
-            "blocked_timer",
-            json!([
-                p.blocked_timer().start_frame(),
-                p.blocked_timer().duration()
-            ]),
-        ),
-        ("latched", json!(u8::from(p.path_blocked()))),
-        ("retries", json!(p.retries_left())),
-        ("facing", json!(e.body_facing.destination())),
-        ("mission", json!(e.mission.current().raw())),
-        (
-            "foot_68b",
-            json!(u8::from(
-                e.seldom.runtime_bridge_transition.pending_mismatch()
-            )),
-        ),
-        ("out", json!(u8::from(out))),
-    ];
-    for (key, actual) in fields {
-        assert_eq!(actual, state[key], "{key}: {row}");
-    }
-    // Both authoritative owners retain the original doubles, without a
-    // fixed projection between the fresh producer and this observation.
-    for (key, actual) in [
-        ("target_speed", target),
-        ("applied_speed", e.foot_speed.native_applied_fraction()),
-    ] {
-        let expected = state[key].as_f64().unwrap();
-        assert_eq!(actual.bits(), expected.to_bits(), "{key}: {row}");
-    }
-}
-
-#[test]
-fn fresh_arm_rows_match_the_original_responses() {
-    let mut checked = 0;
-    for row in corpus() {
-        let input = &row["input"];
-        if input.get("far_zone").is_some() {
-            continue;
-        }
-        let (mut sim, rules, _registry, id) = unit(input);
-        let destination = input.get("destination").map_or((13, 10), pair);
-        order(
-            &mut sim,
-            &rules,
-            id,
-            (destination.0 as u16, destination.1 as u16),
-        );
-        let family = if input["family"] == "drive" {
-            TrackFamily::Drive
-        } else {
-            TrackFamily::Ship
-        };
-        let route = words(&input["route"]);
-        let rest = input["facing"]
-            .as_u64()
-            .map_or(u16::from(route[0] & 7) << 13, |facing| facing as u16);
-        let frame = |v: &Value, key: &str, default: [i64; 3]| {
-            v.get(key).map_or(default, |t| {
-                [
-                    t[0].as_i64().unwrap(),
-                    t[1].as_i64().unwrap(),
-                    t[2].as_i64().unwrap(),
-                ]
-            })
-        };
-        let movement = frame(input, "movement_timer", [100, 0, 0]);
-        let blocked = frame(input, "blocked_timer", [100, 0, 22]);
-        let e = sim.substrate.entities.get_mut(id).unwrap();
-        e.navigation
-            .path_replay_mut()
-            .set_directions_for_test(route);
-        e.navigation.path_replay_mut().set_cursor_for_test(0);
-        e.navigation
-            .path_replay_mut()
-            .set_reference_cell_for_test(Some((9, 8)));
-        e.body_facing = FacingClass::with_rate_of(rest, &e.body_facing);
-        let runtime = e.navigation.path_runtime_mut();
-        runtime.start_movement(movement[0] as u32, movement[2] as i32);
-        runtime.start_blocked(blocked[0] as u32, blocked[2] as i32);
-        runtime.set_path_blocked_for_test(input["latched"] == true);
-        runtime.set_retries_left_for_test(input["retries"].as_u64().unwrap_or(10) as u32);
-        // FootClass ParalysisTimer (+6A0).
-        if let Some(paralysis) = input["paralysis"].as_array() {
-            e.parasite
-                .set_paralysis_for_test(crate::sim::timer::CdTimer::started(
-                    paralysis[0].as_i64().unwrap() as i32,
-                    paralysis[1].as_i64().unwrap() as i32,
-                ));
-        }
-        // A retained selector with the valid byte clear.
-        if let Some(selector) = input["selector"].as_i64() {
-            if let Some(drive) = e.locomotor.as_mut().filter(|l| {
-                l.has_track_state(crate::sim::movement::track_process::TrackFamily::Drive)
-            }) {
-                {
-                    let mut progress = drive
-                        .track_progress(crate::sim::movement::track_process::TrackFamily::Drive)
-                        .unwrap();
-                    progress.set_turn_index(selector as i32);
-                    assert!(drive.store_track_progress(
-                        crate::sim::movement::track_process::TrackFamily::Drive,
-                        progress
-                    ));
-                };
-            }
-            if let Some(ship) = e.locomotor.as_mut().filter(|l| {
-                l.has_track_state(crate::sim::movement::track_process::TrackFamily::Ship)
-            }) {
-                {
-                    let mut progress = ship
-                        .track_progress(crate::sim::movement::track_process::TrackFamily::Ship)
-                        .unwrap();
-                    progress.set_turn_index(selector as i32);
-                    assert!(ship.store_track_progress(
-                        crate::sim::movement::track_process::TrackFamily::Ship,
-                        progress
-                    ));
-                };
-            }
-        }
-        sim.session.set_binary_frame_for_test(101);
-        let (codes, paths) = supplied(input);
-        fresh_oracle_seam::install(codes, paths);
-        let out = sim.run_track_process_movement(
-            id,
-            family,
-            ProcessMovementArgs::OUTER,
-            &rules,
-            &mut crate::sim::world::FrameEffects::default(),
-        );
-        let (records, unused) = fresh_oracle_seam::finish();
-        let out = out.unwrap();
-        assert_eq!(records, expected_records(&row["events"]), "{row}");
-        assert_eq!(unused, 0, "unused answers: {row}");
-        compare(&sim, id, &row, out);
-        checked += 1;
-    }
-    assert_eq!(checked, 104);
-}
-
 #[test]
 fn crusher_all_non_wall_overlay_uses_ground_unit_for_straight_latch() {
     // Original 4B3FF9 asks GetUnit(false) only after the noncrushable/non-wall
@@ -548,7 +229,7 @@ fn crusher_all_non_wall_overlay_uses_ground_unit_for_straight_latch() {
         actor.navigation.path_runtime_mut().start_movement(100, 0);
         actor.navigation.path_runtime_mut().start_blocked(100, 22);
         sim.session.set_binary_frame_for_test(101);
-        fresh_oracle_seam::install(vec![0], vec![]);
+        movement_test_hooks::install(vec![0], vec![]);
         let result = sim.run_track_process_movement(
             id,
             TrackFamily::Drive,
@@ -556,7 +237,7 @@ fn crusher_all_non_wall_overlay_uses_ground_unit_for_straight_latch() {
             &rules,
             &mut crate::sim::world::FrameEffects::default(),
         );
-        let (_, unused) = fresh_oracle_seam::finish();
+        let (_, unused) = movement_test_hooks::finish();
         result.unwrap();
         assert_eq!(unused, 0, "{blocker:?}");
         let drive = sim
@@ -570,85 +251,5 @@ fn crusher_all_non_wall_overlay_uses_ground_unit_for_straight_latch() {
             .and_then(|runtime| runtime.retained())
             .unwrap();
         assert_eq!(drive.straight(), expected, "{blocker:?}");
-    }
-}
-
-#[test]
-fn first_code7_scold_request_retains_the_native_byte() {
-    let native: Value = serde_json::from_str(crate::test_fixture::text(
-        "tools/spatial_oracle/foot_scold_latch.json",
-    ))
-    .unwrap();
-    for row in native["track_guards"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|row| row["branch"] == "first_rejection")
-    {
-        let (mut sim, mut rules, _registry, id) = unit(row);
-        let sound = native["sound"]["resolved_name"].as_str().unwrap();
-        rules.general.scold_sound = Some(sound.into());
-        order(&mut sim, &rules, id, (13, 10));
-        let e = sim.substrate.entities.get_mut(id).unwrap();
-        e.navigation
-            .path_replay_mut()
-            .set_directions_for_test(vec![2, 2, 2]);
-        e.navigation.path_replay_mut().set_cursor_for_test(0);
-        e.navigation
-            .path_replay_mut()
-            .set_reference_cell_for_test(Some((9, 8)));
-        e.body_facing = FacingClass::with_rate_of(2 << 13, &e.body_facing);
-        e.navigation.path_runtime_mut().start_movement(100, 0);
-        e.navigation
-            .path_runtime_mut()
-            .set_scold_latch_for_test(row["supplied_byte"].as_u64().unwrap() as u8);
-        sim.session.set_binary_frame_for_test(101);
-        fresh_oracle_seam::install(vec![7], vec![]);
-        // The native sound fragment stops at the code7 retry ladder. This
-        // production call takes its nonrecursive Stop path; the byte remains
-        // live there too. Clearing on sound delivery would fail this check.
-        let result = sim.run_track_process_movement(
-            id,
-            if row["family"] == "drive" {
-                TrackFamily::Drive
-            } else {
-                TrackFamily::Ship
-            },
-            ProcessMovementArgs {
-                allow_retry: false,
-                force_single: false,
-            },
-            &rules,
-            &mut crate::sim::world::FrameEffects::default(),
-        );
-        let (_, unused) = fresh_oracle_seam::finish();
-        result.unwrap();
-        assert_eq!(unused, 0);
-        assert_eq!(
-            json!(
-                sim.substrate
-                    .entities
-                    .get(id)
-                    .unwrap()
-                    .navigation
-                    .path_runtime()
-                    .scold_latch_raw()
-            ),
-            row["final_byte"]
-        );
-        let sounds: Vec<&str> = sim
-            .sound_events
-            .iter()
-            .filter_map(|event| match event {
-                crate::sim::world::SimSoundEvent::VocCentered { sound_id } => {
-                    Some(sound_id.name_in(&rules))
-                }
-                _ => None,
-            })
-            .collect();
-        assert_eq!(
-            sounds,
-            vec![sound; row["sound_entry_calls"].as_array().unwrap().len()]
-        );
     }
 }

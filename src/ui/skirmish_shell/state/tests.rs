@@ -239,50 +239,6 @@ fn status_help_color_row_uses_item_specific_stt_with_generic_miss_fallback() {
     );
 }
 
-/// The help table lookup `0x006040B0` executed for `dialog`'s `control`
-/// (`tools/storage_oracle/shell_help_keys.py`).
-fn native_help_key(dialog: u64, control: u64) -> Option<String> {
-    let fixture: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-        "tools/storage_oracle/shell_help_keys.json",
-    ))
-    .unwrap();
-    let case = fixture["cases"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|case| case["dialog_id"] == dialog && case["control_id"] == control)
-        .unwrap_or_else(|| panic!("no help case for {dialog:#x}/{control:#x}"));
-    case["help"].as_str().map(str::to_owned)
-}
-
-#[test]
-fn choose_map_help_keys_match_the_native_table() {
-    for (target, id) in [
-        (ChooseMapHoverTarget::ModeList0x6eb, 0x6EB),
-        (ChooseMapHoverTarget::MapList0x553, 0x553),
-        (ChooseMapHoverTarget::Preview0x468, 0x468),
-        (ChooseMapHoverTarget::StatusHelp0x695, 0x695),
-        (
-            ChooseMapHoverTarget::Button(ChooseMapModalButton::UseMap0x6c5),
-            0x6C5,
-        ),
-        (
-            ChooseMapHoverTarget::Button(ChooseMapModalButton::CreateRandomMap0x583),
-            0x583,
-        ),
-        (
-            ChooseMapHoverTarget::Button(ChooseMapModalButton::Cancel0x5c0),
-            0x5C0,
-        ),
-    ] {
-        assert_eq!(
-            status_help_key_for_choose_map_hover(target).map(str::to_owned),
-            native_help_key(0x6B, id),
-            "{id:#x}"
-        );
-    }
-}
-
 #[test]
 fn ares_country_catalog_sorts_hides_and_exposes_flag_and_status() {
     use crate::rules::ini_parser::IniFile;

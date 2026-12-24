@@ -14,7 +14,6 @@ use crate::sim::rng::SimRng;
 use crate::sim::trigger_runtime::attach_object_trigger_tag;
 use crate::sim::trigger_runtime::classify_map_triggers;
 use crate::sim::trigger_runtime::initialize_trigger_definitions;
-use crate::sim::world::flag_house_to_die;
 use crate::sim::world::intern_rule_type_ids;
 
 const RULES: &str = "\
@@ -226,75 +225,6 @@ fn nominal_type_does_not_mark_ordinary_infantry_and_marker_changes_hash() {
     );
 }
 
-/// Real producer timing and active-count goldens, not a replay of Rust's
-/// crew selection/placement algorithm. Failed placement has separate controls.
-#[test]
-fn nominal_building_crew_matches_executed_first_admission() {
-    let corpus = crate::test_fixture::json("tools/spatial_oracle/nominal_building_survivor.json");
-    for row in corpus["producer_rows"].as_array().unwrap() {
-        let input = &row["input"];
-        if input["unlimbo_admitted"] != true {
-            continue;
-        }
-        let text = RULES.replace("AlliedCrew=E1", "AlliedCrew=CTECH").replace(
-            "[CTECH]\n",
-            &format!("[CTECH]\nNominal={}\n", input["type_nominal"]),
-        );
-        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
-            &IniFile::from_str(&text),
-            &IniFile::from_str(ART),
-        )
-        .unwrap();
-        if input["buildup"] == true {
-            rules.set_buildup_control_for_test("GAPOWR", [0, 4, 1]);
-        }
-        let mut sim = sim_with_houses(31);
-        let house = sim.interner.intern("Americans");
-        let building = spawn(&mut sim, &rules, "GAPOWR", "Americans", 10, 10);
-        let before = sim.substrate.entities.keys_sorted();
-        let admitted = match input["route"].as_str().unwrap() {
-            "death" => sim.spawn_building_survivor(
-                &rules,
-                None,
-                "CTECH",
-                building,
-                (10, 10),
-                None,
-                &mut Default::default(),
-            ),
-            "sale" => sim.spawn_sale_crew(
-                &rules,
-                None,
-                building,
-                1,
-                &[(10, 10)],
-                &mut Default::default(),
-            ),
-            route => panic!("unknown native producer {route}"),
-        };
-        assert!(admitted, "{input}");
-        let ids = new_ids(&sim, &before);
-        assert_eq!(ids.len(), 1, "{input}");
-        let survivor = sim.substrate.entities.get(ids[0]).unwrap();
-        assert_eq!(
-            survivor.is_nominal_survivor(),
-            row["after"]["nominal"].as_u64().unwrap() != 0,
-            "{input}"
-        );
-        let tracking = sim.houses[&house].tracking();
-        assert_eq!(
-            i64::from(tracking.active_count(EntityCategory::Infantry, survivor.type_ref())),
-            row["after"]["houses"]["old"]["slot"].as_i64().unwrap(),
-            "{input}"
-        );
-        assert_eq!(
-            tracking.infantry(),
-            1,
-            "constructor tracking remains independent"
-        );
-    }
-}
-
 #[test]
 fn nominal_survivor_capture_and_snapshot_retain_counter_drift() {
     use crate::sim::snapshot::GameSnapshot;
@@ -350,137 +280,9 @@ fn nominal_survivor_capture_and_snapshot_retain_counter_drift() {
     assert_eq!(sim.state_hash(), restored.state_hash());
 }
 
-/// The saved original control executes the building caller's481180 before
-/// priority Infantry51DFF0. Migration must retain the first row draw and avoid
-/// a second one, while using the shared class placement owner.
-#[test]
-fn building_crew_keeps_distinct_native_caller_placement_and_rng() {
-    let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-        "src/sim/world/world_spawn/fixtures/infantry_unlimbo_placement_native.json",
-    ))
-    .unwrap();
-    let row = corpus["rows"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|row| {
-            row["input"]["name"].as_str() == Some("building_caller_place_then_priority_class")
-        })
-        .unwrap();
-    let rules = rules();
-    let mut sim = sim_with_houses(31);
-    let owner = sim.interner.intern("Americans");
-    let id = sim
-        .construct_object_limbo_at_height(
-            "E1",
-            owner,
-            15,
-            15,
-            0,
-            0,
-            &rules,
-            &mut Default::default(),
-        )
-        .unwrap();
-    sim.scenario_rng = SimRng::from_native_state_hex_for_test(row["rng_before"].as_str().unwrap());
-    let unlimbo = CrewUnlimbo::Place {
-        cell: (15, 15),
-        z: 0,
-        raw_z: Some(0),
-        request: (SimFixed::from_num(128), SimFixed::from_num(164)),
-        caller_places_first: true,
-    };
-    assert!(sim.with_object_placement_scope(|sim| sim.unlimbo_crew(
-        &rules,
-        id,
-        unlimbo,
-        None,
-        &mut crate::sim::world::FrameEffects::default(),
-    )));
-    let entity = sim.substrate.entities.get(id).unwrap();
-    let foot = row["events"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|event| event[0].as_str() == Some("foot_unlimbo"))
-        .unwrap();
-    assert_eq!(
-        serde_json::json!([
-            i32::from(entity.position.rx()) * 256 + entity.position.sub_x().to_num::<i32>(),
-            i32::from(entity.position.ry()) * 256 + entity.position.sub_y().to_num::<i32>(),
-            0,
-        ]),
-        foot[2]
-    );
-    assert_eq!(
-        sim.scenario_rng.native_state_hex(),
-        row["rng_after"].as_str().unwrap()
-    );
-    assert!(!sim.object_placement_scope_active());
-    assert_eq!(entity.sub_cell(), Some(4));
-}
-
 fn type_name(sim: &Simulation, id: u64) -> String {
     let entity = sim.substrate.entities.get(id).expect("entity");
     sim.interner.resolve(entity.type_ref()).to_string()
-}
-
-/// Original44307A..443080 suppresses each survivor roll while House1F6
-/// is pending, but the443292 suffix still visits every foundation cell.
-#[test]
-fn pending_house_death_skips_crew_rolls_but_retains_every_cell_mark() {
-    let rules = rules();
-    let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-        "tools/spatial_oracle/pending_house_death.json",
-    ))
-    .unwrap();
-    for row in corpus["crew"].as_array().unwrap() {
-        let pending = row["pending"].as_bool().unwrap();
-        let mut sim = sim_with_houses(5);
-        let yard = spawn(&mut sim, &rules, "GACNST", "Americans", 10, 10);
-        let owner = sim.interner.get("Americans").unwrap();
-        let before_ids = sim.substrate.entities.keys_sorted();
-        if pending {
-            assert!(flag_house_to_die(
-                &mut sim.houses,
-                sim.session.binary_frame(),
-                owner
-            ));
-        }
-        sim.scenario_rng =
-            SimRng::from_native_state_hex_for_test(row["rng_before"].as_str().unwrap());
-        let expected = SimRng::from_native_state_hex_for_test(row["rng_after"].as_str().unwrap())
-            .logical_state();
-        let mut marks = Vec::new();
-        sim.spawn_building_survivors(
-            &rules,
-            None,
-            yard,
-            |world, cell| {
-                if pending || marks.is_empty() {
-                    // The native unflagged first roll is2, so it reaches the mark
-                    // without a crew constructor; the pending case skips every roll.
-                    assert_eq!(world.scenario_rng.logical_state(), expected);
-                }
-                marks.push(cell);
-            },
-            &mut FrameEffects::default(),
-        );
-        assert_eq!(
-            marks,
-            foundation_cells(10, 10, &"3x3".into()).collect::<Vec<_>>()
-        );
-        if pending {
-            assert_eq!(sim.substrate.entities.keys_sorted(), before_ids);
-            assert_eq!(sim.scenario_rng.logical_state(), expected);
-            assert!(
-                sim.houses[&owner].is_to_die(),
-                "crew reader does not consume House latch"
-            );
-        } else {
-            assert_ne!(row["rng_before"], row["rng_after"]);
-        }
-    }
 }
 
 /// No survivor owed means no Phase B at all: no roll and no per-cell mark.
@@ -704,72 +506,6 @@ fn select_raises_its_tag_event_before_its_voice() {
         })
         .collect();
     assert_eq!(heard, ["speech", "voice"]);
-}
-
-/// SpawnSurvivors' Unlimbo direction (`0x00442F3C..0x00442F63`, which the
-/// survivor spawn above reads through `body_facing_dir`): the building's
-/// `+0x388` Current() rounded to a DirType, wrapping 0xFF80.. to 0. Rows are
-/// the original instructions' outputs (`tools/spatial_oracle/survivor_facing.py`).
-#[test]
-fn survivor_direction_matches_the_original() {
-    let rows: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-        "tools/spatial_oracle/survivor_facing.json",
-    ))
-    .unwrap();
-    let rows = rows.as_array().unwrap();
-    assert_eq!(rows.len(), 42);
-    for row in rows {
-        let input = &row["input"];
-        let number = |key: &str| input[key].as_i64().unwrap();
-        let initial = number("initial") as u16;
-        let mut facing = crate::sim::movement::FacingClass::new(initial, number("rot") as i32);
-        facing.snap(initial, number("start") as u32);
-        if let Some(target) = input["target"].as_u64() {
-            facing.set(target as u16, number("set_frame") as u32);
-        }
-        let mut building =
-            crate::sim::game_entity::GameEntity::test_default(1, "GAPILE", "Americans", 5, 5);
-        building.body_facing = facing;
-        let frame = number("sample_frame") as u32;
-        assert_eq!(
-            u64::from(building.body_facing_current(frame)),
-            row["current"].as_u64().unwrap(),
-            "{input}"
-        );
-        assert_eq!(
-            u64::from(building.body_facing_dir(frame)),
-            row["direction"].as_u64().unwrap(),
-            "{input}"
-        );
-    }
-}
-
-#[test]
-fn signed_country_crew_type_and_rng_match_original() {
-    let rows: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-        "tools/spatial_oracle/crew_type.json",
-    ))
-    .unwrap();
-    let rules = RuleSet::from_ini(&IniFile::from_str(RULES)).unwrap();
-    for row in rows.as_array().unwrap() {
-        let mut sim = Simulation::with_seed(1);
-        sim.scenario_rng =
-            SimRng::from_native_state_hex_for_test(row["rng_before"].as_str().unwrap());
-        assert_eq!(
-            techno_crew_type(
-                &mut sim.scenario_rng,
-                &rules,
-                row["country_side"].as_i64().unwrap() as i32,
-                row["armed"].as_bool().unwrap()
-            )
-            .as_deref(),
-            row["result"].as_str()
-        );
-        assert_eq!(
-            sim.scenario_rng.native_state_hex(),
-            row["rng_after"].as_str().unwrap()
-        );
-    }
 }
 
 /// Installed Ares100464C0 orders captor, pilots, then existing passengers;

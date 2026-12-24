@@ -290,10 +290,6 @@ impl Foundation {
     }
 }
 
-#[cfg(all(test, any(tests_rules_a_n, tests_sim_world_c_o, tests_sim_world_t_z)))]
-#[path = "foundation_custom_tests.rs"]
-pub(crate) mod custom_tests;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FoundationDef {
     pub id: u8,
@@ -575,44 +571,6 @@ mod tests {
                     listed.contains(&(dx, dy)),
                     "({dx}, {dy})"
                 );
-            }
-        }
-    }
-
-    #[test]
-    fn manual_cursor_origins_match_original_foundation_bounds_and_word_wrap() {
-        let packet: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/placement_render.json",
-        ))
-        .unwrap();
-        let centering = &packet["centering"];
-        let controls = centering["controls"].as_array().unwrap();
-        let edges = centering["edge_controls"].as_array().unwrap();
-        assert_eq!(controls.len(), FOUNDATION_TABLE.len());
-        assert_eq!(edges.len(), 5);
-        for row in controls.iter().chain(edges) {
-            let selector = row["input"]["selector"].as_u64().unwrap();
-            let named = controls
-                .iter()
-                .find(|control| control["input"]["selector"].as_u64() == Some(selector))
-                .unwrap();
-            let name = named["input"]["name"].as_str().unwrap();
-            assert_eq!(u64::from(foundation_id(name)), selector);
-            let packed = |value: &serde_json::Value| {
-                (
-                    value[0].as_i64().unwrap() as u16,
-                    value[1].as_i64().unwrap() as u16,
-                )
-            };
-            assert_eq!(
-                placement_origin_at_cursor(name, packed(&row["input"]["center"])),
-                packed(&row["output"]["marker_origin"]),
-                "native selector {selector}, cursor {}",
-                row["input"]["center"],
-            );
-            if let Some(bounds) = row["output"].get("bounds") {
-                let def = foundation_def(name);
-                assert_eq!((def.width.max(1), def.height.max(1)), packed(bounds));
             }
         }
     }

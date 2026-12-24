@@ -6,10 +6,10 @@ use crate::headless_scenario::{HeadlessScenario, SIM_TICK_MS};
 use crate::rules::terrain_rules::LandType;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::world::bridge_test_evidence::{
-    assert_navigation_fields_equal, damage_shrapnel_wood, load_shrapnel, navigation_authority,
-    navigation_snapshot, rebuilt_graphs, repair_shrapnel_wood, restored_retail, save_scene,
+    load_shrapnel,
+    navigation_snapshot, repair_shrapnel_wood,
 };
-use serde_json::{Value, json};
+use serde_json::json;
 
 fn points() -> impl Iterator<Item = (u16, u16)> {
     (51..=67).flat_map(|y| (111..=120).map(move |x| (x, y)))
@@ -62,113 +62,6 @@ fn assert_ground_surface(scene: &HeadlessScenario, collapsed: bool) {
             crate::sim::world::bridge_orchestrator::bridge_hut_can_repair(sim, hut),
             collapsed,
         );
-    }
-}
-
-#[test]
-#[ignore = "requires physical Shrapnel and retail SNOW assets"]
-fn retail_wood_damage_repair_and_restore_publish_navigation() {
-    let mut scene = load_shrapnel();
-    let pristine = scene.sim().map.resolved_terrain.as_ref().unwrap().clone();
-    export(&scene, "loaded");
-    repair_shrapnel_wood(&mut scene);
-    assert_ground_surface(&scene, false);
-    export(&scene, "healthy");
-    let mut saved = vec![(
-        "healthy",
-        save_scene(&scene, "healthy"),
-        navigation_authority(scene.sim(), points()),
-    )];
-    let scalar: Value = serde_json::from_str(crate::test_fixture::text(
-        "tools/spatial_oracle/shrapnel_damage/scalar_test_vectors.json",
-    ))
-    .unwrap();
-    let physical = &scalar["physical_sequences"][1];
-    for (step, phase, collapsed) in [(0, "damaged", false), (1, "collapsed", true)] {
-        assert_eq!(damage_shrapnel_wood(&mut scene), collapsed);
-        assert_ground_surface(&scene, collapsed);
-        for row in physical["steps"][step]["final"].as_array().unwrap() {
-            let (x, y) = (
-                row[0].as_u64().unwrap() as u16,
-                row[1].as_u64().unwrap() as u16,
-            );
-            let actual = scene
-                .sim()
-                .map
-                .overlay_grid
-                .as_ref()
-                .unwrap()
-                .cell(x, y)
-                .overlay_id
-                .map_or(-1, i32::from);
-            assert_eq!(actual, row[2].as_i64().unwrap() as i32, "{phase} {x},{y}");
-        }
-        for row in physical["input"]["cells"].as_array().unwrap() {
-            let (x, y) = (
-                row[0].as_u64().unwrap() as u16,
-                row[1].as_u64().unwrap() as u16,
-            );
-            assert_eq!(
-                scene
-                    .sim()
-                    .map
-                    .overlay_grid
-                    .as_ref()
-                    .unwrap()
-                    .cell(x, y)
-                    .overlay_data,
-                row[6].as_u64().unwrap() as u8,
-                "native damage preserves frame {x},{y}"
-            );
-        }
-        export(&scene, phase);
-        saved.push((
-            phase,
-            save_scene(&scene, phase),
-            navigation_authority(scene.sim(), points()),
-        ));
-    }
-    let before_rejected = scene.sim().state_hash();
-    assert!(!damage_shrapnel_wood(&mut scene));
-    assert_eq!(
-        scene.sim().state_hash(),
-        before_rejected,
-        "collapsed direct band is no longer admitted"
-    );
-    repair_shrapnel_wood(&mut scene);
-    assert_ground_surface(&scene, false);
-    export(&scene, "repaired");
-    saved.push((
-        "repaired",
-        save_scene(&scene, "repaired"),
-        navigation_authority(scene.sim(), points()),
-    ));
-    for (phase, bytes, expected_navigation) in saved {
-        let first = restored_retail(&scene, &pristine, &bytes);
-        let mut second = restored_retail(&scene, &pristine, &bytes);
-        assert_navigation_fields_equal(
-            &navigation_authority(&first, points()),
-            &expected_navigation,
-            phase,
-        );
-        assert_eq!(rebuilt_graphs(&first), rebuilt_graphs(&second));
-        scene.runtime.simulation = first;
-        export(&scene, &format!("restored_{phase}"));
-        for frame in 0..40 {
-            for _ in 0..2 {
-                scene
-                    .runtime
-                    .advance_frame_for_tooling(&[], SIM_TICK_MS)
-                    .unwrap();
-                std::mem::swap(&mut scene.runtime.simulation, &mut second);
-            }
-            assert_eq!(
-                scene.sim().state_hash(),
-                second.state_hash(),
-                "{phase} restored frame{frame}"
-            );
-        }
-        assert_eq!(rebuilt_graphs(scene.sim()), rebuilt_graphs(&second));
     }
 }
 

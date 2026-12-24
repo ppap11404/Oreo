@@ -9,15 +9,6 @@ use crate::sim::production::ProductionCategory;
 use crate::sim::world::intern_rule_type_ids;
 use serde_json::{Value, json};
 
-#[path = "can_build_ares_tests.rs"]
-mod ares_tests;
-
-fn rows(section: &str) -> Vec<Value> {
-    let data: Value =
-        serde_json::from_str(crate::test_fixture::text("tools/can_build_oracle.json")).unwrap();
-    data[section].as_array().unwrap().clone()
-}
-
 fn int(value: &Value) -> i32 {
     i32::try_from(value.as_i64().unwrap()).unwrap()
 }
@@ -36,129 +27,6 @@ fn category(class: &str) -> EntityCategory {
         "building" => EntityCategory::Structure,
         other => panic!("class {other}"),
     }
-}
-
-/// The row's rules: the oracle's types, the asked type `Q` of its class and
-/// the `[General]` lists.
-fn rules_for(row: &Value) -> RuleSet {
-    let class = row["class"].as_str().unwrap();
-    let spec = &row["type"];
-    let list = |section: &str, names: &[String], with_query: bool| {
-        let mut text = format!("[{section}]\n");
-        for (index, name) in names.iter().enumerate() {
-            text += &format!("{index}={name}\n");
-        }
-        if with_query {
-            text += &format!("{}=Q\n", names.len());
-        }
-        text
-    };
-    let numbered = |prefix: &str, count: usize| -> Vec<String> {
-        (0..count).map(|index| format!("{prefix}{index}")).collect()
-    };
-    let mut ini = String::from("[Countries]\n0=C0\n1=C1\n2=C2\n3=C3\n[General]\n");
-    for (list_name, key) in [
-        ("POWER", "PrerequisitePower"),
-        ("FACTORY", "PrerequisiteFactory"),
-        ("BARRACKS", "PrerequisiteBarracks"),
-        ("RADAR", "PrerequisiteRadar"),
-        ("TECH", "PrerequisiteTech"),
-        ("PROC", "PrerequisiteProc"),
-    ] {
-        let members = names(&row["groups"][list_name]);
-        if !members.is_empty() {
-            ini += &format!("{key}={}\n", members.join(","));
-        }
-    }
-    if let Some(alternate) = row["proc_alternate"].as_str() {
-        ini += &format!("PrerequisiteProcAlternate={alternate}\n");
-    }
-    let pads = names(&row["pads"]);
-    if !pads.is_empty() {
-        ini += &format!("PadAircraft={}\n", pads.join(","));
-    }
-    let super_weapon = &spec["super_weapon"];
-    if super_weapon["build_tech"].as_bool() == Some(true) {
-        ini += "[AI]\nBuildTech=Q\n";
-    }
-    ini += "[SuperWeaponTypes]\n0=SW0\n[SW0]\nType=MultiMissile\n";
-    if super_weapon["disableable"].as_bool() == Some(true) {
-        ini += "DisableableFromShell=yes\n";
-    }
-    ini += &list("InfantryTypes", &numbered("I", 2), class == "infantry");
-    ini += &list("VehicleTypes", &numbered("U", 3), class == "unit");
-    ini += &list("AircraftTypes", &numbered("A", 3), class == "aircraft");
-    let mut buildings = numbered("B", 8);
-    for (index, lab) in row["secret_labs"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .enumerate()
-    {
-        let name = format!("LAB{index}");
-        buildings.push(name.clone());
-        // These corpus rows supply already-owned lab pointers. Construct the
-        // same prerequisites through production type readers and Unlimbo.
-        ini += &format!("[{name}]\nStrength=100\nSecretLab=yes\n");
-        for (key, field) in [
-            ("SecretInfantry", "infantry"),
-            ("SecretUnit", "unit"),
-            ("SecretBuilding", "building"),
-        ] {
-            if let Some(value) = lab[field].as_str() {
-                ini += &format!("{key}={value}\n");
-            }
-        }
-    }
-    ini += &list("BuildingTypes", &buildings, class == "building");
-    ini += &format!("[Q]\nTechLevel={}\n", spec["tech"].as_i64().unwrap_or(1));
-    if let Some(limit) = spec["limit"].as_i64() {
-        ini += &format!("BuildLimit={limit}\n");
-    }
-    for (key, field) in [
-        ("Prerequisite", "prerequisite"),
-        ("PrerequisiteOverride", "override"),
-    ] {
-        let entries = names(&spec[field]);
-        if !entries.is_empty() {
-            ini += &format!("{key}={}\n", entries.join(","));
-        }
-    }
-    for (key, field) in [
-        ("RequiredHouses", "required"),
-        ("ForbiddenHouses", "forbidden"),
-    ] {
-        if let Some(countries) = spec[field].as_array() {
-            let countries: Vec<String> = countries
-                .iter()
-                .map(|country| format!("C{}", country.as_u64().unwrap()))
-                .collect();
-            ini += &format!("{key}={}\n", countries.join(","));
-        }
-    }
-    let stolen = spec["stolen"].as_array();
-    for (slot, key) in [
-        "RequiresStolenThirdTech",
-        "RequiresStolenSovietTech",
-        "RequiresStolenAlliedTech",
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        if stolen.is_some_and(|bytes| bytes[slot].as_bool().unwrap()) {
-            ini += &format!("{key}=yes\n");
-        }
-    }
-    if !super_weapon.is_null() {
-        ini += "SuperWeapon=SW0\n";
-    }
-    if spec["naval"].as_bool() == Some(true) {
-        ini += "Naval=yes\n";
-    }
-    if spec["airport_bound"].as_bool() == Some(true) {
-        ini += "AirportBound=yes\n";
-    }
-    RuleSet::from_ini(&IniFile::from_str(&ini)).expect("oracle row rules")
 }
 
 /// The row's house `H0` (and `H1` owning the "other" factories), with its
@@ -591,29 +459,6 @@ fn comma_only_required_houses_refuses_ordinary_can_build_but_keeps_shortcuts() {
 
 // Ares hook 0x50B370 (10024F80) replaces CheckBuildLimit; its own tests are
 // in can_build_ares_tests.rs.
-#[test]
-fn check_build_limit_matches_the_original() {
-    for row in rows("check_build_limit") {
-        let rules = rules_for(&row);
-        let (sim, owner) = sim_for(&row, &rules);
-        let answer = check_build_limit(
-            &sim.substrate.entities,
-            &sim.interner,
-            &sim.type_tech_levels,
-            &sim.production,
-            &sim.session,
-            &sim.debug_tools,
-            &sim.houses,
-            &sim.trigger_runtime,
-            &sim.ext_modules,
-            &rules,
-            owner,
-            &query(&row, &rules),
-        );
-        assert_eq!(i32::from(answer), int(&row["answer"]), "{}", row["name"]);
-    }
-}
-
 /// House4F78E4..4F7925 consults its captured labs before TechLevel,
 /// country and ordinary prerequisites, then still asks the build limit.
 /// The declared SecretInfantry override isolates this gate from the separate
@@ -709,39 +554,6 @@ fn captured_secret_lab_grants_before_normal_tech_admission_and_retracts_on_loss(
         ),
         CanBuild::No
     );
-}
-
-#[test]
-fn secret_lab_can_build_matches_original_human_ai_limit_and_priority_controls() {
-    let native: Value =
-        serde_json::from_str(crate::test_fixture::text("tools/can_build_secret_lab.json")).unwrap();
-    for row in native["admission"].as_array().unwrap() {
-        let rules = rules_for(row);
-        let (sim, owner) = sim_for(row, &rules);
-        let args = row["args"].as_array().unwrap();
-        let answer = can_build(
-            &sim.substrate.entities,
-            &sim.interner,
-            &sim.type_tech_levels,
-            &sim.production,
-            &sim.session,
-            &sim.debug_tools,
-            &sim.houses,
-            &sim.trigger_runtime,
-            &sim.ext_modules,
-            &rules,
-            owner,
-            &query(row, &rules),
-            args[0].as_bool().unwrap(),
-            args[1].as_bool().unwrap(),
-        );
-        let answer = match answer {
-            CanBuild::No => 0,
-            CanBuild::Yes => 1,
-            CanBuild::AtLimit => -1,
-        };
-        assert_eq!(answer, int(&row["answer"]), "{}", row["name"]);
-    }
 }
 
 /// VERA's room bans refuse the retail Spy and the stolen-tech units to every

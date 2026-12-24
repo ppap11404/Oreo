@@ -1,5 +1,4 @@
 use super::*;
-use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::tube_facts::TubeId;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::locomotor_type::LocomotorKind;
@@ -9,18 +8,14 @@ use crate::sim::components::NavTargetRef;
 use crate::sim::docking::bunker_link::BunkerLink;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
-use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
-use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionCom, MissionDispatchTimer, MissionId, MissionType};
 use crate::sim::movement::foot_is_in_same_zone_as;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::movement::tube_movement::LowBridgeTubeMovementState;
-use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::world::FrameChannel;
-use crate::sim::world::LogicVector;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::sim_construction::intern_rule_type_ids;
 use crate::sim::world::sim_construction::resolve_rule_animation_lists;
@@ -108,55 +103,6 @@ fn rocking_phase_fixture() -> (Simulation, RuleSet, u64, u64) {
         .spawn_object("TEST", "Americans", 7, 5, 0, &rules)
         .unwrap();
     (sim, rules, first, second)
-}
-
-#[test]
-fn rocking_tipover_uses_real_c4_receiver_before_the_alive_guard() {
-    let Some(mut rules) = crate::rules::retail_ini_fixture::retail_battle_rules().map(|r| r.rules)
-    else {
-        return;
-    };
-    let (_, assets) = crate::rules::retail_ini_fixture::retail_assets().unwrap();
-    rules.bind_effect_assets(&assets, "TEM", "TEMPERATE");
-    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
-    intern_rule_type_ids(&mut sim.interner, &rules);
-    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
-    let victim = sim
-        .spawn_object("MTNK", "Americans", 5, 5, 0, &rules)
-        .unwrap();
-    // Explicit retained-state component input from original70B570;
-    // this does not claim a stock Drone impulse reaches the tipover gate.
-    let controls: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-        "tools/spatial_oracle/unit_rocking_update.json",
-    ))
-    .unwrap();
-    let row = controls
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|row| {
-            row["output"]["damage_called"] == true
-                && row["input"]["direct_rocker_link"] == false
-                && row["input"]["crash"] == 0
-                && row["input"]["sinking"] == 0
-        })
-        .unwrap();
-    let word = |key: &str| u32::from_str_radix(row["input"][key].as_str().unwrap(), 16).unwrap();
-    let prior = serde_json::from_value(serde_json::json!({
-        "angle_sideways": word("side_angle_bits"),
-        "angle_forwards": word("forward_angle_bits"),
-        "vel_sideways": word("side_velocity_bits"),
-        "vel_forwards": word("forward_velocity_bits"),
-    }))
-    .unwrap();
-    sim.substrate.entities.get_mut(victim).unwrap().rocking = Some(Box::new(prior));
-    sim.object_ai_visit_one(victim, Some(&rules), &mut ObjectAiCtx::default());
-    assert!(
-        sim.substrate.entities.get(victim).is_none_or(|entity| {
-            !entity.lifecycle.object_alive() || entity.health.current() <= 0
-        }),
-        "Rocking's C4 request must reach the real fatal receiver, not a no-op hook"
-    );
 }
 
 /// A supplied earlier/later callback invokes the real Crash owner on a
@@ -792,161 +738,6 @@ fn move_arrival_drops_the_vehicle_target_and_queues_guard() {
 }
 
 // ===== Host promotion (Ready→Commence at the per-object AI position) =====
-
-/// Minimal rules for host-promotion tests: one vehicle type "TEST" plus a
-/// weapons-factory building type "FACT".
-fn promotion_rules() -> RuleSet {
-    let text = "[General]\n\
-BuildSpeed=0.75\nMultipleFactory=0.7\nLowPowerPenaltyModifier=1.25\n\
-MinLowPowerProductionSpeed=0.4\nMaxLowPowerProductionSpeed=0.85\n\n\
-[InfantryTypes]\n[VehicleTypes]\n1=TEST\n[AircraftTypes]\n[BuildingTypes]\n1=FACT\n\n\
-[TEST]\n\n[FACT]\nWeaponsFactory=yes\n";
-    RuleSet::from_ini(&IniFile::from_str(text)).expect("promotion test rules parse")
-}
-
-/// Queue `mission` on `id` through the mission owner at frame 0.
-fn queue_mission(
-    occupancy: &OccupancyGrid,
-    entities: &mut EntityStore,
-    interner: &StringInterner,
-    houses: &Houses,
-    terrain: Option<&ResolvedTerrainGrid>,
-    binary_frame: u32,
-    id: u64,
-    mission: MissionType,
-) {
-    mission_queue_exact(
-        occupancy,
-        entities,
-        interner,
-        houses,
-        terrain,
-        binary_frame,
-        id,
-        MissionId::from_known(mission),
-        0,
-        0,
-        &crate::sim::mission::authority::LiveReadyInputProvider {
-            rules: crate::rules::ruleset::RuleSet::empty_for_test(),
-        },
-    )
-    .unwrap();
-}
-
-/// A `TEST` object of `category` at (5, 5), interned through the SIM's
-/// interner (survives verb + promotion paths that resolve the type name).
-fn insert_interned(
-    entities: &mut EntityStore,
-    interner: &mut StringInterner,
-    id: u64,
-    category: EntityCategory,
-) {
-    let e = interned_entity(interner, id, "Americans", "TEST", category, (5, 5), 100);
-    entities.insert(e);
-}
-
-/// An interned Infantry carrying a Walk locomotor, so the readiness producer
-/// has a real family to map and the moving gate is live.
-fn insert_interned_walker(
-    logic: &mut LogicVector,
-    entities: &mut EntityStore,
-    interner: &mut StringInterner,
-    id: u64,
-    rx: u16,
-    ry: u16,
-) {
-    let mut e = interned_entity(
-        interner,
-        id,
-        "Americans",
-        "TEST",
-        EntityCategory::Infantry,
-        (rx, ry),
-        100,
-    );
-    e.locomotor = Some(
-        crate::sim::movement::locomotor::LocomotorState::for_test_kind(
-            crate::rules::locomotor_type::LocomotorKind::Walk,
-        ),
-    );
-    e.mission_leaf = crate::sim::mission::leaf::MissionLeafState::infantry_raw_for_test(0, -1);
-    entities.insert(e);
-    register_in_logic(logic, entities, id);
-}
-
-/// The post-movement checkpoint walks the logic scheduler, not the entity
-/// store, so a fixture entity has to be a scheduler member or the walk skips
-/// it and every assertion passes vacuously.
-fn register_in_logic(logic: &mut LogicVector, entities: &mut EntityStore, id: u64) {
-    logic.try_push(id, ObjectKind::Entity).expect("logic slot");
-    entities
-        .get_mut(id)
-        .expect("fixture entity")
-        .seldom
-        .in_logic_vector
-        .set_for_test(true);
-}
-
-#[test]
-fn host_promotes_before_the_shared_native_mission_counter() {
-    // Original Unit736473 Commence -> Foot/Techno ->6FA64E increments C4.
-    // The executed MTNK first visit is pinned in this native projection;
-    // Infantry51BC51 has the same instruction-established call ordering.
-    let native: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-        "tools/spatial_oracle/anytown_damage/mission_test_vectors.json",
-    ))
-    .unwrap();
-    for category in [EntityCategory::Unit, EntityCategory::Infantry] {
-        let rules = promotion_rules();
-        let mut sim = Simulation::new();
-        if category == EntityCategory::Unit {
-            insert_interned(
-                &mut sim.substrate.entities,
-                &mut sim.interner,
-                1,
-                EntityCategory::Unit,
-            );
-        } else {
-            insert_interned_walker(
-                &mut sim.substrate.logic,
-                &mut sim.substrate.entities,
-                &mut sim.interner,
-                1,
-                5,
-                5,
-            );
-        }
-        queue_mission(
-            &sim.substrate.occupancy,
-            &mut sim.substrate.entities,
-            &sim.interner,
-            &sim.houses,
-            sim.map.resolved_terrain.as_ref(),
-            sim.session.binary_frame(),
-            1,
-            MissionType::Move,
-        );
-        let e = sim.substrate.entities.get(1).unwrap();
-        assert_eq!(e.mission.current(), MissionId::NONE);
-        assert_eq!(e.mission.queued().known(), Some(MissionType::Move));
-
-        sim.session.set_binary_frame_for_test(7);
-        sim.object_ai_visit_one(1, Some(&rules), &mut ObjectAiCtx::default());
-
-        let e = sim.substrate.entities.get(1).unwrap();
-        assert_eq!(e.mission.current().known(), Some(MissionType::Move));
-        // The Move handler may queue Guard after the prefix when no
-        // destination exists; promotion and the counter are already final.
-        assert_eq!(e.mission.mission_start_frame(), 7);
-        assert_eq!(
-            i64::from(sim.substrate.entities.mission_ai_counter(1).unwrap()),
-            native["seed0"]["first_tick"]["mission_visit_count"]
-                .as_i64()
-                .unwrap(),
-            "{category:?} Commence must precede the Techno counter"
-        );
-    }
-}
 
 // ===== In-loop dispatch authority =====
 

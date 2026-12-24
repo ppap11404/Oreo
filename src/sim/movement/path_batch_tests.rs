@@ -159,7 +159,7 @@ fn jam(rules: &RuleSet) -> (Simulation, [u64; 2]) {
 /// goes on (#4269).
 #[test]
 fn a_code7_redirect_without_a_nearby_cell_heads_for_the_zero_cell() {
-    use crate::sim::movement::fresh_oracle_seam;
+    use crate::sim::movement::movement_test_hooks;
     let rules = rules();
     let (mut sim, [tank, _]) = jam(&rules);
     spawn(&mut sim, &rules, "HUT", (20, 10));
@@ -197,7 +197,7 @@ fn a_code7_redirect_without_a_nearby_cell_heads_for_the_zero_cell() {
     .unwrap();
     assert_eq!(answer, Some(7), "the hut on the destination answers code 7");
     let cell = |coord: DriveCoord| (coord.x / 256, coord.y / 256);
-    fresh_oracle_seam::install_nearby_only(vec![None, None]);
+    movement_test_hooks::install_nearby_only(vec![None, None]);
     // An earlier miss left the Dummy at another cell.
     let dummy = sim
         .map
@@ -241,7 +241,7 @@ fn a_code7_redirect_without_a_nearby_cell_heads_for_the_zero_cell() {
         .and_then(|runtime| runtime.retained())
         .and_then(|drive| drive.destination());
     let found = sim.foot_find_path(&request, &rules, None, &mut FrameEffects::default());
-    let (_, unused) = fresh_oracle_seam::finish();
+    let (_, unused) = movement_test_hooks::finish();
     assert_eq!(goal.map(cell), Ok((0, 0)));
     assert_eq!(
         moving_to.map(cell),
@@ -342,12 +342,12 @@ fn a_redirect_leaves_a_nav_com_readers_request_to_its_find_path() {
 /// supplied answer is read on the pass's only worker.
 #[test]
 fn a_redirect_to_the_zero_cell_is_left_to_the_foot() {
-    use crate::sim::movement::fresh_oracle_seam;
+    use crate::sim::movement::movement_test_hooks;
     let rules = rules();
     crate::sim::parallel::on_single_worker_for_test(|| {
-        fresh_oracle_seam::install_nearby_only(vec![None]);
+        movement_test_hooks::install_nearby_only(vec![None]);
         let (sim, tank) = redirected(&rules, true, |_| {});
-        let (_, unused) = fresh_oracle_seam::finish();
+        let (_, unused) = movement_test_hooks::finish();
         assert_eq!(unused, 0, "the pass asked for a nearby cell");
         assert!(!has_answer(&sim, tank));
     });

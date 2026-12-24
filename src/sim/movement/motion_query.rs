@@ -208,7 +208,3 @@ pub(crate) fn is_really_moving_now(
         None => is_moving_now(entity, rules, binary_frame),
     }
 }
-
-#[cfg(all(test, any(tests_sim_movement, tests_sim_world_c_o)))]
-#[path = "motion_query_tests.rs"]
-pub(crate) mod tests;

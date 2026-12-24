@@ -98,17 +98,6 @@ pub(crate) const REQUIRE_RETAIL_INI_ENV: &str = "VERA20K_REQUIRE_RETAIL_INI";
 /// Archive-backed tests have a separate requirement from extracted INI tests.
 pub(crate) const REQUIRE_RETAIL_ASSETS_ENV: &str = "VERA20K_REQUIRE_RETAIL_ASSETS";
 
-/// One mechanical export of the original registered UnitReady consumers.
-/// The factory oracle owns selection and verifies this export against its
-/// complete native receipts; component tests only read the selected state.
-pub fn factory_unit_ready_native() -> &'static serde_json::Value {
-    let fixture = crate::test_fixture::json(
-        "tools/spatial_oracle/_factory_infantry_output/fixtures/unit-ready-consumer-rust.json",
-    );
-    assert_eq!(fixture["schema"], 1);
-    fixture
-}
-
 fn required(value: Option<&OsStr>) -> bool {
     value.is_some_and(|value| !value.is_empty() && value != "0")
 }

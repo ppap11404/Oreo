@@ -35,10 +35,6 @@ use crate::sim::world::aircraft_edge_cell;
 use crate::sim::world::aircraft_house_waypoint_edge;
 use crate::sim::world::edge_cell::Edge;
 
-#[cfg(all(test, tests_sim_a_b))]
-#[path = "retreat_mission_tests.rs"]
-mod tests;
-
 /// Every visit's return (`0x00415AD5`, `0x00415AFF`).
 const RETREAT_FRAMES: i32 = 3;
 

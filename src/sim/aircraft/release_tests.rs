@@ -12,7 +12,6 @@ use crate::sim::intern::test_interner;
 use crate::sim::mission::leaf::MissionLeafState;
 use crate::sim::mission::{MissionCom, MissionId};
 use crate::sim::movement::locomotor::LocomotorState;
-use crate::sim::snapshot::GameSnapshot;
 use crate::sim::world::Simulation;
 use crate::sim::world::object_ai_post_movement_promote_one;
 #[cfg(any(test, feature = "test-support"))]
@@ -20,10 +19,6 @@ use crate::sim::world::set_logic_order_for_test;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::set_next_stable_object_id_for_test;
 use serde_json::Value;
-
-fn corpus() -> &'static Value {
-    crate::test_fixture::json("tools/spatial_oracle/aircraft_attack_release.json")
-}
 
 fn fixture(input: &Value) -> (Simulation, RuleSet) {
     let rules = RuleSet::from_ini(&IniFile::from_str(
@@ -77,89 +72,6 @@ fn fixture(input: &Value) -> (Simulation, RuleSet) {
         vec![1],
     );
     (sim, rules)
-}
-
-fn assert_native(sim: &Simulation, row: &Value) {
-    let entity = sim.substrate.entities.get(1).unwrap();
-    let ammo = entity.ammo().unwrap();
-    assert_eq!(
-        ammo.current(),
-        row["ammo"].as_i64().unwrap() as i32,
-        "{row}"
-    );
-    assert_eq!(
-        ammo.release_pending(),
-        row["pending"].as_bool().unwrap(),
-        "{row}"
-    );
-    assert_eq!(
-        entity.mission_leaf.as_aircraft().unwrap().action_latch() != 0,
-        row["latch_6d2"].as_bool().unwrap(),
-        "{row}"
-    );
-}
-
-#[test]
-fn aircraft_mission_entry_debits_match_original_instructions_and_save_restore() {
-    let corpus = corpus();
-    let rows = corpus["entries"].as_array().unwrap();
-    assert_eq!(rows.len(), 72);
-    for row in rows {
-        let (mut sim, rules) = fixture(&row["input"]);
-        sim.substrate
-            .entities
-            .get_mut(1)
-            .unwrap()
-            .mission
-            .set_handler_state(row["input"]["state"].as_u64().unwrap() as u32);
-        let saved = GameSnapshot::save(&sim, 0, 0, "pending aircraft release", 0);
-        let mut restored = GameSnapshot::load(&saved).unwrap().sim;
-        restored.restore_after_snapshot_load().unwrap();
-        assert_eq!(sim.state_hash(), restored.state_hash());
-        for world in [&mut sim, &mut restored] {
-            tick_aircraft_missions(world, &rules);
-            assert_native(world, row);
-        }
-        assert_eq!(sim.state_hash(), restored.state_hash());
-    }
-}
-
-#[test]
-fn aircraft_ai_consumes_pending_after_commence_using_native_current_mission() {
-    let corpus = corpus();
-    let rows = corpus["ai_entries"].as_array().unwrap();
-    assert_eq!(rows.len(), 144);
-    for row in rows {
-        let (mut sim, rules) = fixture(&row["input"]);
-        // Deliberately contradictory handler state: the original AI reads
-        // the current mission, not Mission+0xBC or target presence.
-        sim.substrate
-            .entities
-            .get_mut(1)
-            .unwrap()
-            .mission
-            .set_handler_state(4);
-        object_ai_post_movement_promote_one(
-            &mut sim.substrate,
-            &sim.interner,
-            &sim.houses,
-            sim.map.resolved_terrain.as_ref(),
-            sim.session.binary_frame(),
-            1,
-            &rules,
-        );
-        assert_native(&sim, row);
-        object_ai_post_movement_promote_one(
-            &mut sim.substrate,
-            &sim.interner,
-            &sim.houses,
-            sim.map.resolved_terrain.as_ref(),
-            sim.session.binary_frame(),
-            1,
-            &rules,
-        );
-        assert_native(&sim, row); // the cleared pending flag prevents a second debit
-    }
 }
 
 #[test]

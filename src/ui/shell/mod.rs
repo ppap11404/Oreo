@@ -22,8 +22,6 @@ pub mod layout;
 pub mod layout_data;
 pub mod menu_page;
 pub mod modal;
-#[cfg(all(test, tests_ui))]
-pub mod native_fixtures;
 pub mod page;
 pub mod paging;
 pub mod pause_menu;

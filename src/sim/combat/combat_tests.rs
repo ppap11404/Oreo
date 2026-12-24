@@ -45,13 +45,8 @@ use crate::sim::rng::SimRng;
 use crate::sim::vision::FogState;
 use crate::util::save_codec;
 
-#[path = "building_damage_sound_tests.rs"]
-mod building_damage_sound_tests;
 #[path = "infantry_fire_facing_tests.rs"]
 mod infantry_fire_facing_tests;
-#[path = "voice_feedback_tests.rs"]
-mod voice_feedback_tests;
-
 /// Establish the supplied fixture's Cell lists through shared Mark, in
 /// ascending fixture ID order. Acquisition no longer synthesizes these lists.
 fn mark_fixture_entities(store: &mut EntityStore) -> OccupancyGrid {

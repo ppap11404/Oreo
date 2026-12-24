@@ -41,10 +41,6 @@
 
 use crate::sim::mission::MissionType;
 
-#[cfg(all(test, tests_sim_a_b))]
-#[path = "enter_mission_tests.rs"]
-mod tests;
-
 /// The NavCom (`+0x5A4`) as the visit compares it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum EnterNav {

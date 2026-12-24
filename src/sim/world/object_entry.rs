@@ -786,7 +786,7 @@ pub(crate) fn foot_can_enter_with_facts(
     // resolved, as it did before the search shared this receiver.
     #[cfg(test)]
     if let Some(terrain) = resolved_terrain
-        && let Some(code) = crate::sim::movement::fresh_oracle_seam::supplied_can_enter(
+        && let Some(code) = crate::sim::movement::movement_test_hooks::supplied_can_enter(
             terrain.native_cell_coord(cell),
             args.direction,
             args.height,
@@ -1425,7 +1425,7 @@ impl FootEntryReceiver<'_> {
         backstep_verified: bool,
     ) -> Result<u8, String> {
         #[cfg(test)]
-        if let Some(code) = crate::sim::movement::fresh_oracle_seam::supplied_can_enter(
+        if let Some(code) = crate::sim::movement::movement_test_hooks::supplied_can_enter(
             self.live.coord(cell),
             args.direction,
             args.height,

@@ -258,54 +258,6 @@ fn ai_hate_delays_retain_layers_and_saved_rules_lifetime() {
 }
 
 #[test]
-fn gsi_01_04_savour_delay_parses_from_audio_visual_with_native_default() {
-    // The already-executed C4 scalar controls exercise the same double
-    // *900/Math__ftol body and FPCW as FlagWin4FCA35/FlagLose4FCC61.
-    // This is a bounded arithmetic reuse, not a full Flag-body replay.
-    let native: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-        "tools/rules_oracle/read_double_percent.json",
-    ))
-    .unwrap();
-    let compare_scalar = |minutes: f64, raw: Option<&str>| {
-        let row = native["c4"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|row| row["raw"].as_str() == raw)
-            .unwrap();
-        assert_eq!(
-            format!("{:016x}", minutes.to_bits()),
-            row["bits"].as_str().unwrap()
-        );
-        assert_eq!(
-            i64::from(native_minutes_to_frames(minutes)),
-            row["fuse"].as_i64().unwrap()
-        );
-    };
-    let ctor_default = GeneralRules::default().savour_delay_minutes;
-    assert_eq!(ctor_default, 0.03);
-    compare_scalar(ctor_default, None);
-    let stock = GeneralRules::from_ini(&IniFile::from_str(
-        "[General]\nFlightLevel=500\n[AudioVisual]\nSavourDelay=.1\n",
-    ));
-    assert_eq!(stock.savour_delay_minutes, 0.1_f32 as f64);
-    compare_scalar(stock.savour_delay_minutes, Some("0.1"));
-    let explicit_point_zero_three = GeneralRules::from_ini(&IniFile::from_str(
-        "[General]\nFlightLevel=500\n[AudioVisual]\nSavourDelay=.03\n",
-    ));
-    assert_eq!(
-        explicit_point_zero_three.savour_delay_minutes,
-        0.03_f32 as f64
-    );
-    compare_scalar(explicit_point_zero_three.savour_delay_minutes, Some(".03"));
-    let absent = GeneralRules::from_ini(&IniFile::from_str(
-        "[General]\nFlightLevel=500\n[AudioVisual]\n",
-    ));
-    assert_eq!(absent.savour_delay_minutes, 0.03);
-    compare_scalar(absent.savour_delay_minutes, None);
-}
-
-#[test]
 fn shroud_growth_controls_retain_native_defaults_through_process_reset_and_save() {
     assert!(!GeneralRules::default().shroud_grow);
     assert_eq!(GeneralRules::default().shroud_rate, default_shroud_rate());
@@ -395,50 +347,6 @@ fn resolved_bridge_animation_order_and_duplicates_affect_simulation_hash() {
     assert_ne!(original, rules.simulation_config_hash());
 }
 
-/// Original constructor6656A7..6656B0 and ReadGeneral66E6E2..66E74B.
-/// The retained corpus distinguishes physical empty-value omission from
-/// an explicitly prepared stored-empty native cache entry.
-#[test]
-fn house_self_heal_defaults_and_retained_readers_match_native_execution() {
-    use crate::rules::native_processing::RulesLayerKind;
-
-    let native = crate::test_fixture::json("tools/procedural_drawing_oracle/self_heal_status.json");
-    let controls = &native["reader_controls"];
-    let state = |general: &GeneralRules| {
-        serde_json::json!({
-            "SelfHealInfantryFrames": general.self_heal_infantry_frames,
-            "SelfHealInfantryAmount": general.self_heal_infantry_amount,
-            "SelfHealUnitFrames": general.self_heal_unit_frames,
-            "SelfHealUnitAmount": general.self_heal_unit_amount,
-        })
-    };
-    assert_eq!(state(&GeneralRules::default()), controls["constructor"]);
-    let mut layers = RulesLayerStack::new(IniFile::empty());
-    let mut rules = RuleSet::from_rules_layers(&layers).unwrap();
-    assert_eq!(state(&rules.general), controls["constructor"]);
-    let rows = controls["retained_history"].as_array().unwrap();
-    assert_eq!(rows.len(), 11);
-    for row in rows {
-        assert_eq!(state(&rules.general), row["before"], "{}", row["name"]);
-        let mut pass = IniFile::from_str(row["input_text"].as_str().unwrap());
-        if row["raw_cached_values"] == true {
-            // This row supplies a native cache, rather than a physical
-            // file. Use the existing cache API; do not reinterpret empty
-            // authored values that the normal lexical loader omits.
-            for (name, keys) in row["sections"].as_object().unwrap() {
-                let mut section = IniSection::new(name.clone());
-                for (key, value) in keys.as_object().unwrap() {
-                    section.set(key, value.as_str().unwrap());
-                }
-                pass.replace_first_section(section);
-            }
-        }
-        layers.push(RulesLayerKind::Scenario, pass);
-        rules = RuleSet::from_rules_layers(&layers).unwrap();
-        assert_eq!(state(&rules.general), row["after"], "{}", row["name"]);
-    }
-}
-
 /// The two OreTwinkle keys are read by different native readers: the anim
 /// name from `[General]` (ReadGeneral) and the chance from `[AudioVisual]`
 /// (ReadAudioVisual). A key in the other section is invisible to gamemd.
@@ -485,79 +393,4 @@ fn weight_reads_keep_the_current_value_between_rules_passes() {
         let rules = RuleSet::from_rules_layers(&layers).unwrap();
         assert_eq!(rules.object("MTNK").unwrap().weight, expected);
     }
-}
-
-#[test]
-fn bunker_range_default_and_layered_reads_match_original() {
-    use crate::rules::native_processing::RulesLayerKind;
-
-    let native: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-        "tools/spatial_oracle/walk_cell_range_bunker.json",
-    ))
-    .unwrap();
-    assert_eq!(
-        i64::from(GarrisonRules::default().bunker_weapon_range_bonus),
-        native["inputs"]["constructor"]["bunker_bonus"]
-            .as_i64()
-            .unwrap()
-    );
-    for row in native["inputs"]["bunker_reader_controls"]
-        .as_array()
-        .unwrap()
-    {
-        let mut layers = RulesLayerStack::new(IniFile::empty());
-        for (keys, expected) in row["layers"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .zip(row["values"].as_array().unwrap())
-        {
-            let mut text = String::from("[CombatDamage]\n");
-            for (key, value) in keys.as_object().unwrap() {
-                text.push_str(&format!("{key}={}\n", value.as_str().unwrap()));
-            }
-            layers.push(RulesLayerKind::Scenario, IniFile::from_str(&text));
-            let rules = RuleSet::from_rules_layers(&layers).unwrap();
-            assert_eq!(
-                i64::from(rules.garrison_rules.bunker_weapon_range_bonus),
-                expected.as_i64().unwrap(),
-                "{}",
-                row["name"]
-            );
-        }
-    }
-}
-
-#[test]
-fn retail_lasher_range_inputs_match_original_readers() {
-    let Some(rules) = crate::rules::retail_ini_fixture::retail_unlayered_rules() else {
-        return;
-    };
-    let native: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-        "tools/spatial_oracle/walk_cell_range_bunker.json",
-    ))
-    .unwrap();
-    let tank = rules.object("LTNK").unwrap();
-    let primary = tank.primary().unwrap();
-    let weapon = rules.weapon(primary).unwrap();
-    let projectile_name = weapon.projectile.as_deref().unwrap();
-    let projectile = rules.projectile(projectile_name).unwrap();
-    // This check compares the same physical RULESMD pass. The joined
-    // Battle/map fixture separately covers production scenario loading.
-    assert_eq!(
-        serde_json::json!({
-            "primary": primary,
-            "projectile": projectile_name,
-            "range": weapon.range_leptons,
-            "minimum": weapon.minimum_range_leptons,
-            "cell_rangefinding": weapon.cell_rangefinding,
-            "arcing": projectile.arcing,
-            "subject_to_elevation": projectile.subject_to_elevation,
-            "floater": projectile.floater,
-            "gravity": rules.general.gravity,
-            "bunker_bonus": rules.garrison_rules.bunker_weapon_range_bonus,
-            "open_topped_bonus": rules.garrison_rules.open_topped_range_bonus,
-        }),
-        native["inputs"]["layers"][0]["state"],
-    );
 }

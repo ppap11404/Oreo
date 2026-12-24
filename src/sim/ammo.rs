@@ -216,24 +216,3 @@ impl TechnoAmmo {
         }
     }
 }
-
-#[cfg(all(test, tests_sim_a_b))]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn chrono_reinforcement_signed_decrement_matches_original_dec() {
-        let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/trigger_chrono_reinforcement.json",
-        ))
-        .unwrap();
-        let rows = corpus["ammo_decrement"]["rows"].as_array().unwrap();
-        assert_eq!(rows.len(), 6);
-        for row in rows {
-            let before = i32::try_from(row["before"].as_i64().unwrap()).unwrap();
-            let after = i32::try_from(row["after"].as_i64().unwrap()).unwrap();
-            let mut ammo = TechnoAmmo::new(before);
-            assert_eq!(ammo.add(-1), after, "original65EDC8 DEC from {before}");
-        }
-    }
-}

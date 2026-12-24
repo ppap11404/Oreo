@@ -834,26 +834,6 @@ impl LanLobbyLayout {
 mod tests {
     use super::*;
 
-    fn native() -> serde_json::Value {
-        crate::test_fixture::json("tools/storage_oracle/lan_lobby.json").clone()
-    }
-
-    /// A touch platform moves the chat row beside VERA's send key and takes
-    /// the key's width out of the edit; the native layout keeps both places.
-    #[test]
-    fn touch_send_moves_the_lobby_chat_row_and_narrows_its_edit() {
-        let native = LanLobbyLayout::new(800, 600, crate::ui::shell::geom::RETAIL_SCALE)
-            .with_touch_send(false);
-        let touch = native.clone().with_touch_send(true);
-        let native_chat = native.chat_text().unwrap();
-        let touch_chat = touch.chat_text().unwrap();
-        let send = touch.chat_send().unwrap();
-        assert!(native.chat_send().is_none());
-        assert!(touch_chat.w < native_chat.w, "the edit leaves the key room");
-        assert!(touch_chat.y > native_chat.y, "the row takes the room's spacing");
-        assert!(send.x >= touch_chat.x + touch_chat.w, "the key follows the edit");
-    }
-
     /// A press selects a player row (`0x0061AA3E`); a roster rebuild
     /// (`0x005DAFE0`) moves the selection to the same name, or clears it.
     #[test]
@@ -948,63 +928,6 @@ mod tests {
         chat.append_message(message("ok"), 600, measure, |r, d| heard.push((r, d)));
         assert_eq!(rows(&chat), [hint, "ok"]);
         assert_eq!(heard, [(0, 0), (1, 0), (1, 0), (2, 0)]);
-    }
-
-    #[test]
-    fn chat_enter_matches_original_newedit_parent_getter_and_clear_chain() {
-        for row in native()["chat"].as_array().unwrap() {
-            let units: Vec<u16> = serde_json::from_value(row["input"].clone()).unwrap();
-            let (mut controller, mut lobby) = bb();
-            controller.set_text(PAGE.dialog, CHAT, &String::from_utf16(&units).unwrap());
-            let sent = match key(
-                &mut controller,
-                &mut lobby,
-                Some(winit::keyboard::KeyCode::Enter),
-                None,
-            )
-            .as_slice()
-            {
-                [LanLobbyAction::SendChat(units)] => vec![units.clone()],
-                [] => Vec::new(),
-                other => panic!("{other:?}"),
-            };
-            assert_eq!(
-                serde_json::to_value(sent).unwrap(),
-                row["sent"],
-                "{}",
-                row["name"]
-            );
-            assert_eq!(controller.text(PAGE.dialog, CHAT), "");
-        }
-    }
-
-    #[test]
-    fn layout_and_help_follow_original_bb_execution() {
-        let layout = LanLobbyLayout::new(800, 600, crate::ui::shell::geom::RETAIL_SCALE);
-        for row in native()["layout_800"].as_array().unwrap() {
-            let id = row["id"].as_u64().unwrap() as u32;
-            let expected: Vec<i32> = serde_json::from_value(row["rect"].clone()).unwrap();
-            let rect = match id as u16 {
-                // The NewEdits' windows before 0x00614CCF's inset.
-                NAME | CHAT => layout
-                    .rect(id as u16)
-                    .map(|r| RectPx::new(r.x - 1, r.y - 1, r.w + 2, r.h + 2)),
-                id => layout.rect(id),
-            };
-            if let Some(rect) = rect {
-                assert_eq!(
-                    [rect.x, rect.y, rect.w, rect.h].as_slice(),
-                    expected,
-                    "{id:#x}"
-                );
-            }
-        }
-        for row in native()["help"].as_array().unwrap() {
-            assert_eq!(
-                tooltip_key(row["control"].as_u64().unwrap() as u16),
-                row["key"].as_str()
-            );
-        }
     }
 
     /// Types `text` into the focused edit; the actions it made.

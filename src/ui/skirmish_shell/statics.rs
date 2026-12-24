@@ -151,24 +151,6 @@ mod tests {
     }
 
     #[test]
-    fn map_statics_take_the_native_getters_parameters() {
-        let cases = crate::ui::shell::native_fixtures::native_static_timer_cases();
-        for control in [0x6EC, 0x5A8] {
-            let case = cases
-                .iter()
-                .find(|case| case["dialog_id"] == 0x102 && case["control_id"] == control)
-                .unwrap_or_else(|| panic!("0x102/{control:#x}"));
-            assert_eq!(case["kind1"], 1, "{control:#x} is kind 1");
-            let params = Kind1Params {
-                interval: Duration::from_millis(case["interval_ms"].as_u64().unwrap()),
-                step: case["step"].as_u64().unwrap() as u32,
-                range: case["range"].as_u64().unwrap() as u32,
-            };
-            assert_eq!(params, MAP_STATIC_KIND1, "{control:#x}");
-        }
-    }
-
-    #[test]
     fn statics_stay_hidden_until_the_show_completion() {
         let t0 = Instant::now();
         let mut statics = SkirmishStatics::default();

@@ -895,10 +895,6 @@ pub(crate) fn finish_presentation_assets(
 }
 
 #[cfg(all(test, tests_app))]
-#[path = "init_helpers_retail_placement_oracle_tests.rs"]
-mod retail_placement_oracle_tests;
-
-#[cfg(all(test, tests_app))]
 #[path = "init_helpers_retail_buildup_tests.rs"]
 mod retail_buildup_tests;
 

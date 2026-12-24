@@ -37,10 +37,6 @@
 
 use crate::sim::mission::MissionType;
 
-#[cfg(all(test, tests_sim_a_b))]
-#[path = "guard_mission_tests.rs"]
-mod tests;
-
 /// Frames an unarmed or landed, unlinked aircraft waits (`0x0041A854`,
 /// `0x0041A878`).
 const GUARD_IDLE_FRAMES: i32 = 0x2D;

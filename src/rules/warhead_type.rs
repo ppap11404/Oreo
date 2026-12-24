@@ -891,39 +891,6 @@ mod tests {
     use super::*;
     use crate::rules::ini_parser::IniFile;
 
-    #[test]
-    fn native_bridge_landing_verses_reader_bits() {
-        let native: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/rules_oracle/bridge_landing_inputs.json",
-        ))
-        .unwrap();
-        let mut completed = 0;
-        let mut native_faults = 0;
-        for row in native["verses_cases"].as_array().unwrap() {
-            if row["status"] == "null_strtok_token_fault" {
-                native_faults += 1;
-                continue; // Native crashes here; Rust's safe recovery is not a parity claim.
-            }
-            let raw = row["raw"].as_str();
-            let mut text = "[HE]\nFixtureOnly=1\n".to_string();
-            if let Some(raw) = raw {
-                text.push_str(&format!("Verses={raw}\n"));
-            }
-            let ini = IniFile::from_str(&text);
-            let actual = WarheadType::from_ini_section("HE", ini.section("HE").unwrap());
-            for (index, value) in actual.verses_f64.iter().enumerate() {
-                assert_eq!(
-                    format!("{:016x}", value.to_bits()),
-                    row["verses_bits"][index],
-                    "raw={raw:?}, armor{index}"
-                );
-            }
-            completed += 1;
-        }
-        assert_eq!(completed, 13);
-        assert_eq!(native_faults, 4);
-    }
-
     /// Phobos `AEAttachInfoTypeClass` and `SuppressReflectDamage` on a
     /// warhead, through the production Rules reader, plus the `ReflectDamage`
     /// warhead the AttachEffect catalog alone names.

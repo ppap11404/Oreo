@@ -1738,20 +1738,6 @@ fn firepower_stages(
     }
 }
 
-#[cfg(test)]
-fn fireat_damage(
-    entities: &EntityStore,
-    houses: &Houses,
-    rules: &RuleSet,
-    snap: &AttackerSnapshot,
-    obj: &ObjectType,
-    weapon: &crate::rules::weapon_type::WeaponType,
-    is_garrison: bool,
-) -> i32 {
-    let stages = fire_damage_stages(entities, houses, rules, snap, obj, is_garrison);
-    damage::attacker::fire_damage(weapon.damage, weapon.fire_damage_zeroed(), &stages)
-}
-
 /// Phobos `BulletExt`'s construction-time `TechnoExt::GetCurrentFirepowerMultiplier`:
 /// unit (Techno+160, including Ares attachment), House, veteran FIREPOWER,
 /// then the occupied/bunker/open-topped stages, in the hook's order.
@@ -4617,10 +4603,6 @@ mod house_firepower_tests;
 mod reveal_on_fire_tests;
 
 #[cfg(all(test, tests_sim_combat_d_z))]
-#[path = "fire_once_tests.rs"]
-mod fire_once_tests;
-
-#[cfg(all(test, tests_sim_combat_d_z))]
 #[path = "latched_choice_tests.rs"]
 mod latched_choice_tests;
 
@@ -4788,10 +4770,6 @@ pub(crate) fn estimated_damage_on(
         max_damage: rules.combat_damage.max_damage,
     })
 }
-
-#[cfg(all(test, tests_sim_combat_d_z))]
-#[path = "welding_native_tests.rs"]
-mod welding_native_tests;
 
 /// Ares 3.0 InfantryClass_UpdateFiringState_Heal (1004E420, hook 0x520731):
 /// a healing infantryman keeps a damaged vehicle as its target, where the

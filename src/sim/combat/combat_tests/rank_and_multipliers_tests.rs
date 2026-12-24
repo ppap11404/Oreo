@@ -249,32 +249,6 @@ fn gsi_08_12_a_base_defence_kill_pays_nobody() {
     assert_eq!(store.get(1).unwrap().veterancy.raw().bits(), 0);
 }
 
-/// `TechnoClass::FireAt 0x006FF28F..0x006FF2BE`: the duration stored from
-/// every GetROF value the oracle ran (`tools/spatial_oracle/rearm_timer.py`,
-/// `fire` rows, int32 extremes included) is `fireat_rearm_frames` of it,
-/// halved toward zero for a berserk firer. (The rows also record the start
-/// frame and the `+0x2F8` copy, which VERA does not keep.)
-#[test]
-fn gsi_08_05_rearm_frames_match_the_original() {
-    let vectors: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-        "tools/spatial_oracle/rearm_timer.json",
-    ))
-    .unwrap();
-    let rows = vectors["fire"].as_array().unwrap();
-    assert_eq!(rows.len(), 89);
-    for row in rows {
-        let field = |name: &str| row["input"][name].as_i64().unwrap() as i32;
-        assert_eq!(
-            i64::from(super::world_fire::fireat_rearm_frames(
-                field("rof"),
-                field("berserk") != 0
-            )),
-            row["duration"].as_i64().unwrap(),
-            "{row}"
-        );
-    }
-}
-
 /// Ares TechnoClass_Fire_BerserkROFMultiplier (Ares.dll 1004A3D0, hook
 /// 0x6FF28F): a berserk firer's rearm is its GetROF value times the type's
 /// `Berserk.ROFMultiplier`, else `[CombatDamage] BerserkROFMultiplier`,

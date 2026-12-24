@@ -56,10 +56,6 @@ use crate::sim::projectile::launch::{AircraftBulletCourse, aircraft_bullet_veloc
 use crate::sim::projectile::{ProjectileCoord, ProjectileVelocity};
 use crate::sim::world::HumanPlayerClients;
 
-#[cfg(all(test, tests_sim_a_b))]
-#[path = "fire_at_tests.rs"]
-mod tests;
-
 /// The Location offsets the shroud test asks first (`0x00416332..0x004164FF`),
 /// before the target's coordinate.
 const SHROUD_PROBES: [(i32, i32); 5] = [

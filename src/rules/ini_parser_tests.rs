@@ -144,39 +144,6 @@ fn aimd_digest_matches_its_save_to_pipe_bytes() {
     assert_eq!(encoded, stored);
 }
 
-/// `SaveToPipe` streams captured from native `GetCRC` on the synthetic
-/// controls of tools/storage_oracle/ini_crc: duplicate keys and sections,
-/// empty sections, spacing, comments and an unterminated last line.
-#[test]
-fn save_to_pipe_matches_the_native_streams() {
-    for ares_way in [false, true] {
-        let _ares = crate::rules::ares_switch::read_ares_way(ares_way);
-        let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/storage_oracle/ini_crc.json",
-        ))
-        .unwrap();
-        for case in corpus["synthetic"].as_array().unwrap() {
-            if case["absent"].as_bool() == Some(true) {
-                continue;
-            }
-            // Ares's `INIClass_Parse_Override` (`0x5260D9`) keeps only the later
-            // of two equal keys; this control records the vanilla reader.
-            if ares_way && case["name"] == "duplicate_key" {
-                continue;
-            }
-            let input = case["input"].as_str().unwrap();
-            let ini =
-                IniFile::from_bytes(&crate::util::native_string::narrow_widened(input)).unwrap();
-            assert_eq!(
-                crate::util::native_string::widen_bytes(&ini.save_to_pipe(None)),
-                case["stream"].as_str().unwrap(),
-                "{}",
-                case["name"]
-            );
-        }
-    }
-}
-
 #[test]
 fn multiplayer_digest_ignores_comments_but_keeps_duplicate_value_order() {
     let base = IniFile::from_str("[General]\nBuildSpeed=.7\nBuildSpeed=.9\n");

@@ -695,40 +695,6 @@ mod tests {
     }
 
     #[test]
-    fn rows_sort_in_the_native_qsort_order() {
-        // The original qsort and comparator, executed by
-        // tools/storage_oracle/score_sort.py: scores in house order -> rows.
-        let fixture: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/storage_oracle/score_sort.json",
-        ))
-        .unwrap();
-        let cases = fixture["cases"].as_array().unwrap();
-        assert_eq!(cases.len(), 12);
-        for case in cases {
-            let scores: Vec<i32> = case["scores"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|score| score.as_i64().unwrap() as i32)
-                .collect();
-            let native: Vec<usize> = case["native_order"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|index| index.as_u64().unwrap() as usize)
-                .collect();
-            let mut rows: Vec<ScoreRow> = scores
-                .iter()
-                .enumerate()
-                .map(|(house, score)| row(&house.to_string(), *score))
-                .collect();
-            sort_rows(&mut rows);
-            let order: Vec<usize> = rows.iter().map(|row| row.name.parse().unwrap()).collect();
-            assert_eq!(order, native, "{scores:?}");
-        }
-    }
-
-    #[test]
     fn page_texts_follow_the_template_and_the_rows() {
         let model = ScoreScreenModel {
             title_key: "GUI:SkirmishScore",

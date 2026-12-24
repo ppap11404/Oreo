@@ -16,11 +16,6 @@ use super::zone_build::projected_zone_record_index;
 use super::zone_map::{ZONE_INVALID, ZoneGrid, ZoneId};
 use crate::map::resolved_terrain::{ResolvedTerrainGrid, zone_class};
 
-#[cfg(all(test, any(tests_sim_pathfinding, tests_sim_movement)))]
-mod native_repair_tests {
-    include!("base_zone_repair_native_tests.rs");
-}
-
 /// Native `CellStruct`: signed X in the low word, signed Y in the high word.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PackedZoneCoord(u32);

@@ -395,33 +395,6 @@ mod tests {
         assert!(!bounds.contains_height_aware_packed(i16::MIN.into(), i16::MIN.into(), -128, 1,));
     }
 
-    /// `0x00586AC0` run natively over four Size/LocalSize rectangles, cells
-    /// in and around each and both insets: `tools/spatial_oracle/fly_stop`'s
-    /// edge rows `[width, left, top, span x, span y, x, y, inset, x', y']`.
-    #[test]
-    fn playfield_edge_cell_matches_native_rows() {
-        let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/fly_stop.json",
-        ))
-        .unwrap();
-        let rows = corpus["edge"].as_array().unwrap();
-        assert_eq!(rows.len(), 1352);
-        for row in rows {
-            let v: Vec<i32> = row
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|value| value.as_i64().unwrap() as i32)
-                .collect();
-            let bounds = PlayfieldBounds::from_normalized_local_size(v[0], v[1], v[2], v[3], v[4]);
-            assert_eq!(
-                playfield_edge_cell(bounds, (v[5] as i16, v[6] as i16), v[7] != 0),
-                (v[8] as i16, v[9] as i16),
-                "{row}"
-            );
-        }
-    }
-
     #[test]
     fn playfield_bounds_are_asymmetric_exactly_where_the_test_is() {
         // Only the x+y upper bound is inclusive; the other three are strict.

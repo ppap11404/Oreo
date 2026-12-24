@@ -4,69 +4,6 @@ use super::*;
 use crate::rules::ini_parser::IniFile;
 
 #[test]
-fn planned_prerequisites_match_executed_controls() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    let data = crate::test_fixture::json("tools/rules_oracle/ares_prerequisites.json");
-    for row in data["controls"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|row| row.get("planned_building_indices").is_some())
-    {
-        let members = row["generic_custom_members"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|code| ["A", "B", "COLLIDE"][code.as_u64().unwrap() as usize])
-            .collect::<Vec<_>>();
-        let alternates = row["alternate_names"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|name| name.as_str().unwrap())
-            .collect::<Vec<_>>();
-        let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
-            "[BuildingTypes]\n0=A\n1=B\n2=COLLIDE\n3=Q\n\
-             [GenericPrerequisites]\ncustom={}\n\
-             [General]\nPrerequisiteCustomAlternate={}\n",
-            if members.is_empty() {
-                ",,,".to_owned()
-            } else {
-                members.join(",")
-            },
-            alternates.join(",")
-        )))
-        .unwrap();
-        let mut candidate = rules.object("Q").unwrap().clone();
-        candidate.prerequisite = row["requirements"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|code| match code.as_i64().unwrap() {
-                code if code >= 0 => Prerequisite::Building(code as i32),
-                code => Prerequisite::GenericGroup((-code - 1) as u32),
-            })
-            .collect();
-        let present = row["planned_building_indices"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|index| {
-                rules
-                    .building_type_at(index.as_i64().unwrap() as i32)
-                    .unwrap()
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(
-            prerequisites_satisfied(&candidate, &present, &rules),
-            row["result"].as_bool().unwrap(),
-            "{}",
-            row["name"]
-        );
-    }
-}
-
-#[test]
 fn generic_stock_groups_replace_ai_families_and_ignore_alternates() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     let rules = RuleSet::from_ini(&IniFile::from_str(

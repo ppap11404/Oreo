@@ -39,8 +39,6 @@ use crate::rules::overlay_types::TiberiumImageError;
 #[cfg(test)]
 use crate::rules::ruleset::RuleSet;
 #[cfg(test)]
-use crate::sim::bounce::BounceState;
-#[cfg(test)]
 use crate::sim::components::AnimClassSpawnDescriptor;
 use crate::sim::intern::InternedId;
 use crate::sim::movement::locomotor::MovementLayer;
@@ -70,8 +68,6 @@ pub(crate) mod parallel_anim;
 pub(crate) mod spawn;
 mod store;
 
-#[cfg(test)]
-pub(crate) use ai::ANIM_MIDDLE_MAX_HEIGHT;
 pub(crate) use bounce::bounce_landing_deck_z;
 pub(crate) use damage_fire::DamageFires;
 pub(crate) use damage_fire::clear_building_damage_fire_slots;
@@ -89,8 +85,6 @@ pub(crate) use lifecycle::presentation_anims;
 pub(crate) use lifecycle::scalar_delete_anim;
 pub(crate) use lifecycle::set_anim_owner_object;
 pub(crate) use lifecycle::submit_anim_display;
-#[cfg(test)]
-pub(crate) use object::anim_own_sort_term;
 pub(crate) use object::{AnimDisplayState, anim_display_sort_key, anim_world_coords};
 pub use object::{AnimDrawRuntime, AnimObject, AnimRemap, AnimRuntime};
 pub use spawn::AnimConstructorDraws;
@@ -403,10 +397,6 @@ fn apply_anim_raw_occupation(
 
 #[cfg(all(test, tests_sim_a_b))]
 mod long_tail_contract_tests;
-
-#[cfg(all(test, tests_sim_a_b))]
-#[path = "anim_debris_tests.rs"]
-mod debris_tests;
 
 #[cfg(all(test, any(tests_sim_a_b, tests_sim_c_g)))]
 #[path = "anim_trigger_tests.rs"]

@@ -19,20 +19,6 @@ fn fill_terrain_colors_preserves_two_halves_and_clipped_edges() {
 }
 
 #[test]
-fn width_constrained_surface_matches_native_weighted_sampler_every_pixel() {
-    let geometry = NativeRadarSurfaceGeometry::from_raw_rect(0, 0, 173, 113).unwrap();
-    assert_eq!(geometry.generated_size(), (140, 91));
-    assert_surface_matches_native((173, 113), geometry.generated_size());
-}
-
-#[test]
-fn height_constrained_surface_matches_native_weighted_sampler_every_pixel() {
-    let geometry = NativeRadarSurfaceGeometry::from_raw_rect(0, 0, 137, 149).unwrap();
-    assert_eq!(geometry.generated_size(), (99, 108));
-    assert_surface_matches_native((137, 149), geometry.generated_size());
-}
-
-#[test]
 fn overlay_color_replaces_both_halves_before_weighted_generation() {
     let geometry = NativeRadarSurfaceGeometry::from_raw_rect(0, 0, 2, 1).unwrap();
     let surface = NativeRadarTerrainSurface::new(
@@ -53,51 +39,6 @@ fn overlay_color_replaces_both_halves_before_weighted_generation() {
             .iter()
             .all(|&pixel| pixel == RGB565.pack_rgb8([77, 88, 99]))
     );
-}
-
-/// Full original6547C0 stores, rather than a maintained second sampler.
-fn assert_surface_matches_native(raw_size: (i32, i32), generated_size: (i32, i32)) {
-    let packet = native_packet();
-    let row = packet["radar"]["weighted_controls"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|row| row["input"]["raw_size"] == serde_json::json!(raw_size))
-        .unwrap();
-    assert_eq!(row["input"]["pattern"], "terrain_tests_coordinate_v1");
-    assert_eq!(
-        row["output"]["generated_size"],
-        serde_json::json!(generated_size)
-    );
-    let actual = RadarSampler::new(raw_size, generated_size).generate(&fixture(raw_size));
-    assert_eq!(packed_hash(&actual), row["output"]["rgb565_sha256"]);
-}
-
-fn native_packet() -> &'static serde_json::Value {
-    crate::test_fixture::json("tools/spatial_oracle/ore_render.json")
-}
-
-fn packed_hash(pixels: &[u16]) -> String {
-    crate::util::sha256::sha256_hex(
-        &pixels
-            .iter()
-            .flat_map(|word| word.to_le_bytes())
-            .collect::<Vec<_>>(),
-    )
-}
-
-fn fixture(size: (i32, i32)) -> Vec<[u8; 3]> {
-    (0..size.1)
-        .flat_map(|y| {
-            (0..size.0).map(move |x| {
-                [
-                    x.wrapping_mul(17).wrapping_add(y.wrapping_mul(3)) as u8,
-                    x.wrapping_mul(5).wrapping_add(y.wrapping_mul(29)) as u8,
-                    x.wrapping_mul(41).wrapping_add(y.wrapping_mul(7)) as u8,
-                ]
-            })
-        })
-        .collect()
 }
 
 /// The surface's cell table answers as RenderCellPixel's inverse

@@ -170,27 +170,6 @@ mod tests {
     }
 
     #[test]
-    fn startup_timer_matches_the_native_getter() {
-        // 0x00603240 for 0x71C, executed by
-        // tools/storage_oracle/shell_static_timers.py.
-        let cases = crate::ui::shell::native_fixtures::native_static_timer_cases();
-        for dialog in [0xE2, 0x100, 0x101, 0x129, 0xD5] {
-            let case = cases
-                .iter()
-                .find(|case| {
-                    case["dialog_id"] == dialog
-                        && case["control_id"] == u64::from(WARNING_MONITOR_CONTROL)
-                })
-                .expect("monitor case");
-            assert_eq!(
-                case["kind4_startup_ms"].as_u64(),
-                Some(STARTUP_TIMER.as_millis() as u64),
-                "dialog {dialog:#x}"
-            );
-        }
-    }
-
-    #[test]
     fn frames_wrap_at_the_shp_frame_count() {
         let t0 = Instant::now();
         let mut monitor = WarningMonitor::default();

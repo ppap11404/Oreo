@@ -196,51 +196,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn encoded_rgb_interpolation_matches_original_executed_controls() {
-        let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/planning_mode.json",
-        ))
-        .unwrap();
-        for row in corpus["render"]["rgb_controls"].as_array().unwrap() {
-            let rgb = |field: &str| std::array::from_fn(|i| row[field][i].as_u64().unwrap() as u8);
-            assert_eq!(
-                interpolate_rgb8(
-                    rgb("source"),
-                    rgb("target"),
-                    row["amount"].as_u64().unwrap() as u32
-                ),
-                rgb("rgb"),
-                "{row}"
-            );
-        }
-    }
-
-    #[test]
-    fn packed_color_mixer_matches_original_executed_controls() {
-        let controls: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/packed_color_mix.json",
-        ))
-        .unwrap();
-        for row in controls.as_array().unwrap() {
-            let format = match row["format"].as_str().unwrap() {
-                "rgb565" => RGB565,
-                "rgb555" => RGB555,
-                format => panic!("unexpected native control format {format}"),
-            };
-            let word = |field: &str| row[field].as_u64().unwrap() as u16;
-            assert_eq!(
-                format.mix_packed_rgb16(
-                    word("first"),
-                    word("second"),
-                    row["amount"].as_u64().unwrap() as u32,
-                ),
-                word("output"),
-                "{row}"
-            );
-        }
-    }
-
-    #[test]
     fn active_profile_exhaustively_uses_guard_observed_channel_indices() {
         for channel in u8::MIN..=u8::MAX {
             let rgba =

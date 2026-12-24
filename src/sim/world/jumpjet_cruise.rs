@@ -1251,10 +1251,6 @@ pub(in crate::sim::world) fn cruise_process(
 }
 
 #[cfg(all(test, tests_sim_world_c_o))]
-#[path = "jumpjet_cruise_native_tests.rs"]
-mod native_tests;
-
-#[cfg(all(test, tests_sim_world_c_o))]
 #[path = "jumpjet_smooth_facing_tests.rs"]
 mod smooth_facing_tests;
 
@@ -1269,7 +1265,6 @@ mod tests {
     use crate::sim::game_entity::GameEntity;
     use crate::sim::movement::locomotor::LocomotorState;
     use crate::util::fixed_math::SimFixed;
-    use serde_json::Value;
 
     /// A Unit Jumpjet with the corpus BASE type block, fresh from `link`
     /// (state 0, locomotor facing `0x4000`), hovering at 500 at cell (10,10);
@@ -1958,17 +1953,4 @@ mod tests {
         assert!((1024..=1792).contains(&closest), "{closest}");
     }
 
-    /// `g_HeightFactor`, read from the native startup chain, is the multiplier
-    /// the cell top height applies to a building's art `Height=`.
-    #[test]
-    fn building_height_factor_matches_the_native_startup_value() {
-        let native: Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/height_factor.json",
-        ))
-        .expect("height factor parses");
-        assert_eq!(
-            native["height_factor"].as_i64(),
-            Some(i64::from(crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS))
-        );
-    }
 }

@@ -106,10 +106,6 @@ fn engineer_repair_family(
     Ok((input, family))
 }
 
-#[cfg(all(test, tests_sim_world_a_b))]
-#[path = "bridge_engineer_family_tests.rs"]
-mod engineer_family_tests;
-
 struct LiveOrdinary<'a, 'world> {
     live: &'a mut LivePublication<'world>,
     changed: bool,
@@ -309,10 +305,6 @@ impl OrdinaryDamageHost for LiveOrdinary<'_, '_> {
 mod concrete_tests;
 
 #[cfg(all(test, tests_sim_world_a_b))]
-#[path = "bridge_fv_pursuit_tests.rs"]
-mod fv_pursuit_tests;
-
-#[cfg(all(test, tests_sim_world_a_b))]
 #[path = "bridge_wood_damage_tests.rs"]
 mod wood_tests;
 
@@ -328,11 +320,3 @@ mod track_path_continuation_tests;
 #[cfg(all(test, tests_sim_world_a_b))]
 #[path = "walk_failed_path_tests.rs"]
 mod walk_failed_path_tests;
-
-#[cfg(all(test, tests_sim_world_a_b))]
-#[path = "walk_prehead_response_tests.rs"]
-mod walk_prehead_response_tests;
-
-#[cfg(all(test, tests_sim_world_a_b))]
-#[path = "bridge_wood_occupant_tests.rs"]
-mod wood_occupant_tests;

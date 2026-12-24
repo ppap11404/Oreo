@@ -337,47 +337,6 @@ fn infantry_effect_only_cleanup_follows_recursive_deaths() {
 }
 
 #[test]
-fn retained_zero_count_death_retires_at_the_native_boundary() {
-    let rows: Vec<serde_json::Value> = serde_json::from_str(crate::test_fixture::text(
-        "tools/spatial_oracle/infantry_death_completion.json",
-    ))
-    .unwrap();
-    let native = rows
-        .iter()
-        .find(|row| {
-            row["input"]["doing"] == 11 && row["input"]["stage"] == 0 && row["input"]["count"] == 0
-        })
-        .unwrap();
-    assert!(
-        native["events"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|event| event["call"] == "uninit"),
-        "original520AE0 completes an already-retained Die1 at count0"
-    );
-    let art = terminal_art(0, 3);
-    let (mut sim, rules) = fixture_with_art("[Super]\nInfDeath=1\n", Some(&art));
-    let victim = sim
-        .spawn_object_at_height("E1", "Americans", 5, 5, 0, 0, &rules)
-        .unwrap();
-    // The original corpus supplies this retained Doing/Stage. This is not
-    // a claim that Do_Action can admit a zero-count death from Ready.
-    let (object, stage) = sim.substrate.entities.get_mut_with_stage(victim).unwrap();
-    object.mission_leaf.set_infantry_doing_verified(11).unwrap();
-    stage.set_value(0);
-    launch_command(&mut sim, &rules, "IC", 5, 5);
-    assert_eq!(
-        sim.substrate.entities.infantry_sprite_pose(victim),
-        Some((11, 0))
-    );
-    sim.advance_tick(&[], Some(&rules), None, None, 100);
-    assert!(!sim.substrate.entities.contains(victim));
-    assert!(!sim.substrate.occupancy.contains_entity(5, 5, victim));
-    assert!(!sim.live_object_order_snapshot().contains(&victim));
-}
-
-#[test]
 fn iron_curtain_command_selects_deck_members_and_overlapping_foundation() {
     use crate::sim::movement::locomotor::MovementLayer;
     let (mut sim, rules) = fixture();

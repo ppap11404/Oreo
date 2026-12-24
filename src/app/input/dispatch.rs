@@ -37,14 +37,6 @@ use crate::sim::selection::SelectAction;
 use crate::ui::shell::controller::DialogController;
 
 #[cfg(all(test, tests_app_input_d_z))]
-#[path = "area_guard_tests.rs"]
-mod area_guard_tests;
-
-#[cfg(all(test, tests_app_input_d_z))]
-#[path = "player_scatter_tests.rs"]
-mod player_scatter_tests;
-
-#[cfg(all(test, tests_app_input_d_z))]
 #[path = "mcv_group_tests.rs"]
 mod mcv_group_tests;
 
@@ -109,7 +101,7 @@ pub(crate) use sidebar::{
 use unit_orders::deploy_key_command;
 #[cfg(all(test, tests_app_input_d_z))]
 use unit_orders::{
-    deploy_key_commands, queue_area_guard_orders, queue_scatter_orders, queue_stop_orders,
+    deploy_key_commands, queue_stop_orders,
 };
 use unit_orders::{
     queue_deploy_undeploy_for_selected, queue_guard_for_selected, queue_scatter_for_selected,

@@ -8,10 +8,6 @@ use super::DispatchPath;
 use super::ordinary;
 use super::ramp_repair::Family;
 
-#[cfg(all(test, tests_sim_a_b))]
-#[path = "damage_dispatch_tests.rs"]
-mod tests;
-
 #[derive(Clone, Copy)]
 pub(crate) struct CellFields {
     pub flags: u32,

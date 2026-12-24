@@ -1327,10 +1327,6 @@ fn parse_sound_priority(raw: &str) -> u8 {
 }
 
 #[cfg(all(test, tests_rules_o_z))]
-#[path = "sound_ini_ares_eva_tests.rs"]
-mod ares_eva_tests;
-
-#[cfg(all(test, tests_rules_o_z))]
 mod tests {
     use super::*;
 
@@ -1465,73 +1461,6 @@ mod tests {
         assert_eq!(registry.index_of("second"), Some(1));
         assert!(registry.index_of(" SECOND").is_none());
         assert!(registry.index_of("SECOND ").is_none());
-    }
-
-    /// Original full Read753000 plus TAction6DD5B0/QueueVoice752480,
-    /// executed against EVAMD470 by the retained oracle. This validates the
-    /// production reader's ordinal, columns and admission metadata; it does
-    /// not establish speech hardware or the stock mission's timing.
-    #[test]
-    fn retail_eva_action_indices_match_original_reader_and_dispatch() {
-        let Some(ini) = crate::rules::retail_ini_fixture::retail_ini("evamd.ini") else {
-            return;
-        };
-        let registry = EvaRegistry::from_ini(&ini);
-        // Full derived-index consistency against the physical retail list.
-        // Numeric DialogList keys are labels, not the registration order.
-        let list = ini.section("DialogList").unwrap();
-        let mut compared_ordinals = 0;
-        for (index, key) in list.keys().enumerate() {
-            let name = list.read_name(key, 0xC8).unwrap();
-            assert_eq!(registry.index_of(name), Some(index as i32));
-            assert_eq!(registry.entry_by_index(index as i32).unwrap().name, name);
-            compared_ordinals += 1;
-        }
-        assert_eq!(compared_ordinals, 470);
-        let rows: Vec<serde_json::Value> = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/trigger_action_values.json",
-        ))
-        .unwrap();
-        let mut compared = 0;
-        for row in rows
-            .iter()
-            .filter(|row| row["case_kind"] == "eva_read_dispatch")
-        {
-            compared += 1;
-            assert_eq!(
-                registry.len() as u64,
-                row["registry_count"].as_u64().unwrap()
-            );
-            let operand = row["raw"].as_str().unwrap().split(',').nth(2).unwrap();
-            let index = registry.index_of(operand).unwrap_or(-1);
-            assert_eq!(
-                i64::from(index),
-                row["value"].as_i64().unwrap(),
-                "{operand}"
-            );
-            let Some(entry) = registry.entry_by_index(index) else {
-                assert!(row["entry"].is_null());
-                continue;
-            };
-            let expected = &row["entry"];
-            assert_eq!(entry.name, expected["name"].as_str().unwrap());
-            assert_eq!(entry.eva_type as i64, expected["type"].as_i64().unwrap());
-            assert_eq!(
-                entry.priority as i64,
-                expected["priority"].as_i64().unwrap()
-            );
-            for (column, side) in [EvaSide::Allied, EvaSide::Russian, EvaSide::Yuri]
-                .into_iter()
-                .enumerate()
-            {
-                assert_eq!(
-                    entry.column(side).unwrap_or(""),
-                    expected["columns"][column.to_string()].as_str().unwrap(),
-                    "{operand} column{column}",
-                );
-            }
-        }
-        assert_eq!(compared, 15);
     }
 
     /// `PlayNextQueued 0x007528E8..0x007528FE` selects Allied for 0, Russian

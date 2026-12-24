@@ -65,8 +65,8 @@ pub(super) fn uncloak_cell_contacts(
         .ok_or("cell contact requires map cells")?
         .native_cell_coord(cell);
     #[cfg(test)]
-    super::fresh_oracle_seam::observe_live(
-        super::fresh_oracle_seam::FreshCallRecord::UncloakContacts { cell: at },
+    super::movement_test_hooks::observe_live(
+        super::movement_test_hooks::FreshCallRecord::UncloakContacts { cell: at },
     );
     let mut next = cell_objects(
         &substrate.occupancy,

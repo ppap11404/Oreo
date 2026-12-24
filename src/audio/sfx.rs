@@ -92,21 +92,9 @@ use clip_cache::ClipCache;
 use playback::{PlaybackControl, PlaylistCursor, RingSource};
 use sample_queue::SampleQueue;
 #[cfg(all(test, tests_audio))]
-mod ambient_playout_tests;
-#[cfg(all(test, tests_audio))]
-mod coordinate_playback_tests;
-#[cfg(all(test, tests_audio))]
-mod coordinate_sound_tests;
-#[cfg(all(test, tests_audio))]
 mod gattling_loop_tests;
 #[cfg(all(test, tests_audio))]
-mod house_cue_tests;
-#[cfg(all(test, tests_audio))]
 mod ring_resample_tests;
-#[cfg(all(test, tests_audio))]
-mod unit_voice_lifecycle_tests;
-#[cfg(all(test, tests_audio))]
-mod unit_voice_tests;
 pub(crate) use observation::{PcmObservationConfig, PcmObservationContext, PcmObservationReport};
 use observation::{PcmObserver, VoiceLatchState};
 

@@ -24,6 +24,9 @@ def build(target, cargo_dir, profile_flag):
                '--target-dir', str(cargo_dir), '--no-default-features', '-p', package,
                '--bin', binary]
     env = {**os.environ, 'CARGO_ENCODED_RUSTFLAGS': '\x1f'.join(flags)}
+    # Keep both PGO passes on the same LTO setting. Linux uses Cargo's shipping default.
+    if target in ('x86_64-pc-windows-msvc', 'aarch64-apple-darwin', 'x86_64-apple-darwin'):
+        env.setdefault('CARGO_PROFILE_SHIPPING_LTO', 'thin')
     if target.endswith('-apple-darwin'):
         # cc 1.2 forwards Rust's PGO flags to Apple Clang. Its profile records
         # are incompatible with Rust's LLVM runtime (rust-lang/cc-rs#1986).

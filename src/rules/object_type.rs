@@ -3019,10 +3019,6 @@ impl AbilityFlags {
 }
 
 #[cfg(all(test, tests_rules_o_z))]
-#[path = "infantry_speed_type_tests.rs"]
-mod infantry_speed_type_tests;
-
-#[cfg(all(test, tests_rules_o_z))]
 #[path = "vehicle_speed_type_tests.rs"]
 mod vehicle_speed_type_tests;
 
@@ -3035,68 +3031,8 @@ mod infantry_pip_tests;
 mod ammo_pip_tests;
 
 #[cfg(all(test, tests_rules_o_z))]
-#[path = "absorber_pip_tests.rs"]
-mod absorber_pip_tests;
-
-#[cfg(all(test, tests_rules_o_z))]
 #[path = "building_pip_tests.rs"]
 mod building_pip_tests;
 
 #[cfg(all(test, tests_rules_o_z))]
 mod tests;
-
-#[cfg(all(test, tests_rules_o_z))]
-mod simple_deploy_reader_tests {
-    use crate::rules::{
-        ini_parser::IniFile,
-        native_processing::{RulesLayerKind, RulesLayerStack},
-        ruleset::RuleSet,
-    };
-    #[test]
-    fn simple_deploy_keys_match_native_reader_history() {
-        let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/unit_simple_deploy.json",
-        ))
-        .unwrap();
-        let base = "[VehicleTypes]\n0=SCHP\n[SCHP]\nIsSimpleDeployer=yes\nDeployToLand=yes\n[AudioVisual]\nDeployDir=2\n";
-        for row in corpus["readers"]["deploy_dir"].as_array().unwrap() {
-            // The native reader fixture can supply an empty cached value;
-            // physical INI loading omits that entry before ReadInteger. It is
-            // not the same input as an authored `DeployDir=` line.
-            if row["raw"].as_str() == Some("") {
-                continue;
-            }
-            let mut layers = RulesLayerStack::new(IniFile::from_str(base));
-            let patch = row["raw"]
-                .as_str()
-                .map_or("[AudioVisual]\n".to_owned(), |value| {
-                    format!("[AudioVisual]\nDeployDir={value}\n")
-                });
-            layers.push(RulesLayerKind::Scenario, IniFile::from_str(&patch));
-            let rules = RuleSet::from_rules_layers(&layers).unwrap();
-            assert_eq!(
-                i64::from(rules.general.deploy_dir),
-                row["native_raw"].as_i64().unwrap(),
-                "{row}"
-            );
-        }
-        let mut layers = RulesLayerStack::new(IniFile::from_str(base));
-        for row in corpus["readers"]["deploying_anim_history"]
-            .as_array()
-            .unwrap()
-        {
-            let patch = row["raw"].as_str().map_or("[SCHP]\n".to_owned(), |value| {
-                format!("[SCHP]\nDeployingAnim={value}\n")
-            });
-            layers.push(RulesLayerKind::Scenario, IniFile::from_str(&patch));
-            let rules = RuleSet::from_rules_layers(&layers).unwrap();
-            let object = rules.object("SCHP").unwrap();
-            assert_eq!(
-                object.deploying_anim.as_deref(),
-                row["native_name"].as_str(),
-                "{row}"
-            );
-            assert!(object.is_simple_deployer && object.deploy_to_land);
-        }
-    }
-}

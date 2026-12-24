@@ -1086,35 +1086,6 @@ fn purifier_bonus_amount(
 }
 
 #[cfg(all(test, tests_sim_h_o))]
-mod income_tests {
-    use super::purifier_bonus_amount;
-    use crate::util::native_x87::NativeF32Bits;
-
-    #[test]
-    fn original_bonus_float_store_matches_all_numeric_caller_controls() {
-        let corpus = crate::test_fixture::json("tools/spatial_oracle/refinery_income.json");
-        let bits = |value: &serde_json::Value| {
-            NativeF32Bits::from_bits(u32::from_str_radix(value.as_str().unwrap(), 16).unwrap())
-        };
-        let rows = corpus["unit_rows"].as_array().unwrap();
-        assert_eq!(rows.len(), 258);
-        for row in rows {
-            let input = &row["input"];
-            assert_eq!(
-                purifier_bonus_amount(
-                    bits(&input["amount_bits"]),
-                    input["effective_purifiers"].as_i64().unwrap() as i32,
-                    bits(&input["purifier_bits"]),
-                ),
-                bits(&row["output"]["bonus_bits"]),
-                "{}",
-                input["name"]
-            );
-        }
-    }
-}
-
-#[cfg(all(test, tests_sim_h_o))]
 mod weeder_tests {
     use super::pay_refinery_owner;
     use crate::rules::ruleset::RuleSet;

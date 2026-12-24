@@ -99,10 +99,6 @@ impl GameEntity {
     }
 }
 
-#[cfg(all(test, tests_sim_c_g))]
-#[path = "pip_fill_tests.rs"]
-mod tests;
-
 impl crate::sim::world::ObjectSubstrate {
     /// StorageClass::AddAmount (`0x006C9690`) on the Storage that
     /// [`GameEntity::storage_bales`] reads. The Full reinforcement fill

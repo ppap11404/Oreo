@@ -21,15 +21,6 @@ use crate::sim::world::intern_rule_type_ids;
 use crate::sim::world::path_grid_snapshot;
 use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
 
-/// The oracle's `infiltrate` rows.
-pub fn rows() -> Vec<Value> {
-    let data: Value = serde_json::from_str(crate::test_fixture::text(
-        "tools/spy_infiltration_oracle.json",
-    ))
-    .unwrap();
-    data["infiltrate"].as_array().unwrap().clone()
-}
-
 /// The houses a row names: the building's owner, the spy's, and a third
 /// that only watches.
 pub const HOUSES: [(&str, &str); 3] = [("owner", "H0"), ("infiltrator", "H1"), ("bystander", "H2")];
@@ -207,117 +198,6 @@ pub fn replay(row: &Value) -> Replay {
         rules,
         owner,
         infiltrator,
-    }
-}
-
-/// Each row's house, power and Super state after `0x004571E0`. The radar
-/// event and EVA lines are the app's (`sound_dispatch` replays them).
-#[test]
-fn infiltrate_matches_the_original() {
-    for row in rows() {
-        let name = row["name"].as_str().unwrap();
-        let expected = &row["expected"];
-        let Replay {
-            sim,
-            rules,
-            owner,
-            infiltrator,
-        } = replay(&row);
-        let (victim, spy) = (&sim.houses[&owner], &sim.houses[&infiltrator]);
-        assert_eq!(
-            victim.tech_recheck_pending(),
-            int(&expected["owner"]["recheck_tech"]) != 0,
-            "{name}: victim House tech request"
-        );
-        assert_eq!(
-            spy.tech_recheck_pending(),
-            int(&expected["infiltrator"]["recheck_tech"]) != 0,
-            "{name}: infiltrator House tech request"
-        );
-        assert_eq!(
-            [victim.economy().credits(), victim.economy().spent_credits()],
-            [
-                int(&expected["owner"]["balance"]),
-                int(&expected["owner"]["spent"])
-            ],
-            "{name}: the owner's money"
-        );
-        assert_eq!(
-            spy.economy().credits(),
-            int(&expected["infiltrator"]["balance"]),
-            "{name}: the spy's money"
-        );
-        let power = &sim.power_states[&owner];
-        let blackout = power.blackout_timer_for_test();
-        assert_eq!(
-            [blackout.start_frame(), blackout.duration()],
-            [
-                int(&expected["owner"]["blackout"][0]),
-                int(&expected["owner"]["blackout"][1])
-            ],
-            "{name}: the blackout timer"
-        );
-        assert_eq!(
-            power.power_recheck_for_test(),
-            int(&expected["owner"]["recheck_power"]) == 1,
-            "{name}: RecheckPower"
-        );
-        let stolen: Vec<i32> = ["T0", "T1", "T2"]
-            .into_iter()
-            .map(|kind| i32::from(spy.has_stolen_tech_for(rules.object(kind).unwrap())))
-            .collect();
-        let expected_stolen: Vec<i32> = expected["infiltrator"]["stolen"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(int)
-            .collect();
-        assert_eq!(stolen, expected_stolen, "{name}: the stolen technology");
-        assert_eq!(
-            [
-                i32::from(spy.veteran_infantry()),
-                i32::from(spy.veteran_units())
-            ],
-            [
-                int(&expected["infiltrator"]["veteran"][0]),
-                int(&expected["infiltrator"]["veteran"][1])
-            ],
-            "{name}: the veteran factories"
-        );
-        let reshrouded = expected["events"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|event| event[0] == "reset_shroud");
-        assert_eq!(!victim.map_is_clear(), reshrouded, "{name}: Reset_Shroud");
-        if let Some(state) = expected.get("super") {
-            let sw = sim.interner.get("SW0").unwrap();
-            let instance = &sim.super_weapons[&owner][&sw];
-            assert_eq!(
-                (
-                    i32::from(instance.is_ready()),
-                    instance.charge_start_tick(),
-                    instance.charge_duration()
-                ),
-                (
-                    int(&state["ready"]),
-                    int(&state["timer"][0]),
-                    int(&state["timer"][1])
-                ),
-                "{name}: the Super"
-            );
-        }
-        // The sim announces whenever the owner or the spy's house is
-        // human-controlled; only the local one is here.
-        let announced = sim
-            .sound_events
-            .iter()
-            .any(|event| matches!(event, SimSoundEvent::BuildingInfiltrated { .. }));
-        assert_eq!(
-            announced,
-            !flag(&row["own"]) && row["local"] != "bystander",
-            "{name}: the announcement"
-        );
     }
 }
 

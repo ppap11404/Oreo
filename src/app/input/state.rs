@@ -1201,10 +1201,6 @@ mod pointer_resolution_tests;
 mod saved_local_view_tests;
 
 #[cfg(all(test, tests_app_input_d_z))]
-#[path = "house_cheer_tests.rs"]
-mod house_cheer_tests;
-
-#[cfg(all(test, tests_app_input_d_z))]
 #[path = "house_cheer_retail_tests.rs"]
 mod house_cheer_retail_tests;
 

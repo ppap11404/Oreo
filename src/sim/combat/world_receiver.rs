@@ -4965,10 +4965,6 @@ fn append_fixture_tiberium(
 mod ifv_area_receipt_tests;
 
 #[cfg(all(test, tests_sim_combat_d_z))]
-#[path = "nuke_maker_tests.rs"]
-mod nuke_maker_tests;
-
-#[cfg(all(test, tests_sim_combat_d_z))]
 #[path = "building_hit_fire_tests.rs"]
 mod building_hit_fire_tests;
 

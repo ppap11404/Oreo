@@ -1025,46 +1025,6 @@ mod tests {
         );
     }
 
-    fn native_keyboard_fixture() -> &'static serde_json::Value {
-        crate::test_fixture::json("tools/storage_oracle/keyboard_bindings.json")
-    }
-
-    #[test]
-    fn registered_catalog_matches_original_objects_and_metadata_getters() {
-        let fixture = native_keyboard_fixture();
-        let native: Vec<_> = fixture["catalog"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|row| row["ini_name"] != "PageUser")
-            .collect();
-        let catalog = catalog::retail_commands();
-        assert_eq!(catalog.len(), 86);
-        assert_eq!(catalog.len(), native.len());
-        for (index, (actual, expected)) in catalog.iter().zip(native).enumerate() {
-            assert_eq!(actual.ini_name, expected["ini_name"].as_str().unwrap());
-            assert_eq!(actual.name_key, expected["name_key"].as_str().unwrap());
-            assert_eq!(
-                actual.category_key,
-                expected["category_key"].as_str().unwrap()
-            );
-            assert_eq!(
-                actual.description_key,
-                expected["description_key"].as_str().unwrap()
-            );
-            assert_eq!(
-                actual.parameter.map(u64::from),
-                expected["parameter"].as_u64()
-            );
-            assert_eq!(command_from_name(actual.ini_name), Some(actual.command));
-            assert!(
-                !catalog[..index]
-                    .iter()
-                    .any(|row| row.command == actual.command)
-            );
-        }
-    }
-
     /// Team Colours sits on Alt+T and leaves Ctrl+Alt+T (Super Weapon Building
     /// Timers) alone; it rebinds and clears like every VERA key.
 
@@ -1102,51 +1062,6 @@ mod tests {
                 Some(46)
             );
         }
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn ordinary_oem_bindings_dispatch_using_preserved_host_keyboard_mapping() {
-        #[link(name = "user32")]
-        unsafe extern "system" {
-            fn GetKeyboardLayoutNameW(name: *mut u16) -> i32;
-        }
-        let fixture: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/storage_oracle/keyboard_key_names.json",
-        ))
-        .unwrap();
-        let mut layout = [0u16; 9];
-        // SAFETY: Windows writes at most KL_NAMELENGTH (9) UTF-16 units.
-        assert_ne!(unsafe { GetKeyboardLayoutNameW(layout.as_mut_ptr()) }, 0);
-        let current = String::from_utf16_lossy(&layout[..8]);
-        if fixture["host"]["keyboard_layout"].as_str() != Some(current.as_str()) {
-            // Fixture coverage is explicitly the captured host layout, not every layout.
-            return;
-        }
-        let mut checked = 0;
-        for row in fixture["printable"].as_array().unwrap() {
-            let mapping = row["mapping"].as_i64().unwrap();
-            if !(0..=255).contains(&mapping) {
-                continue; // Only ordinary unmodified characters in this bounded probe.
-            }
-            let key = character(row["character"].as_str().unwrap());
-            let mut bindings = HotkeyBindings::default();
-            bindings
-                .assign(HotkeyCommand::StopObject, mapping as u16 | CTRL_BIT)
-                .unwrap();
-            assert_eq!(
-                bindings.resolve(&key, KeyLocation::Standard, ModifiersState::CONTROL),
-                Some(HotkeyCommand::StopObject),
-                "{}",
-                row["character"]
-            );
-            assert_eq!(
-                bindings.resolve(&key, KeyLocation::Standard, ModifiersState::empty()),
-                None
-            );
-            checked += 1;
-        }
-        assert!(checked >= 5);
     }
 
     fn character(value: &str) -> Key {

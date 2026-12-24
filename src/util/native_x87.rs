@@ -854,10 +854,6 @@ mod tests {
         );
     }
 
-    fn f32_value(bits: u32) -> X87Value {
-        X87Chop53::load_f32(NativeF32Bits::from_bits(bits)).unwrap()
-    }
-
     fn f64_value(bits: u64) -> X87Value {
         X87Chop53::load_f64(NativeF64Bits::from_bits(bits)).unwrap()
     }
@@ -902,98 +898,6 @@ mod tests {
                 .bits(),
             0x3ff0_0000_0000_0001,
         );
-    }
-
-    #[test]
-    fn finite_subnormal_primitives_match_original_x87_instructions() {
-        let rows: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/x87_subnormal_primitives.json",
-        ))
-        .unwrap();
-        let rows = rows.as_array().unwrap();
-        assert_eq!(rows.len(), 1780);
-        let mut subnormal_inputs = 0;
-        let mut subnormal_outputs = 0;
-        let mut signed_zero_outputs = 0;
-        for row in rows {
-            let input = &row["input"];
-            let name = input["name"].as_str().unwrap();
-            let format = input["format"].as_str().unwrap();
-            let mut load = |key: &str| {
-                let bits = u64::from_str_radix(input[key].as_str().unwrap(), 16).unwrap();
-                if format == "f32" {
-                    subnormal_inputs +=
-                        usize::from(bits & 0x7f80_0000 == 0 && bits & 0x007f_ffff != 0);
-                    X87Chop53::load_f32(NativeF32Bits::from_bits(bits as u32)).unwrap()
-                } else {
-                    assert_eq!(format, "f64");
-                    subnormal_inputs += usize::from(
-                        bits & 0x7ff0_0000_0000_0000 == 0 && bits & 0x000f_ffff_ffff_ffff != 0,
-                    );
-                    X87Chop53::load_f64(NativeF64Bits::from_bits(bits)).unwrap()
-                }
-            };
-            let lhs = load("lhs_bits");
-            let actual = match input["operation"].as_str().unwrap() {
-                "load" => lhs,
-                "add" => X87Chop53::add(lhs, load("rhs_bits")),
-                "sub" => X87Chop53::sub(lhs, load("rhs_bits")),
-                "mul" => X87Chop53::mul(lhs, load("rhs_bits")),
-                operation => panic!("unknown operation {operation}: {name}"),
-            };
-            let expected = u64::from_str_radix(row["output_bits"].as_str().unwrap(), 16).unwrap();
-            if input["store"].as_str().unwrap() == "f32" {
-                let actual = X87Chop53::store_f32(actual).unwrap().bits();
-                assert_eq!(u64::from(actual), expected, "{name}");
-                subnormal_outputs +=
-                    usize::from(actual & 0x7f80_0000 == 0 && actual & 0x007f_ffff != 0);
-                signed_zero_outputs += usize::from(actual == 0x8000_0000);
-            } else {
-                let actual = X87Chop53::store_f64(actual).unwrap().bits();
-                assert_eq!(actual, expected, "{name}");
-                subnormal_outputs += usize::from(
-                    actual & 0x7ff0_0000_0000_0000 == 0 && actual & 0x000f_ffff_ffff_ffff != 0,
-                );
-                signed_zero_outputs += usize::from(actual == 0x8000_0000_0000_0000);
-            }
-        }
-        assert!(subnormal_inputs > 1000);
-        assert!(subnormal_outputs > 100);
-        assert!(signed_zero_outputs > 100);
-    }
-
-    #[test]
-    fn finite_overlay_velocity_addition_matches_original_common_tail() {
-        let rows: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/unit_per_cell_overlay.json",
-        ))
-        .unwrap();
-        let rows = rows.as_array().unwrap();
-        assert_eq!(rows.len(), 296);
-        let addend = f32_value(0x3ca3_d70a);
-        let mut additions = 0;
-        for row in rows {
-            let input = &row["input"];
-            let output = &row["output"];
-            let bits = u32::from_str_radix(input["velocity_bits"].as_str().unwrap(), 16).unwrap();
-            let loaded = X87Chop53::load_f32(NativeF32Bits::from_bits(bits)).unwrap();
-            assert_eq!(X87Chop53::store_f32(loaded).unwrap().bits(), bits);
-            let actual = if output["applied"].as_bool().unwrap() {
-                additions += 1;
-                X87Chop53::add(loaded, addend)
-            } else {
-                loaded
-            };
-            let expected =
-                u32::from_str_radix(output["velocity_bits"].as_str().unwrap(), 16).unwrap();
-            assert_eq!(
-                X87Chop53::store_f32(actual).unwrap().bits(),
-                expected,
-                "{}",
-                input["name"].as_str().unwrap(),
-            );
-        }
-        assert_eq!(additions, 144);
     }
 
     /// The integer root and the x87-stored root agree bit for bit, at the

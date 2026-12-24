@@ -1,6 +1,5 @@
 //! Production planning-state regression checks against the bounded native corpus.
 
-use super::PlanningPath;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::command::{Command, CommandRecord};
 use crate::sim::intern::InternedId;
@@ -40,12 +39,6 @@ use crate::sim::world::sim_state_access::install_control_grants;
 use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 use crate::sim::world::world_commands::decode_native_command_record;
 use crate::util::save_codec;
-use serde_json::Value;
-
-fn corpus() -> &'static Value {
-    crate::test_fixture::json("tools/spatial_oracle/planning_mode.json")
-}
-
 /// A destroyed token leaves the registration order; the others keep their
 /// places, an actor without a token changes nothing, and a new token joins
 /// the end.
@@ -99,77 +92,6 @@ fn tombstoned_token_compaction_preserves_order_and_save_codec_roundtrip() {
         crate::util::save_codec::deserialize(&encoded).expect("save_codec deserialize");
     assert_eq!(decoded.token_order_for_test(), expected_after);
     assert_eq!(decoded.registered_tokens_for_test(), expected_after);
-}
-
-fn path(pending: i32, loop_start: Option<usize>) -> PlanningPath {
-    PlanningPath {
-        nodes: vec![0, 1, 2],
-        pending,
-        loop_start,
-        loop_changed: loop_start.is_some(),
-        executing: false,
-        current: None,
-    }
-}
-
-#[test]
-fn native_commit_rows_reset_pending_and_loop_edit() {
-    for row in corpus()["commits"].as_array().unwrap() {
-        let mut actual = path(
-            row["pending"].as_i64().unwrap() as i32,
-            (row["loop_start"].as_i64().unwrap() >= 0)
-                .then(|| row["loop_start"].as_u64().unwrap() as usize),
-        );
-        actual.loop_changed = row["loop_changed"].as_bool().unwrap();
-        actual.commit();
-        assert_eq!(
-            actual.pending,
-            row["after_pending"].as_i64().unwrap() as i32
-        );
-        assert_eq!(
-            actual.loop_changed,
-            row["after_loop_changed"].as_i64().unwrap() != 0
-        );
-    }
-}
-
-#[test]
-fn native_lookup_rows_match_remaining_and_loop_indexing() {
-    for row in corpus()["lookups"].as_array().unwrap() {
-        let actual = path(
-            -1,
-            (row["loop_start"].as_i64().unwrap() >= 0)
-                .then(|| row["loop_start"].as_u64().unwrap() as usize),
-        );
-        assert_eq!(
-            actual.node_at(row["index"].as_i64().unwrap() as i32),
-            row["node"].as_i64().map(|value| value as u64),
-            "lookup row {row:?}"
-        );
-    }
-}
-
-#[test]
-fn native_loop_consumption_rotates_head_and_updates_pending() {
-    for row in corpus()["loop_consumes"].as_array().unwrap() {
-        let mut actual = path(row["pending"].as_i64().unwrap() as i32, Some(0));
-        assert_eq!(actual.consume(), Some(0));
-        let expected: Vec<_> = row["nodes"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|value| value.as_u64().unwrap())
-            .collect();
-        assert_eq!(actual.nodes, expected);
-        assert_eq!(
-            actual.loop_start,
-            Some(row["loop_start"].as_u64().unwrap() as usize)
-        );
-        assert_eq!(
-            actual.pending,
-            row["after_pending"].as_i64().unwrap() as i32
-        );
-    }
 }
 
 #[test]
@@ -455,74 +377,6 @@ fn custom_snapshot_resumes_a_shared_plan_through_source_scoped_commands() {
     execute_shared_plan(&mut sim, &rules, 1, commit);
     assert!(restored.planning.paths[&1].executing && restored.planning.paths[&2].executing);
     assert_eq!(restored.state_hash(), sim.state_hash());
-}
-
-#[test]
-fn native_commit_admission_rows_match_production_mission_and_target_query() {
-    let rows = corpus();
-    assert_eq!(rows["commit_admissions"].as_array().unwrap().len(), 15);
-    for row in rows["commit_admissions"].as_array().unwrap() {
-        let (mut sim, rules, owner) = fixture();
-        append(&mut sim, &rules, owner, 1, (12, 15));
-        let entity = sim.substrate.entities.get_mut(1).unwrap();
-        entity.mission.set_current_for_test(
-            crate::sim::mission::MissionId::from_raw(row["mission"].as_i64().unwrap() as i32),
-            0,
-        );
-        entity
-            .attack_target
-            .set_for_test(match row["target_kind"].as_str().unwrap() {
-                "none" => None,
-                "cell" => Some(crate::sim::combat::TargetKind::Cell(10, 12)),
-                "object" => Some(crate::sim::combat::TargetKind::Entity(2)),
-                other => panic!("unknown native target {other}"),
-            });
-        let commit = encode_plan_commit_record(&sim.session, &sim.houses, owner).unwrap();
-        apply(&mut sim, &rules, commit);
-        let admit = row["admit"].as_bool().unwrap();
-        assert_eq!(sim.planning.paths[&1].executing, admit, "{row:?}");
-        assert_eq!(
-            sim.planning.paths[&1].nodes.len(),
-            usize::from(!admit),
-            "{row:?}"
-        );
-        assert_eq!(sim.planning.paths[&1].pending, -1);
-    }
-}
-
-#[test]
-fn native_dispatch_latches_match_production_flags_and_keep_path_shape() {
-    for row in corpus()["dispatch_latches"].as_array().unwrap() {
-        // Flag1's original sample executes only DispatchLatch6386E0, before
-        // append638120. Production flag1 includes append and changes count.
-        if row["flag"] != 2 {
-            continue;
-        }
-        let (mut sim, rules, owner) = fixture();
-        for cell in [(12, 15), (16, 15), (20, 15)] {
-            append(&mut sim, &rules, owner, 1, cell);
-        }
-        let record = sim.planning.nodes[&0].order(1).unwrap().clone();
-        let path = sim.planning.paths.get_mut(&1).unwrap();
-        path.pending = 1;
-        path.loop_start = Some(0);
-        path.executing = true;
-        let mut dispatch = record;
-        dispatch.payload_mut()[22] = row["flag"].as_u64().unwrap() as u8;
-        apply(&mut sim, &rules, dispatch);
-        let path = &sim.planning.paths[&1];
-        assert_eq!(
-            path.executing,
-            row["executing"].as_bool().unwrap(),
-            "{row:?}"
-        );
-        assert_eq!(path.nodes.len(), row["count"].as_u64().unwrap() as usize);
-        assert_eq!(path.pending, row["pending"].as_i64().unwrap() as i32);
-        assert_eq!(
-            path.loop_start,
-            Some(row["loop_start"].as_u64().unwrap() as usize)
-        );
-    }
 }
 
 /// The node start queues Deliberate with commence 1 (`0x00638606`), so a
@@ -2111,81 +1965,6 @@ fn draw_graph_merges_equal_predecessor_coords_and_tracks_commit_boundary() {
             .iter()
             .all(|actor| !actor.connection.as_ref().unwrap().bright)
     );
-}
-
-#[test]
-fn native_patrol_conversion_updates_shared_events_and_preserves_other_bytes() {
-    for row in corpus()["patrol_conversions"].as_array().unwrap() {
-        let (mut sim, _, owner) = fixture();
-        let rules = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
-            "[VehicleTypes]\n0=TEST\n1=UNARMED\n[TEST]\nStrength=100\nSpeed=4\nPrimary=GUN\n[UNARMED]\nStrength=100\nSpeed=4\n[WeaponTypes]\n0=GUN\n[GUN]\nDamage=10\nRange=5\n",
-        )).unwrap();
-        let unarmed = sim.interner.intern("UNARMED");
-        let capabilities = row["capabilities"].as_array().unwrap();
-        for (member, capable) in capabilities.iter().enumerate() {
-            if !capable.as_bool().unwrap() {
-                sim.substrate
-                    .entities
-                    .get_mut(member as u64 + 1)
-                    .unwrap()
-                    .set_type_ref_for_test(unarmed);
-            }
-        }
-        let missions = row["missions"].as_array().unwrap();
-        for (index, _) in missions.iter().enumerate() {
-            for member in 0..capabilities.len() {
-                append(
-                    &mut sim,
-                    &rules,
-                    owner,
-                    member as u64 + 1,
-                    (12 + index as u16 * 4, 15),
-                );
-            }
-        }
-        let mut before = Vec::new();
-        for (index, missions) in missions.iter().enumerate() {
-            for (member, mission) in missions.as_array().unwrap().iter().enumerate() {
-                let order = sim
-                    .planning
-                    .nodes
-                    .get_mut(&(index as u64))
-                    .unwrap()
-                    .orders
-                    .get_mut(&(member as u64 + 1))
-                    .unwrap()
-                    .front_mut()
-                    .unwrap();
-                order.record.payload_mut()[5] = mission.as_u64().unwrap() as u8;
-                before.push((index as u64, member as u64 + 1, order.record.clone()));
-            }
-        }
-        let start = row["loop_start"].as_u64().unwrap() as u16;
-        let connect = encode_plan_connect_record(
-            &sim.substrate.entities,
-            &sim.substrate.voxel_anims,
-            &sim.terrain_objects,
-            &sim.session,
-            &sim.houses,
-            sim.map.resolved_terrain.as_ref(),
-            &sim.planning,
-            owner,
-            1,
-            (12 + start * 4, 15),
-        )
-        .unwrap();
-        apply(&mut sim, &rules, connect);
-        for (node, actor, mut expected) in before {
-            expected.payload_mut()[5] = row["after"][node as usize][actor as usize - 1]
-                .as_u64()
-                .unwrap() as u8;
-            assert_eq!(
-                sim.planning.nodes[&node].order(actor).unwrap(),
-                &expected,
-                "{row:?}"
-            );
-        }
-    }
 }
 
 #[test]

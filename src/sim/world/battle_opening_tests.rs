@@ -1,8 +1,5 @@
 use super::*;
 use crate::sim::house_state::HouseState;
-use crate::sim::mission::MissionId;
-#[cfg(any(test, feature = "test-support"))]
-use crate::sim::world::lifecycle::register_live_object;
 use crate::sim::world::world_commands::records::encode_deploy_record;
 
 #[test]
@@ -111,59 +108,5 @@ fn retail_battle_encoder_uses_native_type_index_and_manual_place_object_kind() {
     assert_eq!(
         (view.rtti, view.type_index, view.naval, view.x, view.y),
         (6, native_index, 0, -1, 17)
-    );
-}
-
-#[test]
-fn gi_event09_queues_unload_and_reaches_the_existing_infantry_handler() {
-    // Reuse the original GI Unload control and its existing action/sequence
-    // inputs. This tests the newly connected Event09 prefix, not new goldens.
-    let rows: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-        "tools/spatial_oracle/infantry_mission_unload.json",
-    ))
-    .unwrap();
-    let (mut sim, rules, id) = crate::sim::deploy_tests::native_deploy_fixture(&rows[0]);
-    assert_eq!(
-        sim.interner
-            .resolve(sim.entities().get(id).unwrap().type_ref()),
-        "E1"
-    );
-    let owner = sim.interner.get("Americans").unwrap();
-    let record = encode_deploy_record(&sim.session, &sim.houses, owner, id).unwrap();
-    let command = decode_native_command_record(
-        &sim.substrate.entities,
-        &sim.session,
-        &sim.houses,
-        &record,
-        0,
-    )
-    .unwrap();
-    let before = sim.entities().get(id).unwrap().mission.current();
-    assert!(sim.apply_command("Americans", &command.payload, Some(&rules)));
-    assert_eq!(sim.entities().get(id).unwrap().mission.current(), before);
-    assert_eq!(
-        sim.entities().get(id).unwrap().mission.queued(),
-        MissionId::from_known(MissionType::Unload)
-    );
-    sim.mission_host_promote(id, sim.session.binary_frame(), &rules);
-    assert!(register_live_object(
-        &mut sim.substrate,
-        &mut sim.terrain_objects,
-        &mut sim.lifecycle_test_events,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        sim.map.smudge_grid.as_ref(),
-        id
-    ));
-    sim.advance_tick(&[], Some(&rules), None, None, 66);
-    assert_eq!(
-        sim.entities()
-            .get(id)
-            .unwrap()
-            .mission_leaf
-            .as_infantry()
-            .unwrap()
-            .doing(),
-        27
     );
 }

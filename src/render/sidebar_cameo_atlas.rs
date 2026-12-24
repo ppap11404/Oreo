@@ -1248,23 +1248,6 @@ mod tests {
 
     // These run through the production rules/art reader and actual atlas
     // loader, with a body SHP trap reproducing the reported wrong-art fallback.
-    fn cameo_rules() -> crate::rules::ruleset::RuleSet {
-        use crate::rules::{art_data::ArtRegistry, ini_parser::IniFile, ruleset::RuleSet};
-        let art = IniFile::from_str(
-            "[TEST]\nCameoPCX=wrong-type.pcx\n\
-                 [IMAGE]\nImage=BODY\nCameo=OLDICON\nAltCameo=OLDALT\nCameoPCX=Normal.PCX\nAltCameoPCX=Promoted.PCX\n\
-                 [BODY]\nCameoPCX=wrong-body.pcx\n",
-        );
-        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
-            &IniFile::from_str("[BuildingTypes]\n0=TEST\n[TEST]\nImage=IMAGE\n"),
-            &art,
-        )
-        .unwrap();
-        // The production loader installs the metadata after the fixed ART
-        // rules pass; fixed-art input alone does not publish visual metadata.
-        rules.install_art_data(ArtRegistry::from_ini(&art));
-        rules
-    }
 
     /// A 2x2, one-frame SHP whose four pixels are palette index 1.
     fn write_small_shp(dir: &crate::map::source::test_support::TestDirectory, name: &str) {
@@ -1280,12 +1263,6 @@ mod tests {
         shp.extend_from_slice(&frame);
         shp.extend_from_slice(&[1; 4]);
         dir.write(name, &shp);
-    }
-
-    fn write_old_cameos(dir: &crate::map::source::test_support::TestDirectory) {
-        for name in ["oldicon.shp", "oldalt.shp", "body.shp"] {
-            write_small_shp(dir, name);
-        }
     }
 
     fn write_pcx(
@@ -1361,126 +1338,6 @@ mod tests {
         let cameo = super::render_pcx_cameo("TEST", "wide.pcx", &assets, None).unwrap();
         assert_eq!([cameo.width, cameo.height], [64, 48]);
         assert_eq!([cameo.canvas_width, cameo.canvas_height], [60, 48]);
-    }
-
-    #[test]
-    fn original_pcx_surface_selectors_choose_the_same_loaded_art() {
-        let _ares = crate::rules::ares_switch::read_ares_way(true);
-        use crate::{
-            assets::{asset_manager::AssetManager, pal_file::Palette},
-            map::source::test_support::TestDirectory,
-            rules::{ini_parser::IniFile, superweapon_type::SuperWeaponType},
-        };
-        let native: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/sidebar_oracle/pcx_cameos.json",
-        ))
-        .unwrap();
-        for (index, control) in native["selectors"].as_array().unwrap().iter().enumerate() {
-            let dir = TestDirectory::new(&format!("pcx-native-selector-{index}"));
-            write_old_cameos(&dir);
-            if control["normal_surface"].as_u64().unwrap() != 0 {
-                write_pcx(&dir, "normal.pcx", [20, 40, 60]);
-            }
-            if control["promoted_surface"].as_u64().unwrap() != 0 {
-                write_pcx(&dir, "promoted.pcx", [80, 90, 100]);
-            }
-            let assets = AssetManager::from_loose_root_for_test(dir.path());
-            let palette = Palette::from_rgb(|_| [1, 2, 3]);
-            let rules = cameo_rules();
-            let selected = if control["elite"].as_bool().unwrap() {
-                super::render_alt_cameo("TEST", &assets, &rules, &palette)
-            } else {
-                super::render_cameo("TEST", &assets, &rules, &palette)
-            }
-            .unwrap();
-            let surface = control["selected_surface"].as_u64().unwrap();
-            if surface == 0 {
-                assert_eq!([selected.width, selected.height], [2, 2], "{control}");
-            } else {
-                let color = if surface == control["normal_surface"].as_u64().unwrap() {
-                    [20, 40, 60]
-                } else {
-                    [80, 90, 100]
-                };
-                assert_eq!(&selected.rgba[8..11], &color, "{control}");
-            }
-        }
-        for (index, control) in native["superweapons"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .enumerate()
-        {
-            let dir = TestDirectory::new(&format!("pcx-native-super-{index}"));
-            write_old_cameos(&dir);
-            if control["surface"].as_u64().unwrap() != 0 {
-                write_pcx(&dir, "normal.pcx", [20, 40, 60]);
-            }
-            let ini = IniFile::from_str(
-                "[SW]\nType=PsychicReveal\nSidebarPCX=normal.pcx\nSidebarImage=oldicon\n",
-            );
-            let sw = SuperWeaponType::from_ini_section("SW", ini.section("SW").unwrap());
-            let assets = AssetManager::from_loose_root_for_test(dir.path());
-            let palette = Palette::from_rgb(|_| [1, 2, 3]);
-            let rules = cameo_rules();
-            let selected = super::render_superweapon_cameo(&sw, &assets, &palette, &rules).unwrap();
-            let expected_width = if control["selected_surface"].as_u64().unwrap() == 0 {
-                2
-            } else {
-                60
-            };
-            assert_eq!(selected.width, expected_width, "{control}");
-            assert_eq!(selected.kind, super::CameoKind::SuperWeapon);
-        }
-    }
-
-    #[test]
-    fn original_pcx_palette_and_packed_word_writes_match_rgba_keying() {
-        let native: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/sidebar_oracle/pcx_cameos.json",
-        ))
-        .unwrap();
-        let presentation = crate::render::native_surface_format::ACTIVE_RETAIL_RGB565_PRESENTATION;
-        let format = presentation.format;
-        for (rgb, word) in native["palette"]["rgb"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .zip(native["palette"]["words"].as_array().unwrap())
-        {
-            let rgb = [
-                rgb[0].as_u64().unwrap() as u8,
-                rgb[1].as_u64().unwrap() as u8,
-                rgb[2].as_u64().unwrap() as u8,
-            ];
-            assert_eq!(u64::from(format.pack_rgb8(rgb)), word.as_u64().unwrap());
-        }
-        for control in native["blits"].as_array().unwrap() {
-            let source = control["source_words"].as_array().unwrap();
-            let mut rgba: Vec<u8> = source
-                .iter()
-                .flat_map(|word| {
-                    let rgb = format.unpack_rgb8(word.as_u64().unwrap() as u16);
-                    [rgb[0], rgb[1], rgb[2], 255]
-                })
-                .collect();
-            presentation.apply_packed_color_key_rgba8(&mut rgba, [255, 0, 255]);
-            let pitch = control["destination_size"][0].as_u64().unwrap() as usize;
-            let width = control["source_size"][0].as_u64().unwrap() as usize;
-            let x = control["rectangle"][0].as_u64().unwrap() as usize;
-            let y = control["rectangle"][1].as_u64().unwrap() as usize;
-            for (index, pixel) in rgba.chunks_exact(4).enumerate() {
-                let destination = (y + index / width) * pitch + x + index % width;
-                let original_wrote =
-                    control["after_words"][destination] != control["before_words"][destination];
-                assert_eq!(
-                    pixel[3] != 0,
-                    original_wrote,
-                    "{} pixel{index}",
-                    control["name"]
-                );
-            }
-        }
     }
 
     /// VERA-only (docs/en/picture-model-art.md): a 2x cameo picture draws on

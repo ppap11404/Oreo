@@ -17,14 +17,6 @@ _NAME = rb'[^/\\\s"\'`<>:;,()\[\]{}|*$%]+'
 HOME_PATH = re.compile(
     rb'(?:/Users|/home)/(?!(?:runner|Shared)(?!' + _NAME + rb'))' + _NAME
     + rb'|(?i:\b[a-z]:[\\/]+users[\\/]+)(?!(?i:public|default)\b)' + _NAME)
-# Hash-pinned native evidence older than this rule: its own tests check the
-# recorded hashes, so rewriting the paths inside would break it.
-PINNED_EVIDENCE = frozenset(f'tools/spatial_oracle/{name}' for name in '''
-_factory_infantry_output/fixtures/initialized-no_rally.json.gz
-_factory_infantry_output/fixtures/initialized-rally.json.gz
-_factory_infantry_output/fixtures/ordinary-input-closure.json.gz
-_factory_infantry_output/meta.json
-'''.split())
 
 
 def contents(path):
@@ -51,16 +43,11 @@ class NoHomePathTests(unittest.TestCase):
         found = []
         for name in filter(None, listed.decode().split('\0')):
             path = ROOT / name
-            if name in PINNED_EVIDENCE or name == THIS_FILE or not path.is_file():
+            if name == THIS_FILE or not path.is_file():
                 continue
             if match := names_home(contents(path)):
                 found.append(f'{name}: {match.group().decode(errors="replace")}')
         self.assertEqual(found, [], 'write repo-relative or ~ paths instead')
-
-    def test_pinned_evidence_exemptions_are_still_needed(self):
-        stale = sorted(name for name in PINNED_EVIDENCE
-                       if not (ROOT / name).is_file() or not names_home(contents(ROOT / name)))
-        self.assertEqual(stale, [], 'drop these from PINNED_EVIDENCE')
 
     def test_pattern_finds_home_directories_and_skips_placeholders(self):
         for text in (b'/Users/someone/x', b'"/Users/someone"', b'HOME=/home/someone:',

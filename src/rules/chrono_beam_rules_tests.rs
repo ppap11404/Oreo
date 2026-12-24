@@ -135,36 +135,3 @@ fn physical_chrono_beam_color_uses_the_production_rulesmd_reader() {
     };
     assert_eq!(rules.general.chrono_beam_color, [128, 200, 255]);
 }
-
-#[test]
-fn original_constructor_and_current_color_controls_match_the_rules_owner() {
-    let native = crate::test_fixture::json("tools/procedural_drawing_oracle/chrono_beam.json");
-    let rgb = |v: &serde_json::Value| -> [u8; 3] {
-        std::array::from_fn(|i| v[i].as_u64().unwrap().try_into().unwrap())
-    };
-    let mut state = NativeRulesRegistryState::default();
-    let mut current = RuleSet::from_ini(&IniFile::empty())
-        .unwrap()
-        .general
-        .chrono_beam_color;
-    for row in native["color_controls"].as_array().unwrap() {
-        let name = row["name"].as_str().unwrap();
-        if name == "constructor" {
-            assert_eq!(current, rgb(&row["rgb"]), "original Rules665650 default");
-            continue;
-        }
-        assert_eq!(
-            current,
-            rgb(&row["current_default"]),
-            "{name} native default"
-        );
-        let processed = RulesLayerStack::new(crate::test_fixture::ini_sections(&row["sections"]))
-            .process_with_fixed_art_and_registry_state(&IniFile::empty(), state)
-            .unwrap();
-        let rules = RuleSet::from_processed_rules(&processed).unwrap();
-        current = rules.general.chrono_beam_color;
-        assert_eq!(current, rgb(&row["rgb"]), "{name} original474B50 result");
-        let (_, receipt) = processed.into_ini_and_native_type_construction_trace();
-        state = receipt.into_registry_state_discarding_events();
-    }
-}

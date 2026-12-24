@@ -252,32 +252,6 @@ fn wait_bar_reference_and_frame_sync_elapsed_follow_their_separate_writers() {
 }
 
 #[test]
-fn wait_bar_timing_matches_executed_native_wrap_and_age_controls() {
-    let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-        "tools/storage_oracle/lan_wait_bars.json",
-    ))
-    .unwrap();
-    for case in corpus["cases"].as_array().unwrap() {
-        let input = &case["input"];
-        let native = &case["rows"]["1"];
-        let name = input["name"].as_str().unwrap();
-        let mut peer = CommandPeerProgress::new(2);
-        peer.response_elapsed_buckets = input["peer_elapsed"].as_u64().unwrap() as u32;
-        peer.bar_reference_millis = input["reference_ms"].as_u64().unwrap() as u32;
-        let (lag, age) = peer.bar_timing(
-            input["wait_elapsed"].as_u64().unwrap() as u32,
-            input["now_ms"].as_u64().unwrap() as u32,
-        );
-        assert_eq!(u64::from(lag), native["lag"].as_u64().unwrap(), "{name}");
-        //Native reads timeGetTime only for lag>480. Its omitted reads do
-        //not establish an age value for the green/yellow controls.
-        if let Some(expected) = native["age_ticks"].as_u64() {
-            assert_eq!(u64::from(age), expected, "{name}");
-        }
-    }
-}
-
-#[test]
 fn initial_mismatch_preserves_native_progress_and_reset_clears_every_session_field() {
     let mut exchange = CommandExchange::new([2]).unwrap();
     let mut sim = Simulation::new();

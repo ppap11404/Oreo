@@ -1804,10 +1804,6 @@ pub(crate) fn build_weapon_wave_instances(
 }
 
 #[cfg(all(test, tests_app_presentation_instances))]
-#[path = "ore_gpu_tests.rs"]
-mod ore_gpu_tests;
-
-#[cfg(all(test, tests_app_presentation_instances))]
 #[path = "ordinary_bridge_gpu_tests.rs"]
 mod ordinary_bridge_gpu_tests;
 

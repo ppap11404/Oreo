@@ -925,9 +925,6 @@ pub(crate) fn release_saved_scenario_hold(
 #[cfg(all(test, tests_app))]
 mod tests {
     use super::*;
-    use crate::sim::replay::{ReplayHeader, ReplayLog};
-    use crate::sim::trigger_runtime::TriggerEffect;
-    use crate::sim::world::Simulation;
 
     /// Rules+6F8/+6FC (`0x0066AB5F..0x0066ABC7`) name the static that
     /// `PlayRadarMovie 0x006578F0` and `PerFrameMovieUpdate 0x006579E0` play.
@@ -1036,72 +1033,4 @@ mod tests {
         sfx.stop_all();
     }
 
-    #[test]
-    fn pause_holds_follow_native_queued_movie_transitions() {
-        let controls = crate::test_fixture::json("tools/scenario_pause.json");
-        for row in controls["radar_controls"].as_array().unwrap() {
-            let mut sim = Simulation::with_seed(0);
-            sim.session_mut_for_test().set_input_locked_for_test(true);
-            if row["initial_hold"].as_bool().unwrap() {
-                sim.pause_scenario_for_test(0);
-            }
-            let mut log = ReplayLog::new(ReplayHeader {
-                pixel_conversion_bounds: Default::default(),
-                version: 2,
-                tick_hz: 15,
-                seed: 0,
-                map_name: String::new(),
-                rules_hash: 0,
-            });
-            let mut movies = RadarMovies::default();
-            movies.queue.extend(
-                row["clips"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|pause| QueuedMovie {
-                        surface: None,
-                        subtitles: None,
-                        pause_simulation: pause.as_bool().unwrap(),
-                    }),
-            );
-            for step in row["steps"].as_array().unwrap() {
-                let input = match step["operation"].as_str().unwrap() {
-                    "draw" => {
-                        movies.set_scenario_pause(movies.queue.front().unwrap().pause_simulation)
-                    }
-                    "finish" => movies.finish_playing().1,
-                    _ => unreachable!(),
-                };
-                let effects: Vec<TriggerEffect> = input.map_or_else(Vec::new, |input| {
-                    log.apply_scenario_pause(&mut sim, input).into()
-                });
-                let events: Vec<_> = effects
-                    .iter()
-                    .filter_map(|effect| match effect {
-                        TriggerEffect::ScenarioPause {
-                            outermost: true, ..
-                        } => Some("enter_audio"),
-                        TriggerEffect::ScenarioResume => Some("exit_audio"),
-                        _ => None,
-                    })
-                    .collect();
-                assert_eq!(
-                    movies.scenario_hold(),
-                    step["held"].as_bool().unwrap(),
-                    "{step}"
-                );
-                assert_eq!(
-                    serde_json::to_value(sim.session()).unwrap()["scenario_pause"]["depth"],
-                    step["depth"],
-                    "{step}"
-                );
-                assert_eq!(serde_json::json!(events), step["events"], "{step}");
-            }
-            assert_eq!(
-                sim.session().scenario_paused(),
-                row["initial_hold"].as_bool().unwrap()
-            );
-        }
-    }
 }

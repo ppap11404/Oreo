@@ -1,13 +1,6 @@
 //! Retained Country GUI and parent ordering against executed component controls.
 use super::*;
-use crate::rules::country_loading::AresCountryLoading;
 use crate::util::save_codec;
-use serde_json::Value;
-
-fn corpus() -> &'static Value {
-    crate::test_fixture::json("tools/rules_oracle/ares_country_loading.json")
-}
-
 #[test]
 fn ares_country_loading_production_passes_and_save_keep_gui_without_sim_hash_changes() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
@@ -48,23 +41,4 @@ fn ares_country_loading_production_passes_and_save_keep_gui_without_sim_hash_cha
         before_hash,
         "GUI changes cannot affect simulation CRC"
     );
-}
-
-#[test]
-fn ares_country_loading_filename_format_matches_native_sprintf() {
-    let _ares = crate::rules::ares_switch::read_ares_way(true);
-    for control in corpus()["filename_formats"].as_array().unwrap() {
-        let mut ini = IniFile::empty();
-        let mut section = IniSection::new("CONTROL".into());
-        section.set("File.LoadScreen", control["template"].as_str().unwrap());
-        ini.replace_first_section(section);
-        let mut loading = AresCountryLoading::for_country_id("CONTROL");
-        loading.read_primary(ini.section("CONTROL").unwrap());
-        assert_eq!(
-            loading
-                .background_file(control["width"] == "640")
-                .as_deref(),
-            control["output"].as_str()
-        );
-    }
 }

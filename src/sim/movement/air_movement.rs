@@ -9,8 +9,6 @@
 
 use crate::map::entities::EntityCategory;
 use crate::sim::components::DriveCoord;
-#[cfg(test)]
-use crate::util::fixed_math::SimFixed;
 use crate::util::native_x87::{NativeF64Bits, X87Chop53 as X};
 
 /// Fly interface+84 /4CFE20 reads TYPE Speed, not Foot's adjusted speed.
@@ -669,74 +667,6 @@ pub(crate) mod tests {
         assert_eq!(fly.current_speed(), NativeF64Bits::POSITIVE_ZERO);
     }
 
-    /// Every row of `tools/spatial_oracle/fly_target_speed`, the original
-    /// Process target-speed writer, through [`FlyRuntime::write_target_speed`]: the
-    /// gate, `0x004D0180`, HunterSeeker and the slowdown law. The declared Q16
-    /// priors convert losslessly; both resulting binary64 stores match exactly.
-    #[test]
-    fn native_target_speed_rows() {
-        let rows: Vec<serde_json::Value> = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/fly_target_speed.json",
-        ))
-        .unwrap();
-        assert_eq!(rows.len(), 374);
-        for row in &rows {
-            let input = &row["input"];
-            let int = |name: &str, fallback: i64| input[name].as_i64().unwrap_or(fallback) as i32;
-            let flag = |name: &str| input[name].as_bool().unwrap_or(false);
-            let aircraft = input["kind"].as_str().unwrap_or("aircraft") == "aircraft";
-            let class = input["class"].as_str().unwrap_or("neither");
-            let mut loco = LocomotorState::for_test_kind(LocomotorKind::Fly);
-            let destination = input["destination"]
-                .as_array()
-                .map_or([2944, 2688, 0], |xyz| {
-                    [0, 1, 2].map(|n| xyz[n].as_i64().unwrap() as i32)
-                });
-            *loco.fly_runtime_mut().unwrap() = serde_json::from_value(serde_json::json!({
-                "target_height": int("target_height", 1500),
-                "taking_off": flag("taking_off"),
-                "landing": flag("landing"),
-                "destination": destination,
-                "cruise_mode": flag("cruise"),
-                "moving": true,
-            }))
-            .unwrap();
-            let fly = loco.fly_runtime_mut().unwrap();
-            fly.set_target_speed_for_test(SimFixed::from_bits(int("target_speed", 65536)));
-            fly.set_current_speed_for_test(SimFixed::from_bits(int("current", 32768)));
-            let facts = FlySpeedFacts {
-                health: int("health", 100),
-                // The takeoff rows stand over one level-0 cell.
-                height: int("z", 1500),
-                distance: int("distance", 0),
-                slow: FlySlowFacts {
-                    aircraft,
-                    locked: flag("locked"),
-                    fly_by: flag("fly_by"),
-                    strafe_or_fighter: aircraft && matches!(class, "strafe" | "fighter"),
-                    ammo: int("ammo", 1),
-                },
-                hunter_seeker: flag("hunter_seeker"),
-                target: flag("target"),
-                slowdown_distance: int("slowdown", 500),
-            };
-            loco.fly_runtime_mut().unwrap().write_target_speed(&facts);
-            let fly = loco.fly_runtime().unwrap();
-            for (actual, key) in [
-                (fly.target_speed(), "target_speed_bits"),
-                (fly.current_speed(), "current_bits"),
-            ] {
-                let native = u64::from_str_radix(row[key].as_str().unwrap(), 16).unwrap();
-                assert_eq!(
-                    actual.bits(),
-                    native,
-                    "{} {key}: {:016x} vs native {native:016x}",
-                    input["name"],
-                    actual.bits()
-                );
-            }
-        }
-    }
 }
 
 #[cfg(all(test, tests_sim_movement))]

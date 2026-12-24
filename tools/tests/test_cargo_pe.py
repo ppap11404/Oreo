@@ -106,13 +106,59 @@ class PeDebugInputsTests(unittest.TestCase):
         struct.pack_into('<H', data, 0x96, 0x222)
         self.assertEqual(self.inspect(data), set())
 
-    def test_any_debug_directory_remains_blocked_including_pdb_and_stripped_dbg(self):
+    def test_stripped_dbg_and_incomplete_directories_remain_blocked(self):
         for rva, size in ((4096, 28), (0, 28), (4096, 0)):
             data = pe_image()
             struct.pack_into('<H', data, 0x96, 0x222)
             struct.pack_into('<II', data, 0x98 + 112 + 6 * 8, rva, size)
             with self.subTest(rva=rva, size=size), self.assertRaisesRegex(ValueError, 'debug directory'):
                 self.inspect(data)
+
+    def test_local_full_pdb_is_required_and_rechecked(self):
+        # MSF 7 block map, directory and PDB information stream.
+        guid = bytes(range(16))
+        data = pe_image()
+        struct.pack_into('<I', data, 0x98 + 240 + 8, 512)
+        struct.pack_into('<II', data, 0x98 + 112 + 6 * 8, 4096, 28)
+        cv = b'RSDS' + guid + struct.pack('<I', 1) + b'game.pdb\0'
+        struct.pack_into('<IIHHIIII', data, 512, 0, 0, 0, 0, 2, len(cv), 4128, 544)
+        data[544:544 + len(cv)] = cv
+        info = struct.pack('<III16s7I', 20000404, 0, 1, guid, 0, 0, 1, 0, 0, 0, 20140508)
+        pdb = bytearray(6 * 512)
+        struct.pack_into('<32s6I', pdb, 0, b'Microsoft C/C++ MSF 7.00\r\n\x1aDS\0\0\0',
+                         512, 1, 6, 16, 0, 3)
+        struct.pack_into('<I', pdb, 1536, 4)
+        struct.pack_into('<4I', pdb, 2048, 2, 0, len(info), 5)
+        pdb[2560:2560 + len(info)] = info
+        side = self.binary.with_suffix('.pdb')
+        side.write_bytes(pdb)
+        self.assertEqual(self.inspect(data), {side})
+        # An unrelated stale exact-name sibling must not hide the recorded one.
+        hyphenated = self.binary.with_name('ga-e.exe')
+        hyphenated.write_bytes(data.replace(b'game.pdb\0', b'ga_e.pdb\0'))
+        hyphenated.with_suffix('.pdb').write_bytes(b'old')
+        normalized = side.with_name('ga_e.pdb')
+        normalized.write_bytes(pdb)
+        self.assertEqual(cache._dependencies(hyphenated), {normalized})
+        normalized.unlink()
+        with self.assertRaises((ValueError, OSError)):
+            cache._dependencies(hyphenated)
+        store = side.parent
+        (store / 'inspections').mkdir()
+        counters = dict(hits=0, misses=0, failure_hits=0)
+        cache._inspect_cached(store, self.binary, 'v', None, counters)
+        for offset, word in [(2568, 2), (1536, 999), (2560 + len(info) - 4, 0x494e494d)]:
+            broken = pdb.copy()
+            struct.pack_into('<I', broken, offset, word)
+            side.write_bytes(broken)
+            with self.assertRaises(ValueError):
+                cache._inspect_cached(store, self.binary, 'v', None, counters)
+        side.unlink()
+        with self.assertRaises(OSError):
+            cache._dependencies(self.binary)
+        data[568:576] = b'../x.pdb'
+        with self.assertRaises(ValueError):
+            self.inspect(data)
 
     def test_split_dwarf_and_unrecognized_inspector_output_are_blocked(self):
         for output in ('', 'file format pei-x86-64\n',

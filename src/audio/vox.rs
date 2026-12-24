@@ -464,17 +464,9 @@ impl VoxQueue {
     }
 }
 
-#[cfg(all(test, tests_audio))]
-#[path = "vox_opening_tests.rs"]
-mod opening_tests;
-
 // Original SetSide/GetFilename, read the stock way: Ares replaces those
 // hooks, and its own executed selection controls are covered by ares_eva
 // tests.
-#[cfg(all(test, tests_audio))]
-#[path = "eva_selection_tests.rs"]
-mod selection_tests;
-
 #[cfg(all(test, tests_audio))]
 mod tests {
     use super::*;
@@ -659,7 +651,3 @@ mod tests {
         assert!(q.queue_voice(unit_lost(), None, None).inserted);
     }
 }
-
-#[cfg(all(test, tests_audio))]
-#[path = "ares_eva_tests.rs"]
-mod ares_eva_tests;

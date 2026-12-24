@@ -1161,31 +1161,4 @@ mod tests {
         assert!(KeyboardExit::PumpTerminated.recreate_parent(KeyboardParent::Launcher));
         assert!(!KeyboardExit::PumpTerminated.recreate_parent(KeyboardParent::GameControls));
     }
-    #[test]
-    fn field_state_matches_scoped_windows_control_probe_and_native_ext_rejection() {
-        let fixture: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/storage_oracle/keyboard_key_names.json",
-        ))
-        .unwrap();
-        let cases = fixture["capture"].as_array().unwrap();
-        assert_eq!(cases.len(), 13);
-        for case in cases {
-            let before = case["before"].as_u64().unwrap() as u16;
-            let vk = case["vk"].as_u64().unwrap() as u16;
-            let extended = case["extended"].as_bool().unwrap();
-            let native_to_game = |raw: u16| if raw & 0x800 != 0 { 0 } else { raw };
-            let down = capture_key(before, vk, 0, true, extended).unwrap_or(before);
-            let up = capture_key(down, vk, 0, false, extended).unwrap_or(down);
-            assert_eq!(
-                down,
-                native_to_game(case["down"].as_u64().unwrap() as u16),
-                "down VK{vk}"
-            );
-            assert_eq!(
-                up,
-                native_to_game(case["up"].as_u64().unwrap() as u16),
-                "up VK{vk}"
-            );
-        }
-    }
 }

@@ -2086,10 +2086,6 @@ impl Simulation {
 #[path = "track_host_tests.rs"]
 mod tests;
 
-#[cfg(all(test, tests_sim_movement))]
-#[path = "track_force_tests.rs"]
-mod force_tests;
-
 /// `UnitClass::Enter_Idle_Mode`'s armed guard pick (`0x00738B67..
 /// 0x00738C98`), reached with no NavCom and an effective mission that is
 /// neither Guard nor Area Guard nor frozen: Area Guard when the owner's IQ

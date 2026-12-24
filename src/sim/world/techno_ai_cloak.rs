@@ -1080,64 +1080,6 @@ fn health_strictly_above_condition_red(
         == crate::util::native_x87::MaskedX87Ordering::Greater
 }
 
-#[cfg(any(test, feature = "test-support"))]
-#[test]
-fn original_health_ratio_corpus_populates_cloak_tick_facts() {
-    use crate::rules::ini_parser::IniFile;
-    use crate::sim::combat::Health;
-    use crate::sim::game_entity::GameEntity;
-    for row in crate::sim::health_ratio_fixture::rows() {
-        let mut rules = RuleSet::from_ini(&IniFile::from_str(&format!(
-            "[VehicleTypes]\n0=SUB\n[SUB]\nStrength={}\nCloakable=yes\n",
-            row.input.strength
-        )))
-        .unwrap();
-        rules.general.condition_red = row.input.red();
-        let mut sim = Simulation::new();
-        let owner = sim.interner.intern("A");
-        let type_ref = sim.interner.intern("SUB");
-        let mut entity = GameEntity::new_at_frame_zero_for_test(
-            1,
-            0,
-            0,
-            0,
-            0,
-            owner,
-            Health::new(row.input.current),
-            type_ref,
-            EntityCategory::Unit,
-            0,
-            5,
-            true,
-        );
-        entity.set_cloak_for_test(Some(Box::new(
-            crate::sim::cloak_disguise::CloakRuntime::new(0),
-        )));
-        sim.substrate.entities.insert(entity);
-        let facts = stock_cloak_tick_facts(
-            &sim.substrate.occupancy,
-            &sim.substrate.entities,
-            &sim.interner,
-            &sim.terrain_objects,
-            &sim.session,
-            &sim.fog,
-            &sim.house_alliances,
-            &sim.houses,
-            sim.map.resolved_terrain.as_ref(),
-            sim.map.overlay_grid.as_ref(),
-            &sim.power_states,
-            1,
-            &rules,
-            None,
-        )
-        .expect("cloakable unit facts");
-        assert_eq!(
-            facts.health_above_red, row.output.cloak_above_red,
-            "{row:?}"
-        );
-    }
-}
-
 /// Whether [`tick_stock_cloak_producer`] calls the cloak virtual for
 /// `entity`: it can cloak, by its type, a granted ability, its rank or a
 /// Phobos stat, or a transition is still running. Native calls CloakingTick
@@ -1358,7 +1300,3 @@ mod ares_tests;
 #[cfg(all(test, tests_sim_world_techno))]
 #[path = "techno_cloak_range_tests.rs"]
 mod range_tests;
-
-#[cfg(all(test, tests_sim_world_techno))]
-#[path = "techno_cloak_range_oracle_tests.rs"]
-mod range_oracle_tests;

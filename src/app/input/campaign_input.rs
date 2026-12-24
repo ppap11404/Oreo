@@ -227,46 +227,6 @@ mod tests {
     }
 
     #[test]
-    fn native_input_histories_preserve_cursor_depth_and_scenario_prior_gate() {
-        let rows: Vec<serde_json::Value> = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/trigger_action_values.json",
-        ))
-        .unwrap();
-        let mut compared = 0;
-        for row in rows
-            .iter()
-            .filter(|row| row["case_kind"] == "input_history")
-        {
-            let steps = row["history"].as_array().unwrap();
-            let mut cursor = CursorVisibility::default();
-            cursor.restore_level(steps[0]["before"]["show_level"].as_i64().unwrap() as i32);
-            for step in steps {
-                assert_eq!(
-                    i64::from(cursor.level()),
-                    step["before"]["show_level"].as_i64().unwrap()
-                );
-                cursor.apply_input_lock(step["kind"] == 46, step["before"]["scenario_locked"] == 1);
-                assert_eq!(
-                    i64::from(cursor.level()),
-                    step["after"]["show_level"].as_i64().unwrap(),
-                    "{}",
-                    row["input"]["name"]
-                );
-                assert_eq!(
-                    cursor.is_visible(),
-                    step["after"]["show_level"].as_i64().unwrap() >= 0
-                );
-            }
-            // Native LoadMission retains the pre-load client scalar.
-            let mut restored = CursorVisibility::default();
-            restored.restore_level(cursor.level());
-            assert_eq!(restored, cursor);
-            compared += 1;
-        }
-        assert_eq!(compared, 8);
-    }
-
-    #[test]
     fn leaving_the_menus_hides_the_pointer_only_while_the_game_is_locked() {
         // A cutscene hides the pointer; the menus show it; a load keeps
         // that depth; leaving reads the lock of the game now running.

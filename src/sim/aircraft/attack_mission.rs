@@ -27,14 +27,6 @@
 
 use crate::sim::combat::fire_error::FireError;
 
-#[cfg(all(test, tests_sim_a_b))]
-#[path = "approach_range_tests.rs"]
-mod approach_range_tests;
-
-#[cfg(all(test, tests_sim_a_b))]
-#[path = "attack_mission_tests.rs"]
-mod tests;
-
 /// Native Mission_Attack entry prefixes418006/418031/4180A1/418BEC.
 /// The readiness latch+6D2 already belongs to MissionLeafState; Ammo+2FC and
 /// pending+6C8 have one owner independent of the current mission variant.

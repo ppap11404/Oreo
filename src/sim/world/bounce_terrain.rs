@@ -9,8 +9,6 @@ use crate::sim::intern::StringInterner;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::overlay_grid::OverlayGrid;
-#[cfg(all(test, tests_sim_world_a_b))]
-use crate::sim::world::Simulation;
 use glam::IVec3;
 
 pub(super) struct ResolvedBounceTerrain<'a> {
@@ -149,5 +147,5 @@ impl<'a> BounceTerrain for ResolvedBounceTerrain<'a> {
 }
 
 #[cfg(all(test, tests_sim_world_a_b))]
-#[path = "bounce_terrain_tests.rs"]
-mod tests;
+#[path = "bounce_cliff_tests.rs"]
+mod cliff_tests;

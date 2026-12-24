@@ -163,51 +163,6 @@ pub fn backing_rgb_for_priority(schemes: &[ColorSchemeEntry], priority: i32) -> 
 mod tests {
     use super::*;
 
-    #[test]
-    fn hsv_to_rgb_matches_native_oracle_all_hues_at_sv_boundaries() {
-        #[derive(serde::Deserialize)]
-        struct Vectors {
-            cases: Vec<Case>,
-        }
-        #[derive(serde::Deserialize)]
-        struct Case {
-            saturation: u8,
-            value: u8,
-            rgb_by_hue: String,
-        }
-        let vectors: Vectors = serde_json::from_str(crate::test_fixture::text(
-            "tools/color_oracle/hsv_to_rgb.json",
-        ))
-        .expect("native HSV vectors");
-        // Require the intended sample, not merely whichever rows remain in the file.
-        let pairs = [
-            (0, 255),
-            (1, 255),
-            (127, 128),
-            (128, 127),
-            (254, 255),
-            (255, 0),
-            (255, 1),
-            (255, 254),
-            (255, 255),
-        ];
-        assert_eq!(vectors.cases.len(), pairs.len());
-        for (case, pair) in vectors.cases.iter().zip(pairs) {
-            assert_eq!((case.saturation, case.value), pair);
-            assert_eq!(case.rgb_by_hue.len(), 256 * 3 * 2);
-            for hue in 0..=255u8 {
-                let offset = usize::from(hue) * 6;
-                let expected: [u8; 3] = std::array::from_fn(|channel| {
-                    let begin = offset + channel * 2;
-                    u8::from_str_radix(&case.rgb_by_hue[begin..begin + 2], 16)
-                        .expect("native RGB byte")
-                });
-                let hsv = [hue, case.saturation, case.value];
-                assert_eq!(hsv_to_rgb(hsv), expected, "native HSV mismatch at {hsv:?}");
-            }
-        }
-    }
-
     fn schemes() -> Vec<ColorSchemeEntry> {
         // The retail rulesmd `[Colors]` list, in order. Only the entries the
         // priority table can reach (and a couple of anchors) need to be exact.

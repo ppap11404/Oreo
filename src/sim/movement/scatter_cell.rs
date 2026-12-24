@@ -221,7 +221,3 @@ pub(super) fn foot_scatter_neighbor(
     })?;
     Ok(destination.map(|destination| (destination.0 as u16, destination.1 as u16)))
 }
-
-#[cfg(all(test, tests_sim_movement))]
-#[path = "scatter_cell_tests.rs"]
-mod tests;

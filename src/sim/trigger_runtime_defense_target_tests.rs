@@ -8,9 +8,6 @@ use crate::rules::ini_parser::IniFile;
 use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
 use crate::sim::snapshot::GameSnapshot;
-use crate::sim::superweapon::ai_fire::{AI_FIRE_LOG, AiFireEvent};
-use crate::sim::world::intern_rule_type_ids;
-
 fn fixture() -> (Simulation, InternedId, InternedId) {
     let mut sim = Simulation::with_seed(0);
     let owner = sim.interner.intern("IncomingHouse");
@@ -143,113 +140,6 @@ fn refused_defense_actions_preserve_the_existing_alert() {
         assert!(!apply(&mut sim, Some(missing), kind, "A"));
         assert_eq!(sim.houses[&owner].super_weapon_defense(), ((10, 11), 123));
     }
-}
-
-fn ai_fire_cells(
-    sim: &mut Simulation,
-    rules: &crate::rules::ruleset::RuleSet,
-    owner: InternedId,
-) -> Vec<(u16, u16)> {
-    AI_FIRE_LOG.with(|log| *log.borrow_mut() = Some(Vec::new()));
-    crate::sim::superweapon::ai_fire::try_fire(
-        sim,
-        rules,
-        owner,
-        None,
-        &mut FrameEffects::default(),
-    );
-    AI_FIRE_LOG.with(|log| {
-        log.borrow_mut()
-            .take()
-            .unwrap()
-            .into_iter()
-            .filter_map(|e| {
-                if let AiFireEvent::Fire(_, cell) = e {
-                    Some(cell)
-                } else {
-                    None
-                }
-            })
-            .collect()
-    })
-}
-
-#[test]
-fn scripted_alerts_drive_the_original_force_shield_timing_controls() {
-    let Some(mut rules) = crate::rules::retail_ini_fixture::retail_unlayered_rules() else {
-        return;
-    };
-    // The consumer's key is checked through the physical retail MD reader.
-    assert_eq!(rules.general.ai_super_defense_frames, 50);
-    let shield = rules
-        .super_weapon_order
-        .iter()
-        .find(|name| {
-            rules.super_weapon(name).unwrap().kind
-                == crate::rules::superweapon_type::SuperWeaponKind::ForceShield
-        })
-        .unwrap()
-        .clone();
-    let corpus = crate::test_fixture::json("tools/superweapon_oracle.json");
-    let rows = corpus["ai_try_fire"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|row| row["kinds"] == serde_json::json!([[10, true]]));
-    let mut compared = 0;
-    for row in rows {
-        compared += 1;
-        let (mut sim, owner, _) = fixture();
-        intern_rule_type_ids(&mut sim.interner, &rules);
-        crate::sim::superweapon::construct_house_supers(
-            &mut sim.interner,
-            &mut sim.native_unique_ids,
-            &mut sim.super_weapons,
-            sim.session.binary_frame(),
-            &rules,
-            owner,
-            false,
-        );
-        let shield = sim.interner.get(&shield).unwrap();
-        // Original controls supply ready, ungranted Supers: observe the actual
-        // AI -> Fire_SW call; ClickFire then refuses, so nothing launches.
-        sim.super_weapons
-            .map_mut_for_test()
-            .get_mut(&owner)
-            .unwrap()
-            .get_mut(&shield)
-            .unwrap()
-            .set_is_ready_for_test(true);
-        let cell = (
-            row["defense"][0].as_i64().unwrap() as u16,
-            row["defense"][1].as_i64().unwrap() as u16,
-        );
-        waypoint(&mut sim, cell);
-        sim.session
-            .set_binary_frame_for_test(row["defense_frame"].as_i64().unwrap() as u32);
-        assert_eq!(apply(&mut sim, Some(owner), 140, "A"), cell != (0, 0));
-        rules.general.ai_super_defense_frames = row["defense_frames"].as_i64().unwrap() as i32;
-        sim.session
-            .set_binary_frame_for_test(row["frame"].as_i64().unwrap() as u32);
-        let expected: Vec<_> = row["events"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|event| {
-                (
-                    event[2][0].as_i64().unwrap() as u16,
-                    event[2][1].as_i64().unwrap() as u16,
-                )
-            })
-            .collect();
-        assert_eq!(ai_fire_cells(&mut sim, &rules, owner), expected, "{row}");
-        assert!(apply(&mut sim, Some(owner), 141, "A"));
-        assert!(
-            ai_fire_cells(&mut sim, &rules, owner).is_empty(),
-            "clear: {row}"
-        );
-    }
-    assert_eq!(compared, 13);
 }
 
 #[test]

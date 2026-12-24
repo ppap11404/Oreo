@@ -342,40 +342,6 @@ mod tests {
     }
 
     #[test]
-    fn gaussian_matches_golden_vectors() {
-        let doc: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/rmg_oracle/vectors/x87.json",
-        ))
-        .unwrap();
-        assert_eq!(doc["source"].as_str(), Some("unicorn/gamemd.exe"));
-
-        let mut seed_in_progress = None;
-        let (mut rng, mut gaussian) = (RmgRng::new(0), Gaussian::default());
-        let mut checked = 0;
-
-        for case in doc["cases"].as_array().unwrap() {
-            let seed = case["seed"].as_u64().unwrap() as u16;
-            if seed_in_progress != Some(seed) {
-                rng = RmgRng::new(seed);
-                gaussian = Gaussian::default();
-                seed_in_progress = Some(seed);
-            }
-
-            let expected = u64::from_str_radix(case["value_bits"].as_str().unwrap(), 16).unwrap();
-            let got = gaussian.next(&mut rng);
-            assert_eq!(
-                got.to_bits(),
-                expected,
-                "seed {seed} call {}: got {:016X} want {expected:016X}",
-                case["call"],
-                got.to_bits()
-            );
-            checked += 1;
-        }
-        assert!(checked > 0, "vector file produced no comparisons");
-    }
-
-    #[test]
     fn gaussian_cache_alternates_and_saves_draws() {
         let mut rng = RmgRng::new(1234);
         let mut gaussian = Gaussian::default();

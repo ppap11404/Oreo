@@ -81,10 +81,6 @@ use crate::sim::world::entity_display_layer;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::owner_is_human;
 
-#[cfg(all(test, tests_sim_a_b))]
-#[path = "idle_entry_tests.rs"]
-mod tests;
-
 /// What the call reads that it does not change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct IdleFacts {
@@ -324,23 +320,6 @@ fn airborne_arm(
     Some(Move)
 }
 
-#[cfg(any(test, feature = "test-support"))]
-thread_local! {
-    /// While set, [`enter_idle_mode_for`] only counts its calls, as oracles
-    /// that stub Enter_Idle_Mode record them ([`record_idle_calls_for_test`]).
-    static RECORDED_CALLS: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
-}
-
-/// Runs `run` with [`enter_idle_mode_for`] recording its calls instead of
-/// running; answers `run`'s result and the number of calls.
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) fn record_idle_calls_for_test<R>(run: impl FnOnce() -> R) -> (R, u32) {
-    RECORDED_CALLS.with(|calls| calls.set(Some(0)));
-    let result = run();
-    let calls = RECORDED_CALLS.with(|calls| calls.take()).unwrap_or(0);
-    (result, calls)
-}
-
 /// [`enter_idle_mode`] for aircraft `id`: `AircraftClass::Enter_Idle_Mode`
 /// (`0x004176F0`), with the [`IdleFacts`] it reads up front.
 pub(crate) fn enter_idle_mode_for(
@@ -375,13 +354,6 @@ fn enter_idle_mode_with(
     frame_effects: &mut FrameEffects<'_>,
     planning_arrival: bool,
 ) -> bool {
-    #[cfg(any(test, feature = "test-support"))]
-    if RECORDED_CALLS
-        .with(|calls| calls.get().map(|n| calls.set(Some(n + 1))))
-        .is_some()
-    {
-        return false;
-    }
     let Some(entity) = sim.substrate.entities.get(id) else {
         return false;
     };

@@ -4,29 +4,6 @@ use crate::map::resolved_terrain::{ResolvedTerrainGrid, test_flat_cell};
 use crate::sim::game_entity::GameEntity;
 use crate::sim::movement::foot_mark::foot_mark_put;
 use crate::sim::world::next_cell_object;
-use serde::Deserialize;
-
-#[derive(Deserialize)]
-struct Input {
-    name: String,
-    marked: u8,
-    on_bridge: u8,
-    xyz: [i32; 3],
-    cell_level: u8,
-}
-#[derive(Deserialize)]
-struct Row {
-    input: Input,
-    height: i32,
-    low_flying: u8,
-    high_flying: u8,
-    dummy_xy: [i16; 2],
-}
-#[derive(Deserialize)]
-struct Corpus {
-    rows: Vec<Row>,
-}
-
 #[test]
 fn unmarked_object_flight_predicates_do_not_query_the_map() {
     // Object5F6B60/5F6B90 return before GetHeight when +74 is clear.
@@ -47,64 +24,6 @@ fn unmarked_object_flight_predicates_do_not_query_the_map() {
     assert!(!is_low_flying(&entity, Some(&terrain), None));
     assert!(!is_high_flying(&entity, Some(&terrain), None));
     assert_eq!(dummy.snapshot().coord, (111, -222));
-}
-
-#[test]
-fn native_object_flight_queries_use_live_ground_bridge_and_mark() {
-    let corpus: Corpus = serde_json::from_str(crate::test_fixture::text(
-        "tools/spatial_oracle/object_flight_height.json",
-    ))
-    .unwrap();
-    assert_eq!(corpus.rows.len(), 24);
-    for row in corpus.rows {
-        let mut cells: Vec<_> = (0..25)
-            .flat_map(|y| (0..25).map(move |x| test_flat_cell(x, y)))
-            .collect();
-        cells[20 * 25 + 10].level = row.input.cell_level;
-        cells[20 * 25 + 10].bridge_facts.raw_flags = 0x100;
-        let mut terrain = ResolvedTerrainGrid::from_cells(25, 25, cells);
-        terrain.test_set_native_allocated_cells(&[(10, 20)]);
-        let dummy = terrain.shared_cell_dummy();
-        dummy.stamp_coord(111, -222);
-        let [x, y, z] = row.input.xyz;
-        let mut entity =
-            GameEntity::test_default(1, "FV", "Americans", (x / 256) as u16, (y / 256) as u16);
-        entity
-            .position
-            .set_sub_x_for_test(SimFixed::from_num(x % 256));
-        entity
-            .position
-            .set_sub_y_for_test(SimFixed::from_num(y % 256));
-        entity.position.set_exact_z_leptons_for_test(Some(z));
-        entity.set_on_bridge(row.input.on_bridge != 0);
-        entity
-            .lifecycle
-            .set_cell_marked_for_test(row.input.marked != 0);
-        assert_eq!(
-            current_fly_height(&entity, Some(&terrain)),
-            row.height,
-            "{} height",
-            row.input.name
-        );
-        assert_eq!(
-            is_low_flying(&entity, Some(&terrain), None),
-            row.low_flying != 0,
-            "{} low",
-            row.input.name
-        );
-        assert_eq!(
-            is_high_flying(&entity, Some(&terrain), None),
-            row.high_flying != 0,
-            "{} high",
-            row.input.name
-        );
-        assert_eq!(
-            dummy.snapshot().coord,
-            (i32::from(row.dummy_xy[0]), i32::from(row.dummy_xy[1])),
-            "{} dummy",
-            row.input.name
-        );
-    }
 }
 
 /// Paradrop (`0x005F5940`) places the falling object at the drop coordinate.

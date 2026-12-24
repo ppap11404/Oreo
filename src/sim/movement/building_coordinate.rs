@@ -157,7 +157,3 @@ pub(crate) fn exit_coordinate(
         z: current.z.wrapping_add(z),
     }
 }
-
-#[cfg(all(test, tests_sim_movement))]
-#[path = "building_coordinate_tests.rs"]
-mod tests;

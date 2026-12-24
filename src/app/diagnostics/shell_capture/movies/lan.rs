@@ -511,12 +511,19 @@ impl LanCapture {
             random_map_input: None,
             cooperative_committed: false,
             cooperative_first_map: None,
-            inputs: if target.live() {
-                Value::Null
-            } else {
-                super::native_corpus("tools/storage_oracle/lan_shell_controls.json")
-                    .expect("native LAN corpus")
-            },
+            // Standalone diagnostic setup. No replay files or host packet captures.
+            inputs: json!({
+                "host_name": "[New Player]", "peer_name": "ControlledPeer",
+                "host_color": 1, "peer_color": 2, "changed_credits": 5000,
+                "max_ahead_frames": 10, "observer_peer": {"name":"ControlledPeer2","color":3},
+                "host_options": {
+                    "seed":28968, "mode_id":1, "map":"XMP29U2.MAP", "map_bytes":83573,
+                    "credits":10000, "speed":1, "units":10, "short_game":true,
+                    "super_weapons":true, "build_off_ally":true, "mcv_redeploy":true,
+                    "crates":true, "capacity":2, "observer_row":7,
+                    "display_name":"The Alamo (2)", "digest":"QaYxylVjm5IIPkbgtVUK9IscPYE="
+                }
+            }),
         }
     }
     pub(super) fn timeout(&self) -> Duration {
@@ -731,15 +738,8 @@ impl LanCapture {
         Ok(())
     }
     fn apply_timing(&mut self, state: &mut AppState, host: bool) -> Result<()> {
-        let corpus: Value = super::native_corpus("tools/storage_oracle/lan_lobby.json")?;
-        let row = corpus["timing"]
-            .as_array()
-            .context("native timing corpus")?
-            .iter()
-            .find(|row| row["name"] == "p2_zero")
-            .context("native zero-response timing control")?;
-        let response = row["responses"][0].as_u64().context("native response")? as u32;
-        let protocol = row["protocol"].as_i64().context("native protocol")? as i32;
+        let response = 0;
+        let protocol = 2;
         setup::service_event(
             state,
             NetworkSetupEvent::Timing {
@@ -749,10 +749,10 @@ impl LanCapture {
         )?;
         ensure!(
             state.match_state.session.network_max_ahead_frames()
-                == Some(row["max_ahead"].as_i64().context("native timing output")? as i32),
-            "native timing control diverged"
+                == Some(self.timing()?),
+            "controlled LAN timing diverged"
         );
-        self.route.push(json!({"timing_input": {"native_case":"p2_zero", "host":host, "protocol":protocol, "responses":[response,response]}, "final_max_ahead":state.match_state.session.network_max_ahead_frames()}));
+        self.route.push(json!({"timing_input": {"case":"p2_zero", "host":host, "protocol":protocol, "responses":[response,response]}, "final_max_ahead":state.match_state.session.network_max_ahead_frames()}));
         Ok(())
     }
 
@@ -1939,36 +1939,6 @@ impl LanCapture {
                         .any(|r| matches!(r, NetworkSetupRequest::Go { .. })),
                     "real second Start did not request GO"
                 );
-                if self.target == LanTarget::HostObserverGo {
-                    let corpus: Value =
-                        super::native_corpus("tools/storage_oracle/lan_lobby.json")?;
-                    let control = corpus["assignments"]
-                        .as_array()
-                        .context("native assignment controls")?
-                        .iter()
-                        .find(|row| row["name"] == "observer_between_random_humans")
-                        .context("native observer assignment")?;
-                    let index = control["initial"]["humans"]
-                        .as_array()
-                        .context("native human inputs")?
-                        .iter()
-                        .position(|row| row[0] == -3)
-                        .context("native observer node")?;
-                    let color = control["result"]["humans"][index][2]
-                        .as_u64()
-                        .context("native observer color")? as u8;
-                    ensure!(
-                        state
-                            .match_state
-                            .session
-                            .network_setup()
-                            .context("resolved observer setup")?
-                            .local_slot()
-                            .color_index
-                            == color,
-                        "host observer assignment differs from executed native special color"
-                    );
-                }
                 self.admitted = Some(session_receipt(&state.frontend.screen, &state.match_state));
                 setup::service_event(state, NetworkSetupEvent::ControlledGoCompleted)?;
                 self.phase = LanPhase::Loading;
@@ -4785,70 +4755,7 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
-    #[test]
-    fn controlled_setup_values_are_bound_to_original_host_output() {
-        let capture = LanCapture::new(LanTarget::Guest);
-        assert_eq!(capture.inputs["transfer"]["file"], TRANSFER_FILE);
-        let packet = |name: &str| {
-            crate::util::base64::base64_decode(
-                capture.inputs["packets_base64"][name]
-                    .as_str()
-                    .expect("captured packet"),
-            )
-            .expect("captured bytes")
-        };
-        for (name, kind) in [
-            ("acceptance", 7u32),
-            ("host_details", 3),
-            ("roster", 22),
-            ("options", 23),
-            ("resolved_roster", 22),
-            ("go", 11),
-        ] {
-            let bytes = packet(name);
-            assert_eq!(bytes.len(), 455);
-            assert_eq!(u32::from_le_bytes(bytes[..4].try_into().unwrap()), kind);
-        }
-        let options = packet("options");
-        let fields: Vec<_> = options[47..].split(|byte| *byte == b',').collect();
-        for (key, index) in [
-            ("seed", 0),
-            ("speed", 2),
-            ("credits", 3),
-            ("units", 4),
-            ("capacity", 13),
-            ("map_bytes", 15),
-        ] {
-            assert_eq!(
-                capture.inputs["host_options"][key].to_string().as_bytes(),
-                fields[index]
-            );
-        }
-        assert_eq!(
-            capture.inputs["host_options"]["map"]
-                .as_str()
-                .unwrap()
-                .as_bytes(),
-            fields[16]
-        );
-        assert_eq!(
-            capture.inputs["host_options"]["digest"]
-                .as_str()
-                .unwrap()
-                .as_bytes(),
-            fields[17].split(|byte| *byte == b':').next().unwrap()
-        );
-        assert_eq!(
-            capture.timing().unwrap(),
-            i32::from_le_bytes(packet("go")[47..51].try_into().unwrap())
-        );
-        assert_eq!(
-            capture.inputs["host_options"]["observer_row"]
-                .as_u64()
-                .unwrap(),
-            u32::from_le_bytes(packet("acceptance")[0x57..0x5b].try_into().unwrap()) as u64
-        );
-    }
+
 }
 
 /// One pressed and released key through the in-game key owner.

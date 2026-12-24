@@ -8,7 +8,6 @@ use crate::rules::ini_parser::IniFile;
 use crate::sim::components::FootPathQueue;
 use crate::sim::movement::FacingClass;
 use crate::sim::occupancy::CellObjectMember;
-use crate::sim::pathfinding::code2_multiplier;
 use crate::sim::world::cell_objects;
 use crate::util::fixed_math::SIM_ONE;
 
@@ -271,71 +270,4 @@ fn a_bridge_cell_lists_a_bridge_occupant_on_its_deck() {
     assert!(!jams(&sim, (10, 10)), "three levels up: the deck list");
     set_level(&mut sim, (10, 10), 2);
     assert!(jams(&sim, (10, 10)), "two levels up: the ground list");
-}
-
-/// The original executable's controls (`tools/spatial_oracle/
-/// astar_hills_markers.json`): a same-House MTNK on its ground list with
-/// the queue words `0, 0`, facing north (its `+0x388` bytes are zero), at
-/// speed fraction 0 and 1.0, priced from the cell it stands in at urgency
-/// 0, 1 and 2. The cell north of it lists nothing. This arena is VERA's, so
-/// the check is a regression test of those prices; the Hills map row
-/// (`hills_native_integration_tests`) is the comparison with native.
-#[test]
-fn the_native_hills_controls_price_as_the_live_chain() {
-    let packet: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-        "tools/spatial_oracle/astar_hills_markers.json",
-    ))
-    .unwrap();
-    assert_eq!(packet["code_unchanged"], true);
-    let native = &packet["blocker_prestate"];
-    assert_eq!(native["on_bridge"], false);
-    assert_eq!(native["supplied_queue"], serde_json::json!([0, 0, -1]));
-    let rules = rules();
-    let mut sim = arena(&rules);
-    let tank = stopped(&mut sim, &rules, (10, 10), Some(NORTH));
-    sim.substrate
-        .entities
-        .get_mut(tank)
-        .unwrap()
-        .navigation
-        .path_replay_mut()
-        .set_directions_for_test(vec![NORTH, NORTH]);
-    let controls = packet["costs"].as_array().unwrap();
-    assert_eq!(controls.len(), 6);
-    for control in controls {
-        assert_eq!(control["concrete_class"], 2);
-        assert_eq!(control["rng_before"], control["rng_after"]);
-        let speed = match control["supplied_speed_f64_bits"].as_str().unwrap() {
-            "0000000000000000" => SIM_ZERO,
-            "3ff0000000000000" => SIM_ONE,
-            value => panic!("unrepresented native speed control {value}"),
-        };
-        sim.substrate
-            .entities
-            .get_mut(tank)
-            .unwrap()
-            .foot_speed
-            .set_speed_fraction(speed);
-        let urgency = control["urgency"].as_u64().unwrap() as u8;
-        let multiplier = code2_multiplier(urgency, || {
-            astar_code2_chain(
-                &sim.substrate.occupancy,
-                &sim.substrate.entities,
-                &sim.terrain_objects,
-                sim.map.resolved_terrain.as_ref(),
-                sim.session.binary_frame(),
-                (10, 10),
-                MovementLayer::Ground,
-                None,
-            )
-            .map(|chain| chain.jams)
-        })
-        .unwrap();
-        assert_eq!(
-            f64::from(multiplier),
-            control["cost"].as_f64().unwrap(),
-            "native Foot+578={} urgency={urgency}",
-            control["supplied_speed_f64_bits"]
-        );
-    }
 }

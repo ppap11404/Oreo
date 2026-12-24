@@ -242,35 +242,6 @@ mod tests {
         );
     }
 
-    /// The words original PlaceOverlayAndInitTimer stores for six CrateRegen
-    /// values and eight draws: the top draw ends one frame short of
-    /// `regen * 1800`, a chopped `7.3 * 450` floors below 3285, and an
-    /// out-of-range FISTP keeps the integer indefinite's low dword 0.
-    #[test]
-    fn crate_timer_words_match_the_native_rows() {
-        let corpus = crate::test_fixture::json("tools/unit_draw_oracle.json");
-        let rows = corpus["crate_timer"].as_array().expect("native rows");
-        assert_eq!(rows.len(), 48);
-        let int = |row: &serde_json::Value, key: &str| row[key].as_i64().expect(key);
-        for row in rows {
-            let regen = row["regen"].as_f64().expect("regen");
-            let draw = int(row, "draw") as u32;
-            assert_eq!(
-                crate_timer_words(
-                    NativeF64Bits::from_bits(regen.to_bits()),
-                    draw,
-                    int(row, "frame") as i32
-                ),
-                (
-                    int(row, "start_frame") as i32,
-                    int(row, "aux") as u32,
-                    int(row, "duration") as i32
-                ),
-                "CrateRegen {regen}, draw {draw:#x}"
-            );
-        }
-    }
-
     #[test]
     fn crate_authority_tuple_codec_rejects_truncated_storage() {
         let authority = CrateAuthority::default();

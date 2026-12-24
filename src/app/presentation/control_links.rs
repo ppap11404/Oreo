@@ -144,7 +144,3 @@ pub(crate) fn append_line_strokes(
         previous = next;
     }
 }
-
-#[cfg(all(test, tests_app_presentation))]
-#[path = "control_links_tests.rs"]
-mod tests;

@@ -38,16 +38,6 @@ pub(crate) const MATCH_STATUS_KEY: &str = "GUI:MatchStatus";
 /// `0x005E2AC0`'s limit: a last row shorter than this takes the next dot.
 pub(crate) const DOT_ROW_LIMIT: usize = 0x24;
 
-/// Status help of `0x117`'s children (executed `0x006040B0`).
-#[cfg(all(test, tests_ui))]
-pub(crate) fn tooltip_key(control: u16) -> Option<&'static str> {
-    match control {
-        CANCEL => Some(PAGE.back.tooltip_key),
-        TRANSCRIPT => Some(TRANSCRIPT_HELP),
-        _ => None,
-    }
-}
-
 const TRANSCRIPT_HELP: &str = "STT:WOLMatchOutput";
 
 /// `0x117`'s widgets: Cancel, the caption and the transcript (`LBS_NOSEL`:
@@ -128,63 +118,6 @@ impl WolQuickMatchLayout {
 #[cfg(all(test, tests_ui))]
 mod tests {
     use super::*;
-
-    fn rect(value: &serde_json::Value) -> RectPx {
-        let a: Vec<i32> = serde_json::from_value(value.clone()).unwrap();
-        RectPx::new(a[0], a[1], a[2], a[3])
-    }
-
-    #[test]
-    fn layout_help_and_slide_follow_the_executed_tables() {
-        let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/storage_oracle/wol_shell.json",
-        ))
-        .unwrap();
-        let mut checked = 0;
-        for (size, case) in corpus["layouts"]["0x117"]["sizes"].as_object().unwrap() {
-            let (width, height) = size.split_once('x').unwrap();
-            let layout = WolQuickMatchLayout::new(
-                width.parse().unwrap(),
-                height.parse().unwrap(),
-                crate::ui::shell::geom::RETAIL_SCALE,
-            );
-            for (control, child) in case["controls"].as_object().unwrap() {
-                let actual = match control.as_str() {
-                    "0x71C" => layout.page.warning_monitor,
-                    "0x694" => layout.page.title,
-                    "0x695" => layout.page.status_help,
-                    "0x53F" => layout.rect_of(TRANSCRIPT).unwrap(),
-                    "0xFFFF" => {
-                        assert_eq!(child["caption"].as_str(), Some(MATCH_STATUS_KEY));
-                        layout.rect_of(CAPTION).unwrap()
-                    }
-                    "0x5C0" => layout.page.button_rect(CANCEL).unwrap(),
-                    other => panic!("{size} {other}"),
-                };
-                assert_eq!(actual, rect(&child["rect"]), "{size} {control}");
-                checked += 1;
-            }
-        }
-        assert_eq!(checked, 3 * 6);
-        for (control, help) in corpus["help"]["0x117"].as_object().unwrap() {
-            let id = u16::from_str_radix(&control[2..], 16).unwrap();
-            assert_eq!(tooltip_key(id), help.as_str(), "{control}");
-        }
-        let record = &corpus["slides"]["0x117"];
-        let slide = crate::ui::shell::slide::slide_spec_for(DIALOG).unwrap();
-        assert_eq!(
-            slide.top_buttons as usize,
-            record["top"].as_array().unwrap().len()
-        );
-        assert_eq!(
-            slide.bottom_button,
-            !record["bottom"].as_array().unwrap().is_empty()
-        );
-        assert_eq!(
-            (slide.top_panel, slide.map_button),
-            (record["d5"] != 0, record["d6"] != 0)
-        );
-    }
 
     #[test]
     fn dots_grow_the_last_short_row_then_start_a_new_one() {

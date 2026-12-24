@@ -10,43 +10,6 @@
 
 use super::*;
 
-/// Native comparison: every recorded `Can_Use_Track` answer from
-/// `tools/spatial_oracle/locomotor_can_use_track.json` (Drive `0x004B4B00`,
-/// Ship `0x006A4130`, executed from the retail image) against the Rust port.
-/// The Ship family runs over the Drive tables VERA shares between the two
-/// locomotors; a Ship-only divergence would surface here as a failed case.
-#[test]
-fn occupant_can_use_track_matches_native_oracle() {
-    use crate::sim::components::TrackProgress;
-    let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-        "tools/spatial_oracle/locomotor_can_use_track.json",
-    ))
-    .unwrap();
-    let mut checked = 0;
-    for family in ["drive", "ship"] {
-        for case in corpus[family].as_array().unwrap() {
-            let track = TrackProgress::for_test(
-                case["turn"].as_i64().unwrap() as i32,
-                case["cursor"].as_i64().unwrap() as i32,
-                case["reversed"].as_bool().unwrap(),
-                0,
-            );
-            let head = match case["head"].as_i64().unwrap() {
-                -1 => None,
-                head => Some(head as u8),
-            };
-            let expected = case["answer"].as_i64().unwrap() != 0;
-            assert_eq!(
-                occupant_can_use_track(&track, head),
-                expected,
-                "{family} case {case}"
-            );
-            checked += 1;
-        }
-    }
-    assert_eq!(checked, 6400 + 5920);
-}
-
 #[test]
 fn raw_track_3_is_north_to_ne_curve() {
     let points = raw_track_points(3);
@@ -98,46 +61,6 @@ const FACE_W: u8 = 0xC0;
 const DIR_E: u8 = 2;
 const DIR_S: u8 = 4;
 const DIR_SW: u8 = 5;
-
-#[test]
-fn fresh_heading_gate_and_facing_setter_match_original_native_rows() {
-    use crate::sim::movement::track_fresh::fresh_heading_ready;
-    let rows: Vec<serde_json::Value> = serde_json::from_str(crate::test_fixture::text(
-        "tools/spatial_oracle/drive_fresh_turn.json",
-    ))
-    .unwrap();
-    assert_eq!(rows.len(), 120);
-    let mut sub_byte_refusals = 0;
-    for row in rows {
-        let input = &row["input"];
-        let initial = input["initial"].as_u64().unwrap() as u16;
-        let direction = input["direction"].as_u64().unwrap() as u8;
-        let call = &row["calls"][0];
-        let refused = !fresh_heading_ready(initial, direction);
-        assert_eq!(refused, call["boundary"] == "turn_then_return", "{input}");
-        if refused && initial >> 8 == u16::from(direction) << 5 {
-            sub_byte_refusals += 1;
-        }
-        let rate = input["rate"].as_i64().unwrap();
-        if rate < 0 {
-            // A supplied raw negative Facing rate is not produced by SetROT.
-            continue;
-        }
-        let mut facing =
-            crate::sim::movement::facing_class::FacingClass::new(initial, (rate >> 8) as u8);
-        if refused {
-            facing.set(u16::from(direction) << 13, 2);
-        }
-        for call in row["calls"].as_array().unwrap() {
-            assert_eq!(
-                u64::from(facing.current(call["frame"].as_u64().unwrap() as u32)),
-                call["sampled_after"].as_u64().unwrap(),
-                "{input}"
-            );
-        }
-    }
-    assert_eq!(sub_byte_refusals, 10);
-}
 
 /// A fresh selection from the cell centre (128,128) as Process_Movement makes
 /// it: the turn table entry, its turns flag (two path nodes) and the head

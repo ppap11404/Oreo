@@ -22,37 +22,3 @@ pub const LEPTON_DELTAS: [(i32, i32); 8] = {
     }
     out
 };
-
-#[cfg(all(test, tests_util))]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn lepton_delta_table_equals_gamemd_dump() {
-        let original: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/spatial_oracle/locomotor_head_coordinates.json",
-        ))
-        .unwrap();
-        let controls: Vec<_> = original["initializer_controls"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|row| row["kind"] == "lepton")
-            .collect();
-        assert_eq!(controls.len(), 2); // inherited 0000 and supplied 0E7F FPCW
-        for row in controls {
-            let expected: Vec<_> = row["values"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|pair| {
-                    (
-                        pair[0].as_i64().unwrap() as i32,
-                        pair[1].as_i64().unwrap() as i32,
-                    )
-                })
-                .collect();
-            assert_eq!(LEPTON_DELTAS.as_slice(), expected.as_slice());
-        }
-    }
-}

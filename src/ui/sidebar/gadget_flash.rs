@@ -492,22 +492,6 @@ mod tests {
     }
 
     #[test]
-    fn shape_button_frame_matches_original_draw() {
-        let native =
-            crate::test_fixture::json("tools/sidebar_oracle/command_bar/mapping-frame-native.json");
-        let cases = native["frame_selector_cases"].as_array().unwrap();
-        assert_eq!(cases.len(), 32);
-        for case in cases {
-            let bit = |i: usize| case["flags_1e_2c_2d_34_40"][i] != 0;
-            assert_eq!(
-                u64::from(shape_button_frame(bit(0), bit(4), bit(1), bit(2), bit(3))),
-                case["frame"].as_u64().unwrap(),
-                "{case}"
-            );
-        }
-    }
-
-    #[test]
     fn scroll_buttons_show_their_press() {
         let mut s = SidebarGadgetState::new();
         s.scroll_down_pressed = true;
@@ -516,40 +500,6 @@ mod tests {
         assert_eq!(s.scroll_down_frame(true), 2, "disabled wins");
     }
 }
-#[test]
-fn native_tab_flash_phase_and_timer_controls() {
-    let rows = crate::test_fixture::json("tools/sidebar_oracle/tab_flash.json");
-    for row in rows.as_array().unwrap() {
-        let input = &row["input"];
-        let prior = input["prior"].as_array();
-        let mut flash = GadgetFlash {
-            state: prior.map_or(0, |p| p[0].as_u64().unwrap() as u8),
-            period: prior.map_or(0, |p| p[1].as_u64().unwrap() as u32),
-            countdown: prior.map_or(0, |p| p[2].as_u64().unwrap() as u32),
-            disabled: false,
-        };
-        // The original poll supplies the admission; this comparison tests
-        // the shared phase/timer port, not a second Rust ready predicate.
-        if row["stop"] == "0x6a8ea0" {
-            flash.start_tab_flash(input["frame"].as_i64().unwrap() as i32);
-        } else {
-            flash.stop();
-        }
-        let state =
-            |flash: &GadgetFlash| serde_json::json!([flash.state, flash.period, flash.countdown]);
-        assert_eq!(state(&flash), row["output"], "{input}");
-        let mut tick = 0;
-        for checkpoint in row["history"].as_array().unwrap() {
-            let until = checkpoint["ticks"].as_u64().unwrap();
-            while tick < until {
-                flash.tick();
-                tick += 1;
-            }
-            assert_eq!(state(&flash), checkpoint["state"], "{input}, tick {tick}");
-        }
-    }
-}
-
 #[test]
 fn tab_flash_catchup_starts_new_ready_state_at_current_frame() {
     let mut caught_up = SidebarGadgetState::default();

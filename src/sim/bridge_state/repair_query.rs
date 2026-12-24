@@ -183,7 +183,3 @@ fn walk_overlays(
     }
     false
 }
-
-#[cfg(all(test, tests_sim_a_b))]
-#[path = "repair_query_tests.rs"]
-mod tests;

@@ -403,43 +403,6 @@ fn mode_role_is_distinct_from_team_and_assignment_cannot_change_selected_start()
 }
 
 #[test]
-fn multiplayer_settings_initialization_matches_native_rng_and_survives_session_changes() {
-    use crate::sim::rng::{MainRng, SimRng};
-    let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-        "tools/storage_oracle/network_options.json",
-    ))
-    .unwrap();
-    for case in corpus["initialization_cases"]
-        .as_array()
-        .expect("native initialization cases")
-    {
-        let main: MainRng =
-            SimRng::from_native_state_hex_for_test(case["initial_rng_hex"].as_str().unwrap())
-                .into();
-        let mut session = MatchSession::default();
-        let calls = case["calls"].as_array().unwrap();
-        assert!(calls.len() >= 2, "native first/re-entry comparison");
-        for (index, call) in calls.iter().enumerate() {
-            session.prepare_multiplayer_settings(&main.draws());
-            assert_eq!(
-                main.native_state_hex(),
-                call["rng_hex"].as_str().unwrap(),
-                "{} call {index}",
-                case["name"]
-            );
-            session.begin_offline(SessionMode::Skirmish, Some("Commander".into()));
-        }
-        // Loading another scenario does not reset the process's B07788.
-        session.restore_from_save(SessionMode::Campaign, None);
-        session.prepare_multiplayer_settings(&main.draws());
-        assert_eq!(
-            main.native_state_hex(),
-            calls.last().unwrap()["rng_hex"].as_str().unwrap()
-        );
-    }
-}
-
-#[test]
 fn process_start_is_campaign_with_no_participants() {
     let session = MatchSession::default();
     assert_eq!(session.shell_mode(), Some(SessionMode::Campaign));

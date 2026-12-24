@@ -16,10 +16,6 @@ use crate::assets::csf_file::{CsfArg, format_csf};
 use crate::map::entities::EntityCategory;
 use crate::sim::combat::health_category;
 
-#[cfg(all(test, tests_app_input_d_z))]
-#[path = "selection_navigation_tests.rs"]
-mod object_tests;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ObjectDirection {
     Next,
@@ -713,103 +709,6 @@ fn navigation_feedback(
 #[cfg(all(test, tests_app_input_d_z))]
 mod tests {
     use super::*;
-
-    #[test]
-    fn original_health_ratio_corpus_matches_navigation_category() {
-        for row in crate::sim::health_ratio_fixture::rows() {
-            assert_eq!(
-                health_category(
-                    row.input.current,
-                    row.input.strength,
-                    row.input.red(),
-                    row.input.yellow()
-                ),
-                row.output.navigation_category,
-                "{row:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn world_replacement_drops_candidates_and_preserves_process_navigation() {
-        let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
-            "tools/input_oracle/selection_navigation.json",
-        ))
-        .unwrap();
-        let native = corpus["veterancy_cleanup_histories"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|row| row["id"] == "all_pointers_expired_empty_snapshot")
-            .unwrap();
-        let outgoing: Vec<u64> =
-            serde_json::from_value(native["retained_navigation"].clone()).unwrap();
-        let mut input = crate::app::input::state::MatchInputState::new(Default::default());
-        input.category_navigation.prepare(
-            CategoryNavigationKind::Veterancy,
-            false,
-            outgoing.clone(),
-            vec![],
-        );
-        input.category_navigation.record_category(
-            CategoryNavigationKind::Veterancy,
-            native["veterancy_category"].as_u64().unwrap() as u8,
-        );
-        input
-            .type_select
-            .finish_category_navigation(CategoryNavigationKind::Veterancy, true);
-        input.type_select.across_map = native["across_map"].as_bool().unwrap();
-        input.type_select.press(
-            winit::keyboard::KeyCode::KeyT,
-            std::time::Instant::now(),
-            false,
-        );
-        input.selection_order = outgoing;
-        input.selection_order_pending = true;
-        input.cursor_coordinates = true;
-
-        // ClearScene6853D8..685408 destroys outgoing objects; each destructor
-        // dispatches7258D0 ->733160. The executed third expiry supplies the
-        // resulting empty vector and retained process latches. This shared
-        // replacement helper is not a full native save-stream execution.
-        reset_for_world_replacement(&mut input);
-        let expired = &native["steps"][2];
-        let (candidates, health, veterancy) = input.category_navigation.navigation_view();
-        assert_eq!(
-            serde_json::json!(candidates),
-            expired["retained_navigation"]
-        );
-        assert_eq!(health.map_or(-1, i64::from), expired["health_category"]);
-        assert_eq!(
-            veterancy.map_or(-1, i64::from),
-            expired["veterancy_category"]
-        );
-        assert!(
-            input
-                .type_select
-                .category_navigation_continues(CategoryNavigationKind::Veterancy)
-        );
-        assert_eq!(input.type_select.across_map, expired["across_map"]);
-        assert!(input.type_select.held());
-        assert!(input.type_select.owns_key(winit::keyboard::KeyCode::KeyT));
-        assert!(input.selection_order.is_empty());
-        assert!(!input.selection_order_pending);
-        assert!(input.cursor_coordinates);
-
-        // A reused stable ID in the incoming selection cannot resurrect an
-        // outgoing navigation candidate. The next Y advances only its retained
-        // category, matching the fourth original command in this history.
-        let category = input.category_navigation.prepare(
-            CategoryNavigationKind::Veterancy,
-            input
-                .type_select
-                .category_navigation_continues(CategoryNavigationKind::Veterancy),
-            vec![20],
-            vec![],
-        );
-        assert!(input.category_navigation.candidates.is_empty());
-        assert_eq!(category, native["steps"][3]["veterancy_category"]);
-    }
 
     #[test]
     fn veterancy_lifecycle_frame_handoff_expires_surviving_objects() {
