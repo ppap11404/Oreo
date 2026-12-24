@@ -803,14 +803,28 @@ class CacheTests(unittest.TestCase):
         self.assertTrue(metadata.exists())
         self.assertTrue(result['errors'])
 
-    def test_hardlinks_symlinks_unknown_source_and_debug_files_are_preserved(self):
-        hard = self.write('debug/deps/shared.rcgu.o')
-        alias = self.root / 'hardlink-backup'
-        os.link(hard, alias)
+    def make_symlink(self, path, target, **options):
+        try:
+            path.symlink_to(target, **options)
+        except OSError as error:
+            if getattr(error, 'winerror', None) == 1314:
+                self.skipTest('Windows account cannot create symbolic links')
+            raise
+
+    def test_symbolic_link_does_not_authorize_external_object_removal(self):
         external = self.root / 'external-object'
         external.write_bytes(b'outside cache')
         linked = self.target / 'debug/deps/linked.rcgu.o'
-        linked.symlink_to(external)
+        linked.parent.mkdir(parents=True)
+        self.make_symlink(linked, external)
+        self.assertEqual(self.trim()['removed_files'], [])
+        self.assertTrue(linked.is_symlink())
+        self.assertEqual(external.read_bytes(), b'outside cache')
+
+    def test_hardlinks_unknown_source_and_debug_files_are_preserved(self):
+        hard = self.write('debug/deps/shared.rcgu.o')
+        alias = self.root / 'hardlink-backup'
+        os.link(hard, alias)
         cold = self.write('debug/incremental/crate-123/s-old/objects.o', age=1)
         source = self.write('debug/incremental/crate-123/s-old/source.rs', age=1)
         hot = self.write('debug/incremental/crate-123/s-hot/objects.o', age=20)
@@ -819,15 +833,14 @@ class CacheTests(unittest.TestCase):
         outside_profile = self.write('research/deps/native.rcgu.o')
         result = self.trim()
         self.assertEqual(result['removed_files'], [str(hot)], result)
-        self.assertTrue(linked.is_symlink())
-        for path in [hard, alias, external, cold, source, outside_profile, *sidecars]:
+        for path in [hard, alias, cold, source, outside_profile, *sidecars]:
             self.assertTrue(path.exists(), path)
 
     def test_link_inside_cold_session_prevents_partial_session_deletion(self):
         cold = self.write('debug/incremental/crate-123/s-old/object.o', age=1)
         hot = self.write('debug/incremental/crate-123/s-hot/object.o', age=20)
         link = cold.parent / 'unknown.bin'
-        link.symlink_to(self.root / 'missing-input')
+        self.make_symlink(link, self.root / 'missing-input')
         result = self.trim(cache.CachePolicy(1 << 40, 0, 0))
         self.assertEqual(result['removed_files'], [str(hot)], result)
         self.assertTrue(cold.exists())
@@ -841,7 +854,7 @@ class CacheTests(unittest.TestCase):
         source = external / 'evidence.json'
         source.write_text('native evidence')
         link = cold.parent / 'source'
-        link.symlink_to(external, target_is_directory=True)
+        self.make_symlink(link, external, target_is_directory=True)
         result = self.trim(cache.CachePolicy(1 << 40, 0, 0))
         self.assertEqual(result['removed_files'], [str(hot)], result)
         self.assertTrue(cold.exists())
@@ -862,7 +875,7 @@ class CacheTests(unittest.TestCase):
         self.target.rmdir()
         external = self.root / 'external-cache'
         external.mkdir()
-        self.target.symlink_to(external, target_is_directory=True)
+        self.make_symlink(self.target, external, target_is_directory=True)
         orphan = self.write('debug/deps/orphan.rcgu.o')
         result = self.trim()
         self.assert_blocked(result, orphan)
