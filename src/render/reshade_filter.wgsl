@@ -38,3 +38,19 @@ fn vera_visibility(world: vec2f) -> f32 {
     let native_a = textureLoad(vera_shroud_plane, pixel, 0).r * 255.0;
     return smoothstep(2.0, 64.0, native_a);
 }
+// Engine-owned pose encoding and directional response. Day/night filters
+// supply the ambient colour and the shadowed incident sunlight.
+fn oreo_pose_normal(code: u32) -> vec3f {
+    if code == 0u || code > 225u { return vec3f(0.); }
+    let index = code - 1u;
+    let p = vec2f(f32(index % 15u), f32(index / 15u)) / 7. - 1.;
+    let z = 1. - abs(p.x) - abs(p.y);
+    let fold = (1. - abs(p.yx)) * select(vec2f(-1.), vec2f(1.), p >= vec2f(0.));
+    return normalize(vec3f(select(p, fold, z < 0.), z));
+}
+
+fn oreo_model_sunlight(base: vec3f, ambient: vec3f, incident: vec3f, n: vec3f, sun: vec3f) -> vec3f {
+    let h = normalize(sun + vec3f(.00001,.00001,1.));
+    let spec = .025 * pow(max(0.,dot(n,h)),20.) * smoothstep(0.,.22,dot(n,sun));
+    return base*(ambient+incident*(.09+.78*max(0.,dot(n,sun))))+incident*spec;
+}

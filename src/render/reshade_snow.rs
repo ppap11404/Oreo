@@ -10,15 +10,14 @@ use super::gpu::{GpuContext, block_on};
 use super::reshade::Tuning;
 
 const SNOW_LOOP_SECONDS: f32 = 36.0;
-const SHADER: &str = concat!(
-    include_str!("tactical_a_source.wgsl"),
-    "\n",
-    include_str!("tactical_a.wgsl"),
-    "\n",
-    include_str!("reshade_color.wgsl"),
-    "\n",
-    include_str!("reshade_snow.wgsl"),
-);
+fn snow_shader(files: &super::filter_sources::ShaderFiles) -> Result<String> {
+    let world = concat!(
+        include_str!("tactical_a_source.wgsl"), "\n",
+        include_str!("tactical_a.wgsl"), "\n",
+        include_str!("reshade_color.wgsl"),
+    );
+    Ok(format!("{world}\n{}", files.read("reshade_snow.wgsl")?))
+}
 
 #[derive(Clone, Copy, Default)]
 struct SnowClock {
@@ -55,12 +54,14 @@ impl Snow {
         gpu: &GpuContext,
         batch: &BatchRenderer,
         water_mask_layout: &wgpu::BindGroupLayout,
+        files: &super::filter_sources::ShaderFiles,
     ) -> Result<Self> {
+        let source = snow_shader(files)?;
         let device = gpu.device();
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("ProceduralSnow"),
-            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+            source: wgpu::ShaderSource::Wgsl(source.into()),
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("ProceduralSnow"),
@@ -156,7 +157,7 @@ impl Snow {
 
 #[cfg(all(test, tests_render_a_r))]
 mod tests {
-    use super::{SHADER, SNOW_LOOP_SECONDS, SnowClock};
+    use super::{snow_shader, SNOW_LOOP_SECONDS, SnowClock};
 
     #[test]
     fn snow_travel_wraps_without_resetting_when_direction_changes() {
@@ -190,8 +191,9 @@ mod tests {
 
     #[test]
     fn snowfall_shader_validates_with_the_tactical_camera_and_shroud() {
-        let module = naga::front::wgsl::parse_str(SHADER)
-            .unwrap_or_else(|error| panic!("{}", error.emit_to_string(SHADER)));
+        let source = snow_shader(&crate::render::filter_sources::ShaderFiles::new(None)).unwrap();
+        let module = naga::front::wgsl::parse_str(&source)
+            .unwrap_or_else(|error| panic!("{}", error.emit_to_string(&source)));
         naga::valid::Validator::new(
             naga::valid::ValidationFlags::all(),
             naga::valid::Capabilities::empty(),

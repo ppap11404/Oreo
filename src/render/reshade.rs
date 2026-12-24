@@ -10,6 +10,7 @@ use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
 
 use super::batch::{BatchRenderer, CameraUniform};
+use super::filter_sources::{self, ShaderFiles, WGSL_FOLDER};
 use super::gpu::{GpuContext, block_on};
 use super::laser::LaserDraw;
 use super::reshade_qgr::{Emission, Emitter, QgrEffects};
@@ -72,7 +73,6 @@ pub(crate) struct Tuning {
 }
 
 const PRESET_NAME: &str = "oreo-render-preset.json";
-const WGSL_FOLDER: &str = "RenderFilters";
 pub(crate) const SNOW_SIZE_RANGE: [f32; 2] = [0.25, 2.0];
 pub(crate) const MAX_SNOW_FADE_SECONDS: f32 = 2.0;
 
@@ -220,7 +220,11 @@ fn filter_path(directory: &Path, name: &str) -> Option<PathBuf> {
         return None;
     }
     name_path.extension()?.eq_ignore_ascii_case("wgsl").then(|| {
-        directory.join(WGSL_FOLDER).join(name)
+        let local = directory.join(WGSL_FOLDER).join(name);
+        if local.exists() {
+            return local;
+        }
+        filter_sources::packaged().map(|root| root.join(name)).filter(|p| p.is_file()).unwrap_or(local)
     })
 }
 
@@ -229,16 +233,20 @@ pub(crate) fn wgsl_files(directory: &Path) -> Result<Vec<String>> {
     let folder = directory.join(WGSL_FOLDER);
     std::fs::create_dir_all(&folder)?;
     let mut files = Vec::new();
-    for entry in std::fs::read_dir(folder)? {
-        let entry = entry?;
-        if entry.file_type()?.is_file()
-            && let Ok(name) = entry.file_name().into_string()
-            && filter_path(directory, &name).is_some()
-        {
-            files.push(name);
+    let packaged = filter_sources::packaged().filter(|path| path != &folder);
+    for folder in std::iter::once(folder).chain(packaged) {
+        for entry in std::fs::read_dir(folder)? {
+            let entry = entry?;
+            if entry.file_type()?.is_file()
+                && let Ok(name) = entry.file_name().into_string()
+                && filter_path(directory, &name).is_some()
+            {
+                files.push(name);
+            }
         }
     }
     files.sort_by_cached_key(|name| (name.to_lowercase(), name.clone()));
+    files.dedup();
     Ok(files)
 }
 
@@ -433,11 +441,15 @@ impl Effects {
     ) -> Option<Self> {
         let saved = directory.and_then(RenderPreset::read);
         let preview = preview || saved.is_some();
-        let assets = directory.filter(|_| preview).map(|dir| dir.join("RenderAssets"));
-        let water_assets = assets.as_deref().filter(|dir| dir.join("DefaultPreset.ini").is_file());
-        let cloud_asset = assets.as_ref()
-            .map(|dir| dir.join("reshade-shaders/Textures/cloud_map.jpg"))
-            .filter(|path| path.is_file());
+        let local = directory.map(|dir| dir.join("RenderAssets"));
+        let installed = std::env::current_exe().ok().and_then(|exe| {
+            crate::util::platform_dir::packaged_resource_dir(exe.parent()?, "RenderAssets")
+        });
+        let assets = local.iter().chain(installed.iter()).filter(|_| preview);
+        let water_assets = assets.clone().find(|dir| dir.join("DefaultPreset.ini").is_file())
+            .map(PathBuf::as_path);
+        let cloud_asset = assets.map(|dir| dir.join("reshade-shaders/Textures/cloud_map.jpg"))
+            .find(|path| path.is_file());
         let preset = std::env::var_os("VERA20K_RESHADE").is_some_and(|value| value == "1");
         let custom = std::env::var_os("VERA20K_RESHADE_WGSL")
             .filter(|value| !value.is_empty())
@@ -485,13 +497,14 @@ impl Effects {
     ) -> Result<Self> {
         let device = gpu.device();
         let (layout, pipeline_layout, vertex) = pipeline_parts(device);
-        let load = |source: &str, entry| {
+        let files = ShaderFiles::new(directory);
+        let load = |name: &str, entry| {
             create_pipeline(
                 device,
                 gpu.surface_format(),
                 &pipeline_layout,
                 &vertex,
-                source,
+                &files.read(name)?,
                 entry,
             )
         };
@@ -504,14 +517,14 @@ impl Effects {
         });
         let water = (preset || preview)
             .then(|| {
-                WaterRipples::load(gpu, &layout, water_mask.layout(), &vertex, water_assets)
+                WaterRipples::load(gpu, &layout, water_mask.layout(), &vertex, &files, water_assets)
                     .inspect_err(|error| log::warn!("ReShade water ripples disabled: {error:#}"))
                     .ok()
             })
             .flatten();
         let laser = (preset || preview)
             .then(|| {
-                load(include_str!("reshade_preset.wgsl"), "BlitLaser")
+                load("reshade_preset.wgsl", "BlitLaser")
                     .inspect(|_| log::info!("ReShade WGSL: loaded BlitLaser"))
                     .inspect_err(|error| log::warn!("ReShade WGSL BlitLaser: {error:#}"))
                     .ok()
@@ -522,18 +535,18 @@ impl Effects {
         {
             log::warn!("ReShade WGSL: {error:#}");
         }
-        let qgr = QgrEffects::load(gpu, &layout, &vertex, cloud_asset,
+        let qgr = QgrEffects::load(gpu, &layout, &vertex, &files, cloud_asset,
             batch, &live.layout);
         let cloud = (preview && !qgr.as_ref().is_some_and(QgrEffects::cloud_enabled))
             .then(|| {
-                load(include_str!("reshade_cloud.wgsl"), "PreviewCloud")
+                load("reshade_cloud.wgsl", "PreviewCloud")
                     .inspect_err(|error| log::warn!("Developer clouds unavailable: {error:#}"))
                     .ok()
             })
             .flatten();
         let snow = preview
             .then(|| {
-                Snow::new(gpu, batch, water_mask.layout())
+                Snow::new(gpu, batch, water_mask.layout(), &files)
                     .inspect(|_| log::info!("ReShade WGSL: loaded ProceduralSnow"))
                     .inspect_err(|error| log::warn!("Procedural snow unavailable: {error:#}"))
                     .ok()
@@ -1102,6 +1115,25 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires a wgpu adapter; run explicitly"]
+    fn invalid_optional_shaders_leave_bloom_and_model_lighting_available() {
+        use super::{BatchRenderer, Effects, GpuContext};
+        let dir = tempfile::tempdir().unwrap();
+        let core = dir.path().join(super::WGSL_FOLDER).join("Core");
+        std::fs::create_dir_all(&core).unwrap();
+        for name in ["reshade_preset.wgsl", "reshade_snow.wgsl", "reshade_water_mask.wgsl",
+                     "reshade_qgr_cloud.wgsl", "reshade_cloud.wgsl"] {
+            std::fs::write(core.join(name), "invalid WGSL").unwrap();
+        }
+        let gpu = GpuContext::new_offscreen((80, 64), wgpu::Backends::PRIMARY).unwrap();
+        let batch = BatchRenderer::new(&gpu);
+        let mut fx = Effects::load_for_developer(&gpu, &batch, Some(dir.path())).unwrap();
+        fx.tuning.bloom = 1.;
+        assert!(fx.snow.is_none() && fx.water.is_none() && fx.laser.is_none());
+        assert!(fx.indexed_bloom_enabled() && fx.needs_model_surfaces(true));
+    }
+
+    #[test]
     fn old_snow_presets_keep_their_density_and_speed() {
         let preset: RenderPreset = serde_json::from_value(serde_json::json!({
             "water": 0.5, "water_speed": 1.0, "water_edge": 1.0,
@@ -1292,19 +1324,20 @@ mod tests {
         let (_, sample) = guide.split_once("~~~wgsl").expect("WGSL example");
         let (sample, _) = sample.split_once("~~~").expect("end of WGSL example");
         for (body, entries) in [
+            (include_str!("../../RenderFilters/Core/reshade_qgr_cloud.wgsl"), &["CloudMapMag"][..]),
+            (include_str!("../../RenderFilters/Core/reshade_cloud.wgsl"), &["PreviewCloud"][..]),
             (include_str!("reshade_quad.wgsl"), &["main"][..]),
-            (include_str!("reshade_preset.wgsl"), &["BlitLaser"][..]),
+            (include_str!("../../RenderFilters/Core/reshade_preset.wgsl"), &["BlitLaser"][..]),
             (
                 concat!(
-                    include_str!("reshade_water_mask.wgsl"),
-                    include_str!("reshade_water.wgsl")
+                    include_str!("../../RenderFilters/Core/reshade_water_mask.wgsl"),
+                    include_str!("../../RenderFilters/Core/reshade_water.wgsl")
                 ),
                 &["WaterRippleHorizontal", "WaterRippleVertical"][..],
             ),
             (
                 include_str!("reshade_qgr.wgsl"),
                 &[
-                    "CloudMapMag",
                     "IndexedEmit",
                     "BeamEmit",
                     "BloomHorizontal",
@@ -1321,8 +1354,8 @@ mod tests {
             ),
             (
                 concat!(
-                    include_str!("reshade_water_mask.wgsl"),
-                    include_str!("reshade_qgr_water.wgsl")
+                    include_str!("../../RenderFilters/Core/reshade_water_mask.wgsl"),
+                    include_str!("../../RenderFilters/Core/reshade_qgr_water.wgsl")
                 ),
                 &["QgrWaterHorizontal", "QgrWaterVertical"][..],
             ),

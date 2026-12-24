@@ -3,15 +3,6 @@
 @group(3) @binding(1) var atlas: texture_2d<u32>;
 // Depth-tested VXL and GLB poses, encoded as in animation_spill.wgsl.
 @group(3) @binding(2) var model_surfaces: texture_2d<u32>;
-fn surface_normal(code: u32) -> vec3f {
-    if code == 0u || code > 225u { return vec3f(0.); }
-    let index = code - 1u;
-    let p = vec2f(f32(index % 15u), f32(index / 15u)) / 7. - 1.;
-    let z = 1. - abs(p.x) - abs(p.y);
-    let fold = (1. - abs(p.yx)) * select(vec2f(-1.), vec2f(1.), p >= vec2f(0.));
-    return normalize(vec3f(select(p, fold, z < 0.), z));
-}
-
 const CE = 0.8660254;
 const UP = vec3f(0., CE, .5);
 fn record(i: u32) -> vec4f {
@@ -105,7 +96,7 @@ fn main(input:VeraPixel)->@location(0) vec4f {
     var depth=-1e10;
     var owner=0xffffffffu;
     if model {
-        n=surface_normal(posed.r);
+        n=oreo_pose_normal(posed.r);
         z=(f32(posed.g|(posed.b<<8u))-32768.)/CE;
     }
     for(var i=0u;!model && i<bin.y;i++) {
@@ -138,9 +129,7 @@ fn main(input:VeraPixel)->@location(0) vec4f {
     let direct=beam*(1.-.90*shade);
     var rgb=base*(ambient+sunshine*direct*select(.32+.19*max(0.,dot(n,sun)),.10+max(0.,dot(n,sun)),mat!=0u));
     if model {
-        // Keep the pose's baked material shading and add directional sunlight once.
-        rgb=base*(ambient+sunshine*direct*(.09+.78*max(0.,dot(n,sun))));
-        rgb+=sunshine*direct*specular(n,sun,1u);
+        rgb=oreo_model_sunlight(base,ambient,sunshine*direct,n,sun);
     }
     if mat!=0u {rgb+=sunshine*direct*specular(n,sun,mat);}
     if mat==3u {rgb+=mix(vec3f(.009,.016,.029),vec3f(.019,.026,.041),day)*smoothstep(-.2,.94,dot(reflect(vec3f(0,0,-1),n),UP));}

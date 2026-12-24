@@ -33,8 +33,10 @@ PACKAGE_RESOURCES = {
     "Maps": {"Arctic_Circle_16_Ice_Passages.map"},
     "Terrain": {"vera_ice.mix", "vera_ice_tiles.ini"},
 }
-PACKAGE_FOLDERS = {LANGUAGES, *PACKAGE_RESOURCES, "RenderAssets"}
+PACKAGE_FOLDERS = {LANGUAGES, *PACKAGE_RESOURCES, "RenderAssets", "RenderFilters"}
 DEPTH_DIR = "RenderAssets/BuildingDepth"
+TEXTURE_DIR = "RenderAssets/reshade-shaders/Textures"
+CORE_DIR = "RenderFilters/Core"
 LANGUAGE_FILE = re.compile(
     r"vera20k\.[A-Za-z0-9-]+\.(?:ini|subtitles\.txt|cameos)|NotoSans[A-Za-z]+-[A-Za-z]+\.(?:ttf|otf)")
 UNINSTALLER_NAME = re.compile(r"uninst-7\.1\.0-[0-9a-f]{10}\.e(?:32|64)", re.IGNORECASE)
@@ -70,16 +72,26 @@ def package_files(directory, expected):
         files.update(f"{folder}/{name}" for name in resources)
     # Use the checked-out release recipe, never a manifest supplied by the payload.
     manifest = json.loads((SCRIPT.parents[3] / "RenderAssets.json").read_bytes())
-    depth = {path: sha for path, sha in manifest["runtime"].items()
-             if re.fullmatch(r"RenderAssets/BuildingDepth/[A-Z0-9_-]+[.]png", path)}
-    if not depth:
-        raise RuntimeError("Missing external building textures in RenderAssets.json")
-    regular_files(directory / "RenderAssets", set(), {"BuildingDepth"})
-    regular_files(directory / DEPTH_DIR, {Path(path).name for path in depth})
-    for path, sha in depth.items():
+    assets = manifest["runtime"]
+    regular_files(directory / "RenderAssets", {"DefaultPreset.ini"}, {"BuildingDepth", "reshade-shaders"})
+    regular_files(directory / "RenderAssets/reshade-shaders", set(), {"Textures"})
+    for folder, pattern, subdirs in (
+        (DEPTH_DIR, r"[A-Z0-9_-]+[.]png", set()),
+        (TEXTURE_DIR, r"[\w-]+[.](?:jpg|png)", set()),
+        ("RenderFilters", r"[\w-]+[.]wgsl", {"Core"}),
+        (CORE_DIR, r"[\w-]+[.]wgsl", set()),
+    ):
+        names = {Path(path).name for path in assets if re.fullmatch(f"{folder}/{pattern}", path)}
+        if not names:
+            raise RuntimeError(f"Missing {folder} resources in RenderAssets.json")
+        regular_files(directory / folder, names, subdirs)
+        files.update(f"{folder}/{name}" for name in names)
+    files.add("RenderAssets/DefaultPreset.ini")
+    if not assets.keys() <= files or "RenderAssets/DefaultPreset.ini" not in assets:
+        raise RuntimeError("Unexpected runtime resources in RenderAssets.json")
+    for path, sha in assets.items():
         if digest((directory / path).read_bytes()) != sha:
-            raise RuntimeError(f"Unexpected texture contents in {path}")
-    files.update(depth)
+            raise RuntimeError(f"Unexpected resource contents in {path}")
     languages = directory / LANGUAGES
     names = {entry.name for entry in languages.iterdir()}
     if not names or not all(LANGUAGE_FILE.fullmatch(name) for name in names):
@@ -192,7 +204,8 @@ def prepare(package, staging, version, build, name, iscc):
     staging.mkdir(parents=True, exist_ok=False)
     for folder in PACKAGE_FOLDERS:
         (staging / folder).mkdir()
-    (staging / DEPTH_DIR).mkdir()
+    for folder in (DEPTH_DIR, TEXTURE_DIR, CORE_DIR):
+        (staging / folder).mkdir(parents=True)
     for filename in sorted(contents):
         shutil.copyfile(package / filename, staging / filename)
     with tempfile.TemporaryDirectory(prefix="vera20k-inno-") as temporary:
@@ -319,7 +332,8 @@ def package_signed(payload, original_payload, output, iscc, fingerprint):
         cache.mkdir()
         for folder in PACKAGE_FOLDERS:
             (package / folder).mkdir()
-        (package / DEPTH_DIR).mkdir()
+        for folder in (DEPTH_DIR, TEXTURE_DIR, CORE_DIR):
+            (package / folder).mkdir(parents=True)
         for filename in sorted(set(manifest["files"]) - {"uninstaller.exe"}):
             shutil.copyfile(payload / filename, package / filename)
         shutil.copyfile(payload / "uninstaller.exe", cache / manifest["uninstaller_name"])

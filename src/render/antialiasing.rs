@@ -7,6 +7,7 @@ use crate::ui::main_menu_dialogs::options::Antialiasing;
 #[derive(Default)]
 pub(crate) struct BattlefieldAa {
     prepared: Option<Prepared>,
+    failed: Option<(wgpu::TextureFormat, Antialiasing)>,
 }
 
 struct Prepared {
@@ -67,7 +68,16 @@ impl BattlefieldAa {
             .as_ref()
             .is_none_or(|p| p.format != format || p.mode != mode)
         {
-            self.prepared = Some(Prepared::new(device, gpu.queue(), format, mode));
+            if self.failed == Some((format, mode)) {
+                return;
+            }
+            let Some(prepared) = super::display_pipeline(device, "Antialiasing", || {
+                Prepared::new(device, gpu.queue(), format, mode)
+            }) else {
+                self.failed = Some((format, mode));
+                return;
+            };
+            self.prepared = Some(prepared);
         }
         let prepared = self.prepared.as_mut().unwrap();
         if prepared
@@ -113,7 +123,7 @@ impl Prepared {
         queue: &wgpu::Queue,
         format: wgpu::TextureFormat,
         mode: Antialiasing,
-    ) -> Self {
+    ) -> anyhow::Result<Self> {
         let linear = device.create_sampler(&wgpu::SamplerDescriptor {
             min_filter: wgpu::FilterMode::Linear,
             mag_filter: wgpu::FilterMode::Linear,
@@ -122,27 +132,27 @@ impl Prepared {
         let (finish, smaa) = match mode {
             Antialiasing::Off => unreachable!("off bypasses the antialiasing pass"),
             Antialiasing::Fxaa => (
-                pipeline(device, "FXAA", include_str!("fxaa.wgsl"), format),
+                pipeline(device, "FXAA", &display_shader!("fxaa.wgsl"), format),
                 None,
             ),
             Antialiasing::Smaa1x => (
                 pipeline(
                     device,
                     "SMAA blend",
-                    include_str!("smaa/blend.wgsl"),
+                    &display_shader!("smaa_blend.wgsl"),
                     format,
                 ),
                 Some(Smaa {
                     edges: pipeline(
                         device,
                         "SMAA edges",
-                        include_str!("smaa/edges.wgsl"),
+                        &display_shader!("smaa_edges.wgsl"),
                         INTERMEDIATE,
                     ),
                     weights: pipeline(
                         device,
                         "SMAA weights",
-                        include_str!("smaa/weights.wgsl"),
+                        &display_shader!("smaa_weights.wgsl"),
                         INTERMEDIATE,
                     ),
                     point: device.create_sampler(&Default::default()),
@@ -161,14 +171,14 @@ impl Prepared {
                 }),
             ),
         };
-        Self {
+        Ok(Self {
             mode,
             format,
             linear,
             finish,
             smaa,
             images: None,
-        }
+        })
     }
 
     fn make_images(&self, device: &wgpu::Device, size: wgpu::Extent3d) -> Images {
@@ -365,3 +375,17 @@ fn draw(
 #[cfg(all(test, tests_render_a_r))]
 #[path = "antialiasing_tests.rs"]
 mod tests;
+
+#[cfg(all(test, tests_render_a_r))]
+#[test]
+#[ignore = "requires a wgpu adapter; run explicitly"]
+fn desktop_aa_pipelines_validate() {
+    let gpu = GpuContext::new_offscreen((80, 64), wgpu::Backends::PRIMARY).unwrap();
+    for mode in [Antialiasing::Fxaa, Antialiasing::Smaa1x] {
+        let device = gpu.device();
+        let prepared = super::display_pipeline(device, "Antialiasing", || {
+            Prepared::new(device, gpu.queue(), gpu.surface_format(), mode)
+        });
+        assert!(prepared.is_some());
+    }
+}

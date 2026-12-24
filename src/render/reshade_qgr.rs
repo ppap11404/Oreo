@@ -276,6 +276,7 @@ impl QgrEffects {
         gpu: &GpuContext,
         frame_layout: &wgpu::BindGroupLayout,
         vertex: &wgpu::ShaderModule,
+        files: &super::filter_sources::ShaderFiles,
         local_cloud: Option<&Path>,
         batch: &super::batch::BatchRenderer,
         live_layout: &wgpu::BindGroupLayout,
@@ -374,7 +375,10 @@ impl QgrEffects {
                     size,
                 );
                 Ok(Cloud {
-                    pipeline: pipeline(&aux_pipeline, gpu.surface_format(), "CloudMapMag")?,
+                    pipeline: create_pipeline(
+                        device, gpu.surface_format(), &aux_pipeline, vertex,
+                        &files.read("reshade_qgr_cloud.wgsl")?, "CloudMapMag",
+                    )?,
                     source: effects.aux_group(device, &texture.create_view(&Default::default())),
                 })
             };

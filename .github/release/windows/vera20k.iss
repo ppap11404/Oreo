@@ -199,6 +199,10 @@ Source: "LICENSE-DXC.txt"; DestDir: "{app}"; Flags: ignoreversion
 ; files removes it from the game until the next update.
 Source: "languages\*"; DestDir: "{app}\languages"; Flags: ignoreversion
 Source: "Terrain\vera_ice.mix"; DestDir: "{app}\Terrain"; Flags: ignoreversion
+Source: "RenderFilters\*.wgsl"; DestDir: "{app}\RenderFilters"; Flags: ignoreversion
+Source: "RenderFilters\Core\*.wgsl"; DestDir: "{app}\RenderFilters\Core"; Flags: ignoreversion
+Source: "RenderAssets\DefaultPreset.ini"; DestDir: "{app}\RenderAssets"; Flags: ignoreversion
+Source: "RenderAssets\reshade-shaders\Textures\*"; DestDir: "{app}\RenderAssets\reshade-shaders\Textures"; Flags: ignoreversion
 Source: "RenderAssets\BuildingDepth\*.png"; DestDir: "{app}\RenderAssets\BuildingDepth"; Flags: ignoreversion
 Source: "Terrain\vera_ice_tiles.ini"; DestDir: "{app}\Terrain"; Flags: ignoreversion
 ; The player's map folder can already contain an edited copy.

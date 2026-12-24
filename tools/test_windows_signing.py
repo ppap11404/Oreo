@@ -44,7 +44,10 @@ def signed_fixture(data):
 
 
 def package_fixture(package):
-    shutil.copytree(SOURCE.parents[3] / signing.DEPTH_DIR, package / signing.DEPTH_DIR)
+    assets = json.loads((SOURCE.parents[3] / "RenderAssets.json").read_bytes())["runtime"]
+    for path in assets:
+        (package / path).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(SOURCE.parents[3] / path, package / path)
     (package / signing.LANGUAGES).mkdir(parents=True)
     (package / "Maps").mkdir()
     (package / "Maps/Arctic_Circle_16_Ice_Passages.map").write_bytes(b"ice crossings")
@@ -69,6 +72,18 @@ def waiting_result(directory, data):
 
 
 class WindowsSigningTests(unittest.TestCase):
+    def test_invalid_filter_bundle_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            package = Path(temporary)
+            package_fixture(package)
+            shader = package / signing.CORE_DIR / "reshade_snow.wgsl"
+            shader.write_bytes(b"unexpected")
+            with self.assertRaisesRegex(RuntimeError, "reshade_snow"):
+                signing.package_files(package, signing.PACKAGE_FILES)
+            shader.unlink()
+            with self.assertRaises(RuntimeError):
+                signing.package_files(package, signing.PACKAGE_FILES)
+
     def test_only_the_exact_signature_needed_failure_is_accepted(self):
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)

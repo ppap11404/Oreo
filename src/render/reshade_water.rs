@@ -147,6 +147,7 @@ impl WaterRipples {
         frame_layout: &wgpu::BindGroupLayout,
         mask_layout: &wgpu::BindGroupLayout,
         vertex: &wgpu::ShaderModule,
+        files: &super::filter_sources::ShaderFiles,
         local_assets: Option<&Path>,
     ) -> Result<Self> {
         let device = gpu.device();
@@ -154,7 +155,7 @@ impl WaterRipples {
         let mixed_water = std::env::var_os("VERA20K_RESHADE_MIXED_WATER").is_none_or(|value| value != "0");
         let override_root = std::env::var_os("VERA20K_QGR_WATER").filter(|path| !path.is_empty());
         if let Some(root) = override_root.as_deref().map(Path::new).or(local_assets) {
-            match QgrWater::load(gpu, root, frame_layout, mask_layout, vertex) {
+            match QgrWater::load(gpu, root, frame_layout, mask_layout, vertex, files) {
                 Ok(qgr) => {
                     return Ok(Self {
                         horizontal: qgr.horizontal,
@@ -166,7 +167,7 @@ impl WaterRipples {
                     });
                 }
                 Err(error) => {
-                    log::warn!("QGR water unavailable, using built-in water ripples: {error:#}");
+                    log::warn!("QGR water unavailable, trying standard water ripples: {error:#}");
                 }
             }
         }
@@ -175,12 +176,9 @@ impl WaterRipples {
             bind_group_layouts: &[Some(frame_layout), Some(mask_layout)],
             immediate_size: 0,
         });
+        let source = files.join(&["reshade_water_mask.wgsl", "reshade_water.wgsl"])?;
         let load = |entry| {
-            let source = concat!(
-                include_str!("reshade_water_mask.wgsl"),
-                include_str!("reshade_water.wgsl"),
-            );
-            create_pipeline(device, format, &layout, vertex, source, entry)
+            create_pipeline(device, format, &layout, vertex, &source, entry)
         };
         let horizontal = load("WaterRippleHorizontal")?;
         let vertical = load("WaterRippleVertical")?;
