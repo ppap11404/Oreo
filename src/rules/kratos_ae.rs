@@ -1,5 +1,5 @@
 //! Kratos PP attachment rules. These names are independent of the Phobos
-//! [AttachEffectTypes] registry. Only explicitly enabled games scan for bindings.
+//! [AttachEffectTypes] registry. Resolved bindings participate in automatic Kratos detection.
 pub(crate) mod abi;
 mod read;
 
@@ -75,8 +75,8 @@ pub(crate) struct Definition {
     pub effects: Vec<Effect>,
 }
 
-// Handle lists stay in the host. The guest selects operations and indices;
-// strings never become addresses in the guest or native object pointers.
+// Handle lists stay in the host. Native decisions select operations and indices;
+// no raw object pointers cross the decision boundary.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub(crate) struct Effect {
     pub kind: i32,
@@ -258,11 +258,7 @@ impl Catalog {
         objects: &[super::object_type::ObjectType],
         bullets: &[super::projectile_type::ProjectileType],
     ) -> Self {
-        let general = ini.section_or_empty("General");
-        if !super::kratos_switch::kratos_read(|| general.read_bool("KratosWasm", false)) {
-            return Self::default();
-        }
-        // Respect the player's Kratos override and [General] Kratos=no.
+        // Use the game's shared Kratos policy once definitions have been resolved.
         let mut result = Self::default();
         // A projected INI may use exact section names, while references are
         // case-insensitive. Keep the first physical spelling for the lookup.
@@ -410,7 +406,7 @@ impl Catalog {
         let mut seen = BTreeSet::new();
         while let Some(name) = todo.pop_first() {
             if seen.len() >= MAX_DEFINITIONS || result.definitions.len() >= MAX_DEFINITIONS {
-                log::warn!("Kratos WASM definition limit reached");
+                log::warn!("Kratos native definition limit reached");
                 break;
             }
             if !seen.insert(name.clone()) {
@@ -420,7 +416,7 @@ impl Catalog {
                 .section(sections.get(&name).copied().unwrap_or(&name))
                 .and_then(|s| Definition::read(s, name.clone()))
             else {
-                log::warn!("Kratos WASM: unknown or empty AE [{name}]");
+                log::warn!("Kratos native: unknown or empty AE [{name}]");
                 continue;
             };
             todo.extend(def.next.iter().cloned());
@@ -435,7 +431,7 @@ impl Catalog {
         }
         if !result.definitions.is_empty() {
             log::info!(
-                "Kratos WASM: {} AE definitions, {} effectors",
+                "Kratos native: {} AE definitions, {} effectors",
                 result.definitions.len(),
                 result
                     .definitions
@@ -453,10 +449,10 @@ mod tests {
     use super::*;
     use crate::rules::ruleset::RuleSet;
     fn catalog_ini() -> &'static str {
-        crate::test_fixture::text("wasm-ext/kratos/fixtures/catalog.ini")
+        crate::test_fixture::text("tools/kratos/fixtures/catalog.ini")
     }
     #[test]
-    fn kratos_wasm_catalog_covers_all_registered_effectors() {
+    fn kratos_native_catalog_covers_all_registered_effectors() {
         let ini = IniFile::from_str(catalog_ini());
         let rules = RuleSet::from_ini(&ini).unwrap();
         assert!(rules.kratos());
@@ -471,25 +467,30 @@ mod tests {
         assert_eq!(d.effects[28].args[0], 5000);
     }
     #[test]
-    fn kratos_wasm_is_opt_in_and_respects_master_switch() {
-        let ini = IniFile::from_str(&catalog_ini().replace("KratosWasm=yes", ""));
-        assert!(Catalog::read(&ini, &[], &[]).definitions.is_empty());
-        let ini = IniFile::from_str(
-            &catalog_ini().replace("KratosWasm=yes", "Kratos=no\nKratosWasm=yes"),
-        );
-        assert!(!RuleSet::from_ini(&ini).unwrap().kratos());
+    fn kratos_native_detects_content_and_respects_master_switch() {
+        let empty = IniFile::from_str("[General]\nName=vanilla\n");
+        assert!(Catalog::read(&empty, &[], &[]).definitions.is_empty());
+        let disabled =
+            IniFile::from_str(&catalog_ini().replace("[General]", "[General]\nKratos=no"));
+        assert!(!RuleSet::from_ini(&disabled).unwrap().kratos());
+        let bound =
+            IniFile::from_str("[HTNK]\nAttachEffectTypes=Frost\n[Frost]\nFreeze.Enable=yes\n");
+        let rules = RuleSet::from_ini(&bound).unwrap();
+        assert!(rules.kratos_ae_enabled());
+        let stock = IniFile::from_str("[VehicleTypes]\n0=Truck\n[Truck]\nTeleporter=yes\n");
+        assert!(!RuleSet::from_ini(&stock).unwrap().kratos_ae_enabled());
     }
     #[test]
-    fn kratos_wasm_invalid_and_cyclic_references_are_bounded() {
+    fn kratos_native_invalid_and_cyclic_references_are_bounded() {
         let ini = IniFile::from_str(
-            "[General]\nKratosWasm=yes\n[U]\nAttachEffectTypes=A,B,C,D\n[A]\nNext=A\nFreeze.Enable=yes\n[B]\nDuration=0\nMark.Names=A\n[C]\nUnknown.Enable=yes\n[D]\nCountTrigger.Watch=x\nCountTrigger0.Range=1,2\nCountTrigger1.Range=4,5\n",
+            "[General]\n[U]\nAttachEffectTypes=A,B,C,D\n[A]\nNext=A\nFreeze.Enable=yes\n[B]\nDuration=0\nMark.Names=A\n[C]\nUnknown.Enable=yes\n[D]\nCountTrigger.Watch=x\nCountTrigger0.Range=1,2\nCountTrigger1.Range=4,5\n",
         );
         let c = Catalog::read(&ini, &[], &[]);
         assert_eq!(c.definitions.len(), 2);
         assert_eq!(c.definitions[c.id("D").unwrap()].effects.len(), 2);
     }
     #[test]
-    fn kratos_wasm_destroy_self_is_strict_on_types_and_attachments() {
+    fn kratos_native_destroy_self_is_strict_on_types_and_attachments() {
         for (tag, delay) in [
             ("DestroySelf=no", None),
             ("DestroySelf=false", None),
@@ -503,7 +504,7 @@ mod tests {
             ("DestroySelf.Delay=42", Some(42)),
         ] {
             let ini = IniFile::from_str(&format!(
-                "[General]\nKratosWasm=yes\n[VehicleTypes]\n0=KTRUCK\n[KTRUCK]\n{tag}\nAttachEffectTypes=KTest\n[KTest]\n{tag}\n"
+                "[General]\n[VehicleTypes]\n0=KTRUCK\n[KTRUCK]\n{tag}\nAttachEffectTypes=KTest\n[KTest]\n{tag}\n"
             ));
             let rules = RuleSet::from_ini(&ini).unwrap();
             let c = &rules.kratos_ae;

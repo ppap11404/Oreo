@@ -16,7 +16,7 @@ class DemoTest(unittest.TestCase):
         for bom in (b"", b"\xef\xbb\xbf"):
             output = merge_demo(bom + BASE, EXAMPLE)
             self.assertTrue(output.startswith(bom + b"; \x94\xe1\xdb\r\n[General] ; defaults\r\n"))
-            self.assertIn(b"KratosWasm=yes\r\nKey=1", output)
+            self.assertIn(b"[General] ; defaults\r\nKey=1", output)
             self.assertIn(b"[htnk]\r\nAttachEffectTypes=OreoKDemo\r\nStrength=400", output)
             self.assertIn(b"[OreoKDemo]\r\nDuration=150", output)
 

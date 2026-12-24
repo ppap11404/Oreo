@@ -72,7 +72,17 @@ impl KratosInputs {
     /// reads: the launch's setting when it says, else `[General] Kratos=`,
     /// else a key only Kratos readers found in either. The deciding input goes
     /// to the log, so a modder can see why.
+    #[cfg(test)]
     pub(crate) fn decide(&self, global: Option<bool>, projection: &KeyReads) -> bool {
+        self.decide_with_effects(global, projection, false)
+    }
+
+    pub(crate) fn decide_with_effects(
+        &self,
+        global: Option<bool>,
+        projection: &KeyReads,
+        effects: bool,
+    ) -> bool {
         let key = || {
             self.keys
                 .iter()
@@ -111,6 +121,10 @@ impl KratosInputs {
                 None => match key() {
                     Some((section, key)) => {
                         log::info!("Kratos plays in this game: [{section}] {key} is a Kratos key");
+                        true
+                    }
+                    None if effects => {
+                        log::info!("Kratos enabled by native effect definitions");
                         true
                     }
                     None => false,

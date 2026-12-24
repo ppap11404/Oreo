@@ -95,13 +95,13 @@ Kratos runs it in `TechnoStatus::CanFire_CheckWeapon` at its `TechnoClass::CanFi
 (`0x6FC339`, refusal `0x6FCB7E` = ILLEGAL), and its AE can supply the value instead
 (`src/Ext/TechnoType/Status/CanFireCheck.cpp`). VERA reads the two weapon keys inside
 `kratos_read` and answers them in `sim::combat::fire_error` beside the other arms of that
-hook. With `[General] KratosWasm=yes` the active AE can supply the threshold.
+hook. The active AE can supply the threshold.
 The weapon's `DontNeedMoney=yes` exemption still applies.
 
-## WebAssembly attach effects
+## Native attach effects
 
-The [embedded Kratos module](https://github.com/ppap11404/Oreo/tree/main/wasm-ext/kratos)
-implements the core behavior of 44 registered effectors. It is disabled by default.
+The [native Kratos module](https://github.com/ppap11404/Oreo/tree/main/src/sim/kratos)
+implements the core behavior of 44 registered effectors. Effect definitions activate it automatically under the shared Kratos policy.
 See the [configuration guide](../zh-CN/kratos-wasm.md) for the supported keys and limits.
 Existing mod, map and UI script slots remain available.
 

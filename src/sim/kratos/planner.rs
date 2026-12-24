@@ -65,7 +65,6 @@ fn active_count(catalog: &Catalog, items: &[Instance], key: &str) -> i32 {
 }
 
 struct Plan<'a> {
-    guest: &'a mut Guest,
     sim: Inputs<'a>,
     rules: &'a RuleSet,
     unit: Subject,
@@ -108,7 +107,7 @@ impl Plan<'_> {
             return;
         };
         // Constant effects read only their own arguments on TICK. Omit the
-        // changing frame inputs so equal descriptors can reuse a guest decision.
+        // changing frame inputs when the result is independent of them.
         let constant = event == ev::TICK
             && matches!(
                 e.kind,
@@ -170,7 +169,7 @@ impl Plan<'_> {
                     Some("GE") => 5,
                     _ => 0,
                 };
-                if (self.guest.decide(test).op == op::CHAIN) != and {
+                if (decide(test).op == op::CHAIN) != and {
                     matched = !and;
                     break;
                 }
@@ -277,7 +276,6 @@ impl Plan<'_> {
         }
         if e.kind == OVERRIDE_WEAPON && !e.types.is_empty() {
             let Some(index) = weighted(
-                self.guest,
                 e.types.len(),
                 &e.weights,
                 draw(
@@ -326,7 +324,7 @@ impl Plan<'_> {
                 ..Packet::default()
             }
         };
-        let p = self.guest.decide(packet);
+        let p = decide(packet);
         let item = &mut h.effects[index];
         let clock = &mut item.clocks[effect_index];
         if matches!(e.kind, ANIMATION | STAND) && facts & f::CHILD == 0 {
@@ -584,7 +582,7 @@ impl Plan<'_> {
                 d.min_health,
                 d.powered as i32,
             ]);
-            let operation = self.guest.decide(p).op;
+            let operation = decide(p).op;
             let had = a.active;
             let active = operation == op::ACTIVATE;
             if had && !active {
@@ -673,7 +671,6 @@ impl Manager {
             return;
         };
         let mut plan = Plan {
-            guest: &mut self.guest,
             sim: sim.kratos_inputs(),
             rules,
             unit,
@@ -762,7 +759,6 @@ impl Manager {
             return event.damage;
         };
         let mut plan = Plan {
-            guest: &mut self.guest,
             sim,
             rules,
             unit,

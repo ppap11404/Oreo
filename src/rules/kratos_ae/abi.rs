@@ -1,6 +1,4 @@
-// The guest and the engine share this wire format, never pointers or Rust layouts.
-// Integers are little endian. Percentages and multipliers use 10,000 = 100%.
-pub const ABI: i64 = 0x4b41_4501;
+//! Internal input and decision fields, including fixed-point ratios.
 pub const ONE: i32 = 10_000;
 
 #[derive(Default, Clone, Debug, PartialEq, Eq)]
@@ -31,82 +29,6 @@ pub struct Packet {
     pub op: i32,
     pub out: [i32; 10],
 }
-impl Packet {
-    pub const SIZE: usize = 49 * 4;
-    pub fn encode(&self, buf: &mut [u8]) {
-        let fields = [
-            self.kind,
-            self.event,
-            self.age,
-            self.frame,
-            self.health,
-            self.strength,
-            self.ammo,
-            self.capacity,
-            self.money,
-            self.damage,
-            self.counter,
-            self.stacks,
-            self.facts,
-            self.roll,
-            self.used,
-            self.ready,
-            self.limit,
-            self.chance,
-            self.period,
-            self.delay,
-            self.mode,
-            self.slot,
-        ];
-        for (word, val) in buf.chunks_exact_mut(4).zip(
-            fields
-                .into_iter()
-                .chain(self.args)
-                .chain([self.op])
-                .chain(self.out),
-        ) {
-            word.copy_from_slice(&val.to_le_bytes());
-        }
-    }
-    pub fn decode(buf: &[u8]) -> Option<Self> {
-        if buf.len() != Self::SIZE {
-            return None;
-        }
-        let mut w = buf
-            .chunks_exact(4)
-            .map(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]));
-        let mut next = || w.next().unwrap_or(0);
-        Some(Self {
-            kind: next(),
-            event: next(),
-            age: next(),
-            frame: next(),
-            health: next(),
-            strength: next(),
-            ammo: next(),
-            capacity: next(),
-            money: next(),
-            damage: next(),
-            counter: next(),
-            stacks: next(),
-            facts: next(),
-            roll: next(),
-            used: next(),
-            ready: next(),
-            limit: next(),
-            chance: next(),
-            period: next(),
-            delay: next(),
-            mode: next(),
-            slot: next(),
-            args: core::array::from_fn(|_| next()),
-            op: next(),
-            out: core::array::from_fn(|_| next()),
-        })
-    }
-}
-
-// Stable effect numbers. Append new effects without renumbering existing ones.
 pub mod kind {
     pub const MANAGER: i32 = 0;
     pub const ANIMATION: i32 = 1;

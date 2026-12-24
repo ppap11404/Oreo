@@ -1,4 +1,4 @@
-//! Apply the primitives selected by the guest through the simulation owners.
+//! Apply the primitives selected by the evaluator through the simulation owners.
 //! No entity reference is held over an action that can create/delete objects.
 use super::*;
 use crate::sim::combat::world_fire::FireVisit;
@@ -719,7 +719,6 @@ impl Apply<'_, '_> {
         if e.kind != STAND && e.args[11] != 0 {
             for i in 0..total {
                 if let Some(slot) = weighted(
-                    &mut self.sim.ext_modules.kratos_mut().guest,
                     types.len(),
                     &e.weights,
                     draw(c.serial, c.id, c.frame, 100 + i as u32),
