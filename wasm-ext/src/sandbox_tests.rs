@@ -454,6 +454,26 @@ mod native_lua {
     }
 
     #[test]
+    fn native_lua_pack_defaults_follow_the_wasm32_format() {
+        let source = script(
+            r#"
+            assert(string.format("%a", 1.5) == "0x1.8p+0")
+            assert(string.packsize("lLT") == 12)
+            assert(string.packsize("!bI8") == 16)
+            assert(string.pack("=L", 0x12345678) == "\x78\x56\x34\x12")
+            assert(string.pack(">L", 0x12345678) == "\x12\x34\x56\x78")
+            assert(string.pack("s", "A") == "\1\0\0\0A")
+            assert(string.pack("s2", "A") == "\1\0A")
+            local a,b,c,i = string.unpack("lTs","\xff\xff\xff\xff\2\0\0\0\1\0\0\0A")
+            assert(a == -1 and b == 2 and c == "A" and i == 14)
+            "#,
+        );
+        let mut vm = SimModule::load_lua(&source, None).unwrap();
+        vm.call(Export::Init, 200_000, &mut Recorder::default())
+            .unwrap();
+    }
+
+    #[test]
     fn budget_memory_and_syntax_faults_are_local() {
         for (source, budget) in [
             ("while true do end", true),

@@ -242,7 +242,7 @@ fn a_mistake_in_the_ini_refuses_the_start_naming_section_and_key() {
         return;
     };
     assert!(
-        no_module.contains("[GIPanic] Action2=Wasm:giPanic: the mod has no rules.wasm"),
+        no_module.contains("[GIPanic] Action2=Wasm:giPanic: the mod has no rules.lua"),
         "{no_module}"
     );
     let unknown = refusal(&GI_PANIC.replace("HealthPercent", "HealthPercnt"))

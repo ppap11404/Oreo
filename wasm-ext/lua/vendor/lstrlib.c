@@ -991,6 +991,8 @@ static int str_gsub (lua_State *L) {
 ** =======================================================
 */
 
+/* Use Lua's portable hexadecimal formatter on every simulation host. */
+#undef lua_number2strx
 #if !defined(lua_number2strx)	/* { */
 
 /*
@@ -1474,9 +1476,12 @@ static int getnumlimit (Header *h, const char **fmt, int df) {
 /*
 ** Initialize Header
 */
+/* Oreo simulation format follows the previous wasm32 Lua ABI on every
+** host: little endian, 4-byte long and size_t, max alignment 8.
+** Explicit sizes and endian markers still override these defaults. */
 static void initheader (lua_State *L, Header *h) {
   h->L = L;
-  h->islittle = nativeendian.little;
+  h->islittle = 1;
   h->maxalign = 1;
 }
 
@@ -1485,8 +1490,6 @@ static void initheader (lua_State *L, Header *h) {
 ** Read and classify next option. 'size' is filled with option's size.
 */
 static KOption getoption (Header *h, const char **fmt, int *size) {
-  /* dummy structure to get native alignment requirements */
-  struct cD { char c; union { LUAI_MAXALIGN; } u; };
   int opt = *((*fmt)++);
   *size = 0;  /* default */
   switch (opt) {
@@ -1494,17 +1497,17 @@ static KOption getoption (Header *h, const char **fmt, int *size) {
     case 'B': *size = sizeof(char); return Kuint;
     case 'h': *size = sizeof(short); return Kint;
     case 'H': *size = sizeof(short); return Kuint;
-    case 'l': *size = sizeof(long); return Kint;
-    case 'L': *size = sizeof(long); return Kuint;
+    case 'l': *size = 4; return Kint;
+    case 'L': *size = 4; return Kuint;
     case 'j': *size = sizeof(lua_Integer); return Kint;
     case 'J': *size = sizeof(lua_Integer); return Kuint;
-    case 'T': *size = sizeof(size_t); return Kuint;
+    case 'T': *size = 4; return Kuint;
     case 'f': *size = sizeof(float); return Kfloat;
     case 'n': *size = sizeof(lua_Number); return Knumber;
     case 'd': *size = sizeof(double); return Kdouble;
     case 'i': *size = getnumlimit(h, fmt, sizeof(int)); return Kint;
     case 'I': *size = getnumlimit(h, fmt, sizeof(int)); return Kuint;
-    case 's': *size = getnumlimit(h, fmt, sizeof(size_t)); return Kstring;
+    case 's': *size = getnumlimit(h, fmt, 4); return Kstring;
     case 'c':
       *size = getnum(fmt, -1);
       if (l_unlikely(*size == -1))
@@ -1516,9 +1519,9 @@ static KOption getoption (Header *h, const char **fmt, int *size) {
     case ' ': break;
     case '<': h->islittle = 1; break;
     case '>': h->islittle = 0; break;
-    case '=': h->islittle = nativeendian.little; break;
+    case '=': h->islittle = 1; break;
     case '!': {
-      const int maxalign = offsetof(struct cD, u);
+      const int maxalign = 8;
       h->maxalign = getnumlimit(h, fmt, maxalign);
       break;
     }

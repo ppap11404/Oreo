@@ -524,13 +524,27 @@ pub fn load_with_mod_folder(
     session: SkirmishLaunchSession,
     mod_dir: &Path,
 ) -> Result<HeadlessScenario, String> {
+    load_mod_fixture(retail_dir, map_file_name, seed, session, mod_dir, None)
+}
+
+// Tests of the SDK dispatch path can inject a fixture explicitly. File
+// discovery stays identical to the desktop loader, which accepts only Lua.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn load_mod_fixture(
+    retail_dir: &Path,
+    map_file_name: &str,
+    seed: u32,
+    session: SkirmishLaunchSession,
+    mod_dir: &Path,
+    module: Option<&[u8]>,
+) -> Result<HeadlessScenario, String> {
     let launch = crate::sim::scenario_bootstrap::MatchLaunchDescriptor::from_resolved(session)
         .map_err(|error| format!("resolve Battle launch: {error}"))?;
     let mut assets =
         AssetManager::with_mod(retail_dir, Some(mod_dir), MediaArchiveMode::STOCK_DIGITAL)
             .and_then(|assets| assets.with_ini_roots(&Default::default()))
             .map_err(|error| format!("open retail MIX archives with the mod: {error}"))?;
-    load_with_assets(
+    load_with_inputs(
         retail_dir,
         map_file_name,
         seed,
@@ -538,6 +552,8 @@ pub fn load_with_mod_folder(
         &mut assets,
         crate::sim::scenario_session::ScenarioGameMode::Skirmish,
         None,
+        None,
+        module,
         None,
     )
     .map_err(|error| error.to_string())
