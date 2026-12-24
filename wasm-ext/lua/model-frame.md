@@ -30,9 +30,9 @@ if rc ~= 0 then vera.log("model frame status " .. rc) end
 
 ## 接入
 
-1. 使用含此接口的 Oreo 引擎。普通模组用 `rules.lua`，并把 [ui.wasm](ui.wasm) 放到同一模组的根目录。已有 `rules.wasm` 时先确认模组实际选用的入口。旧版预编译 Lua 模块不会自动获得新函数。
-2. 已有 `ui.wasm` 的模组应把 [model_frame_ui.c](model_frame_ui.c) 的处理逻辑合入自己的 `client_on_start`、`client_on_events` 和 `client_on_render`。保留原有事件处理，避免覆盖模块或占用其交付缓冲区。这里的配套模块处理模组发出的通知。
-3. 使用自定义 Lua 解释器时，在规则桥注册 [model_frame.h](model_frame.h) 的两个函数，并在 `vera.notify` 中声明 `OreoFrame`。可参考 [rules.c](rules.c) 和 [build.py](build.py)。用 `python build_frame_ui.py <clang> <wasm-ld> ui.wasm` 重编客户端模块。在此目录运行 `node model_frame_test.cjs` 可验证两个 Wasm 模块之间的完整消息格式。
+1. 将 `rules.lua` 放入模组目录，使用已静态链接 Lua 的 Oreo。引擎会自动加载配套的模型绘制模块。
+2. 如需额外的自定义 WASM 界面，请将其嵌入地图。地图 UI 与模组绘制助手相互独立。
+3. 下述重编步骤仅用于开发地图模块或维护内置助手。使用自定义 Lua 解释器时，在规则桥注册 [model_frame.h](model_frame.h) 的两个函数，并在 `vera.notify` 中声明 `OreoFrame`。可参考 [rules.c](rules.c) 和 [build.py](build.py)。用 `python build_frame_ui.py <clang> <wasm-ld> ui.wasm` 重编客户端模块。在此目录运行 `node model_frame_test.cjs` 可验证两个 Wasm 模块之间的完整消息格式。
 
 ## 客户端接口
 
@@ -42,7 +42,7 @@ if rc ~= 0 then vera.log("model frame status " .. rc) end
 
 ## 可取消的模型效果
 
-配套新版 `ui.wasm` 与 Oreo 引擎一起使用。以下函数返回效果句柄和通知状态。通知提交成功不代表本地一定可见。每名观察者单独调用，单独取消。
+引擎已内置配套显示模块。以下函数返回效果句柄和通知状态。通知提交成功不代表本地一定可见。每名观察者单独调用，单独取消。
 
 ```lua
 local v=vera
@@ -79,7 +79,7 @@ local fx,rc=v.transform_layer(viewer,building,layers,{
 
 ## 模型任意角度旋转
 
-给使用此功能的 Mod 同步更新 Oreo 引擎、随引擎打包的 Lua 规则模板和客户端的 `ui.wasm`。模型围绕绘制锚点在屏幕平面旋转，正值顺时针，负值逆时针。游戏内的逻辑朝向、炮塔瞄准、占地和碰撞保持原状。
+发布模组时请注明所需的 Oreo 版本。模型围绕绘制锚点在屏幕平面旋转，正值顺时针，负值逆时针。游戏内的逻辑朝向、炮塔瞄准、占地和碰撞保持原状。
 
 ```lua
 local handle, rc = vera.model_rotate(viewer, unit, -37, 31, 323)

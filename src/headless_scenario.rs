@@ -513,7 +513,7 @@ pub fn load_with_mod_module(
 
 /// Test builds: [`load_session`] with the mod folder `mod_dir` selected, its
 /// files read as if copied on top of the installation (`docs/en/modding.md`):
-/// its `rulesmd.ini` is the rules root, its `rules.wasm` the mod's module
+/// its `rulesmd.ini` is the rules root, its `rules.lua` the mod's module
 /// (`on_rules` runs while the rules are processed) and a map file in it is
 /// found by name before the installation's.
 #[cfg(any(test, feature = "test-support"))]
@@ -569,7 +569,7 @@ fn load_with_assets(
 }
 
 /// Fresh map construction. A replay supplies the ore flags admitted before
-/// its first frame. Tests can supply the selected mod's rules.wasm bytes.
+/// its first frame. Tests can supply the selected mod's module bytes.
 #[allow(clippy::too_many_arguments)]
 fn load_with_inputs(
     retail_dir: &Path,
@@ -671,7 +671,7 @@ fn load_with_inputs(
     // This headless entry has no MainMenuTypedCodes owner or THETEAM input.
     // It shares the process Rules owner; this no-mod entry skips LANGRULE
     // and cannot admit Full_Init's mode-5 TMCJ4F route.
-    // Wasm extension modules (RFC 0001): the mod's rules.wasm, then the
+    // Wasm extension modules (RFC 0001): the mod's rules.lua, then the
     // map's. Their `on_rules` runs at their layers of this rules load.
     let mod_file;
     let mod_module = match mod_module {

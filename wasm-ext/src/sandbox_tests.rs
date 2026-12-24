@@ -393,3 +393,78 @@ fn a_restored_module_continues_exactly_where_the_save_left_it() {
     assert_eq!(restored.memory(), live.memory());
     assert_eq!(live.globals(), &[12]);
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+mod native_lua {
+    use super::*;
+
+    fn script(text: &str) -> Vec<u8> {
+        [crate::NATIVE_LUA_TAG, text.as_bytes()].concat()
+    }
+
+    #[test]
+    fn restore_reconstructs_closures_without_repeating_host_actions() {
+        let bytes = script(
+            r#"
+            assert(_VERSION == "Lua 5.4" and not io and not package and not os and not debug)
+            assert(not load and not loadfile and not dofile and not pcall and not string.dump)
+            local sum = 0
+            function on_start() vera.log("start") end
+            function on_frame(t)
+                local v, rc = vera.random(2, 200)
+                assert(rc == 0)
+                sum = sum + v
+                if t % 100 == 0 then
+                    local _, status = vera.action("AddMoney", 123, {value=sum, text="fixture"})
+                    assert(status==0)
+                end
+            end
+        "#,
+        );
+        assert!(SimModule::load(&bytes, Limits::MAP).is_err());
+        let mut vm = SimModule::load_lua(&bytes, None).unwrap();
+        let mut first = Recorder::default();
+        vm.call(Export::Init, 5_000_000, &mut first).unwrap();
+        vm.call(Export::ScenarioStart, 5_000_000, &mut first)
+            .unwrap();
+        for i in 1..=4001 {
+            first.frame = i;
+            vm.call(Export::Frame, 500_000, &mut first).unwrap();
+        }
+        assert_eq!(first.logs, ["start"]);
+        assert_eq!(first.actions.len(), 40);
+        let saved = vm.state();
+        assert!(saved.globals[2] > 0, "crossed a compressed block boundary");
+        let mut restored = SimModule::load_lua(&bytes, Some(&saved)).unwrap();
+        assert_eq!(saved, restored.state());
+        let mut second = Recorder::default();
+        for i in 4002..=4100 {
+            first.frame = i;
+            second.frame = i;
+            vm.call(Export::Frame, 500_000, &mut first).unwrap();
+            restored.call(Export::Frame, 500_000, &mut second).unwrap();
+            assert_eq!(vm.globals(), restored.globals());
+        }
+        assert_eq!(second.actions.len(), 1);
+        assert_eq!(second.actions[0].2.value, 8200);
+        assert_eq!(vm.state(), restored.state());
+        let mut broken = saved;
+        broken.globals[0] ^= 1;
+        assert!(SimModule::load_lua(&bytes, Some(&broken)).is_err());
+    }
+
+    #[test]
+    fn budget_memory_and_syntax_faults_are_local() {
+        for (source, budget) in [
+            ("while true do end", true),
+            ("local x=string.rep('x',32*1024*1024)", false),
+            ("this is not valid Lua!", false),
+        ] {
+            let mut vm = SimModule::load_lua(&script(source), None).unwrap();
+            let err = vm
+                .call(Export::Init, 200_000, &mut Recorder::default())
+                .unwrap_err();
+            assert_eq!(matches!(err, Fault::Budget), budget, "{err:?}");
+        }
+    }
+}

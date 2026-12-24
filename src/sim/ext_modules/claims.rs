@@ -355,7 +355,7 @@ pub fn seat_mod_ai_houses(
             }
             Some(_) => format!(
                 "mod AI seat {name}: the mod has no controller module \
-                 ([VeraWasm] Controller=yes and a rules.wasm); the native AI plays it"
+                 ([VeraWasm] Controller=yes and a rules.lua); the native AI plays it"
             ),
             None => format!("mod AI seat {name}: no such computer house"),
         };

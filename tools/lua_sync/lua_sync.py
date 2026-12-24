@@ -123,7 +123,6 @@ def prepare(w, i, ports, args):
     (w / ".oreo-sync-probe").touch(exist_ok=False)
     (mod / "mod.ini").write_text("[Mod]\nName=SyncProbe\nVersion=1\n", encoding="ascii")
     shutil.copyfile(Path(__file__).with_name("sync_probe.lua"), mod / "rules.lua")
-    shutil.copyfile(args.ui, mod / "ui.wasm")
     if args.mismatch and i:
         with (mod / "rules.lua").open("ab") as f:
             f.write(b"\n-- deliberately different source\n")
@@ -145,6 +144,7 @@ Play=no
 SoundVolume=0
 VoiceVolume=0
 ScoreVolume=0
+MusicVolume=0
 InGameMusic=no
 """
     for name in ("VERA.INI", "RA2MD.ini"):
@@ -186,6 +186,9 @@ Multi2={1-i}
     (w / "spawn.ini").write_text(ini, encoding="ascii")
 
 
+RULE_MISMATCH = ("different rules files", "游戏规则文件不同")
+
+
 def duel(args):
     if not args.exe.is_file() or not args.data.is_dir() or not args.map.is_file():
         raise ValueError("check --exe, --data and --map")
@@ -223,7 +226,7 @@ def duel(args):
                         continue
                     result = json.loads(path.read_text(encoding="utf-8-sig"))
                     if (result.get("result") == "failed" and result.get("frames") == 0
-                            and "different rules files" in (result.get("reason") or "")
+                            and any(msg in (result.get("reason") or "") for msg in RULE_MISMATCH)
                             and not any((d / "sync.jsonl").exists() for d in dirs)):
                         report = dict(status="rejected", side=w.name, result=result)
                         (root / "report.json").write_text(json.dumps(report,indent=2),encoding="utf8")
@@ -239,7 +242,7 @@ def duel(args):
     results = [json.loads((w / "spawn_result.json").read_text(encoding="utf-8-sig")) for w in dirs]
     if args.mismatch:
         rejected = any(r.get("result") == "failed" and r.get("frames") == 0
-                       and "different rules files" in (r.get("reason") or "") for r in results)
+                       and any(msg in (r.get("reason") or "") for msg in RULE_MISMATCH) for r in results)
         status = "rejected" if rejected and not any((w/"sync.jsonl").exists() for w in dirs) else "unexpected"
         report = dict(status=status, results=results)
         (root / "report.json").write_text(json.dumps(report,indent=2),encoding="utf8")
@@ -269,7 +272,6 @@ def main():
     run = cmd.add_parser("stress")
     for key in ("exe","data","map","out"):
         run.add_argument("--"+key, type=Path, required=True)
-    run.add_argument("--ui", type=Path, default=Path(__file__).resolve().parents[2] / "wasm-ext/lua/ui.wasm")
     run.add_argument("--frames", type=int, default=1200)
     run.add_argument("--timeout", type=int, default=240)
     run.add_argument("--seed", type=int, default=77)

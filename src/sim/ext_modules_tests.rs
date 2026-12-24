@@ -1125,6 +1125,9 @@ fn lua_rules_run_from_a_mod_and_resume_after_save() {
         "[Mod]\nName=Lua save test\n",
     )
     .expect("write mod manifest");
+    // A stale mod module must never take precedence over the native script.
+    std::fs::write(scratch.path().join("rules.wasm"), b"bad wasm").unwrap();
+    std::fs::write(scratch.path().join("ui.wasm"), b"bad ui").unwrap();
     let vanilla = scenario_with_computer().expect("retail map loads");
     let house = neutral_index(&vanilla);
     let source = format!(

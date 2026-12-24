@@ -203,24 +203,21 @@ impl PreparedExtModules {
     pub fn read_mod_file(
         assets: &crate::assets::asset_manager::AssetManager,
     ) -> Result<Option<std::sync::Arc<[u8]>>, String> {
-        use crate::map::ext_module_pack::{MAX_MODULE_BYTES, lua};
-        let wasm = assets
-            .read_mod_file_bounded("rules.wasm", MAX_MODULE_BYTES)
-            .map_err(|error| format!("the mod's rules.wasm: {error}"))?;
-        let source = assets
-            .read_mod_file_bounded("rules.lua", lua::MAX_SOURCE_BYTES)
-            .map_err(|error| format!("the mod's rules.lua: {error}"))?;
-        match (wasm, source) {
-            (Some(_), Some(_)) => Err(
-                "the mod supplies both rules.lua and rules.wasm; choose one simulation module"
-                    .into(),
-            ),
-            (wasm, None) => Ok(wasm),
-            (None, Some(source)) => lua::package(&source).map(|bytes| Some(bytes.into())),
+        use crate::map::ext_module_pack::lua;
+        // Loose Wasm files are no longer executable mod inputs.
+        if let Some(dir) = assets.mod_dir() {
+            for file in ["rules.wasm", "ui.wasm"] {
+                if dir.join(file).is_file() {
+                    log::warn!(target: "ext_module", "Ignoring mod {file}: embed external Wasm in the map instead");
+                }
+            }
         }
+        let source = assets.read_mod_file_bounded("rules.lua", lua::MAX_MOD_BYTES)
+            .map_err(|error| format!("the mod's rules.lua: {error}"))?;
+        source.map(|bytes| lua::mod_source(&bytes).map(Into::into)).transpose()
     }
 
-    /// Loads the selected mod's `rules.wasm` and the map's embedded module,
+    /// Loads the selected mod's `rules.lua` and the map's embedded module,
     /// under the mod's `[VeraWasm]` policy (read from `mod_rules`, the mod's
     /// own `rulesmd.ini`, or the stock one without a mod). Checks the map's
     /// `[Basic] VeraMinVersion=`. An error is the reason the match cannot
@@ -250,10 +247,20 @@ impl PreparedExtModules {
             // A controller mod's module gets memory for each "mod AI" seat
             // of the room (RFC 0001 15.2, 6i).
             let seats = if policy.controller { mod_ai_seats } else { 0 };
+            #[cfg(not(target_arch = "wasm32"))]
+            let module = if bytes.starts_with(vera20k_wasm_ext::NATIVE_LUA_TAG) {
+                log::info!(target: "ext_module", "Loading statically linked Lua 5.4.9 for rules.lua");
+                SimModule::load_lua(bytes, None)
+            } else if cfg!(test) {
+                SimModule::load(bytes, ModuleSource::Mod.limits().with_seats(seats))
+            } else {
+                return Err("External Wasm belongs in the map. Use rules.lua in the mod.".into());
+            };
+            #[cfg(target_arch = "wasm32")]
+            let module = SimModule::load(bytes, ModuleSource::Mod.limits().with_seats(seats));
             modules.push(PreparedModule {
                 source: ModuleSource::Mod,
-                module: SimModule::load(bytes, ModuleSource::Mod.limits().with_seats(seats))
-                    .map_err(|e| format!("the mod's rules module: {e}"))?,
+                module: module.map_err(|e| format!("the mod's rules module: {e}"))?,
                 initialized: false,
                 memory_seats: seats,
             });

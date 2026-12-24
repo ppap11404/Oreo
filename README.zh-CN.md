@@ -64,7 +64,7 @@ $game = python -m tools.cargo_run --resolve vera20k --profile fast
 ## 模组、地图与客户端
 
 - 原版游戏文件放在 `ra2_dir`。VERA20K 的用户目录存放 `VERA.INI`、`Mods` 和 `Maps`。需要将用户文件放在配置所在目录时，可在 `[paths]` 下设置 `settings_dir = "."`。
-- 将 `.map`、`.mpr` 或 `.yrm` 地图放入用户目录的 `Maps`。模组放在 `Mods` 的独立子目录。引擎可直接读取原版 MIX 资源，并叠加选中的模组文件。[模组制作指南](docs/zh-CN/modding.md) · [Wasm 模块指南](docs/zh-CN/wasm-modules/guide.md)
+- 将 `.map`、`.mpr` 或 `.yrm` 地图放入用户目录的 `Maps`。模组放在 `Mods` 的独立子目录。引擎可直接读取原版 MIX 资源，并叠加选中的模组文件。[模组制作指南](docs/zh-CN/modding.md) · [Lua 脚本](wasm-ext/lua/README.md) · [地图 Wasm 模块指南](docs/zh-CN/wasm-modules/guide.md)
 - 外部客户端可通过 `-SPAWN` 传入对局配置。[启动接口](docs/zh-CN/spawn.md) · [仓库附带的 CnCNet 单人适配](integrations/cncnet/README.md)
 - 游戏内文字由语言文件管理。想补充或修改译文，可参照 [游戏文字翻译指南](src/i18n/README.md)。
 

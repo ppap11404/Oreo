@@ -1,0 +1,460 @@
+//! A statically linked Lua state per mod. Only host arguments cross the C
+//! boundary. Save files carry deterministic inputs, never native pointers.
+//! Restore plays the Lua callbacks against recorded replies, with NO SimHost.
+//! No order, mutation, notification or random draw can run twice.
+use crate::{
+    Export, Fault, ModuleState, SimHost,
+    host::{self, Ctx, Guest, Stop},
+    sections::Sections,
+};
+use std::ffi::{c_int, c_void};
+use std::ptr::NonNull;
+use std::sync::Arc;
+
+type Dispatch = unsafe extern "C" fn(*mut c_void, c_int, *const i64, *mut u8, *mut u64) -> i64;
+unsafe extern "C" {
+    fn oreo_lua_create(callback: Dispatch) -> *mut c_void;
+    fn oreo_lua_destroy(vm: *mut c_void);
+    fn oreo_lua_run(
+        vm: *mut c_void,
+        host: *mut c_void,
+        entry: c_int,
+        left: *mut u64,
+        source: *const u8,
+        len: usize,
+        events: *const u8,
+        count: c_int,
+        error: *mut u8,
+    ) -> c_int;
+}
+
+const CHUNK: usize = 128 * 1024;
+const LIMIT: usize = 64 * 1024 * 1024;
+const RAW_LIMIT: usize = 1024 * 1024 * 1024;
+const MAX_CALL: usize = 16 * 1024 * 1024;
+const SEED: u64 = 0xcbf29ce484222325;
+const ERROR: i64 = i64::MIN;
+
+pub(crate) struct Lua {
+    vm: NonNull<c_void>,
+    sections: Arc<Sections>,
+    blocks: Vec<u8>,
+    raw_bytes: usize,
+    tail: Vec<u8>,
+    pub digest: u64,
+}
+// SAFETY: The C VM is independently allocated and never stored in TLS. It
+// can move between threads. Only an exclusive Rust borrow enters the VM.
+unsafe impl Send for Lua {}
+// SAFETY: Shared methods inspect Rust-owned data only, never the VM.
+unsafe impl Sync for Lua {}
+impl Drop for Lua {
+    fn drop(&mut self) {
+        // SAFETY: unique allocation from oreo_lua_create, closed exactly once.
+        unsafe { oreo_lua_destroy(self.vm.as_ptr()) };
+    }
+}
+
+struct Bridge<'a> {
+    ctx: Ctx,
+    replies: &'a mut Vec<u8>,
+    replay: Option<&'a [u8]>,
+    trace: u64,
+}
+struct Scratch<'a> {
+    ctx: &'a mut Ctx,
+    bytes: &'a mut [u8],
+    writes: &'a mut Vec<u8>,
+    left: u64,
+}
+impl Guest for Scratch<'_> {
+    fn ctx(&self) -> &Ctx {
+        self.ctx
+    }
+    fn ctx_mut(&mut self) -> &mut Ctx {
+        self.ctx
+    }
+    fn meter(&mut self) -> u64 {
+        self.left
+    }
+    fn set_meter(&mut self, ops: u64) {
+        self.left = ops
+    }
+    fn memory_len(&mut self) -> Option<usize> {
+        Some(self.bytes.len())
+    }
+    fn read_memory(&mut self, off: usize, buf: &mut [u8]) -> bool {
+        let Some(data) = self.bytes.get(off..off.saturating_add(buf.len())) else {
+            return false;
+        };
+        buf.copy_from_slice(data);
+        true
+    }
+    fn write_memory(&mut self, off: usize, src: &[u8]) -> bool {
+        let Some(dest) = self.bytes.get_mut(off..off.saturating_add(src.len())) else {
+            return false;
+        };
+        if off >= u16::MAX as usize || src.len() > u16::MAX as usize {
+            return false;
+        }
+        dest.copy_from_slice(src);
+        self.writes.extend_from_slice(&(off as u16).to_le_bytes());
+        self.writes
+            .extend_from_slice(&(src.len() as u16).to_le_bytes());
+        self.writes.extend_from_slice(src);
+        true
+    }
+}
+
+fn import(g: &mut dyn Guest, op: i32, a: &[i64; 8]) -> Result<i32, Stop> {
+    let [x, y, z, t, u, v, w, q] = a.map(|i| i as i32);
+    match op {
+        0 => host::frame(g),
+        1 => host::random(g, x, y, z),
+        2 => host::log(g, x, y).map(|()| 0),
+        3 => host::has_kind(g, x, y),
+        4 => host::lookup(g, x, y, z, t),
+        5 => host::name_of(g, x, y, z, t, u),
+        6 => host::get(g, a[0], y, z),
+        7 => host::set(g, a[0], y, a[2]),
+        8 => host::modify(g, a[0], y, z, a[3], u, a[5], w, q),
+        9 => host::unmodify(g, a[0]),
+        10 => host::find(g, x, y, z, t, u),
+        11 => host::var_get(g, a[0], y, z),
+        12 => host::var_set(g, a[0], y, a[2]),
+        13 => host::action(g, x, a[1], z, t, u),
+        14 => host::trigger_create(g, x, y, z),
+        15 => host::trigger_remove(g, a[0]),
+        16 => host::trigger_bind(g, a[0], a[1]),
+        17 => host::send_notify(g, a[0], y, z, t),
+        18 => host::get_many(g, x, y, z, t, u, v),
+        _ => Err(Stop),
+    }
+}
+
+fn take<'a>(data: &mut &'a [u8], n: usize) -> Option<&'a [u8]> {
+    let (part, rest) = data.split_at_checked(n)?;
+    *data = rest;
+    Some(part)
+}
+fn pop32(data: &mut &[u8]) -> Option<u32> {
+    Some(u32::from_le_bytes(take(data, 4)?.try_into().ok()?))
+}
+fn hash(h: u64, bytes: &[u8]) -> u64 {
+    bytes
+        .iter()
+        .fold(h, |v, b| (v ^ u64::from(*b)).wrapping_mul(0x100000001b3))
+}
+impl Bridge<'_> {
+    fn dispatch(
+        &mut self,
+        op: i32,
+        a: &[i64; 8],
+        memory: &mut [u8],
+        left: &mut u64,
+    ) -> Option<i32> {
+        self.trace = hash(self.trace, &[op as u8]);
+        for value in a {
+            self.trace = hash(self.trace, &value.to_le_bytes());
+        }
+        // Hash the referenced input as well as the scalar parameters. Never
+        // hash native addresses, the allocator, or unused scratch bytes.
+        let n = match op {
+            2 => a[1],
+            4 => a[2],
+            10 | 14 => a[1],
+            17 => a[3],
+            18 => 8 * a[1],
+            _ => 0,
+        };
+        if op == 13 {
+            self.trace = hash(self.trace, &memory[32..104]);
+        }
+        if op == 18 {
+            self.trace = hash(self.trace, &memory[3072..3072 + 4 * a[3] as usize]);
+        }
+        let n = if op == 13 {
+            u32::from_le_bytes(memory[92..96].try_into().ok()?) as usize
+        } else {
+            n as usize
+        };
+        self.trace = hash(self.trace, memory.get(256..256usize.checked_add(n)?)?);
+        if let Some(data) = &mut self.replay {
+            if take(data, 1)?[0] != op as u8 {
+                return None;
+            }
+            let result = pop32(data)? as i32;
+            let cost = if op == 0 {
+                crate::HOST_CALL_COST
+            } else {
+                u64::from(pop32(data)?)
+            };
+            *left = left.checked_sub(cost)?;
+            if op != 0 {
+                loop {
+                    let off = u16::from_le_bytes(take(data, 2)?.try_into().ok()?) as usize;
+                    if off == u16::MAX as usize {
+                        break;
+                    }
+                    let len = u16::from_le_bytes(take(data, 2)?.try_into().ok()?) as usize;
+                    memory
+                        .get_mut(off..off + len)?
+                        .copy_from_slice(take(data, len)?);
+                }
+            }
+            return Some(result);
+        }
+        if self.replies.len() > MAX_CALL {
+            self.ctx.fault = Some(Fault::Budget);
+            return None;
+        }
+        let start = self.replies.len();
+        self.replies.push(op as u8);
+        self.replies.resize(start + if op == 0 { 5 } else { 9 }, 0);
+        let mut g = Scratch {
+            ctx: &mut self.ctx,
+            bytes: memory,
+            writes: self.replies,
+            left: *left,
+        };
+        let result = import(&mut g, op, a).ok()?;
+        let cost = left.saturating_sub(g.left);
+        *left = g.left;
+        self.replies[start + 1..start + 5].copy_from_slice(&result.to_le_bytes());
+        if op != 0 {
+            self.replies[start + 5..start + 9].copy_from_slice(&(cost as u32).to_le_bytes());
+            self.replies.extend_from_slice(&u16::MAX.to_le_bytes());
+        }
+        Some(result)
+    }
+}
+
+unsafe extern "C" fn dispatch(
+    host: *mut c_void,
+    op: c_int,
+    params: *const i64,
+    buf: *mut u8,
+    remaining: *mut u64,
+) -> i64 {
+    // SAFETY: native.c passes the live bridge from run(), a fully initialized
+    // eight-word array, a separate 64 KiB scratch area and its counter. These
+    // borrows end before C resumes. Lua cannot access any of these pointers.
+    let (bridge, args, bytes, left) = unsafe {
+        (
+            &mut *host.cast::<Bridge<'_>>(),
+            &*params.cast::<[i64; 8]>(),
+            std::slice::from_raw_parts_mut(buf, 65536),
+            &mut *remaining,
+        )
+    };
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        bridge.dispatch(op, args, bytes, left)
+    }))
+    .ok()
+    .flatten()
+    .map_or(ERROR, i64::from)
+}
+
+impl Lua {
+    pub fn new(sections: Arc<Sections>) -> Result<Self, String> {
+        // SAFETY: dispatch obeys the synchronous callback contract above.
+        let vm =
+            NonNull::new(unsafe { oreo_lua_create(dispatch) }).ok_or("Lua allocation failed")?;
+        Ok(Self {
+            vm,
+            sections,
+            blocks: Vec::new(),
+            raw_bytes: 0,
+            tail: Vec::new(),
+            digest: SEED,
+        })
+    }
+    fn run(
+        &mut self,
+        source: &[u8],
+        export: Export,
+        budget: u64,
+        events: &[u8],
+        host: Option<&mut dyn SimHost>,
+        replay: Option<&[u8]>,
+    ) -> Result<u64, Fault> {
+        let mut ctx = Ctx::new(Arc::clone(&self.sections));
+        if let Some(h) = host {
+            let ptr: NonNull<dyn SimHost + '_> = NonNull::from(h);
+            // SAFETY: the stack-local context and callback cannot outlive h.
+            ctx.host = Some(unsafe {
+                std::mem::transmute::<NonNull<dyn SimHost + '_>, NonNull<dyn SimHost>>(ptr)
+            });
+        }
+        ctx.export = Some(export);
+        ctx.budget = budget;
+        let start = self.tail.len();
+        let mut left = budget;
+        let mut error = [0u8; 240];
+        if replay.is_none() {
+            self.tail.push(export as u8);
+            self.tail.push((events.len() / 120) as u8);
+            self.tail.extend_from_slice(&(budget as u32).to_le_bytes());
+            self.tail.extend_from_slice(&[0; 4]);
+            self.tail.extend_from_slice(events);
+        }
+        let mut b = Bridge {
+            ctx,
+            replies: &mut self.tail,
+            replay,
+            trace: self.digest,
+        };
+        // SAFETY: all slices remain live for this protected synchronous call.
+        // The VM owns its allocator. All error unwinding occurs within C.
+        let rc = unsafe {
+            oreo_lua_run(
+                self.vm.as_ptr(),
+                (&mut b as *mut Bridge<'_>).cast(),
+                export as i32,
+                &mut left,
+                source.as_ptr(),
+                source.len(),
+                events.as_ptr(),
+                (events.len() / 120) as i32,
+                error.as_mut_ptr(),
+            )
+        };
+        if rc != 0 || b.replay.is_some_and(|bytes| !bytes.is_empty()) {
+            b.replies.truncate(start);
+            let message = String::from_utf8_lossy(&error);
+            let message = message.trim_end_matches('\0');
+            return Err(b.ctx.fault.unwrap_or_else(|| {
+                if left == 0 {
+                    Fault::Budget
+                } else {
+                    Fault::Trap(format!("rules.lua: {message}"))
+                }
+            }));
+        }
+        let used = budget.saturating_sub(left);
+        self.digest = hash(b.trace, &used.to_le_bytes());
+        if let Some(bytes) = replay {
+            self.digest = hash(hash(self.digest, events), bytes);
+        } else {
+            let at = start + 10 + events.len();
+            self.raw_bytes += self.tail.len() - start;
+            let count = self.tail.len() - at;
+            self.tail[start + 6..start + 10].copy_from_slice(&(count as u32).to_le_bytes());
+            self.digest = hash(hash(self.digest, events), &self.tail[at..]);
+            if self.tail.len() >= CHUNK {
+                let chunk = miniz_oxide::deflate::compress_to_vec(&self.tail, 1);
+                self.blocks
+                    .extend_from_slice(&(chunk.len() as u32).to_le_bytes());
+                self.blocks.extend_from_slice(&chunk);
+                self.tail.clear();
+            }
+        }
+        Ok(used)
+    }
+    pub fn call(
+        &mut self,
+        source: &[u8],
+        export: Export,
+        budget: u64,
+        events: &[u8],
+        host: &mut dyn SimHost,
+    ) -> Result<u64, Fault> {
+        if self.blocks.len() >= LIMIT || self.raw_bytes >= RAW_LIMIT {
+            return Err(Fault::Trap("Lua history limit reached".into()));
+        }
+        self.run(source, export, budget, events, Some(host), None)
+    }
+    pub fn state(&self) -> ModuleState {
+        let mut data = self.blocks.clone();
+        if !self.tail.is_empty() {
+            let chunk = miniz_oxide::deflate::compress_to_vec(&self.tail, 1);
+            data.extend_from_slice(&(chunk.len() as u32).to_le_bytes());
+            data.extend_from_slice(&chunk);
+        }
+        let len = data.len();
+        let pages = len.div_ceil(crate::PAGE_BYTES);
+        data.resize(pages * crate::PAGE_BYTES, 0);
+        ModuleState {
+            pages: pages as u32,
+            nonzero_pages: data
+                .chunks(crate::PAGE_BYTES)
+                .enumerate()
+                .map(|(i, b)| (i as u32, b.to_vec()))
+                .collect(),
+            globals: vec![self.digest, len as u64, self.blocks.len() as u64],
+        }
+    }
+    fn replay_chunk(&mut self, src: &[u8], mut data: &[u8]) -> Option<()> {
+        while !data.is_empty() {
+            let entry = match take(&mut data, 1)?[0] {
+                0 if self.digest == SEED => Export::Init,
+                1 => Export::ScenarioStart,
+                2 => Export::Frame,
+                4 => Export::Events,
+                _ => return None,
+            };
+            let count = take(&mut data, 1)?[0] as usize;
+            let budget = pop32(&mut data)? as u64;
+            let n = pop32(&mut data)? as usize;
+            if budget > 5_000_000
+                || count > crate::MAX_BATCH
+                || (entry == Export::Events) != (count > 0)
+            {
+                return None;
+            }
+            let events = take(&mut data, count * 120)?;
+            let replies = take(&mut data, n)?;
+            self.run(src, entry, budget, events, None, Some(replies))
+                .ok()?;
+        }
+        Some(())
+    }
+    pub fn restore(&mut self, src: &[u8], state: &ModuleState) -> Option<()> {
+        let &[digest, len, split] = state.globals.as_slice() else {
+            return None;
+        };
+        let len = usize::try_from(len).ok()?;
+        let split = usize::try_from(split).ok()?;
+        if len > LIMIT + MAX_CALL + 2 * CHUNK
+            || split > len
+            || state.pages as usize != len.div_ceil(crate::PAGE_BYTES)
+            || state.nonzero_pages.len() != state.pages as usize
+        {
+            return None;
+        }
+        let mut blob = Vec::with_capacity(len);
+        for (i, (idx, page)) in state.nonzero_pages.iter().enumerate() {
+            if *idx as usize != i || page.len() != crate::PAGE_BYTES {
+                return None;
+            }
+            blob.extend_from_slice(page);
+        }
+        let mut data = &blob[..len];
+        let mut total = 0usize;
+        while !data.is_empty() {
+            let start = len - data.len();
+            let n = pop32(&mut data)? as usize;
+            let chunk = miniz_oxide::inflate::decompress_to_vec_with_limit(
+                take(&mut data, n)?,
+                MAX_CALL + 2 * CHUNK,
+            )
+            .ok()?;
+            total = total.checked_add(chunk.len())?;
+            if total > RAW_LIMIT + MAX_CALL + 2 * CHUNK || chunk.is_empty() {
+                return None;
+            }
+            self.replay_chunk(src, &chunk)?;
+            if start == split {
+                if !data.is_empty() || chunk.len() >= CHUNK {
+                    return None;
+                }
+                self.tail = chunk;
+            } else if len - data.len() > split || chunk.len() < CHUNK {
+                return None;
+            }
+        }
+        self.raw_bytes = total;
+        self.blocks.extend_from_slice(&blob[..split]);
+        (self.digest == digest).then_some(())
+    }
+}

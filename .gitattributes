@@ -24,3 +24,7 @@ RenderAssets/DefaultPreset.ini text eol=lf
 RenderAssets/reshade-shaders/Textures/** binary
 RenderAssets/Presets/*.json text eol=lf
 RenderAssets/BuildingDepth/*.png binary
+wasm-ext/lua/*.lua text eol=lf
+wasm-ext/lua/*.c text eol=lf
+wasm-ext/lua/*.h text eol=lf
+wasm-ext/lua/vendor/* text eol=lf

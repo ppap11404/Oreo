@@ -9,6 +9,7 @@ publish = false
 path = "src/lib.rs"
 
 [dependencies]
+miniz_oxide = "0.8"
 # Saved module state (memory pages, globals) travels in the game snapshot.
 serde = { workspace = true }
 # Load checks and the load-time rewrite (metering, call depth, NaN
@@ -33,6 +34,9 @@ wasmi = { version = "2.0.3", default-features = false, features = ["stable", "st
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
 js-sys = "0.3"
 wasm-bindgen = "0.2"
+
+[build-dependencies]
+cc = "1"
 
 [dev-dependencies]
 wat = "1"

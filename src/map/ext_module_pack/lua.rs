@@ -1,12 +1,19 @@
-//! Packages Lua source into the simulation sandbox's Lua interpreter guest.
+//! Native mod source and the separate Lua-to-Wasm map authoring path.
 
 pub const MAX_SOURCE_BYTES: usize = 65_536;
+#[cfg(target_arch = "wasm32")]
 const TEMPLATE: &[u8] = include_bytes!("../../../wasm-ext/lua/rules.wasm");
 const MARKER: &[u8; 24] = b"VERA20K_LUA_SOURCE_V1!!\0";
 
-pub fn package(source: &[u8]) -> Result<Vec<u8>, String> {
-    if source.len() > MAX_SOURCE_BYTES {
-        return Err(format!("rules.lua exceeds {MAX_SOURCE_BYTES} bytes"));
+pub const MAX_MOD_BYTES: usize = if cfg!(target_arch = "wasm32") {
+    MAX_SOURCE_BYTES
+} else {
+    1024 * 1024
+};
+
+fn validate(source: &[u8], limit: usize) -> Result<&str, String> {
+    if source.len() > limit {
+        return Err(format!("rules.lua exceeds {limit} bytes"));
     }
     let text = std::str::from_utf8(source).map_err(|_| "rules.lua must be UTF-8")?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
@@ -18,7 +25,25 @@ pub fn package(source: &[u8]) -> Result<Vec<u8>, String> {
             "Lua sync review rules.lua:{line}: {token} iteration order is unspecified. Sort keys before state changes or random draws."
         );
     });
-    let mut offsets = TEMPLATE
+    Ok(text)
+}
+
+pub fn mod_source(source: &[u8]) -> Result<Vec<u8>, String> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        package(source, TEMPLATE)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let text = validate(source, MAX_MOD_BYTES)?;
+        Ok([vera20k_wasm_ext::NATIVE_LUA_TAG, text.as_bytes()].concat())
+    }
+}
+
+/// Only map authoring and the browser build need the Wasm interpreter.
+pub fn package(source: &[u8], template: &[u8]) -> Result<Vec<u8>, String> {
+    let text = validate(source, MAX_SOURCE_BYTES)?;
+    let mut offsets = template
         .windows(MARKER.len())
         .enumerate()
         .filter_map(|(offset, bytes)| (bytes == MARKER).then_some(offset + MARKER.len()));
@@ -26,7 +51,7 @@ pub fn package(source: &[u8]) -> Result<Vec<u8>, String> {
     if offsets.next().is_some() {
         return Err("Lua guest has duplicate source slots".into());
     }
-    let mut bytes = TEMPLATE.to_vec();
+    let mut bytes = template.to_vec();
     let (length, slot) = bytes
         .get_mut(start..start + 4 + MAX_SOURCE_BYTES)
         .ok_or("Lua guest source slot is truncated")?

@@ -761,8 +761,8 @@ impl ExtModules {
     }
 
     /// Certify the actual loaded rules modules before a network match starts.
-    /// Include the Lua guest bytes, so matching source in different guests
-    /// also requires agreeing on the guest that will execute it.
+    /// The native mod contributes its validated Lua source and runtime tag.
+    /// The network build identity also covers the interpreter and bindings.
     pub fn network_rules_digest(&self, base: String) -> String {
         if self.slots.is_empty() {
             return base;
@@ -2616,6 +2616,9 @@ impl Simulation {
         source: ModuleSource,
         bytes: &[u8],
     ) -> Result<(), String> {
+        if source == ModuleSource::Mod && !cfg!(test) {
+            return Err("Only a map may install an external Wasm module".into());
+        }
         let module = SimModule::load(bytes, source.limits()).map_err(|e| e.to_string())?;
         for slot in &self.ext_modules.slots {
             let (first, second) = match slot.source < source {
@@ -2706,7 +2709,7 @@ impl Simulation {
     }
 
     /// Takes over a scenario's modules (RFC section 2), the selected mod's
-    /// `rules.wasm` then the one the map embeds ([`PreparedExtModules`]).
+    /// `rules.lua` then the one the map embeds ([`PreparedExtModules`]).
     /// Those that ran `vera_init` and `on_rules` while `rules` were
     /// processed keep their state; the others run `vera_init` now, once
     /// every module's variables are declared. `rules_ini` is the merged
@@ -2792,7 +2795,16 @@ pub(crate) fn restore_ext_modules(
 ) -> Result<(), String> {
     for saved in std::mem::take(&mut ext_modules.pending) {
         let limits = saved.source.limits().with_seats(saved.memory_seats);
-        let module = SimModule::restore(&saved.bytes, limits, &saved.state)
+        #[cfg(not(target_arch = "wasm32"))]
+        let restored = match saved.source {
+            ModuleSource::Mod if saved.bytes.starts_with(vera20k_wasm_ext::NATIVE_LUA_TAG) =>
+                SimModule::load_lua(&saved.bytes, Some(&saved.state)),
+            ModuleSource::Mod if !cfg!(test) => return Err("A mod must use native rules.lua".into()),
+            _ => SimModule::restore(&saved.bytes, limits, &saved.state),
+        };
+        #[cfg(target_arch = "wasm32")]
+        let restored = SimModule::restore(&saved.bytes, limits, &saved.state);
+        let module = restored
             .map_err(|e| format!("{:?} module: {e}", saved.source))?;
         ext_modules.slots.push(Slot {
             source: saved.source,

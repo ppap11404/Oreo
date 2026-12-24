@@ -2,9 +2,11 @@
 
 [查询、订阅、批处理和地图](simulation.md)
 
-[目标当前帧缩放和扭曲](model-frame.md) 需要同一模组加载配套的 `ui.wasm`。
+桌面版 Oreo 静态链接 Lua 5.4.9。把 UTF-8 编码的 `rules.lua` 放在 `Mods/<模组名>/`，和 `mod.ini` 放在一起。上限 1 MiB，不用安装 Lua、DLL 或额外的解释器。[目标当前帧缩放和扭曲](model-frame.md) 所需的显示模块由引擎自动提供。
 
-把 UTF-8 的 `rules.lua` 放在 `Mods/<模组名>/`，和 `mod.ini` 放在一起。单个 MOD 可提供一个 `rules.lua` 或一个 `rules.wasm`。Lua 源文件上限为 64 KiB。地图作者可以运行 `asset wasm-embed Map.map rules.lua MapWithLua.map`，让地图携带脚本和解释器。
+外部 `rules.wasm` 和 `ui.wasm` 只能随地图挂载。引擎忽略模组目录里的同名文件。原先的第三方模组 WASM 功能需要迁移到地图或改写为 Lua。模组 Lua 和地图 WASM 可在同一局运行，地图模块仍受 `[VeraWasm]` 策略约束。
+
+地图作者仍可运行 `asset wasm-embed Map.map rules.lua MapWithLua.map`，将脚本打包为地图 WASM。地图打包模板和浏览器版沿用 64 KiB 限制。
 
 ```lua
 local elapsed = 0
@@ -25,8 +27,14 @@ end
 
 Lua 5.4 解释器在模拟沙箱中使用基础库、`table`、`string` 和 `utf8`。可用的随机数来自 `vera.random`。脚本超出运算预算或发生 Lua 错误时，该模块会按现有对局扩展错误处理退出。存档会携带脚本、Lua 状态和随机数状态。联机玩家需要安装同一游戏构建和同一份 MOD、地图，游戏在开始对局时校验加载的规则模块。
 
-## 重建解释器
+## 桌面版构建与存档
 
-`rules.wasm` 是游戏编译时携带的 Lua 解释器模板。使用 [Lua 5.4.9 源码](https://www.lua.org/ftp/) 和支持 WASI 的 Clang 或 Zig 0.13.0，在项目根目录运行 `python wasm-ext/lua/build.py <lua-5.4.9目录> <编译器路径>`。编译器仅供重建模板使用。
+`wasm-ext/build.rs` 用目标平台的 C 编译器构建静态库 `oreo_lua54`。`vendor/` 取自 Lua 5.4.9 的 src 目录，仅保留运行所需的核心、头文件和库，见 [Lua 许可](LICENSE-Lua.txt)。为适应同步模拟，固定散列种子，避免按地址散列对象或向脚本输出地址，禁用文件加载、字节码导出、终结器、手动 GC 和可捕获预算错误的保护调用。迭代表时仍应显式排序，尤其在进行随机抽取或写入游戏状态之前。
+
+每个模组 Lua 堆上限 16 MiB。新存档记录脚本、事件和宿主返回值。读档只在新 Lua 状态中重放，避免重复执行游戏指令、通知或随机抽取。记录按约 128 KiB 分块压缩，单次记录限制约 16 MiB。累计压缩块达到 64 MiB 或原始记录达到 1 GiB 后，后续调用将按脚本超限处理。耗时随历史调用量增长。高频查询应按需执行并缩小结果集。
+
+## 重建地图打包模板
+
+`rules.wasm` 供地图打包工具和浏览器版使用。使用 [Lua 5.4.9 源码](https://www.lua.org/ftp/) 和支持 WASI 的 Clang 或 Zig 0.13.0，在项目根目录运行 `python wasm-ext/lua/build.py <lua-5.4.9目录> <编译器路径>`。编译器仅供重建模板使用。
 
 [Lua 联机同步诊断、首帧差异定位和双客户端压力测试](../../tools/lua_sync/README.md)

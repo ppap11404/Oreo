@@ -1,4 +1,6 @@
 ---
+
+> **Oreo 桌面版** 只从地图加载外部 WASM。下文上游教程中将 WASM 放入模组目录的步骤在 Oreo 中不生效。模组请用[内置 Lua](../../../wasm-ext/lua/README.md)。
 layout: default
 title: "给 mod 和地图用的 Wasm 模块"
 lang: zh-CN
