@@ -23,3 +23,4 @@ src/app/updater/fixtures/** -text
 RenderAssets/DefaultPreset.ini text eol=lf
 RenderAssets/reshade-shaders/Textures/** binary
 RenderAssets/Presets/*.json text eol=lf
+RenderAssets/BuildingDepth/*.png binary

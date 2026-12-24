@@ -6,19 +6,19 @@
 
 输入一组已经选好帧号的建筑 SHP 和对应剧场的调色板，输出一张与 SHP 原画布对齐的游戏视角深度图，以及一对可逐像素配对的东西侧深度图。三张图来自同一份本地 TRELLIS.2 推断几何。示例使用 Oreo 素材库中的盟军天气控制器 `GAWETH`。
 
-## P5 内置图集
+## P5 外置数据纹理
 
-当前 `src/render/live-buildings.png` 和 `live_building_ids.rs` 由下列命令一同生成。普通编译使用已提交的成品，不需要深度源包。重新烘焙需 Python 3.10+、NumPy、Pillow 和单独提供的 `YR-Building-Depth-P5.zip`，该输入的 SHA-256 为 `c497654d44dfddd7ad00c064908b9eea6563c5468f5d0f3b9d3e7fa094241a15`。
+运行时从 RenderAssets/BuildingDepth/ 读取 361 张独立 PNG，按文件名识别建筑，动态生成 GPU 图集。程序不含建筑数据纹理或内置编号表。普通编译无需源包。重新烘焙需 Python 3.10+、NumPy、Pillow 和单独提供的 `YR-Building-Depth-P5.zip`，该输入的 SHA-256 为 `c497654d44dfddd7ad00c064908b9eea6563c5468f5d0f3b9d3e7fa094241a15`。
 
 ```powershell
 python -m tools.dev_extras depth
-python -B tools/shp_depth/bake_p5.py "$env:USERPROFILE/Downloads/YR-Building-Depth-P5.zip" --overrides "$env:TEMP/Oreo-P5"
+python -B tools/shp_depth/bake_p5.py "$env:USERPROFILE/Downloads/YR-Building-Depth-P5.zip" --dest "$env:TEMP/Oreo-P5"
 ```
 
-- 读取 P5 主目录 314 项和补充目录 3 项。旧源包提供材质、天气控制器球面校准和另外 44 个编号的完整数据。原工具 `bake_live_atlas.py` 单独运行会生成旧版图集。
+- 读取 P5 主目录 314 项和补充目录 3 项。旧源包提供材质、天气控制器球面校准和另外 44 个编号的完整数据。原工具 `bake_live_atlas.py` 单独运行会导出旧版独立纹理。
 - 每个建筑编号使用一个建成待机姿态。按画布偏移和原始主体裁切框定位，取同一像素最大的 Q6 投影地面行。船厂使用配准锚点，保留塔吊和吊钩，不把水花、原影帧或生产动画叠入待机表面。建造、损伤、生产及独立 VXL 挂载不随这张静态纹理切帧。
 - 各实体区间分别投到地面网格。ORD v1 每个 2 像素网格仅存最低和最高遮挡高度，同一网格里上下分离的空隙仍是近似值。
-- `--overrides` 可省略。指定后还会生成 317 张独立的 ORD v1 PNG，用于已有客户端的 `RenderAssets/BuildingDepth/`。外置文件优先于内置图集，比较内置效果时请用没有这些文件的隔离设置目录。
+- 省略 --dest 时会写入仓库的 RenderAssets/BuildingDepth/。更新发布素材时同步更新 RenderAssets.json 中对应 PNG 的 SHA-256。重启后生效。设置目录的有效文件优先于安装目录，同名文件均缺失或损坏时保留该建筑的原投影。
 
 ## 导出 Oreo 建筑数据纹理
 

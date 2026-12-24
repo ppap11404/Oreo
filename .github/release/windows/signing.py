@@ -33,7 +33,8 @@ PACKAGE_RESOURCES = {
     "Maps": {"Arctic_Circle_16_Ice_Passages.map"},
     "Terrain": {"vera_ice.mix", "vera_ice_tiles.ini"},
 }
-PACKAGE_FOLDERS = {LANGUAGES, *PACKAGE_RESOURCES}
+PACKAGE_FOLDERS = {LANGUAGES, *PACKAGE_RESOURCES, "RenderAssets"}
+DEPTH_DIR = "RenderAssets/BuildingDepth"
 LANGUAGE_FILE = re.compile(
     r"vera20k\.[A-Za-z0-9-]+\.(?:ini|subtitles\.txt|cameos)|NotoSans[A-Za-z]+-[A-Za-z]+\.(?:ttf|otf)")
 UNINSTALLER_NAME = re.compile(r"uninst-7\.1\.0-[0-9a-f]{10}\.e(?:32|64)", re.IGNORECASE)
@@ -67,6 +68,18 @@ def package_files(directory, expected):
     for folder, resources in PACKAGE_RESOURCES.items():
         regular_files(directory / folder, resources)
         files.update(f"{folder}/{name}" for name in resources)
+    # Use the checked-out release recipe, never a manifest supplied by the payload.
+    manifest = json.loads((SCRIPT.parents[3] / "RenderAssets.json").read_bytes())
+    depth = {path: sha for path, sha in manifest["runtime"].items()
+             if re.fullmatch(r"RenderAssets/BuildingDepth/[A-Z0-9_-]+[.]png", path)}
+    if not depth:
+        raise RuntimeError("Missing external building textures in RenderAssets.json")
+    regular_files(directory / "RenderAssets", set(), {"BuildingDepth"})
+    regular_files(directory / DEPTH_DIR, {Path(path).name for path in depth})
+    for path, sha in depth.items():
+        if digest((directory / path).read_bytes()) != sha:
+            raise RuntimeError(f"Unexpected texture contents in {path}")
+    files.update(depth)
     languages = directory / LANGUAGES
     names = {entry.name for entry in languages.iterdir()}
     if not names or not all(LANGUAGE_FILE.fullmatch(name) for name in names):
@@ -179,6 +192,7 @@ def prepare(package, staging, version, build, name, iscc):
     staging.mkdir(parents=True, exist_ok=False)
     for folder in PACKAGE_FOLDERS:
         (staging / folder).mkdir()
+    (staging / DEPTH_DIR).mkdir()
     for filename in sorted(contents):
         shutil.copyfile(package / filename, staging / filename)
     with tempfile.TemporaryDirectory(prefix="vera20k-inno-") as temporary:
@@ -305,6 +319,7 @@ def package_signed(payload, original_payload, output, iscc, fingerprint):
         cache.mkdir()
         for folder in PACKAGE_FOLDERS:
             (package / folder).mkdir()
+        (package / DEPTH_DIR).mkdir()
         for filename in sorted(set(manifest["files"]) - {"uninstaller.exe"}):
             shutil.copyfile(payload / filename, package / filename)
         shutil.copyfile(payload / "uninstaller.exe", cache / manifest["uninstaller_name"])

@@ -10,12 +10,14 @@ Oreo 是基于 vera2mod20k 的 Mod 开发分支，用于开发和测试《红色
 
 [开发资源下载](https://github.com/ppap11404/Oreo/releases/tag/oreo-dev-assets-617ea0e8)提供以下两个包，日常编译和客户端打包都不需要它们。
 
-- 重新生成建筑光照图集时，在仓库根目录运行 python -m tools.dev_extras depth。游戏使用内嵌图集，仍支持单栋建筑的 PNG 覆盖。
+- 重新烘焙建筑受光纹理时，运行 python -m tools.dev_extras depth 获取旧版源包。P5 数据和导出方法见 [建筑数据纹理说明](tools/shp_depth/README.md)。普通编译和运行无需源包。
 - 使用历史存档样例、专用测试地图、观察工具或 3D 遥测面板时，运行 python -m tools.dev_extras extras。已下载的两个压缩包可用 python -m tools.dev_extras all --from-dir 下载目录 离线恢复。
 
 联机版本校验跳过独立测试模块和更新器测试样例。混合文件中的游戏代码和测试代码仍按整个文件参与校验。
 
 ## Oreo 渲染资源和开发快捷键
+
+建筑光照和遮挡数据全部外置。随程序分发 RenderAssets/BuildingDepth/ 下的 361 张 PNG，替换单栋文件后重启即可。没有对应数据的建筑沿用原投影。
 
 [渲染清单](RenderAssets.json) 列出相对路径及 SHA-256。打包时将 runtime 组按原路径放在 Oreo.exe 旁，保留 RenderAssets 与 RenderFilters 两个目录。reference 组的 LiveBuildingLight.wgsl 用于着色器回归测试。examples 组的月光示例可复制为设置目录下的 oreo-render-preset.json，已有预设请先备份。更新贴图或 WGSL 后同步更新清单，文本哈希使用 LF 换行。
 

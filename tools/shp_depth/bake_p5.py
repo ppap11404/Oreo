@@ -1,4 +1,4 @@
-"""Bake the standing SHP geometry from YR Building Depth P5 into Oreo's ORD v1 atlas."""
+"""Bake the standing SHP geometry from YR Building Depth P5 as individual ORD v1 PNGs."""
 import argparse
 import csv
 import hashlib
@@ -149,8 +149,7 @@ def bake(pack, path, registered, original, entry):
     return front, field, np.array([left, top]) - anchor, origin, height, body
 
 
-def build(source, original, dest, overrides=None):
-    items = []
+def build(source, original, dest):
     with ZipFile(source) as pack, ZipFile(original) as legacy:
         index = json.loads(pack.read('index.json'))
         if index['format'] != 'P5' or index['projection'] != 'orthographic-30':
@@ -164,13 +163,9 @@ def build(source, original, dest, overrides=None):
         for key, entry in sorted(old.items()):
             if key in entries:
                 data = bake(pack, entries[key]['path'], registered[key], legacy, entry)
-                if overrides:
-                    atlas.write_building(overrides, key, data)
             else:
                 data = atlas.bake(legacy.read, entry)
-            items.append((key, *data))
-    dest.mkdir(exist_ok=True, parents=True)
-    atlas.write_atlas(items, dest, "bake_p5.py", "YR Building Depth P5 + BuildingDepth.zip")
+            atlas.write_building(dest, key, data)
     print(f"{len(entries)} P5, {len(old)-len(entries)} retained")
 
 
@@ -178,7 +173,8 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("--original", type=Path, default=atlas.ROOT / 'RenderAssets/BuildingDepth.zip')
-    parser.add_argument("--dest", type=Path, default=atlas.ROOT / 'src/render')
-    parser.add_argument("--overrides", type=Path, help="Also write individual ORD v1 PNGs")
+    parser.add_argument("--dest", "--overrides", type=Path,
+                        default=atlas.ROOT / "RenderAssets/BuildingDepth",
+                        help="Directory for all external ORD v1 PNGs")
     args = parser.parse_args()
-    build(args.source, args.original, args.dest, args.overrides)
+    build(args.source, args.original, args.dest)

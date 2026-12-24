@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Copy every language but English and the fonts behind them into a packaged
+# Stage the external building textures, non-English languages and fonts in a packaged
 # release folder, for the Release workflows (.github/workflows/release.yml,
 # windows-signing-check.yml):
 #   languages.sh <package folder>
@@ -20,3 +20,9 @@ for file in "$source"/i18n/vera20k.*.ini "$source"/i18n/vera20k.*.subtitles.txt 
     *) cp "$file" "$languages/" ;;
   esac
 done
+
+# Both desktop package jobs call this resource staging step. Copy only the
+# authored ORD files, never the optional source archive or local presets.
+depth="$1/RenderAssets/BuildingDepth"
+mkdir -p "$depth"
+cp "$source"/../RenderAssets/BuildingDepth/*.png "$depth/"
