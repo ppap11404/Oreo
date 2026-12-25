@@ -244,11 +244,20 @@ pub(crate) fn build(state: &mut AppState) {
         })
     });
     if let Some(assets) = process_assets.manager() {
+        #[cfg(not(target_arch = "wasm32"))]
+        let extra = ui
+            .gameplay
+            .as_mut()
+            .map(|h| std::mem::take(&mut h.art))
+            .unwrap_or_default();
+        #[cfg(target_arch = "wasm32")]
+        let extra = Vec::<String>::new();
         let (files, named): (Vec<String>, Vec<String>) = ui
             .tree
             .take_named_art()
             .into_iter()
             .chain(ui.status.take_new_art())
+            .chain(extra)
             .partition(|name| is_picture_name(name));
         // A lost device's pictures are found again with nothing new named.
         if !files.is_empty() || ui.pictures.has_pending() {
@@ -296,6 +305,17 @@ pub(crate) fn build(state: &mut AppState) {
             |label| label_text(csf, label),
             &picture,
         );
+        #[cfg(not(target_arch = "wasm32"))]
+        if layer == ModuleLayer::Overlay
+            && let Some(hud) = ui.gameplay.as_ref()
+        {
+            ui.huds
+                .of(layer)
+                .paint_overlay(&parts, tint, camera, font, &hud.shapes, |name| {
+                    picture(name, None, None).map(|p| (p.entry, p.sheet))
+                });
+            continue;
+        }
         ui.huds.of(layer).paint(&parts, tint, camera, font);
     }
 }
@@ -451,7 +471,18 @@ fn node_part(
 /// again when one of them steps.
 pub(crate) fn layers_key(gui: &Gui, ui: &UiModules) -> ((usize, u64), u64, u64, u64) {
     let phase = ui.art_phase(gui);
-    (layers_revision(gui), ui.tree.looks(), ui.status.revision(), phase)
+    #[cfg(not(target_arch = "wasm32"))]
+    let phase = phase.wrapping_add(
+        ui.gameplay
+            .as_ref()
+            .map_or(0, |h| h.revision.wrapping_mul(0x9e3779b97f4a7c15)),
+    );
+    (
+        layers_revision(gui),
+        ui.tree.looks(),
+        ui.status.revision(),
+        phase,
+    )
 }
 
 /// How many top-level nodes the layers hold and the latest GUI revision any

@@ -137,6 +137,11 @@ pub(crate) fn can_build(
     skip_tech: bool,
     count_in_production: bool,
 ) -> CanBuild {
+    if ext_modules.gameplay_flag("no_production")
+        || obj.category == ObjectCategory::Building && ext_modules.gameplay_flag("no_build")
+    {
+        return CanBuild::No;
+    }
     if brutal_vera_bans_civilian(houses, owner, obj) {
         return CanBuild::No;
     }

@@ -553,6 +553,52 @@ impl Reader<'_> {
     /// shows it (`Simulation::object_seen_by`).
     pub(super) fn visible(&self, entity: &GameEntity, view: View) -> (i64, Status) {
         match self.viewpoint(view) {
+            // A computer-controlled house has no client shroud plane.
+            // For an object viewpoint use that unit's own effective sight,
+            // preserving cloak, sensors and disguise. Never substitute this
+            // path for a human viewer or for an unscoped house query.
+            Ok(viewer)
+                if view.object.is_some()
+                    && self
+                        .houses
+                        .get(&viewer)
+                        .is_some_and(|h| !h.is_human() && !h.multiplay_passive()) =>
+            {
+                use crate::sim::movement::ground_pose::position_world_xy;
+                let Some(eye) = view.object.and_then(|id| self.entities.get(id)) else {
+                    return (0, Status::Gone);
+                };
+                if eye.owner() != viewer
+                    || !eye.is_alive()
+                    || eye.in_limbo()
+                    || !entity.is_alive()
+                    || entity.in_limbo()
+                {
+                    return (0, Status::Ok);
+                }
+                let sight = i64::from(eye.seldom.sight.range().max(0)) * 256;
+                let [sx, sy] = position_world_xy(&eye.position);
+                let [x, y] = position_world_xy(&entity.position);
+                let dx = i64::from(sx) - i64::from(x);
+                let dy = i64::from(sy) - i64::from(y);
+                let seen = (entity.owner() == viewer || dx * dx + dy * dy <= sight * sight)
+                    && crate::sim::world::object_visible_on_known_cell(
+                        self.interner,
+                        self.session,
+                        self.fog,
+                        self.alliances,
+                        entity,
+                        self.rules,
+                        viewer,
+                    )
+                    && !entity.is_disguised_to(
+                        viewer,
+                        Some(self.fog),
+                        Some(self.alliances),
+                        self.interner,
+                    );
+                (i64::from(seen), Status::Ok)
+            }
             Ok(viewer) => (
                 i64::from(object_seen_by(
                     self.interner,

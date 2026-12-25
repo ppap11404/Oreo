@@ -1,0 +1,5 @@
+{
+  "attributes": {
+    "shield": { "scope": "unit", "initial": 120, "min": 0, "max": 120, "regen": 2, "period": 18 }
+  }
+}

@@ -591,6 +591,92 @@ pub(crate) struct PartsHud {
     texts: Vec<SpriteInstance>,
 }
 
+/// Small, ordered overlay primitives for gameplay HUDs. Text is measured
+/// by the live game font, so a translated label never bleeds into a neighbour.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum HudShape {
+    Fill([i32; 4], [u8; 4]),
+    Text([i32; 4], String, [u8; 4], bool),
+    Image([i32; 4], String),
+}
+impl PartsHud {
+    pub(crate) fn paint_overlay(
+        &mut self,
+        parts: &[Placed],
+        tint: [f32; 3],
+        camera: [f32; 2],
+        font: &BitFont,
+        shapes: &[HudShape],
+        lookup: impl Fn(&str) -> Option<(SidebarChromeEntry, Option<u16>)>,
+    ) {
+        self.update(parts, tint);
+        for cmd in shapes {
+            match cmd {
+                HudShape::Fill(r, [a, b, c, d]) if r[2] > 0 && r[3] > 0 => {
+                    self.fill(*r, Rgba(*a, *b, *c, *d))
+                }
+                HudShape::Text([x, y, w, h], s, [a, b, c, d], center) if *w > 0 && *h > 0 => {
+                    let mut line = s.as_str();
+                    let too_wide = font.text_width(line) > *w as u32;
+                    if too_wide {
+                        let suffix = font.text_width("...");
+                        let mut end = 0;
+                        for (i, ch) in s.char_indices().take(256) {
+                            let n = i + ch.len_utf8();
+                            if font.text_width(&s[..n]) + suffix > *w as u32 {
+                                break;
+                            }
+                            end = n;
+                        }
+                        line = &s[..end];
+                    }
+                    let text = if too_wide {
+                        format!("{line}...")
+                    } else {
+                        line.to_owned()
+                    };
+                    let dx = if *center {
+                        (*w - font.text_width(&text) as i32).max(0) / 2
+                    } else {
+                        0
+                    };
+                    let dy = (*h - font.cell_height() as i32).max(0) / 2;
+                    self.nodes.text(
+                        rect_of([x + dx, y + dy, *w, *h]),
+                        &text,
+                        Rgba(*a, *b, *c, *d),
+                        NodeDraw::default(),
+                    );
+                }
+                HudShape::Image(rect, name) => {
+                    if let Some((picture, sheet)) = lookup(name) {
+                        self.nodes.picture(
+                            rect_of(*rect),
+                            NodeDraw {
+                                picture: Some(Picture {
+                                    uv_origin: picture.uv_origin,
+                                    uv_size: picture.uv_size,
+                                    pixel_size: [rect[2] as f32, rect[3] as f32],
+                                    sheet,
+                                }),
+                                ..Default::default()
+                            },
+                        );
+                    }
+                }
+                _ => (),
+            }
+        }
+        self.nodes.finish(
+            HudSpace {
+                origin: camera,
+                scale: 1.0,
+            },
+            Some(font),
+        );
+    }
+}
+
 impl PartsHud {
     pub(crate) fn new(holder: Holder) -> Self {
         let layer = match holder {

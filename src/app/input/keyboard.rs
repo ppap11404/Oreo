@@ -108,6 +108,28 @@ pub(crate) fn in_game_key_edge(
         }
         return;
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    if crate::app::ui_modules::gameplay_key(
+        &mut state.match_state,
+        crate::app::ui_modules::InspectorControls {
+            assets: state.process_assets.manager(),
+            frame_step: &mut state.diag.frame_step,
+            pacer: &mut state.platform.frame_pacer,
+            paused_event: false,
+        },
+        edge.physical,
+        edge.state.is_pressed(),
+        edge.repeat,
+    ) {
+        // Keep the physical down/up pair observable to other input owners.
+        // Inspector keys must not dispatch a second, ordinary command.
+        if edge.state.is_pressed() {
+            state.match_state.input.keys_held.insert(edge.physical);
+        } else {
+            state.match_state.input.keys_held.remove(&edge.physical);
+        }
+        return;
+    }
     // Shared pause keeps network chat usable without admitting gameplay keys.
     // Local modal/capture filtering has already happened in the window owner.
     if !hotkeys::input_admitted_while_paused(paused_at_event, edge.logical) {

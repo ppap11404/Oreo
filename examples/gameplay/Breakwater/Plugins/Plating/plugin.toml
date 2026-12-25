@@ -1,0 +1,8 @@
+[plugin]
+id = "pilot.plating"
+api = "1.0"
+version = "1.0.0"
+
+[runtime]
+simulation = "logic.lua"
+data = "game.json"

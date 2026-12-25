@@ -29,6 +29,10 @@ mod instrument;
 mod module;
 #[cfg(not(target_arch = "wasm32"))]
 mod native_lua;
+#[cfg(not(target_arch = "wasm32"))]
+pub use native_lua::{check_lua, GameplayView, PresentationLua};
+/// Versioned marker for the combined mod bundle. Map modules always load as Wasm.
+pub const GAMEPLAY_HEADER: &[u8] = b"-- Oreo.Gameplay/1.0\n";
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 mod native;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]

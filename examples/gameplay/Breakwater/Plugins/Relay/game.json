@@ -1,0 +1,60 @@
+{
+  "mode": {
+    "id": "breakwater",
+    "victory": "score",
+    "scoreLimit": 12,
+    "vision": "revealed",
+    "sharedVision": true,
+    "heroOnly": true,
+    "followCamera": false,
+    "baseBuilding": false,
+    "production": false,
+    "harvest": false,
+    "respawnFrames": 135,
+    "cooperative": true
+  },
+  "resources": {
+    "energy": { "initial": 80, "max": 100, "income": 4, "period": 15 }
+  },
+  "attributes": {
+    "power": { "scope": "unit", "min": 1, "initial": 280, "max": 600 }
+  },
+  "defense": {
+    "waveInterval": 410, "firstWave": 138,
+    "lanes": [ [53, 38], [61, 49], [45, 36] ],
+    "units": ["MTNK", "HTNK", "MTNK", "HTNK"]
+  },
+  "behaviors": {
+    "assault": {
+      "root": "engage", "interval": 15,
+      "nodes": [
+        { "id": "engage", "kind": "selector", "children": ["shoot", "advance"] },
+        { "id": "shoot", "kind": "sequence", "children": ["scan", "fire"] },
+        { "id": "scan", "kind": "findEnemy", "radius": 7 },
+        { "id": "fire", "kind": "attack" },
+        { "id": "advance", "kind": "move", "point": "goal" }
+      ]
+    }
+  },
+  "timelines": {
+    "salvo": {
+      "duration": 45,
+      "keys": [
+        { "at": 0, "kind": "light", "size": "small", "anchor": "cell" },
+        { "at": 3, "kind": "anim", "asset": "EXPLOSML", "anchor": "cell" },
+        { "at": 9, "kind": "anim", "asset": "EXPLOLRG", "anchor": "cell" },
+        { "at": 10, "kind": "event", "name": "impact", "value": 3 },
+        { "at": 13, "kind": "light", "size": "medium", "anchor": "cell" },
+        { "at": 19, "kind": "anim", "asset": "EXPLOSML", "anchor": "cell" }
+      ]
+    },
+    "surge": {
+      "duration": 28,
+      "keys": [
+        { "at": 0, "kind": "scale", "anchor": "actor", "from": 120, "to": 100, "frames": 24 },
+        { "at": 3, "kind": "afterimage", "anchor": "actor", "from": 48, "frames": 17 },
+        { "at": 7, "kind": "light", "anchor": "actor", "size": "small" }
+      ]
+    }
+  }
+}

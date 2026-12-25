@@ -150,6 +150,27 @@ pub fn run(app_bundle: bool) -> Result<RunEnd> {
 
 fn run_with_args(app_bundle: bool, args: impl IntoIterator<Item = OsString>) -> Result<RunEnd> {
     let (mod_switch, args) = crate::app::mods::take_switch(args.into_iter().collect())?;
+    #[cfg(not(target_arch = "wasm32"))]
+    if args.first().is_some_and(|arg| arg == "--sdk-check") {
+        if args.len() != 2 {
+            anyhow::bail!("Usage: Oreo.exe --sdk-check <mod directory>");
+        }
+        let status = match crate::sim::gameplay_sdk::check::validate_directory(
+            std::path::Path::new(&args[1]),
+        ) {
+            Ok(report) => {
+                println!("{report}");
+                log::info!(target:"gameplay","{report}");
+                0
+            }
+            Err(error) => {
+                eprintln!("SDK validation: {error}");
+                log::error!(target:"gameplay","SDK validation: {error}");
+                2
+            }
+        };
+        return Ok(RunEnd::status(status));
+    }
     let launch_mode = parse_launch_args(args)?;
 
     // Help and an invalid switch must work without a display server or an OS

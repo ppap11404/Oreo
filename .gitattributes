@@ -12,6 +12,12 @@ Terrain/*.mix binary
 tests/maps/*.map text eol=lf
 # Map identity is shared by bundled games built on different platforms.
 src/map/bundled/*.map text eol=lf
+# Keep embedded SDK code, the offline launcher and synchronized fixtures byte-identical.
+src/sim/gameplay_sdk/*.lua text eol=lf
+src/bin/gameplay_studio/offline.ini text eol=lf
+examples/gameplay/Breakwater/** text eol=lf
+tools/lua_sync/NetworkLab/** text eol=lf
+tools/lua_sync/sync_probe.lua text eol=lf
 # Keep the packed map byte-identical to the already distributed playtest copy.
 maps/Arctic_Circle_16_Ice_Passages.map binary
 # Native replay and proof identities hash exact bytes, including LF endings.

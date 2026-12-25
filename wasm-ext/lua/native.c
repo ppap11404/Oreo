@@ -21,6 +21,7 @@ typedef struct {
     size_t length;
     const void *events;
     int count, entry;
+    int64_t *answer;
     unsigned char scratch[65536];
 } VM;
 
@@ -142,6 +143,56 @@ static int submit(lua_State *L,int kind,int64_t target,const ActionParams *param
 #define OREO_NATIVE_LUA
 #include "bindings.h"
 
+/* Only the trusted bundle initializer receives these functions. User chunks
+ * are text only, in private environments, without load/loadfile/debug. */
+static int plugin_chunk(lua_State *L) {
+    size_t n;
+    const char *src=luaL_checklstring(L,1,&n);
+    const char *name=luaL_checkstring(L,2);
+    luaL_checktype(L,3,LUA_TTABLE);
+    if (n>1024*1024 || owner(L)->entry!=0)
+        return luaL_error(L,"invalid plugin chunk");
+    if (luaL_loadbufferx(L,src,n,name,"t")) return lua_error(L);
+    lua_pushvalue(L,3);
+    if (!lua_setupvalue(L,-2,1)) return luaL_error(L,"missing plugin environment");
+    return 1;
+}
+static int plugin_remaining(lua_State *L) {
+    lua_pushinteger(L,(lua_Integer)owner(L)->left);
+    return 1;
+}
+
+/* Same 32-byte trigger header + one EventDef as subscribe(), no
+ * immediate actions. The host validates event type, scope and binding. */
+static int plugin_decide(lua_State *L) {
+    int32_t def[16]={0};
+    int64_t handle=0, target=luaL_checkinteger(L,2);
+    def[2]=2; def[3]=7; def[5]=1; def[6]=1;
+    def[8]=integer32(L,1); def[11]=-1;
+    int rc=create_trigger(def,sizeof def,&handle);
+    if (!rc && target) {
+        rc=bind_trigger(handle,target);
+        if (rc) remove_trigger(handle);
+    }
+    return value_and_status(L,handle,rc);
+}
+static int plugin_publish(lua_State *L) {
+    size_t n;
+    const char *key=luaL_checklstring(L,2,&n);
+    int remove=lua_isnoneornil(L,3);
+    int64_t scope=luaL_checkinteger(L,1),value=remove?0:luaL_checkinteger(L,3);
+    if (!n || n>192) return luaL_error(L,"bad published key");
+    int rc=CALL(19,scope,input(L,key,n),value,remove);
+    if (rc) return luaL_error(L,"too many published values");
+    return 0;
+}
+static int plugin_trace(lua_State *L) {
+    size_t n;
+    const char *message=luaL_checklstring(L,1,&n);
+    if (n>320) n=320;
+    CALL(20,0,input(L,message,n));
+    return 0;
+}
 static void open_library(lua_State *L,const char *name,lua_CFunction open) {
     luaL_requiref(L,name,open,1);
     lua_pop(L,1);
@@ -157,6 +208,15 @@ static void initialize(lua_State *L,VM *v) {
     lua_call(L,0,2);
     lua_setfield(L,LUA_REGISTRYINDEX,"oreo_dispatch");
     lua_setfield(L,LUA_REGISTRYINDEX,"oreo_areas");
+    const char signature[]="-- Oreo.Gameplay/1.0\n";
+    if (v->length>=sizeof(signature)-1 && !memcmp(v->source,signature,sizeof(signature)-1)) {
+        lua_pushcfunction(L,plugin_chunk); lua_setglobal(L,"_sdk_chunk");
+        lua_pushcfunction(L,plugin_remaining); lua_setglobal(L,"_sdk_remaining");
+        lua_pushcfunction(L,plugin_decide); lua_setglobal(L,"_sdk_decide");
+        lua_pushcfunction(L,plugin_publish); lua_setglobal(L,"_sdk_publish");
+        lua_pushcfunction(L,plugin_trace); lua_setglobal(L,"_sdk_trace");
+        lua_pushcfunction(L,unsubscribe); lua_setglobal(L,"_sdk_off");
+    }
     if (luaL_loadbufferx(L,v->source,v->length,"@rules.lua","t")) lua_error(L);
     lua_call(L,0,0);
 }
@@ -165,6 +225,32 @@ static int run(lua_State *L) {
     VM *v=owner(L);
     if (v->entry==0) initialize(L,v);
     else if (v->entry==4) dispatch_events(L,v->events,v->count);
+    else if (v->entry==5) {
+        Event event;
+        int64_t values[2];
+        if (v->count!=2) return luaL_error(L,"invalid decision record");
+        memcpy(&event,v->events,sizeof event);
+        memcpy(values,(const char *)v->events+sizeof event,sizeof values);
+        lua_getglobal(L,"on_decide");
+        push_event(L,&event);
+        lua_pushinteger(L,values[0]);
+        lua_pushinteger(L,values[1]);
+        lua_call(L,3,1);
+        if (!lua_isnil(L,-1)) {
+            v->answer[1]=luaL_checkinteger(L,-1);
+            v->answer[0]=1;
+        }
+    }
+    else if (v->entry==6) {
+        int64_t sender;
+        const unsigned char *p=v->events;
+        if (v->count!=1 || p[8]>96) return luaL_error(L,"invalid command record");
+        memcpy(&sender,p,sizeof sender);
+        lua_getglobal(L,"on_message");
+        lua_pushinteger(L,sender);
+        lua_pushlstring(L,(const char *)p+9,p[8]);
+        lua_call(L,2,0);
+    }
     else {
         if (v->entry==2) {
             lua_getfield(L,LUA_REGISTRYINDEX,"oreo_areas");
@@ -192,16 +278,28 @@ void oreo_lua_destroy(VM *v) {
     lua_close(v->state);
     free(v);
 }
+int oreo_lua_check(const char *source,size_t length,char *error) {
+    VM *v=oreo_lua_create(NULL);
+    if (!v) return LUA_ERRMEM;
+    int rc=luaL_loadbufferx(v->state,source,length,"@plugin","t");
+    if (rc && lua_type(v->state,-1)==LUA_TSTRING) {
+        size_t n;
+        const char *message=lua_tolstring(v->state,-1,&n);
+        memcpy(error,message,n<239?n:239);
+    }
+    oreo_lua_destroy(v);
+    return rc;
+}
 int oreo_lua_run(VM *v,void *host,int entry,uint64_t *left,const char *src,size_t len,
-                 const void *events,int count,char *error) {
+                 const void *events,int count,char *error,int64_t *answer) {
     lua_State *L=v->state;
-    v->host=host; v->entry=entry; v->left=*left;
+    v->host=host; v->answer=answer; v->entry=entry; v->left=*left;
     v->source=src; v->length=len; v->events=events; v->count=count;
     lua_sethook(L,count_ops,LUA_MASKCOUNT,100);
     lua_pushcfunction(L,run);
     int rc=lua_pcall(L,0,0,0);
     lua_sethook(L,NULL,0,0);
-    v->host=NULL; v->source=NULL; v->events=NULL;
+    v->host=NULL; v->answer=NULL; v->source=NULL; v->events=NULL;
     *left=v->left;
     if (rc && lua_type(L,-1)==LUA_TSTRING) {
         size_t n;
@@ -210,4 +308,50 @@ int oreo_lua_run(VM *v,void *host,int entry,uint64_t *left,const char *src,size_
     }
     lua_settop(L,0);
     return rc;
+}
+
+/* Local presentation VM. This state never opens game imports or libraries
+ * for files, clocks, native code or networking. Each callback returns a
+ * bounded UTF-8 description, parsed and validated by the presentation host. */
+static int ui_call(lua_State *L) {
+    VM *v=owner(L);
+    if (v->entry==0) {
+        open_library(L,LUA_GNAME,luaopen_base);
+        open_library(L,LUA_TABLIBNAME,luaopen_table);
+        open_library(L,LUA_STRLIBNAME,luaopen_string);
+        open_library(L,LUA_UTF8LIBNAME,luaopen_utf8);
+        if (luaL_loadbufferx(L,v->source,v->length,"@presentation.lua","t"))
+            return lua_error(L);
+        lua_call(L,0,1);
+    } else {
+        lua_getglobal(L,"_ui_event");
+        lua_pushlstring(L,v->source,v->length);
+        for (int i=0;i<5;i++) {
+            int64_t n;
+            memcpy(&n,(const char*)v->events+i*8,8);
+            lua_pushinteger(L,n);
+        }
+        lua_call(L,6,1);
+    }
+    if (lua_type(L,-1)!=LUA_TSTRING) return luaL_error(L,"UI callback must return a string");
+    return 1;
+}
+int oreo_ui_run(VM *v,int entry,const char *text,size_t length,
+                const int64_t *event,char *out,size_t size) {
+    lua_State *L=v->state;
+    v->entry=entry; v->left=entry?200000:2000000;
+    v->source=text; v->length=length; v->events=event;
+    lua_sethook(L,count_ops,LUA_MASKCOUNT,100);
+    lua_pushcfunction(L,ui_call);
+    int rc=lua_pcall(L,0,1,0);
+    lua_sethook(L,NULL,0,0);
+    v->source=NULL; v->events=NULL;
+    size_t n=0;
+    if (lua_type(L,-1)==LUA_TSTRING) {
+        const char *s=lua_tolstring(L,-1,&n);
+        if (n<size) { memcpy(out,s,n); out[n]=0; }
+        else rc=LUA_ERRMEM;
+    }
+    lua_settop(L,0);
+    return rc ? -1 : (int)n;
 }

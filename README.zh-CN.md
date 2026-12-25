@@ -6,6 +6,10 @@ Oreo 是基于 vera2mod20k 的 Mod 开发分支，用于开发和测试《红色
 
 运行 Oreo 需要自行准备正版《尤里的复仇》游戏文件。
 
+## 玩法 SDK 1.0
+
+此开发分支附带 [防波堤示例](examples/gameplay/Breakwater) 和独立玩法工坊。构建 `vera20k` 与 `oreo-studio` 后，将示例复制到 `Mods/Breakwater`。按 [中文手册](docs/zh-CN/gameplay-sdk.md) 试玩、调整行为树与时间轴、编写 Lua 玩法、单步调试和导出模组。
+
 ## 可选开发素材
 
 [开发资源下载](https://github.com/ppap11404/Oreo/releases/tag/oreo-dev-assets-617ea0e8)提供以下两个包，日常编译和客户端打包都不需要它们。

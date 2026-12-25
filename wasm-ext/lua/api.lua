@@ -8,10 +8,10 @@ local events = {
     TransportExited=1013, PassengerAdded=1014, PassengerRemoved=1015,
     Commanded=1016, Crushed=1017, HouseTransferred=1019, ModifierStart=1020,
     ModifierExpire=1021, ModifierStacks=1022, Timer=1023, SuperWeaponLaunched=1024,
-    OrderRefused=1043, Deployed=1051, Promoted=1052, ExperienceGained=1053,
+    ProductionComplete=1066, OrderRefused=1043, Deployed=1051, Promoted=1052, ExperienceGained=1053,
     Cloaked=1054, Decloaked=1055
 }
-local global = {Timer=true, SuperWeaponLaunched=true, OrderRefused=true}
+local global = {ProductionComplete=true, Timer=true, SuperWeaponLaunched=true, OrderRefused=true}
 local scopes = {objects=0, houses=1, cells=2, types=3, modifiers=7, supers=8}
 function v.supports(kind, name)
     if name == nil then return type(v[kind]) == "function" end

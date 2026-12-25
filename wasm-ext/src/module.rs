@@ -215,8 +215,8 @@ impl<R: Runtime> SimModuleOn<R> {
             engine: Engine::Lua(Box::new(lua)),
             exports: [true, true, true, false],
             on_events: true,
-            on_message: false,
-            on_decide: false,
+            on_message: source.starts_with(crate::GAMEPLAY_HEADER),
+            on_decide: source.starts_with(crate::GAMEPLAY_HEADER),
             globals: Vec::new(),
         })
     }
@@ -500,6 +500,24 @@ impl<R: Runtime> SimModuleOn<R> {
                 data.len()
             )));
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Engine::Lua(lua) = &mut self.engine {
+            // One fixed record keeps the history envelope identical to
+            // normal event batches. Its padding is always zero.
+            let mut record = [0u8; EventRecord::SIZE];
+            record[..8].copy_from_slice(&sender.to_le_bytes());
+            record[8] = data.len() as u8;
+            record[9..9 + data.len()].copy_from_slice(data);
+            let used = lua.call(
+                &self.bytes[NATIVE_LUA_TAG.len()..],
+                Export::Message,
+                budget,
+                &record,
+                host,
+            );
+            self.global_bits[0] = lua.digest;
+            return used;
+        }
         self.write_delivery(area, data)?;
         let args = [
             Arg::I64(sender),
@@ -530,6 +548,20 @@ impl<R: Runtime> SimModuleOn<R> {
         let (true, Some(area)) = (self.on_decide, self.delivery) else {
             return Ok((None, 0));
         };
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Engine::Lua(lua) = &mut self.engine {
+            let mut payload = [0u8; 2 * EventRecord::SIZE];
+            payload[..DecideRecord::SIZE].copy_from_slice(&record.to_bytes(0, 0, 0));
+            let used = lua.call(
+                &self.bytes[NATIVE_LUA_TAG.len()..],
+                Export::Decide,
+                budget,
+                &payload,
+                host,
+            );
+            self.global_bits[0] = lua.digest;
+            return used.map(|spent| (lua.answer, spent));
+        }
         let room = (area.bytes as usize).saturating_sub(DecideRecord::SIZE);
         result.cap = result.cap.min(room);
         let previous_len = result.bytes.len().min(result.cap);
@@ -561,6 +593,14 @@ impl<R: Runtime> SimModuleOn<R> {
             result.bytes = bytes;
         }
         Ok((answer, used))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn gameplay_view(&self) -> Option<&crate::GameplayView> {
+        match &self.engine {
+            Engine::Lua(lua) if self.on_message => Some(&lua.view),
+            _ => None,
+        }
     }
 
     /// Load checked the area lies inside memory, which never shrinks.

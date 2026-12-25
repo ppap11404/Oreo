@@ -67,6 +67,10 @@
 //! ([`rebind_game_keys`]).
 
 pub(crate) mod field;
+#[cfg(not(target_arch = "wasm32"))]
+mod gameplay;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use gameplay::developer::InspectorControls;
 pub(crate) mod host;
 pub(crate) mod local;
 pub(crate) mod paint;
@@ -239,6 +243,8 @@ struct Slot {
 
 /// The match's loaded client modules and their per-match state.
 pub(crate) struct UiModules {
+    #[cfg(not(target_arch = "wasm32"))]
+    gameplay: Option<gameplay::Gameplay>,
     /// Mod first, then map (RFC section 5's source order).
     slots: Vec<Slot>,
     /// The mod's `[VeraWasm] MapUI=`.
@@ -344,6 +350,8 @@ impl UiModules {
 
     fn new(map_ui: MapUi) -> Self {
         Self {
+            #[cfg(not(target_arch = "wasm32"))]
+            gameplay: None,
             slots: Vec::new(),
             map_ui,
             tree: UiTree::new(),
@@ -637,6 +645,22 @@ pub(crate) fn install(state: &mut AppState, sources: UiModuleSources) {
         .map(|active| crate::app::mods::name_and_version(active.dir.path(), &active.folder).0)
         .unwrap_or_else(|| "RA2".to_owned());
     let mut ui = UiModules::new(map_ui);
+    #[cfg(not(target_arch = "wasm32"))]
+    if lua_companion
+        && let Some(root) = state
+            .process_assets
+            .manager()
+            .and_then(|assets| assets.mod_dir())
+        && root.join("Plugins").is_dir()
+    {
+        match gameplay::Gameplay::read(root) {
+            Ok(hud) => {
+                log::info!(target:"gameplay","Gameplay HUD installed");
+                ui.gameplay = Some(hud);
+            }
+            Err(e) => lines.push((e, true)),
+        }
+    }
     let mut load =
         |source: Source, bytes: &[u8], limits: Limits, key: &str| match ClientModule::load(
             bytes,
@@ -823,6 +847,31 @@ pub(crate) fn render_frame(state: &mut AppState) {
         return;
     }
     let viewer = viewer(state);
+    #[cfg(not(target_arch = "wasm32"))]
+    if !viewer.spectator
+        && !state.match_state.match_diagnostics.is_replay_playback()
+        && let Some(runtime) = state.match_state.sim_runtime.home_runtime()
+        && let sim = &runtime.simulation
+        && let Some(id) = sim
+            .ext_modules()
+            .gameplay_view()
+            .and_then(|v| v.get(viewer.house, "@follow"))
+            .filter(|v| *v > 0)
+        && let Some(entity) = sim.entities().get(id as u64)
+        && !entity.lifecycle.in_limbo()
+    {
+        let (x, y, z) = crate::app::input::camera::entity_lepton_coord(sim, entity);
+        crate::app::input::camera::center_camera_on_lepton_point(
+            &state.platform,
+            &state.renderer,
+            &state.frontend.screen,
+            &mut state.match_state,
+            &state.settings,
+            x,
+            y,
+            z,
+        );
+    }
     let inputs = local_inputs(state);
     let rules = crate::app::shell_rules::active_rules(
         crate::app::shell_rules::RulesSource::of(
@@ -834,6 +883,8 @@ pub(crate) fn render_frame(state: &mut AppState) {
     );
     let selected = crate::app::input::dispatch::selected_in_order(&state.match_state, rules);
     let playback = state.match_state.match_diagnostics.is_replay_playback();
+    #[cfg(not(target_arch = "wasm32"))]
+    let viewport = viewport(state);
     let now = Instant::now();
     let mut out = CallOutput::default();
     {
@@ -872,6 +923,28 @@ pub(crate) fn render_frame(state: &mut AppState) {
             source: Source::Mod,
         };
         ui.local.set_playback(playback);
+        #[cfg(not(target_arch = "wasm32"))]
+        if ui.gameplay.is_some() {
+            let ms = ui.clock_ms();
+            let hud = ui.gameplay.as_mut().unwrap();
+            let at = [
+                match_state.input.cursor_x as i32,
+                match_state.input.cursor_y as i32,
+            ];
+            hud.mirror_pause(match_state.debug_pause);
+            hud.update(&view, viewport, at, ms);
+            for bytes in hud.take_packets() {
+                match ui
+                    .local
+                    .send_message(&mut out.effects, &view, Source::Mod, &bytes)
+                {
+                    Ok(vera20k_wasm_ext::Status::Ok) => {
+                        log::debug!(target:"gameplay","HUD command submitted")
+                    }
+                    _ => out.lines.push(("Gameplay input refused".to_owned(), false)),
+                }
+            }
+        }
         ui.run_frame(gui, &view, &inputs, &selected, dt, &mut out);
     }
     post_lines(state, out.lines);
@@ -1053,6 +1126,22 @@ pub(crate) fn pointer_moved(state: &mut AppState) {
     }
 }
 
+/// Exact-step observations use the same physical mouse dispatcher as play.
+/// A captured overlay press belongs to its HUD, never to a band box.
+pub(crate) fn gameplay_holds(state: &MatchState, right: bool) -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    return state
+        .ui_modules
+        .as_ref()
+        .and_then(|ui| ui.gameplay.as_ref())
+        .is_some_and(|hud| hud.pressed & (1 << u8::from(right)) != 0);
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (state, right);
+        false
+    }
+}
+
 /// A left or right button edge over the match, before the game sees it.
 /// True: the tree took it (a clickable node, a `Dismiss`, a captured map
 /// click), and the game must not see it; a consumed press's release is
@@ -1075,6 +1164,28 @@ pub(crate) fn pointer_button(
         state.match_state.input.cursor_y,
     );
     let cell = battlefield_cell(state, x, y);
+    #[cfg(not(target_arch = "wasm32"))]
+    if state
+        .match_state
+        .ui_modules
+        .as_ref()
+        .is_some_and(|ui| ui.gameplay.is_some())
+    {
+        let target = if pressed && index == 0 && cell.is_some() {
+            gameplay_target(&state.match_state, &state.config)
+        } else {
+            None
+        };
+        if let Some(hud) = state
+            .match_state
+            .ui_modules
+            .as_mut()
+            .and_then(|ui| ui.gameplay.as_mut())
+            && hud.pointer(index, pressed, [x as i32, y as i32], cell, target)
+        {
+            return true;
+        }
+    }
     let match_state = &mut state.match_state;
     let Some(ui) = match_state.ui_modules.as_mut() else {
         return false;
@@ -1100,6 +1211,16 @@ pub(crate) fn pointer_button(
 /// Esc in the match, before the game's own: true when it dismissed a
 /// module's node (`Dismiss`).
 pub(crate) fn key_escape(state: &mut AppState) -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    if state
+        .match_state
+        .ui_modules
+        .as_mut()
+        .and_then(|ui| ui.gameplay.as_mut())
+        .is_some_and(|h| h.cancel())
+    {
+        return true;
+    }
     let match_state = &mut state.match_state;
     let gui = match_state.match_presentation.dialog_ui.gui();
     match_state
@@ -1122,11 +1243,82 @@ pub(crate) fn key_unused(
     let Some(ui) = state.match_state.ui_modules.as_mut() else {
         return false;
     };
+    #[cfg(not(target_arch = "wasm32"))]
+    if let winit::keyboard::Key::Character(c) = key
+        && modifiers.is_empty()
+        && ui
+            .gameplay
+            .as_mut()
+            .is_some_and(|hud| hud.shortcut(c.as_str()))
+    {
+        return true;
+    }
     let Some(virtual_key) = crate::app::input::hotkeys::logical_virtual_key(key, location) else {
         return false;
     };
     let encoded = virtual_key | crate::app::input::hotkeys::modifier_bits(modifiers);
     local::key_text(encoded).is_some_and(|text| ui.local.key_down(&text))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn gameplay_target(ms: &MatchState, config: &crate::app::config::Config) -> Option<u64> {
+    let runtime = ms.sim_runtime.home_runtime()?;
+    let (x, y) = crate::app::match_runtime::sim_tick::screen_point_to_world(
+        &ms.input,
+        ms.input.cursor_x,
+        ms.input.cursor_y,
+    );
+    crate::app::input::commands::visible_object_under_point(
+        config,
+        ms,
+        Some(&runtime.resources.rules),
+        x,
+        y,
+    )
+}
+
+/// Only the UI boundary borrows the match. The inspector gets the active
+/// HUD, the offline simulation host and the two pause states.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn gameplay_key(
+    s: &mut MatchState,
+    controls: InspectorControls<'_>,
+    code: winit::keyboard::KeyCode,
+    pressed: bool,
+    repeat: bool,
+) -> bool {
+    if !gameplay::developer::handles(code)
+        || s.live_network.is_some()
+        || s.match_diagnostics.is_replay_playback()
+        || s.match_presentation.in_game_menu.is_open()
+        || (controls.paused_event && s.local_modal_paused())
+        || !s
+            .sim_runtime
+            .runtime()
+            .is_some_and(|r| !r.simulation.session().execution_topology().is_lockstep())
+    {
+        return false;
+    }
+    let paused = s.paused();
+    let Some(hud) = s.ui_modules.as_mut().and_then(|ui| ui.gameplay.as_mut()) else {
+        return false;
+    };
+    let session = gameplay::developer::Session {
+        hud,
+        host: &mut s.sim_runtime,
+        debug_pause: &mut s.debug_pause,
+        paused,
+    };
+    gameplay::developer::key(session, controls, code, pressed, repeat)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn gameplay_wheel(state: &mut MatchState, lines: f32) -> bool {
+    state
+        .ui_modules
+        .as_mut()
+        .and_then(|ui| ui.gameplay.as_mut())
+        .is_some_and(|h| h.wheel(lines))
 }
 
 /// Tells the modules' hotkeys which keys the game's bindings hold: at the

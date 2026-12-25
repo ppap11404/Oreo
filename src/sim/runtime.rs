@@ -1751,6 +1751,7 @@ pub fn finalize_constructed_scenario(
                 .and_then(|record| record.globals())
                 .map(|globals| globals[0]),
         })?;
+    sim.apply_gameplay_vision(rules);
     sim.initialize_fog_of_war(crate::sim::world::UninitContext::new(rules));
     if let Some(record) = stage_carry_over {
         restore_stage_carry_over(

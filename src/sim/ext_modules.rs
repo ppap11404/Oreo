@@ -683,6 +683,53 @@ impl ExtModules {
             .collect()
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn gameplay_view(&self) -> Option<&vera20k_wasm_ext::GameplayView> {
+        self.slots
+            .iter()
+            .filter(|s| s.source == ModuleSource::Mod && s.disabled.is_none())
+            .find_map(|s| s.module.gameplay_view())
+    }
+
+    /// None permits ordinary control. A zero actor locks orders until respawn.
+    pub(crate) fn gameplay_controller(
+        &self,
+        houses: &crate::sim::houses::Houses,
+        owner: crate::sim::intern::InternedId,
+    ) -> Option<i64> {
+        #[cfg(not(target_arch = "wasm32"))]
+        return self
+            .gameplay_view()?
+            .get(house_ref(houses.index_of(owner)?), "@controlled");
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = (houses, owner);
+            None
+        }
+    }
+
+    pub(crate) fn gameplay_flag(&self, key: &str) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        return self.gameplay_view().and_then(|v| v.get(-2, key)) == Some(1);
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = key;
+            false
+        }
+    }
+
+    /// A deserialized module is still data-only until world admission.
+    pub(crate) fn has_gameplay_bundle(&self) -> bool {
+        let sdk = |source: ModuleSource, bytes: &[u8]| {
+            source == ModuleSource::Mod
+                && bytes
+                    .strip_prefix(vera20k_wasm_ext::NATIVE_LUA_TAG)
+                    .is_some_and(|data| data.starts_with(vera20k_wasm_ext::GAMEPLAY_HEADER))
+        };
+        self.slots.iter().any(|s| sdk(s.source, s.module.bytes()))
+            || self.pending.iter().any(|s| sdk(s.source, &s.bytes))
+    }
+
     /// Operations used by each module's latest `on_frame`.
     pub fn last_frame_ops(&self) -> Vec<u64> {
         self.slots.iter().map(|s| s.last_frame_ops).collect()
@@ -2780,6 +2827,7 @@ impl Simulation {
                 .map_err(|e| format!("the {source:?} module: {e}"))?;
         }
         // The mod's INI triggers, once their modules can answer names.
+        self.session.bind_gameplay_modules(&self.ext_modules);
         self.install_ini_triggers(rules, &ini_triggers)
             .map_err(|e| format!("the mod's rulesmd.ini: {e}"))
     }
@@ -2855,6 +2903,32 @@ pub(crate) fn forget_ext_module_object(
 }
 
 impl Simulation {
+    /// Apply once to the fully staged participants and map, after launch
+    /// options have been installed but before the first fog pass.
+    pub(crate) fn apply_gameplay_vision(&mut self, rules: &RuleSet) {
+        let Some(slot) = self
+            .ext_modules
+            .slots
+            .iter()
+            .find(|s| s.source == ModuleSource::Mod)
+        else {
+            return;
+        };
+        let vision = crate::sim::gameplay_sdk::mode::Vision::read(slot.module.bytes());
+        self.session.apply_gameplay_visibility(&vision);
+        if vision.reveal {
+            let owners: Vec<_> = self
+                .houses
+                .iter()
+                .filter(|(_, h)| h.is_human())
+                .map(|(&owner, _)| owner)
+                .collect();
+            for owner in owners {
+                self.reveal_map_for_owner(owner, rules);
+            }
+        }
+    }
+
     pub fn ext_modules(&self) -> &ExtModules {
         &self.ext_modules
     }
@@ -3270,3 +3344,43 @@ mod movement_tests;
 #[cfg(all(test, tests_sim_c_g))]
 #[path = "ext_modules_message_tests.rs"]
 mod message_tests;
+
+// Rebuild in a separate VM. The native Lua save reader replays host
+// responses with no attached simulation. It also compares the digest of
+// host requests, decisions, order and instruction counts. Only swap after
+// all checks pass. A running script cannot amend a previous combat result.
+impl Simulation {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn reload_gameplay_logic(&mut self, bytes: &[u8]) -> Result<bool, String> {
+        if self.session.execution_topology().is_lockstep() {
+            return Err("live network sessions cannot reload".into());
+        }
+        let slot = self
+            .ext_modules
+            .slots
+            .iter_mut()
+            .find(|s| s.source == ModuleSource::Mod && s.module.gameplay_view().is_some())
+            .ok_or("no active Gameplay SDK")?;
+        if !slot.started || slot.disabled.is_some() {
+            return Err("restart required after a simulation fault".into());
+        }
+        let header = |b: &[u8]| {
+            b.strip_prefix(vera20k_wasm_ext::NATIVE_LUA_TAG)
+                .and_then(|s| s.strip_prefix(vera20k_wasm_ext::GAMEPLAY_HEADER))
+                .and_then(|s| s.split(|b| *b == b'\n').next())
+                .filter(|s| s.starts_with(b"-- visibility "))
+                .map(|v| v.to_vec())
+        };
+        if header(bytes).is_none() || header(bytes) != header(slot.module.bytes()) {
+            return Err("vision changes require a fresh match".into());
+        }
+        if slot.module.bytes() == bytes {
+            return Ok(false);
+        }
+        let state = slot.module.state();
+        let module = SimModule::load_lua(bytes, Some(&state))
+            .map_err(|_| "history mismatch: prior inputs or costs changed; restart required")?;
+        slot.module = module;
+        Ok(true)
+    }
+}

@@ -231,6 +231,11 @@ pub(crate) fn dispatch_foot_mission(
             };
             MissionHandlerEvaluation::cadence(delay)
         }
+        (EntityCategory::Unit | EntityCategory::Infantry, Some(MissionType::Harvest))
+            if sim.ext_modules.gameplay_flag("no_harvest") =>
+        {
+            MissionHandlerEvaluation::queue(15, MissionType::Guard)
+        }
         // Unit vtable7F5C70+224 -> MissionHarvest73E5E0. No other mission
         // can reach this body or interpret its committed handler cursor.
         (EntityCategory::Unit, Some(MissionType::Harvest)) => {

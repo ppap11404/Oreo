@@ -917,6 +917,16 @@ impl ProcessAssets {
                 bytes.extend_from_slice(&digest);
             }
         }
+        // Pin the executable simulation bundle as well as the ordinary
+        // file agreement. A local HUD edit can never modify these bytes.
+        #[cfg(not(target_arch = "wasm32"))]
+        if assets.mod_selected()
+            && let Some(source) =
+                assets.network_module(crate::sim::ext_modules::PreparedExtModules::read_mod_file)?
+        {
+            bytes.extend_from_slice(b"mod simulation module\0");
+            bytes.extend_from_slice(crate::util::sha256::sha256_hex(&source).as_bytes());
+        }
         // VERA: and the map additions the matches play, as this process read
         // them. A game that does not add them, such as an older release with
         // the same files, never agrees with one that does.

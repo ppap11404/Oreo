@@ -171,7 +171,7 @@ pub(crate) fn cancel_build_by_type(
 }
 
 /// Stable id of the visible object selected by the tactical object picker.
-pub(super) fn visible_object_under_point(
+pub(crate) fn visible_object_under_point(
     config: &crate::app::config::Config,
     match_state: &MatchState,
     rules: Option<&crate::rules::ruleset::RuleSet>,

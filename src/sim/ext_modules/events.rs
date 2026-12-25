@@ -174,7 +174,8 @@ use crate::sim::world::{CallFollowUp, FrameEffects, Simulation};
 
 /// New delivered events this engine raises (appendix 4.3, and the INI
 /// module event of RFC 0001 section 6h).
-const DELIVERED: [i32; 27] = [
+const DELIVERED: [i32; 28] = [
+    vera20k_wasm_ext::triggers::EVENT_PRODUCTION_COMPLETE,
     EVENT_TAKE_DAMAGE,
     EVENT_DETONATED,
     EVENT_CRUSHED,
@@ -355,6 +356,7 @@ impl Host<'_, '_> {
             EVENT_TIMER
             | EVENT_SUPER_WEAPON_LAUNCHED
             | EVENT_HOUSE_POWER_POLL
+            | vera20k_wasm_ext::triggers::EVENT_PRODUCTION_COMPLETE
             | EVENT_ORDER_REFUSED => TriggerScope::Global,
             // A registered module event: object or global as registered.
             EVENT_MODULE => match self.sim.ext_modules.ini.event_is_global(def.id) {
@@ -1219,6 +1221,60 @@ impl ModuleOffer {
                 house,
                 ..ModuleEvent::new(EVENT_SUPER_WEAPON_LAUNCHED, 0)
             },
+        }
+    }
+}
+
+impl Simulation {
+    /// A factory step does not create, remove or reorder factories. Observe
+    /// the transition once, including InstantProduction, never delivery retries.
+    pub(crate) fn sdk_running_factories(&self) -> Vec<u64> {
+        if !self
+            .trigger_runtime
+            .module_listens(vera20k_wasm_ext::triggers::EVENT_PRODUCTION_COMPLETE)
+        {
+            return Vec::new();
+        }
+        self.production
+            .factories()
+            .holders_insertion_ordered()
+            .filter(|(_, f)| {
+                f.progress() < crate::sim::production::PRODUCTION_STEPS && f.object().is_some()
+            })
+            .map(|(_, f)| f.insertion_seq())
+            .collect()
+    }
+    pub(crate) fn sdk_finished_factories(
+        &mut self,
+        rules: &RuleSet,
+        effects: &mut FrameEffects<'_>,
+        running: &[u64],
+    ) {
+        use vera20k_wasm_ext::triggers::EVENT_PRODUCTION_COMPLETE as KIND;
+        let events = self
+            .production
+            .factories()
+            .holders_insertion_ordered()
+            .filter_map(|(_, f)| {
+                if f.progress() < crate::sim::production::PRODUCTION_STEPS
+                    || running.binary_search(&f.insertion_seq()).is_err()
+                {
+                    return None;
+                }
+                let product = f.object()?;
+                Some(ModuleEvent {
+                    house: self.houses.index_of(f.owner()).map(|n| n as u32),
+                    id: rules
+                        .type_handle(self.interner.resolve(product.type_id))
+                        .map_or(-1, |h| h.0 as i32),
+                    ..ModuleEvent::new(KIND, product.entity_id.unwrap_or(0))
+                })
+            })
+            .collect::<Vec<_>>();
+        for event in events {
+            for handle in self.trigger_runtime.module_triggers().global(KIND) {
+                self.offer_module_event(rules, effects, handle, 0, &event);
+            }
         }
     }
 }

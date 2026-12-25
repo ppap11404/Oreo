@@ -538,6 +538,10 @@ fn engine_platform_and_process_reads_have_pinned_files() {
                 // entry is an asset, parts are sorted by name before they
                 // merge, and copies land at their own names.
                 "util/mod_package.rs",
+                // SDK discovery rejects over-cap listings, sorts paths and
+                // resolves VM order by dependency and plugin ID. Folder names
+                // and enumeration order never enter the simulation bundle.
+                "sim/gameplay_sdk/mod.rs",
             ],
         ),
         (

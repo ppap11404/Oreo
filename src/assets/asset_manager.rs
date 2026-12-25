@@ -488,6 +488,8 @@ pub struct AssetStore<Room> {
     /// takes the place of the installation's file of the same name. `None`
     /// is the original game.
     mod_dir: Option<crate::util::mod_package::ModFolder>,
+    // The exact source agreed at handshake, shared by loader clones.
+    network_module: Arc<std::sync::OnceLock<Result<Option<Arc<[u8]>>, String>>>,
     client_install: Option<Arc<ClientInstall>>,
     /// VERA: the player's Ares setting this game opened with
     /// (`util::ares_launch::AresSetting`).
@@ -540,6 +542,7 @@ impl<Room> Clone for AssetStore<Room> {
             active_sidebar_archives: self.active_sidebar_archives.clone(),
             ra2_dir: self.ra2_dir.clone(),
             mod_dir: self.mod_dir.clone(),
+            network_module: self.network_module.clone(),
             client_install: self.client_install.clone(),
             ares_setting: self.ares_setting,
             kratos_setting: self.kratos_setting,
@@ -845,6 +848,15 @@ impl<Room: RoomIniSources> AssetStore<Room> {
         self.mod_dir.as_deref()
     }
 
+    /// Freeze a selected mod's rules on first network use, including
+    /// absence. Offline loads and the editor can still read fresh sources.
+    pub fn network_module(
+        &self,
+        load: impl FnOnce(&Self) -> Result<Option<Arc<[u8]>>, String>,
+    ) -> Result<Option<Arc<[u8]>>, String> {
+        self.network_module.get_or_init(|| load(self)).clone()
+    }
+
     /// Whether this game is an Ares game (`rules::ares_switch`): the player's
     /// Ares setting is On, or, set to Auto, the selected mod mounted Ares's
     /// `ares.mix`, its own copy or the installation's. With no mod selected,
@@ -957,6 +969,7 @@ impl<Room: RoomIniSources> AssetStore<Room> {
             active_theater_archives: Vec::new(),
             active_sidebar_archives: Vec::new(),
             ra2_dir: ra2_dir.to_path_buf(),
+            network_module: Default::default(),
             mod_dir: mod_dir
                 .map(|dir| crate::util::mod_package::ModFolder::loose(dir.to_path_buf())),
             client_install: None,
@@ -3318,6 +3331,7 @@ mod tests {
             active_sidebar_archives: Vec::new(),
             ra2_dir: PathBuf::new(),
             mod_dir: None,
+            network_module: Default::default(),
             client_install: None,
             ares_setting: Default::default(),
             kratos_setting: Default::default(),
@@ -3363,6 +3377,7 @@ mod tests {
             active_sidebar_archives: Vec::new(),
             ra2_dir: PathBuf::new(),
             mod_dir: None,
+            network_module: Default::default(),
             client_install: None,
             ares_setting: Default::default(),
             kratos_setting: Default::default(),

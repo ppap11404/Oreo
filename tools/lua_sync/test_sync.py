@@ -6,8 +6,10 @@ import tempfile
 from pathlib import Path
 
 if __package__:
+    from . import hud_probe
     from .lua_sync import compare, compare_rows, difference
 else:
+    import hud_probe
     from lua_sync import compare, compare_rows, difference
 
 
@@ -24,6 +26,21 @@ def row():
 
 
 class Comparison(unittest.TestCase):
+    def test_hud_centers_use_the_actual_battlefield(self):
+        self.assertEqual(hud_probe.center(0, 1024, 768), (91, 134))
+        self.assertEqual(hud_probe.center(1, 1280, 720), (403, 163))
+
+    def test_hud_equal_traces_still_require_both_senders_and_exact_costs(self):
+        left = [f"HUD_OK 9 11 {70+i*12} {i+1} 15 13" for i in range(3)]
+        right = [f"HUD_OK 7 22 {76+i*12} {i+1} 12 10" for i in range(3)]
+        good = "\n".join(v for pair in zip(left, right) for v in pair)
+        self.assertTrue(hud_probe.summarize([good, good])["ok"])
+        for bad in ("", "\n".join(left), good.replace("7 22", "9 22"),
+                    good.replace("15 13", "15 11"), good.replace("82 2", "71 2"),
+                    good.replace("2 12 10", "1 12 10"), good + "\n" + left[0]):
+            self.assertFalse(hud_probe.summarize([bad, bad])["ok"])
+        self.assertFalse(hud_probe.summarize([good, good.replace("76 1", "77 1")])["ok"])
+
     def test_embedded_map_does_not_inflate_probe_counts(self):
         frame = row()
         extra = copy.deepcopy(frame["slots"][0])

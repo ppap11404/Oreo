@@ -525,6 +525,12 @@ impl Simulation {
         // planning detach and the per-type dispatch; a refusal returns as
         // the receiver's own refusals do. Without a decider nothing is
         // built and the command runs as stock.
+        if !house_order
+            && let Some(owner) = self.interner.key_id(command_owner)
+            && !self.gameplay_accepts_actor(owner, cmd, rules)
+        {
+            return Err(CommandRefusal::Vetoed);
+        }
         let asks = crate::sim::ext_modules::command_allowed_asks(
             self.playfield_bounds(),
             self.playfield_size_height(),

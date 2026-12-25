@@ -168,18 +168,20 @@ static int unsubscribe(lua_State *L) {
     lua_pushinteger(L,remove_trigger(luaL_checkinteger(L,1)));
     return 1;
 }
-static void dispatch_events(lua_State *L, const void *data, int count) {
-    for (int i=0;i<count;i++) {
-        Event item;
-        memcpy(&item,(const char *)data+i*sizeof(Event),sizeof(Event));
-        const Event *e=&item;
-        lua_getfield(L,LUA_REGISTRYINDEX,"oreo_dispatch");
-        lua_createtable(L,0,18);
+static void push_event(lua_State *L, const Event *e) {
+    lua_createtable(L,0,18);
 #define PUSH(k) lua_pushinteger(L,e->k); lua_setfield(L,-2,#k)
         PUSH(kind); PUSH(trigger); PUSH(holder); PUSH(subject); PUSH(other); PUSH(house);
         PUSH(projectile); PUSH(modifier); PUSH(cell); PUSH(value); PUSH(value2);
         PUSH(id); PUSH(frame); PUSH(x); PUSH(y); PUSH(z); PUSH(args); PUSH(target);
 #undef PUSH
+}
+static void dispatch_events(lua_State *L, const void *data, int count) {
+    for (int i=0;i<count;i++) {
+        Event item;
+        memcpy(&item,(const char *)data+i*sizeof(Event),sizeof(Event));
+        lua_getfield(L,LUA_REGISTRYINDEX,"oreo_dispatch");
+        push_event(L,&item);
         lua_call(L,1,0);
     }
 }

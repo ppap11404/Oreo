@@ -150,7 +150,7 @@ pub(crate) struct DebugFrameStep {
 
 impl DebugFrameStep {
     /// Ask for one tick; the caller asks only while the game is paused.
-    #[cfg(feature = "dev-overlays")]
+    #[cfg(any(feature = "dev-overlays", not(target_arch = "wasm32")))]
     pub(crate) fn request(&mut self) {
         self.requested = true;
     }

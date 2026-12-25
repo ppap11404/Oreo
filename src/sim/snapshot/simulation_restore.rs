@@ -158,7 +158,9 @@ impl Simulation {
 /// Custom sessions resume authoritative state instead of running the
 /// resets that mimic a stock player load.
 pub fn retains_snapshot_continuation(session: &ScenarioSession) -> bool {
-    !session.has_stock_rule_policy() || session.has_custom_control_grants()
+    session.uses_gameplay_continuation()
+        || !session.has_stock_rule_policy()
+        || session.has_custom_control_grants()
 }
 
 impl Simulation {

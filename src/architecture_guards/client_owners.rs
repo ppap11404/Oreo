@@ -60,6 +60,7 @@ const CLIENT: &[&str] = &[
     "audio/",
     "bin/asset.rs",
     "bin/extract-ini.rs",
+    "bin/gameplay_studio/",
     "bin/subtitle-preview.rs",
     "bin/telemetry-serve.rs",
     "bin/vxl_studio.rs",
