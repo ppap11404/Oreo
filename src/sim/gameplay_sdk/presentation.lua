@@ -65,6 +65,13 @@ function UI.send(command,arg)
     return {command=command,arg=arg or 0}
 end
 function _ui_event(id,index,value,selection,house,tick)
+    if id=="@swap" then
+        local items=assert(nodes[index].items)
+        local from,to=value,selection
+        assert(items[from] and items[to],"list changed during drag")
+        items[from],items[to]=items[to],items[from]
+        return snapshot()
+    end
     local fn=assert(actions[id],"unknown UI callback")
     return snapshot(fn{widget=id,index=index,value=value,selection=selection,house=house,frame=tick})
 end

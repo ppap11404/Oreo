@@ -101,3 +101,27 @@ fn only_standalone_rust_tests_are_excluded() {
         assert!(!is_test_source(Path::new(file)), "{file}");
     }
 }
+
+#[test]
+fn gameplay_sdk_excludes_only_offline_studio_and_test_helpers() {
+    use std::path::Path;
+    for name in [
+        "src/bin/gameplay_studio/project.rs",
+        "src/bin/gameplay_studio/web/views.js",
+        "src/bin/gameplay_studio/offline.ini",
+        "src/app/ui_modules/gameplay/tests.rs",
+        "src/sim/gameplay_sdk/tests.rs",
+    ] {
+        assert!(!is_game_source(Path::new(name)), "{name}");
+    }
+    for name in [
+        "src/sim/gameplay_sdk/commands.lua",
+        "src/sim/gameplay_sdk/runtime.lua",
+        "src/sim/gameplay_sdk/behavior.lua",
+        "src/sim/gameplay_sdk/graphs.rs",
+        "src/app/ui_modules/gameplay.rs",
+        "src/bin/gameplay_studio_helper.rs",
+    ] {
+        assert!(is_game_source(Path::new(name)), "{name}");
+    }
+}

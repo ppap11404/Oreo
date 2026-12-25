@@ -70,6 +70,13 @@ pub fn add_source(input: &mut Vec<u8>, path: &str, bytes: &[u8]) {
     input.extend_from_slice(&lf);
 }
 
+/// The standalone editor, including its web assets and demo launch template,
+/// is never loaded into a game. User-authored simulation files are still
+/// checked separately when agreeing on a mod.
+pub fn is_game_source(path: &std::path::Path) -> bool {
+    !path.starts_with("src/bin/gameplay_studio") && !is_test_source(path)
+}
+
 /// File conventions reserved for standalone tests in both source trees.
 /// Keep all mixed production files, binary assets and shader sources in the hash.
 /// Do not infer this from a substring like "test" or the presence of a test block.

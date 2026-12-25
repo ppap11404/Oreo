@@ -190,6 +190,24 @@ impl Hud {
             vm: active.then_some(vm),
         })
     }
+    /// Reorder local entries in the owning model. A later UI callback
+    /// rebuilds the whole snapshot and must preserve this order.
+    pub fn swap_items(&mut self, node: usize, from: i32, to: i32) -> Result<(), String> {
+        let widget = self.widgets.get_mut(node).ok_or("missing list")?;
+        let valid = |item: i32| (1..=widget.items.len() as i32).contains(&item);
+        if !valid(from) || !valid(to) {
+            return Err("列表已经变化，请重新拖动".into());
+        }
+        if let Some(vm) = &mut self.vm {
+            // '@' is reserved and cannot start a user widget identifier.
+            let args = [node as i64 + 1, from.into(), to.into(), 0, 0];
+            let out = parsed(&vm.event("@swap", args)?)?;
+            self.widgets = out.nodes;
+        } else {
+            widget.items.swap((from - 1) as usize, (to - 1) as usize);
+        }
+        Ok(())
+    }
     pub fn interact(&mut self, id: &str, args: [i64; 5]) -> Result<Option<Intent>, String> {
         let vm = self.vm.as_mut().ok_or("inactive presentation callback")?;
         let output = parsed(&vm.event(id, args)?)?;

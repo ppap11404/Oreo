@@ -48,7 +48,7 @@ fn multiplayer_build_identity() {
                 // Compiled lookup tables and shader sources are inputs too.
                 // Restricting this walk to Rust misses include_bytes!/include_str!.
                 let path = entry.path();
-                if !network_build::is_test_source(path.strip_prefix(root).expect("source root")) {
+                if network_build::is_game_source(path.strip_prefix(root).expect("source root")) {
                     files.push(path);
                 }
             }

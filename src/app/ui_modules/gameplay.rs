@@ -1,6 +1,8 @@
 //! Local gameplay widgets. All mutations travel through LocalState::send_message.
 //! The HUD keeps no simulation borrow, even across a lent simulation tick.
 pub(crate) mod developer;
+#[cfg(all(test, tests_app))]
+mod tests;
 use super::{AppState, ClientView};
 use crate::app::presentation::layout_parts::HudShape as Shape;
 use crate::sim::gameplay_sdk::{
@@ -168,7 +170,7 @@ impl Gameplay {
     }
     fn queue(&mut self, armed: &Targeting, target: i64) {
         if self.packets.len() >= 8 {
-            self.feedback("Input queue full");
+            self.feedback("指令队列已满，请稍后重试");
             return;
         }
         if let Some(bytes) = packet(
@@ -193,10 +195,8 @@ impl Gameplay {
         };
         let intent = if let Some(to) = drop {
             if w.drop.is_empty() {
-                if h.item >= 1 && to >= 1 && (to as usize) <= w.items.len() {
-                    hud.widgets[h.node]
-                        .items
-                        .swap(h.item as usize - 1, to as usize - 1);
+                if let Err(e) = hud.swap_items(h.node, h.item, to) {
+                    self.feedback(e);
                 }
                 return;
             }
@@ -231,12 +231,12 @@ impl Gameplay {
         };
         let Some(action) = intent else { return };
         let Some(&schema) = self.schema.get(&(h.hud, action.command.clone())) else {
-            self.feedback(format!("Unknown command  {}", action.command));
+            self.feedback(format!("未注册的指令  {}", action.command));
             return;
         };
         let actor = if schema & 4 != 0 { self.selected } else { 0 };
         if schema & 4 != 0 && actor == 0 {
-            self.feedback("Select a unit first");
+            self.feedback("请先选中一个己方单位");
             return;
         }
         let pending = Targeting {
@@ -340,7 +340,7 @@ impl Gameplay {
                 self.queue(&armed, target);
                 self.armed = None;
             } else {
-                self.feedback("Invalid target");
+                self.feedback("请选择有效目标");
             }
             self.pressed |= bit;
             self.dirty = true;
@@ -401,26 +401,6 @@ fn expand_text(text: &str, value: i64, max: i64, unit: i64, frame: u32) -> Strin
         }
     }
     out
-}
-
-#[cfg(all(test, tests_app))]
-#[test]
-fn gameplay_sdk_hud_counts_down_without_republishing_values() {
-    assert_eq!(
-        expand_text(
-            "{value} {remaining}/{max} {unit} {frame}",
-            252,
-            135,
-            12,
-            225
-        ),
-        "252 27/135 12 225"
-    );
-    assert_eq!(expand_text("{remaining}", i64::MIN, 0, 0, u32::MAX), "0");
-    assert_eq!(
-        expand_text("{remaining} {unknown}", 2, 0, 0, 4),
-        "0 {unknown}"
-    );
 }
 
 fn label(out: &mut Vec<Shape>, rect: Rect, text: String, color: Color, center: bool) {
@@ -638,8 +618,12 @@ impl Gameplay {
                             1
                         };
                         let rows = w.rows.max(1);
-                        let top = *self.offsets.get(&(i, j)).unwrap_or(&0);
-                        let scroll = w.items.len() as i32 > cols * rows;
+                        // A callback can shrink the list while it is scrolled.
+                        let count = (w.items.len() as i32 + cols - 1) / cols;
+                        let offset = self.offsets.entry((i, j)).or_default();
+                        *offset = (*offset).clamp(0, (count - rows).max(0));
+                        let top = *offset;
+                        let scroll = count > rows;
                         let cw = (width - if scroll { 6 } else { 0 }) / cols;
                         let ch = height / rows;
                         for k in 0..rows * cols {
@@ -661,7 +645,6 @@ impl Gameplay {
                             self.hits.push(hit.clone());
                         }
                         if scroll {
-                            let count = (w.items.len() as i32 + cols - 1) / cols;
                             shapes.push(Shape::Fill([x + width - 4, y, 3, height], RIM));
                             shapes.push(Shape::Fill(
                                 [
@@ -705,12 +688,12 @@ impl Gameplay {
             } else {
                 self.armed.as_ref().map(|a| {
                     format!(
-                        "{}  /  {}    [Esc] Cancel",
+                        "{}  /  {}    [Esc] 取消",
                         a.action.command,
                         if a.kind == 1 {
-                            "Choose cell"
+                            "选择地面"
                         } else {
-                            "Choose unit"
+                            "选择单位"
                         }
                     )
                 })

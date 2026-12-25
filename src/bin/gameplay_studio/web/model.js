@@ -171,7 +171,7 @@ export function getData(p){
     !editor||Array.isArray(editor)||typeof editor!=='object')throw Error('game.json 应为对象，ui.json 应为控件数组')
   const record=v=>v&&typeof v==='object'&&!Array.isArray(v)
   for(const w of layout){
-    if(!record(w)||typeof w.id!=='string'||typeof w.kind!=='string'||
+    if(!record(w)||typeof w.id!=='string'||typeof (w.kind??'label')!=='string'||
        typeof (w.anchor??'')!=='string'||![w.x??0,w.y??0,w.w,w.h].every(Number.isSafeInteger)||
        (w.items!=null&&!Array.isArray(w.items)))throw Error('请在源码页检查控件标识、类型、锚点和尺寸')
   }
