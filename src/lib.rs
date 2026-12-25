@@ -60,6 +60,12 @@ pub mod subtitle_preview;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub mod entry;
 
+// The repository runner collects tests from the library target only.
+// Exercise the editor workspace without linking it into the game binary.
+#[cfg(all(test, tests_app, not(target_arch = "wasm32")))]
+#[path = "bin/gameplay_studio/project.rs"]
+mod gameplay_studio_project;
+
 // Source-level dependency guards for the domain-boundaries ledger.
 #[cfg(all(test, tests_root))]
 mod architecture_guards;
