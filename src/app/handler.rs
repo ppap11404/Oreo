@@ -2115,6 +2115,15 @@ impl App {
             }
             _ => {}
         }
+        // The platform pause filter runs before the shared keyboard owner.
+        // Only let an active offline inspector service its own pause here.
+        // Gameplay, chat and menu pauses keep their normal admission policy.
+        #[cfg(not(target_arch = "wasm32"))]
+        if locally_paused_at_event
+            && crate::app::ui_modules::gameplay_paused_key(state, code, pressed, event.repeat)
+        {
+            return;
+        }
         // Shared pause still admits chat. The keyboard owner consumes chat
         // first, then blocks gameplay hotkeys.
         if !crate::app::input::hotkeys::input_admitted_while_paused(

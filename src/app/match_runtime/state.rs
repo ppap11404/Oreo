@@ -136,9 +136,12 @@ impl MatchState {
     }
 
     pub(crate) fn local_paused(&self) -> bool {
+        self.debug_pause || self.local_modal_paused()
+    }
+
+    pub(crate) fn local_modal_paused(&self) -> bool {
         self.match_presentation.in_game_menu.is_open()
             || self.match_presentation.narrative_sync.pending()
-            || self.debug_pause
             || self
                 .match_presentation
                 .radar_anim

@@ -383,6 +383,46 @@ impl Bindings<'_> {
     }
 }
 
+// HUD deadlines stay in simulation frames. A countdown does not need to
+// cross the script boundary on every frame.
+fn expand_text(text: &str, value: i64, max: i64, unit: i64, frame: u32) -> String {
+    let mut out = text.to_owned();
+    if text.as_bytes().contains(&b'{') {
+        for (field, n) in [
+            ("{value}", value),
+            ("{max}", max),
+            ("{unit}", unit),
+            ("{frame}", i64::from(frame)),
+            ("{remaining}", value.saturating_sub(i64::from(frame)).max(0)),
+        ] {
+            if out.contains(field) {
+                out = out.replace(field, &n.to_string());
+            }
+        }
+    }
+    out
+}
+
+#[cfg(all(test, tests_app))]
+#[test]
+fn gameplay_sdk_hud_counts_down_without_republishing_values() {
+    assert_eq!(
+        expand_text(
+            "{value} {remaining}/{max} {unit} {frame}",
+            252,
+            135,
+            12,
+            225
+        ),
+        "252 27/135 12 225"
+    );
+    assert_eq!(expand_text("{remaining}", i64::MIN, 0, 0, u32::MAX), "0");
+    assert_eq!(
+        expand_text("{remaining} {unknown}", 2, 0, 0, 4),
+        "0 {unknown}"
+    );
+}
+
 fn label(out: &mut Vec<Shape>, rect: Rect, text: String, color: Color, center: bool) {
     if !text.is_empty() {
         out.push(Shape::Text(rect, text, color, center));
@@ -528,12 +568,7 @@ impl Gameplay {
                         *c = c.saturating_add(light as u8);
                     }
                 }
-                let text = w
-                    .text
-                    .replace("{value}", &v.to_string())
-                    .replace("{max}", &max.to_string())
-                    .replace("{unit}", &self.selected.to_string())
-                    .replace("{frame}", &self.tick.to_string());
+                let text = expand_text(&w.text, v, max, self.selected, self.tick);
                 if !w.tooltip.is_empty() && inside(rect, at) {
                     tooltip = Some(w.tooltip.clone())
                 }

@@ -78,6 +78,17 @@ fn reload(state: &mut AppState, logic: bool) -> Result<&'static str, String> {
     })
 }
 
+pub(crate) fn paused_key(state: &mut AppState, code: KeyCode, pressed: bool, repeat: bool) -> bool {
+    let s = &mut state.match_state;
+    if !s.debug_pause
+        || s.local_modal_paused()
+        || !inspector(s).is_some_and(|h| h.dev.open && h.dev.owns_pause)
+    {
+        return false;
+    }
+    key(state, code, pressed, repeat)
+}
+
 pub(crate) fn key(state: &mut AppState, code: KeyCode, pressed: bool, repeat: bool) -> bool {
     use KeyCode::*;
     if !matches!(code, F12 | F5 | F6 | F8 | F9 | F10 | PageUp | PageDown) {

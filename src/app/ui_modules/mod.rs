@@ -70,7 +70,7 @@ pub(crate) mod field;
 #[cfg(not(target_arch = "wasm32"))]
 mod gameplay;
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use gameplay::developer::key as gameplay_key;
+pub(crate) use gameplay::developer::{key as gameplay_key, paused_key as gameplay_paused_key};
 pub(crate) mod host;
 pub(crate) mod local;
 pub(crate) mod paint;
