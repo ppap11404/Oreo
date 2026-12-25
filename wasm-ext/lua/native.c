@@ -142,6 +142,25 @@ static int submit(lua_State *L,int kind,int64_t target,const ActionParams *param
 #define OREO_NATIVE_LUA
 #include "bindings.h"
 
+/* Only the trusted bundle initializer receives these functions. User chunks
+ * are text only, in private environments, without load/loadfile/debug. */
+static int plugin_chunk(lua_State *L) {
+    size_t n;
+    const char *src=luaL_checklstring(L,1,&n);
+    const char *name=luaL_checkstring(L,2);
+    luaL_checktype(L,3,LUA_TTABLE);
+    if (n>1024*1024 || owner(L)->entry!=0)
+        return luaL_error(L,"invalid plugin chunk");
+    if (luaL_loadbufferx(L,src,n,name,"t")) return lua_error(L);
+    lua_pushvalue(L,3);
+    if (!lua_setupvalue(L,-2,1)) return luaL_error(L,"missing plugin environment");
+    return 1;
+}
+static int plugin_remaining(lua_State *L) {
+    lua_pushinteger(L,(lua_Integer)owner(L)->left);
+    return 1;
+}
+
 static void open_library(lua_State *L,const char *name,lua_CFunction open) {
     luaL_requiref(L,name,open,1);
     lua_pop(L,1);
@@ -157,6 +176,11 @@ static void initialize(lua_State *L,VM *v) {
     lua_call(L,0,2);
     lua_setfield(L,LUA_REGISTRYINDEX,"oreo_dispatch");
     lua_setfield(L,LUA_REGISTRYINDEX,"oreo_areas");
+    const char signature[]="-- Oreo.Gameplay/1.0\n";
+    if (v->length>=sizeof(signature)-1 && !memcmp(v->source,signature,sizeof(signature)-1)) {
+        lua_pushcfunction(L,plugin_chunk); lua_setglobal(L,"_sdk_chunk");
+        lua_pushcfunction(L,plugin_remaining); lua_setglobal(L,"_sdk_remaining");
+    }
     if (luaL_loadbufferx(L,v->source,v->length,"@rules.lua","t")) lua_error(L);
     lua_call(L,0,0);
 }
@@ -191,6 +215,18 @@ VM *oreo_lua_create(HostCall callback) {
 void oreo_lua_destroy(VM *v) {
     lua_close(v->state);
     free(v);
+}
+int oreo_lua_check(const char *source,size_t length,char *error) {
+    VM *v=oreo_lua_create(NULL);
+    if (!v) return LUA_ERRMEM;
+    int rc=luaL_loadbufferx(v->state,source,length,"@plugin","t");
+    if (rc && lua_type(v->state,-1)==LUA_TSTRING) {
+        size_t n;
+        const char *message=lua_tolstring(v->state,-1,&n);
+        memcpy(error,message,n<239?n:239);
+    }
+    oreo_lua_destroy(v);
+    return rc;
 }
 int oreo_lua_run(VM *v,void *host,int entry,uint64_t *left,const char *src,size_t len,
                  const void *events,int count,char *error) {

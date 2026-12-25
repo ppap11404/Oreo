@@ -214,7 +214,17 @@ impl PreparedExtModules {
         }
         let source = assets.read_mod_file_bounded("rules.lua", lua::MAX_MOD_BYTES)
             .map_err(|error| format!("the mod's rules.lua: {error}"))?;
-        source.map(|bytes| lua::mod_source(&bytes).map(Into::into)).transpose()
+        let project = match assets.mod_dir() {
+            Some(root) => crate::sim::gameplay_sdk::Project::read(root)
+                .map_err(|e| format!("gameplay plugins: {e}"))?,
+            None => Default::default(),
+        };
+        if !project.plugins.is_empty() {
+            log::info!(target:"gameplay", "Gameplay SDK {} load order: {}",
+                crate::sim::gameplay_sdk::API,
+                project.plugins.iter().map(|p|format!("{}@{}",p.id,p.version)).collect::<Vec<_>>().join(", "));
+        }
+        project.bundle(source.as_deref()).map(|bytes| bytes.map(Into::into))
     }
 
     /// Loads the selected mod's `rules.lua` and the map's embedded module,

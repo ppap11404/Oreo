@@ -144,6 +144,8 @@ libm = "0.2.16"
 # --- Serialization ---
 serde = { workspace = true }
 serde_json = { workspace = true }
+semver = "1"
+toml_edit = { version = "0.23", default-features = false, features = ["parse"] }
 # Optional compression of the save body behind its plaintext header, and gzip
 # of the previous run's log and old replay segments. Pure Rust (`zlib-rs`
 # backend is already in the lock through zip), so the browser build can read

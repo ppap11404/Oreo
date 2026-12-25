@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 type Dispatch = unsafe extern "C" fn(*mut c_void, c_int, *const i64, *mut u8, *mut u64) -> i64;
 unsafe extern "C" {
+    fn oreo_lua_check(src: *const u8, len: usize, error: *mut u8) -> c_int;
     fn oreo_lua_create(callback: Dispatch) -> *mut c_void;
     fn oreo_lua_destroy(vm: *mut c_void);
     fn oreo_lua_run(
@@ -26,6 +27,24 @@ unsafe extern "C" {
         count: c_int,
         error: *mut u8,
     ) -> c_int;
+}
+
+/// Parse text without running it or installing game imports. Diagnostics
+/// include the line in the original plugin, before the match is committed.
+pub fn check_lua(source: &str) -> Result<(), String> {
+    let mut error = [0u8; 240];
+    // SAFETY: the input lives through this synchronous call. The C side
+    // writes at most 239 bytes and closes the temporary state on all paths.
+    let rc = unsafe { oreo_lua_check(source.as_ptr(), source.len(), error.as_mut_ptr()) };
+    if rc == 0 {
+        return Ok(());
+    }
+    let msg = String::from_utf8_lossy(&error);
+    Err(if error[0] == 0 {
+        "Lua syntax check failed".into()
+    } else {
+        msg.trim_end_matches('\0').to_owned()
+    })
 }
 
 const CHUNK: usize = 128 * 1024;
