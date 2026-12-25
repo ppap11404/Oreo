@@ -274,11 +274,34 @@ export function timeline(s,m){
   return [left,main,props,`${s.track}  /  ${t.keys.length} 个关键帧`]
 }
 
-const samples={frame:73,'house.respawn':125,selection:1,health:341,strength:400,'global.wave':2,'global.threat':4,'global.goal':12,'house.teamScore':5,'global.station':620,'global.maxStation':800,'house.pilotHP':640,'house.maxPilotHP':800,'house.shield':87,'house.resource.energy':66,'house.limit.energy':100,'unit.attr.power':280}
-export function drawWidget(w,i,s){
-  const [x,y,width,height]=rect(w)
-  const kind=w.kind||'label',v=item(samples,w.bind)??w.value??(kind==='cooldown'?58:0)
-  const max=item(samples,w.maximum)??w.max??100,text=esc(String(w.text||'').replaceAll('{value}',v).replaceAll('{max}',max).replaceAll('{unit}',503).replaceAll('{frame}',samples.frame).replaceAll('{remaining}',Math.max(0,v-samples.frame)))
+const samples={frame:73,'house.hero':503,'house.respawn':0,'house.canCharge':1,'house.canFire':1,'house.canRepair':1,selection:1,health:341,strength:400,'global.wave':2,'global.threat':4,'global.goal':12,'house.teamScore':5,'global.station':620,'global.maxStation':800,'house.pilotHP':640,'house.maxPilotHP':800,'house.shield':87,'house.resource.energy':66,'house.limit.energy':100,'unit.attr.power':280}
+export const hudBackdrop=`<svg viewBox="0 0 1096 720" width="100%" height="100%" preserveAspectRatio="xMidYMid slice">
+    <path d="M0 40 1096 588M0 649 1096 101" stroke="#10212e" stroke-width="115"/>
+    <path d="M0 40 1096 588M0 649 1096 101" stroke="#325264" stroke-width="2" stroke-dasharray="15 15"/>
+    <g fill="#284457" stroke="#49687a" opacity=".8">
+    ${[[710,465,80],[892,537,50],[650,553,55],[358,215,44],[260,170,77],[485,132,110]].map(([x,y,h])=>`<g transform="translate(${x} ${y})"><path d="M-55 0l55 28 55-28v-${h}l-55-28-55 28z"/><path fill="#355568" d="M-55-${h}l55-28 55 28-55 28z"/><path fill="#1d3445" d="M0 28l55-28v-${h}L0 ${28-h}z"/></g>`).join('')}</g>
+    <ellipse cx="548" cy="362" rx="92" ry="50" stroke="#5ec7b1" stroke-dasharray="8 5" fill="none"/>
+    <g transform="translate(548 360) rotate(-24)">${tank}</g></svg>`
+
+const waiting={...samples,selection:0,'house.hero':0,'house.respawn':125,'house.pilotHP':0,'house.shield':0,
+  'unit.attr.power':0,'house.canCharge':0,'house.canFire':0}
+const sampleData=s=>s.waiting?waiting:samples
+export function visibleWidget(w,i,s){
+  if(i===s.sel)return true
+  if(w.hidden&&!s.show)return false
+  if(w.kind==='world'&&s.waiting)return false
+  // Keep unrecognized bindings editable. No simulation code runs here.
+  return !w.show_if||item(sampleData(s),w.show_if)!==0
+}
+export function editWidgets(layout,s){
+  const options={...s,waiting:layout[s.sel]?.show_if==='house.respawn'}
+  return layout.map((w,i)=>visibleWidget(w,i,options)?drawWidget(w,i,options):'').join('')
+}
+export function drawWidget(w,i,s,box=rect(w)){
+  const [x,y,width,height]=box,data=sampleData(s)
+  const disabled=w.disabled||(w.enable_if&&item(data,w.enable_if)===0)
+  const kind=w.kind||'label',v=item(data,w.bind)??w.value??(kind==='cooldown'?58:0)
+  const max=item(data,w.maximum)??w.max??100,text=esc(String(w.text||'').replaceAll('{value}',v).replaceAll('{max}',max).replaceAll('{unit}',503).replaceAll('{frame}',samples.frame).replaceAll('{remaining}',Math.max(0,v-samples.frame)))
   const fill=clamp(v/Math.max(max,1)*100,0,100)
   const bg=w.background?color(w.background):['button','panel','grid','list','cooldown','bar'].includes(kind)?'#14232fee':'transparent'
   const fg=color(w.color||'#e1eded')
@@ -286,7 +309,7 @@ export function drawWidget(w,i,s){
   const content=['bar','cooldown'].includes(kind)?`<i style="width:${fill}%"></i>`:
     ['grid','list'].includes(kind)?`<div style="grid-template-columns:repeat(${cols},1fr);grid-template-rows:repeat(${rows},1fr)">${(w.items||[]).slice(0,cols*rows).map(l=>`<span>${esc(l)}</span>`).join('')}</div>`:
     kind==='image'?icon('image',26):text
-  return `<div data-widget="${i}" title="${esc(w.id)}" class="widget wd-${esc(kind)} ${on(s.sel===i)} ${w.hidden?'ghosted':''}" style="left:${x}px;top:${y}px;width:${width}px;height:${height}px;color:${fg};background:${bg}"><div class="widget-body">${content}</div>${s.sel===i?'<i class="resize"></i>':''}</div>`
+  return `<div data-widget="${i}" title="${esc(w.id)}" class="widget wd-${esc(kind)} ${on(s.sel===i)} ${w.hidden||disabled?'ghosted':''}" style="left:${x}px;top:${y}px;width:${width}px;height:${height}px;color:${fg};background:${bg}"><div class="widget-body">${content}</div>${s.sel===i?'<i class="resize"></i>':''}</div>`
 }
 export function ui(s,m){
   const layout=m.layout,w=layout[s.sel]
@@ -295,16 +318,10 @@ export function ui(s,m){
   ${title('图层',`<small>${layout.length}</small>`)}
   <div class="lib layers">${layout.map((w,i)=>`<div class="layer ${on(s.sel===i)}"><button data-a="widget" ${val(i)}>${icon(wInfo(w)[1],15)}<span>${esc(w.id)}</span></button>
     ${btn('hide','eye','',w.hidden?'显示':'隐藏',val(i),w.hidden?'off':'')}</div>`).reverse().join('')}</div>`
-  const main=toolbar(s,'界面布局','<small>1096 × 720</small>',btn('snap','grid','吸附','4 像素网格','',on(s.snap))+btn('hideAll','eye','隐藏层','显示隐藏控件','',on(s.show)))+
+  const main=toolbar(s,'界面布局','<small>1096 × 720</small>',btn('previewHUD','expand','多尺寸','按窗口、侧栏和底栏尺寸预览','','tight')+btn('snap','grid','吸附','4 像素网格','',on(s.snap))+btn('hideAll','eye','隐藏层','显示隐藏控件','',on(s.show)))+
   `<div class="artboard dots"><div id="hudBox"><div id="hud" class="iso">
-    <svg viewBox="0 0 1096 720" width="1096" height="720">
-    <path d="M0 40 1096 588M0 649 1096 101" stroke="#10212e" stroke-width="115"/>
-    <path d="M0 40 1096 588M0 649 1096 101" stroke="#325264" stroke-width="2" stroke-dasharray="15 15"/>
-    <g fill="#284457" stroke="#49687a" opacity=".8">
-    ${[[710,465,80],[892,537,50],[650,553,55],[358,215,44],[260,170,77],[485,132,110]].map(([x,y,h])=>`<g transform="translate(${x} ${y})"><path d="M-55 0l55 28 55-28v-${h}l-55-28-55 28z"/><path fill="#355568" d="M-55-${h}l55-28 55 28-55 28z"/><path fill="#1d3445" d="M0 28l55-28v-${h}L0 ${28-h}z"/></g>`).join('')}</g>
-    <ellipse cx="548" cy="362" rx="92" ry="50" stroke="#5ec7b1" stroke-dasharray="8 5" fill="none"/>
-    <g transform="translate(548 360) rotate(-24)">${tank}</g></svg>
-    ${layout.map((w,i)=>!w.hidden||s.show||s.sel===i?drawWidget(w,i,s):'').join('')}</div></div>
+    ${hudBackdrop}
+    ${editWidgets(layout,s)}</div></div>
     <div class="canvas-hint">拖动移动 · 右下角缩放 · 数据为示意值</div></div>`
   let props=title('控件属性',w?`<small>${wInfo(w)[0]}</small>`:'')
   if(!w)props+=msg('选择控件','点击左侧图层或画面。越靠上的图层越靠前。')

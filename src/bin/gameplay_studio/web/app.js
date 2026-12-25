@@ -389,6 +389,7 @@ async function action(a,v){
     case 'widget':s.sel=Number(v);break
     case 'addWidget':addWidget(v);break
     case 'hide':change(m=>{const w=m.layout[Number(v)];w.hidden=!w.hidden});break
+    case 'previewHUD':return previewHUD()
     case 'hideAll':s.show=!s.show;break
     case 'snap':s.snap=!s.snap;break
     case 'raise':case 'lower':
@@ -527,7 +528,7 @@ function refreshHud(m){
   const area=el('hud')
   if(!area)return
   area.querySelectorAll('[data-widget]').forEach(x=>x.remove())
-  area.insertAdjacentHTML('beforeend',m.layout.map((w,i)=>!w.hidden||s.show||s.sel===i?V.drawWidget(w,i,s):'').join(''))
+  area.insertAdjacentHTML('beforeend',V.editWidgets(m.layout,s))
 }
 function atGraph(e){
   const r=el('graph').getBoundingClientRect(),v=s.view
@@ -651,6 +652,7 @@ el('editor').addEventListener('drop',e=>attempt(()=>{
   draw()
 }))
 function keydown(e){
+  if(el('screenPreview')?.open)return
   if(closeDialog){
     if(e.key==='Enter'){e.preventDefault();closeDialog(e.target.dataset.a!=='close')}
     return
@@ -701,4 +703,89 @@ try{
   load(await api('open'));draw()
 }catch(e){
   el('editor').innerHTML='<div class="empty"><strong>无法读取项目</strong><p>'+V.esc(e.message)+'</p><p>请从启动窗口重新打开本地链接。</p></div>'
+}
+
+// A read-only projection of the current unsaved layout. Dimensions and
+// selection are local editor state and never enter the project or undo tape.
+let previewSettings={w:1280,h:720,right:168,bar:32}
+function previewHUD(){
+  const widgets=model().layout
+  let waiting=widgets[s.sel]?.show_if==="house.respawn"
+  const presets=[[1024,768],[1280,720],[1920,1080],[2560,1080]]
+  const d=document.createElement('dialog')
+  d.id='screenPreview';d.setAttribute('aria-label','多尺寸预览')
+  const sizes=[['w','窗口宽',320,8192],['h','窗口高',240,4320],['right','侧栏宽',0,2048],['bar','底栏高',0,1024]]
+  d.innerHTML=`<div><strong>多尺寸预览</strong><nav class="view-state" aria-label="示例状态"><button type="button" data-wait="no">单位在场</button><button type="button" data-wait="yes">等待重生</button></nav><button type="button" data-back aria-label="关闭预览">${V.icon('close')}</button></div>
+    <section class="screens">
+    ${presets.map(([x,y])=>`<button type="button" data-screen="${x}x${y}">${x} × ${y}</button>`).join('')}
+    <span></span>${sizes.map(([k,name,min,max])=>`<label>${name}<input type="number" min="${min}" max="${max}" value="${previewSettings[k]}" data-measure="${k}" required></label>`).join('')}
+    </section>
+    <section class="view-content">
+      <section class="view-stage dots"><section class="view-frame"></section></section>
+      <aside><strong data-summary></strong><section data-list></section></aside>
+    </section>
+    <div><small>坐标以战场左上角为原点。按当前图层显示，数据和单位位置为示意值。</small>
+      <button type="button" class="plain" data-back>返回编辑</button></div>`
+  const find=selector=>d.querySelector(selector)
+  const stage=find('.view-stage'),frame=find('.view-frame')
+  const inputs=Array.from(d.querySelectorAll('[data-measure]'))
+  const close=()=>d.close()
+  const presetsUI=[...d.querySelectorAll('[data-screen]')]
+  const fit=()=>{
+    const z=Math.min(1,(stage.clientWidth-34)/previewSettings.w,(stage.clientHeight-34)/previewSettings.h)
+    frame.style.transform='translate(-50%,-50%) scale('+Math.max(.01,z)+')'
+  }
+  function render(){
+    const cfg=Object.fromEntries(inputs.map(input=>[input.dataset.measure,input.valueAsNumber]))
+    const {w,h,right,bar}=cfg,width=w-right,height=h-bar
+    if(inputs.some(i=>!i.validity.valid)||width<1||height<1){
+      find('[data-summary]').textContent='请检查尺寸'
+      find('[data-list]').textContent='窗口宽高须大于侧栏和底栏，并使用范围内的整数。'
+      frame.style.visibility='hidden'
+      return
+    }
+    previewSettings=cfg
+    for(const b of presetsUI)b.classList.toggle('active',b.dataset.screen===w+'x'+h)
+    const scale=M.previewScale(width,height)
+    for(const button of d.querySelectorAll('[data-wait]'))button.classList.toggle('active',(button.dataset.wait==='yes')===waiting)
+    const state={...s,sel:null,waiting},rows=[]
+    let clipped=0
+    const content=widgets.map((widget,i)=>{
+      if(!V.visibleWidget(widget,i,state))return ''
+      const rect=M.screenRect(widget,width,height)
+      const [x,y,bw,bh]=rect
+      const outside=widget.kind!=='world'&&(x<0||y<0||x+bw>width||y+bh>height)
+      if(outside)clipped++
+      const label=widget.kind==='world'?'跟随单位':('X '+x+'   Y '+y+'    '+bw+' × '+bh)
+      rows.push({i,outside,html:`<button type="button" data-find="${i}" class="${outside?'warn':''}" title="返回编辑此控件"><span>${V.esc(widget.id)}</span><small>${outside?'越界 · ':''}${label}</small></button>`})
+      return V.drawWidget(widget,i,state,rect)
+    }).join('')
+    const percent=Number((scale/10).toFixed(1))+'%'
+    frame.style.cssText=`width:${w}px;height:${h}px`
+    frame.innerHTML=`<section class="iso" style="width:${width}px;height:${height}px">
+        ${V.hudBackdrop}${content}</section>
+        ${right?`<i class="view-side" style="width:${right}px">${right>=70?'侧栏':''}</i>`:''}
+        ${bar?`<i class="view-strip" style="width:${width}px;height:${bar}px">${bar>=22&&width>=100?'指令栏':''}</i>`:''}`
+    fit()
+    find('[data-summary]').innerHTML=`战场 ${width} × ${height}<br><small>控件缩放 ${percent} · ${clipped?'越界 '+clipped+' 项':'无越界'}</small>`
+    find('[data-list]').innerHTML=rows.sort((a,b)=>Number(b.outside)-Number(a.outside)).map(v=>v.html).join('')||'当前无可见控件'
+    for(const b of d.querySelectorAll('[data-find]')){
+      const mark=active=>find('[data-widget="'+b.dataset.find+'"]')?.classList.toggle('lit',active)
+      b.onmouseenter=b.onfocus=()=>mark(true)
+      b.onmouseleave=b.onblur=()=>mark(false)
+      b.onclick=()=>{s.sel=Number(b.dataset.find);close();draw()}
+    }
+  }
+  for(const b of d.querySelectorAll('[data-wait]'))b.onclick=()=>{waiting=b.dataset.wait==='yes';render()}
+  for(const el of inputs)el.addEventListener('input',render)
+  for(const b of presetsUI)b.onclick=()=>{
+    const [w,h]=b.dataset.screen.split('x')
+    inputs[0].value=w;inputs[1].value=h
+    render()
+  }
+  for(const b of d.querySelectorAll('[data-back]'))b.onclick=close
+  const observer=new ResizeObserver(fit)
+  d.onclose=()=>{observer.disconnect();d.remove()}
+  document.body.append(d)
+  d.showModal();observer.observe(stage);render()
 }

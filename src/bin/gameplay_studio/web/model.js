@@ -204,3 +204,24 @@ export function changes(base,plugins){
   })
   return {revision:base.revision,edits}
 }
+
+// Match gameplay.rs::locate exactly. The sidebar and command bar have
+// already been removed. Both languages truncate signed division toward zero.
+export function previewScale(width,height){
+  return clamp(Math.trunc(Math.min(width*1000/bounds.width,height*1000/bounds.height)),780,1500)
+}
+export function screenRect(w,width,height){
+  const factor=previewScale(width,height)
+  const scale=n=>Math.trunc(n*factor/1000)
+  let left=scale(w.x||0),top=scale(w.y||0)
+  const a=w.anchor||'top-left',ww=Math.max(1,scale(w.w)),hh=Math.max(1,scale(w.h))
+  if(w.kind==='world'){
+    // Only the selected unit's representative point is known in the editor.
+    return [Math.trunc((width-w.w)/2)+(w.x||0),Math.trunc((height-w.h)/2)+(w.y||0),w.w,w.h]
+  }
+  if(a.endsWith('right')) left=width-ww-left
+  else if(['center','top','bottom'].includes(a)) left+=Math.trunc((width-ww)/2)
+  if(a.startsWith('bottom')) top=height-hh-top
+  else if(a==='center') top+=Math.trunc((height-hh)/2)
+  return [left,top,ww,hh]
+}
