@@ -376,6 +376,9 @@ pub(crate) fn render_game(
     let zooms_in = state.match_state.input.zoom_level
         * state.renderer.frame_scale(&state.frontend.screen)
         > 1.0;
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+    let surface = false;
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     let surface = state
         .renderer
         .reshade

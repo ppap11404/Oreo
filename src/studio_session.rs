@@ -10,7 +10,6 @@ pub(super) fn offline(sample: bool) -> String {
     }
 }
 
-#[cfg(windows)]
 pub(super) fn validate(work: &std::path::Path, exe: &std::path::Path) -> anyhow::Result<()> {
     use anyhow::{Context, ensure};
     let game = exe.parent().context("Studio engine directory")?;
@@ -25,8 +24,13 @@ pub(super) fn validate(work: &std::path::Path, exe: &std::path::Path) -> anyhow:
     );
     let config = vera20k_core::util::config::GameConfig::load_from(work, exe)?;
     ensure!(
-        work.join("config.toml").is_file() && config.paths.settings_dir().canonicalize()? == work,
-        "Studio requires an isolated settings directory"
+        work.join("config.toml").is_file()
+            && config
+                .paths
+                .settings_dir()
+                .canonicalize()
+                .is_ok_and(|path| path == work),
+        "试玩需要隔离配置，请将工坊和引擎放到原版素材目录以外，并在 config.toml 设置 ra2_dir"
     );
     let ini = std::fs::read_to_string(work.join("spawn.ini"))?.replace("\r\n", "\n");
     ensure!(

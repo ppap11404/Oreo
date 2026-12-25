@@ -73,6 +73,44 @@ fn scan(
     Ok(())
 }
 
+pub(super) fn project_maps(root: &Path) -> Result<BTreeSet<PathBuf>> {
+    let mut entries = BTreeMap::new();
+    let maps = root.join("Maps");
+    scan(&maps, &maps, 4, "project", &mut entries, &mut 8192)?;
+    entries
+        .into_values()
+        .map(|p| Ok(p.strip_prefix(root)?.to_owned()))
+        .collect()
+}
+
+// A stopped module is a warning: the engine can keep simulating without it.
+fn script_failure(line: &str) -> bool {
+    (line.contains(" ERROR ")
+        && (line.contains("gameplay]") || line.contains("ext_module") || line.contains("lua")))
+        || (line.contains(" WARN ")
+            && line.contains("ext_module]")
+            && (line.contains(" module stopped in ") || line.contains("client module stopped:")))
+}
+
+#[cfg(test)]
+#[test]
+fn gameplay_studio_detects_disabled_modules_even_if_match_continues() {
+    for reason in [
+        "Mod module stopped in on_frame",
+        "Map module stopped in on_event",
+        "client module stopped: trap",
+    ] {
+        assert!(script_failure(&format!("[time WARN  ext_module] {reason}")));
+    }
+    assert!(script_failure("[time ERROR gameplay] sample UI: failed"));
+    assert!(!script_failure(
+        "[time WARN  ext_module] ordinary diagnostic"
+    ));
+    assert!(!script_failure(
+        "[time INFO  ext_module] Mod module stopped in log message"
+    ));
+}
+
 impl Workspace {
     fn maps(&self) -> Result<BTreeMap<String, PathBuf>> {
         let mut entries = BTreeMap::new();
@@ -146,13 +184,21 @@ impl Workspace {
         }
         let mut total = 0;
         for rel in self.extra(doc, true)? {
-            if doc.files.contains_key(&rel) || rel.starts_with("Maps") {
+            if doc.files.contains_key(&rel) {
                 continue;
             }
             let data = read_bounded(&self.root.join(&rel), 128 << 20)?;
             total += data.len();
             ensure!(total <= 512 << 20, "试玩资源超过 512 MiB");
             put_file(&project, &rel, &data)?;
+        }
+        if let Some(rel) = id.strip_prefix("project/") {
+            // The ID has already been resolved by maps(), not used as a user path.
+            let staged = project.join("Maps").join(rel);
+            ensure!(
+                read_bounded(&staged, 16 << 20)? == bytes,
+                "地图在准备时有变更"
+            );
         }
         ensure!(
             Document::read(&self.root)?.revision == doc.revision,
@@ -197,7 +243,6 @@ impl Workspace {
             bail!("试玩正在运行。在对局中按 F12 后用 F5 或 F6 重载。")
         }
         let tmp = self.prepare(doc, id)?;
-        #[cfg(windows)]
         studio_session::validate(tmp.path(), exe)?;
         let mut command = Command::new(exe);
         command
@@ -207,6 +252,7 @@ impl Workspace {
             .env_remove("RA2_QUICKPLAY")
             .env_remove("OREO_LUA_SYNC_PROBE")
             .env_remove("OREO_LUA_SYNC_LOG")
+            .env("RUST_LOG", "info,gameplay=info,ext_module=info")
             .env("OREO_STUDIO_PREVIEW", "1")
             .arg("--mod")
             .arg(&self.name)
@@ -217,7 +263,6 @@ impl Workspace {
         if let Some(count) = frames {
             ensure!((1..=3600).contains(&count), "--frames 取值 1 到 3600");
             command
-                .env("RUST_LOG", "info,gameplay=info,ext_module=info")
                 .env("VERA20K_SPAWN_HIDDEN_WINDOW", "1")
                 .env("VERA20K_SPAWN_LEAVE_AT_FRAME", count.to_string());
         }
@@ -273,25 +318,25 @@ impl Workspace {
             .plugins
             .iter()
             .all(|id| order.split(',').any(|entry| entry.trim() == id));
+        let hud = text
+            .lines()
+            .any(|line| line.ends_with("gameplay] Gameplay HUD installed"));
         let errors: Vec<_> = text
             .lines()
-            .filter(|line| {
-                line.contains(" ERROR ")
-                    && (line.contains("gameplay]")
-                        || line.contains("ext_module")
-                        || line.contains("lua"))
-            })
+            .filter(|line| script_failure(line))
             .take(10)
             .map(|v| v.chars().take(512).collect::<String>())
             .collect();
-        let ok = (run.expected.is_none() || (loaded && errors.is_empty()))
+        let ok = loaded
+            && hud
+            && errors.is_empty()
             && exit.success()
             && report["exit_code"] == 0
             && report["result"] != "failed"
             && frames > 0
             && run.expected.is_none_or(|n| frames >= u64::from(n));
         Ok(
-            json!({"running":false,"ok":ok,"map":run.map,"report":report,"plugins_loaded":loaded,"load_order":order,"script_errors":errors}),
+            json!({"running":false,"ok":ok,"map":run.map,"report":report,"plugins_loaded":loaded,"hud_loaded":hud,"load_order":order,"script_errors":errors}),
         )
     }
 
@@ -316,10 +361,35 @@ impl Workspace {
         if played["ok"] != true {
             return Ok(json!({"ok":false,"saved":false,"check":check,"preview":played}));
         }
+        // Compare every exported resource against the actual match snapshot.
+        // The ZIP also reads that snapshot, never a newer untested disk revision.
+        let folder = self
+            .child
+            .as_ref()
+            .and_then(|run| run.folder.as_ref())
+            .context("试玩副本不可用")?;
+        let snapshot = Self::open(&folder.path().join("Mods").join(&self.name), None, false)?;
+        let tested = Document::read(&snapshot.root)?;
+        ensure!(tested.files == next.files, "试玩脚本有变更");
+        let resources = snapshot.extra(&tested, true)?;
+        ensure!(
+            resources == self.extra(&next, true)?,
+            "试玩时资源列表有变更"
+        );
+        for path in resources {
+            ensure!(
+                read_bounded(&snapshot.root.join(&path), 128 << 20)?
+                    == read_bounded(&self.root.join(&path), 128 << 20)?,
+                "试玩时资源有变更，拒绝保存 {}",
+                path.display()
+            );
+        }
         let backup = self.commit(&original, &next, &changes)?;
         let saved = Document::read(&self.root)?;
         ensure!(saved.files == next.files, "项目内容已改变，未导出");
-        let archive = self.export_checked(&saved).context("已保存，但导出失败")?;
+        let archive = snapshot
+            .export_into(&tested, self.output()?)
+            .context("已保存，但导出失败")?;
         Ok(
             json!({"ok":true,"check":check,"preview":played,"saved":true,"revision":saved.revision,"backup":backup,"archive":pretty(&archive)}),
         )
@@ -344,7 +414,7 @@ impl Workspace {
     }
 }
 
-#[cfg(all(test, windows))]
+#[cfg(test)]
 #[test]
 fn gameplay_studio_lock_requires_private_settings_and_offline_recipe() {
     let base = tempfile::tempdir().unwrap();

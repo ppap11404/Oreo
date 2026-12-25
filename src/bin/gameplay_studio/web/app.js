@@ -230,7 +230,7 @@ function watchPreview(){
       const status=await api('status')
       if(status.running)watchPreview()
       else if(status.ok)info('试玩结束 · 已运行 '+status.report.frames+' 帧')
-      else info(status.report.reason||'对局未能正常启动，请检查游戏配置和地图。',true)
+      else info(status.script_errors?.[0]||status.report.reason||'对局或玩法加载未完成，请检查插件、游戏配置和地图。',true)
     }catch(e){info(e.message,true)}
   },1500)
 }

@@ -396,18 +396,7 @@ impl Workspace {
             }
         }
         if export && check_path(&self.root, Path::new("Maps"), true)? {
-            for f in fs::read_dir(self.root.join("Maps"))?.take(1025) {
-                let path = f?.path();
-                if path
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .is_some_and(|ext| {
-                        matches!(ext.to_ascii_lowercase().as_str(), "map" | "mpr" | "yrm")
-                    })
-                {
-                    names.insert(PathBuf::from("Maps").join(path.file_name().unwrap()));
-                }
-            }
+            names.extend(preview::project_maps(&self.root)?);
         }
         ensure!(names.len() <= 1024, "资源过多");
         for f in &names {
@@ -545,7 +534,10 @@ impl Workspace {
     }
 
     fn export_checked(&self, doc: &Document) -> Result<PathBuf> {
-        let out = self.output()?;
+        self.export_into(doc, self.output()?)
+    }
+
+    fn export_into(&self, doc: &Document, out: PathBuf) -> Result<PathBuf> {
         let archive = out.join(format!("{}-{}.zip", self.name, time_id()));
         let temp = tempfile::NamedTempFile::new_in(&out)?;
         let mut z = zip::ZipWriter::new(temp);
@@ -846,6 +838,11 @@ mod tests {
         .unwrap();
         fs::create_dir(base.path().join("data")).unwrap();
         let doc = Document::read(&w.root).unwrap();
+        let sub = root.join("Maps/arena");
+        fs::create_dir_all(&sub).unwrap();
+        fs::write(sub.join("test.map"), b"map content").unwrap();
+        let mut zip = zip::ZipArchive::new(File::open(w.export().unwrap()).unwrap()).unwrap();
+        assert_eq!(zip.by_name("Maps/arena/test.map").unwrap().size(), 11);
         let tmp = w.prepare(&doc, "sample/breakwater.map").unwrap();
         assert_eq!(
             fs::read_to_string(base.path().join("spawn.ini")).unwrap(),
