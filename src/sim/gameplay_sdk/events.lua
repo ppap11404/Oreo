@@ -167,5 +167,3 @@ extensions[#extensions+1]={
         end
     end
 }
-
-function on_message(sender,packet) end

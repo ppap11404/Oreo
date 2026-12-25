@@ -309,3 +309,49 @@ int oreo_lua_run(VM *v,void *host,int entry,uint64_t *left,const char *src,size_
     lua_settop(L,0);
     return rc;
 }
+
+/* Local presentation VM. This state never opens game imports or libraries
+ * for files, clocks, native code or networking. Each callback returns a
+ * bounded UTF-8 description, parsed and validated by the presentation host. */
+static int ui_call(lua_State *L) {
+    VM *v=owner(L);
+    if (v->entry==0) {
+        open_library(L,LUA_GNAME,luaopen_base);
+        open_library(L,LUA_TABLIBNAME,luaopen_table);
+        open_library(L,LUA_STRLIBNAME,luaopen_string);
+        open_library(L,LUA_UTF8LIBNAME,luaopen_utf8);
+        if (luaL_loadbufferx(L,v->source,v->length,"@presentation.lua","t"))
+            return lua_error(L);
+        lua_call(L,0,1);
+    } else {
+        lua_getglobal(L,"_ui_event");
+        lua_pushlstring(L,v->source,v->length);
+        for (int i=0;i<5;i++) {
+            int64_t n;
+            memcpy(&n,(const char*)v->events+i*8,8);
+            lua_pushinteger(L,n);
+        }
+        lua_call(L,6,1);
+    }
+    if (lua_type(L,-1)!=LUA_TSTRING) return luaL_error(L,"UI callback must return a string");
+    return 1;
+}
+int oreo_ui_run(VM *v,int entry,const char *text,size_t length,
+                const int64_t *event,char *out,size_t size) {
+    lua_State *L=v->state;
+    v->entry=entry; v->left=entry?200000:2000000;
+    v->source=text; v->length=length; v->events=event;
+    lua_sethook(L,count_ops,LUA_MASKCOUNT,100);
+    lua_pushcfunction(L,ui_call);
+    int rc=lua_pcall(L,0,1,0);
+    lua_sethook(L,NULL,0,0);
+    v->source=NULL; v->events=NULL;
+    size_t n=0;
+    if (lua_type(L,-1)==LUA_TSTRING) {
+        const char *s=lua_tolstring(L,-1,&n);
+        if (n<size) { memcpy(out,s,n); out[n]=0; }
+        else rc=LUA_ERRMEM;
+    }
+    lua_settop(L,0);
+    return rc ? -1 : (int)n;
+}

@@ -2,6 +2,7 @@
 //! boundary. Save files carry deterministic inputs, never native pointers.
 //! Restore plays the Lua callbacks against recorded replies, with NO SimHost.
 //! No order, mutation, notification or random draw can run twice.
+mod ui;
 use crate::{
     Export, Fault, ModuleState, SimHost,
     host::{self, Ctx, Guest, Stop},
@@ -11,6 +12,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::ffi::{c_int, c_void};
 use std::ptr::NonNull;
 use std::sync::Arc;
+pub use ui::PresentationLua;
 
 type Dispatch = unsafe extern "C" fn(*mut c_void, c_int, *const i64, *mut u8, *mut u64) -> i64;
 unsafe extern "C" {

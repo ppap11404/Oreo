@@ -2,6 +2,8 @@
 //! Lua source bundle. No file I/O, clock, UI or directory lookup during play.
 //! Replays and saves use exactly those bytes, even if the mod changes.
 mod manifest;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod presentation;
 use manifest::Manifest;
 use serde_json::Value;
 use std::{collections::BTreeMap, fmt::Write as _, fs, io::Read as _, path::Path};
@@ -18,6 +20,8 @@ const FRAMEWORK: &str = concat!(
     include_str!("timers.lua"),
     "\n",
     include_str!("attributes.lua"),
+    "\n",
+    include_str!("commands.lua"),
     "\n",
 );
 

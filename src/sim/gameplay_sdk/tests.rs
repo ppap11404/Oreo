@@ -82,3 +82,55 @@ fn gameplay_sdk_reject_bad_packages() {
         assert!(read_text(tmp.path(), name, 100).is_err());
     }
 }
+
+#[test]
+fn gameplay_sdk_presentation_isolated_click_and_intent() {
+    use super::presentation::{Hud, Intent, packet};
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let path = plugin(root, "ui", "test.ui", "");
+    fs::write(
+        path.join("hud.lua"),
+        r#"
+assert(not vera and not io and not os and not load and not debug)
+UI.create{id="label",text="Ready",x=0,y=0,w=120,h=24}
+UI.create{id="button",kind="button",text="ARM",x=0,y=26,w=120,h=24,click=function(e)
+    UI.set("label","text","unit "..e.selection)
+    return UI.send("flare",e.index)
+end}
+"#,
+    )
+    .unwrap();
+    let p = Project::read(root).unwrap();
+    let mut hud = Hud::load(&p.plugins[0], 1).unwrap();
+    assert_eq!(hud.widgets[0].text, "Ready");
+    let action = hud.interact("button", [4, 2, 77, 9, 91]).unwrap().unwrap();
+    assert_eq!(
+        action,
+        Intent {
+            command: "flare".into(),
+            arg: 4
+        }
+    );
+    assert_eq!(hud.widgets[0].text, "unit 77");
+    assert_eq!(packet(1, "flare", 77, 1, 112233, 4).unwrap().len(), 31);
+    assert_eq!(packet(1, "", 0, 1, 0, 0), None);
+    assert_eq!(packet(1, "hack", 0, 255, 0, 0), None);
+}
+
+#[test]
+fn gameplay_sdk_bound_ui_errors_and_rejects_invalid_data() {
+    use super::presentation::Hud;
+    let tmp = tempfile::tempdir().unwrap();
+    let path = plugin(tmp.path(), "broken", "test.ui", "");
+    for source in [
+        "while true do end",
+        "UI.create{id='x',w=-1,h=2}",
+        "UI.create{id='x',bind='io.bad',w=32,h=16}",
+        "UI.create{id='x',w=40,h=12,color='invalid'}",
+    ] {
+        fs::write(path.join("hud.lua"), source).unwrap();
+        let p = Project::read(tmp.path()).unwrap();
+        assert!(Hud::load(&p.plugins[0], 1).is_err());
+    }
+}

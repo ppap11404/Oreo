@@ -2249,6 +2249,10 @@ impl App {
                 if !state.match_state.paused()
                     && !crate::app::input::campaign_input::is_locked(&state.match_state) =>
             {
+                #[cfg(not(target_arch = "wasm32"))]
+                if crate::app::ui_modules::gameplay_wheel(state, lines) {
+                    return;
+                }
                 if crate::app::presentation::super_timers::wheel(
                     &state.platform,
                     &state.renderer,

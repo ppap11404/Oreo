@@ -577,6 +577,7 @@ impl TacticalCaptureSession {
             let right = scheduled.gesture.is_right_button();
             let mut minimap = None;
             let mut held_cursor = None;
+            let mut hud_press = false;
             let (
                 left_press_captured,
                 right_press_captured,
@@ -791,6 +792,7 @@ impl TacticalCaptureSession {
                 // button owner; only tactical capture depends on its route.
                 let physical_press_observed =
                     mouse.left_held() == !right && mouse.right_held() == right;
+                hud_press = crate::app::ui_modules::gameplay_holds(&state.match_state, right);
                 let press_captured = !locked_thumb
                     && physical_press_observed
                     && if matches!(
@@ -819,6 +821,7 @@ impl TacticalCaptureSession {
                         // A plain click lands on the battlefield, or on a
                         // button the side's layout added.
                         mouse.captured
+                            || hud_press
                             || routed.is_some_and(|node| {
                                 crate::app::input::chrome_input::is_layout_button(
                                     &state.match_state.match_presentation,
@@ -935,7 +938,9 @@ impl TacticalCaptureSession {
                     state.match_state.input.cursor_y,
                 ] == neutral.map(|value| value as f32);
             ensure!(
-                band_box_before_release == matches!(scheduled.gesture, MapGesture::Drag { .. }),
+                band_box_before_release
+                    == (!hud_press && matches!(scheduled.gesture, MapGesture::Drag { .. }))
+                    && !crate::app::ui_modules::gameplay_holds(&state.match_state, right),
                 "gesture did not produce its requested click/band-drag input state"
             );
             ensure!(

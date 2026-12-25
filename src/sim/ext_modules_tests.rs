@@ -2072,3 +2072,107 @@ end
     }
     assert_eq!(ext_hash(&live), ext_hash(&resumed));
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+fn sdk_send(scene: &mut HeadlessScenario, player: crate::sim::intern::InternedId, bytes: &[u8]) {
+    use crate::sim::command::CommandEnvelope;
+    let sim = &mut scene.runtime.simulation;
+    let record = encode_module_message_record(&sim.session, &sim.houses, player, 0, bytes).unwrap();
+    sim.queue_command(CommandEnvelope::synchronized(record, sim.session.tick()));
+    for _ in 0..4 {
+        scene.tick();
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn gameplay_sdk_commands_validate_sender_range_cooldown_and_replay() {
+    use crate::sim::gameplay_sdk::presentation::packet;
+    let Some(mut scene) = gameplay_sdk_scenario(&[
+        (
+            "Plugins/Radio/plugin.toml",
+            r#"
+[plugin]
+id="radio"
+api="1.0"
+version="1.0.0"
+[runtime]
+simulation="rules.lua"
+"#,
+        ),
+        (
+            "Plugins/Radio/rules.lua",
+            r#"
+local count=0
+local blocked=0
+local function run(e)
+    assert(vera.get(e.actor,"Owner")==e.sender)
+    count=count+1
+    View.set("count",count)
+end
+Events.on("OnCommandRejected",function(e)
+    blocked=blocked+1
+    View.set("blocked",blocked)
+end)
+Commands.register("cast",{actor=true,target="cell",range=3,cooldown=30,min=1,max=5},run)
+Commands.register("heal",{actor=true,target="unit",relation="own",range=3},run)
+"#,
+        ),
+    ]) else {
+        return;
+    };
+    scene.tick();
+    let player = scene.sim().session().current_house().unwrap();
+    let (actor, target, other) = {
+        let mut owned = None;
+        let mut enemy = None;
+        for (id, unit) in scene.sim().entities().iter_sorted() {
+            if unit.lifecycle.in_limbo() || unit.health.current() <= 0 {
+                continue;
+            }
+            if unit.owner() == player {
+                owned = Some((
+                    id as i64,
+                    super::cell_ref(unit.position.rx(), unit.position.ry()),
+                ));
+            } else {
+                enemy = Some(id as i64);
+            }
+        }
+        let (unit, cell) = owned.expect("player unit");
+        (unit, cell, enemy.expect("other unit"))
+    };
+    let value =
+        |s: &HeadlessScenario, k: &str| s.sim().ext_modules().gameplay_view().unwrap().get(0, k);
+    let cast = |actor, cell, arg| packet(1, "cast", actor, 1, cell, arg).unwrap();
+    for msg in [&b"bad"[..], &b"OG\x01"[..], &[255u8; 96][..]] {
+        sdk_send(&mut scene, player, msg);
+    }
+    for packet in [
+        cast(other, target, 2),
+        cast(actor, target, 42),
+        cast(actor, super::cell_ref(60000, 60000), 1),
+        cast(actor, i64::MAX, 1),
+        cast(-1, target, 2),
+        packet(1, "heal", actor, 2, other, 0).unwrap(),
+    ] {
+        sdk_send(&mut scene, player, &packet);
+    }
+    assert_eq!(value(&scene, "radio:count"), None);
+    assert_eq!(value(&scene, "radio:blocked"), Some(6));
+    sdk_send(&mut scene, player, &cast(actor, target, 2));
+    assert_eq!(value(&scene, "radio:count"), Some(1));
+    let mut restored = saved_and_loaded(&scene);
+    for run in [&mut scene, &mut restored] {
+        sdk_send(run, player, &cast(actor, target, 2));
+        assert_eq!(value(run, "radio:blocked"), Some(7));
+        sdk_send(run, player, &packet(1, "heal", actor, 2, actor, 0).unwrap());
+        assert_eq!(value(run, "radio:count"), Some(2));
+        for _ in 0..30 {
+            run.tick();
+        }
+        sdk_send(run, player, &cast(actor, target, 1));
+        assert_eq!(value(run, "radio:count"), Some(3));
+    }
+    assert_eq!(ext_hash(&scene), ext_hash(&restored));
+}

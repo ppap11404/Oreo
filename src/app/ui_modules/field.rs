@@ -114,6 +114,33 @@ pub(crate) fn build(ui: &UiModules, view: &FieldView<'_>, font: &BitFont) -> Fie
     if !attached.is_empty() {
         attached_instances(ui, view, font, &attached, &mut out);
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(hud) = &ui.gameplay {
+        let zoom = zoom_of(view);
+        for (id, text, color, dx, dy) in &hud.world {
+            let Some(((x, y), _)) = object_anchor(view, *id) else {
+                continue;
+            };
+            let ink = [
+                color[0] as f32 / 255.0,
+                color[1] as f32 / 255.0,
+                color[2] as f32 / 255.0,
+            ];
+            let x = x + (*dx as f32 - font.text_width(text) as f32 * 0.5) / zoom;
+            let y = y + *dy as f32 / zoom;
+            out.text.extend(font.build_text(
+                text,
+                x + 1.0 / zoom,
+                y + 1.0 / zoom,
+                1.0 / zoom,
+                0.0,
+                [0.0; 3],
+                [0.0; 2],
+            ));
+            out.text
+                .extend(font.build_text(text, x, y, 1.0 / zoom, 0.0, ink, [0.0; 2]));
+        }
+    }
     if !ui.status.has_templates() {
         return out;
     }
