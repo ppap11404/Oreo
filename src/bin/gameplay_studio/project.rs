@@ -416,8 +416,31 @@ impl Workspace {
         }
         Ok(names)
     }
+    fn validation_dir(&self, preferred: &Path) -> Result<tempfile::TempDir> {
+        // Some client installs can write only inside the client directory.
+        // Use the same checked location as exports, outside the mod tree.
+        match tempfile::tempdir_in(preferred) {
+            Ok(dir) => Ok(dir),
+            Err(system_error) => {
+                let out = self.output()?;
+                ensure!(
+                    fs::canonicalize(&out)? != self.root,
+                    "校验目录不能与模组目录重合"
+                );
+                tempfile::Builder::new()
+                    .prefix(".oreo-check-")
+                    .tempdir_in(&out)
+                    .with_context(|| {
+                        format!(
+                            "系统临时目录不可用（{system_error}），也无法在 {} 创建校验目录",
+                            pretty(&out)
+                        )
+                    })
+            }
+        }
+    }
     fn staged_check(&self, doc: &Document) -> Result<String> {
-        let staging = tempfile::tempdir()?;
+        let staging = self.validation_dir(&std::env::temp_dir())?;
         for (p, v) in &doc.files {
             put_file(staging.path(), p, v)?;
         }
@@ -698,6 +721,47 @@ mod tests {
             path,
             &serde_json::to_vec(&json!({"revision":rev,"edits":edits})).unwrap(),
         )
+    }
+
+    #[test]
+    fn gameplay_studio_stages_locally_when_system_temp_is_unavailable() {
+        let base = tempfile::tempdir().unwrap();
+        let root = base.path().join("Mods/Main");
+        create_project(&root).unwrap();
+        let w = Workspace::open(&root, None, false).unwrap();
+        let out = base.path().join("StudioOutput");
+        let revision = Document::read(&root).unwrap().revision;
+
+        // Healthy system temp keeps checks read-only even in a shared project.
+        let normal = w.validation_dir(base.path()).unwrap();
+        assert_eq!(normal.path().parent(), Some(base.path()));
+        drop(normal);
+        assert!(!out.exists());
+
+        // Use a regular file to make the preferred path unusable on every OS.
+        let blocked = base.path().join("blocked");
+        fs::write(&blocked, b"untouched").unwrap();
+        let local = w.validation_dir(&blocked).unwrap();
+        let canonical = fs::canonicalize(&out).unwrap();
+        assert_eq!(local.path().parent(), Some(canonical.as_path()));
+        assert!(!local.path().starts_with(&w.root));
+        put_file(local.path(), Path::new("scratch.ini"), b"draft").unwrap();
+        let other = w.validation_dir(&blocked).unwrap();
+        assert_ne!(local.path(), other.path());
+        drop((local, other));
+        assert_eq!(fs::read_dir(&out).unwrap().count(), 0);
+        assert_eq!(Document::read(&root).unwrap().revision, revision);
+
+        fs::remove_dir(&out).unwrap();
+        fs::write(&out, b"reserved").unwrap();
+        assert!(w.validation_dir(&blocked).is_err());
+        assert_eq!(fs::read(&out).unwrap(), b"reserved");
+        assert_eq!(fs::read(&blocked).unwrap(), b"untouched");
+
+        let standalone = base.path().join("Standalone/StudioOutput");
+        create_project(&standalone).unwrap();
+        let w = Workspace::open(&standalone, None, false).unwrap();
+        assert!(w.validation_dir(&blocked).is_err());
     }
 
     #[test]
