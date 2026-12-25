@@ -12,6 +12,11 @@ import tempfile
 import time
 from itertools import zip_longest
 
+if __package__:
+    from . import hud_probe
+else:
+    import hud_probe
+
 FIELDS = ("started", "disabled", "calls", "rng", "ops", "budget", "globals", "pages")
 
 
@@ -137,6 +142,8 @@ def prepare(w, i, ports, args):
                 f.write('\nUI.set("counter", "text", "GUEST {value}")\n')
             view = lab / "ui.json"
             view.write_text(view.read_text(encoding="utf8").replace('"x":14', '"x":48'), encoding="utf8")
+        if args.hud_clicks:
+            hud_probe.install(lab, i)
     elif args.mismatch and i:
         with (mod / "rules.lua").open("ab") as f:
             f.write(b"\n-- deliberately different source\n")
@@ -212,6 +219,9 @@ RULE_MISMATCH = ("different rules files", "游戏规则文件不同")
 
 
 def duel(args):
+    if args.hud_clicks:
+        import ctypes
+        ctypes.windll.user32.SetProcessDPIAware()
     if not args.exe.is_file() or not args.data.is_dir() or not args.map.is_file():
         raise ValueError("check --exe, --data and --map")
     if args.frames < 60 or args.timeout < 1:
@@ -240,7 +250,14 @@ def duel(args):
                     cwd=w, env=env, stdout=f, stderr=subprocess.STDOUT,
                     creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0)))
         deadline = time.monotonic()+args.timeout
+        waiting_for_hud = args.hud_clicks
         while any(p.poll() is None for p in procs):
+            if waiting_for_hud:
+                logs = [w / "logs" / "ra2.log" for w in dirs]
+                if all(log.exists() and "SDK_NETWORK_TIMELINES_OK" in log.read_text(
+                        encoding="utf8", errors="replace") for log in logs):
+                    hud_probe.send(procs)
+                    waiting_for_hud = False
             if args.mismatch:
                 for w, proc in zip(dirs, procs):
                     path = w / "spawn_result.json"
@@ -280,6 +297,11 @@ def duel(args):
         }
         if summary["status"] == "equal" and not all(summary["sdk"]["timelines_completed"]):
             summary["status"] = "incomplete"
+        if args.hud_clicks:
+            summary["inputs"] = hud_probe.summarize(
+                (w / "logs" / "ra2.log").read_text(encoding="utf8", errors="replace") for w in dirs)
+            if summary["status"] == "equal" and not summary["inputs"]["ok"]:
+                summary["status"] = "input-failure"
     summary["results"] = results
     summary["seed"] = args.seed
     if summary["status"] == "equal" and (
@@ -310,7 +332,12 @@ def main():
     run.add_argument("--mismatch", action="store_true")
     run.add_argument("--gameplay", action="store_true", help="Run the SDK network lab alongside rules.lua")
     run.add_argument("--ui-difference", action="store_true", help="Give the guest a different local HUD")
+    run.add_argument("--hud-clicks", action="store_true", help="Windows: click both test HUDs and check all six commands")
     args = cli.parse_args()
+    if args.cmd == "stress" and args.hud_clicks:
+        if sys.platform != "win32" or args.mismatch or args.frames < 360:
+            cli.error("--hud-clicks requires Windows, at least 360 frames and no --mismatch")
+        args.gameplay = args.ui_difference = True
     if args.cmd == "stress" and args.ui_difference and (not args.gameplay or args.mismatch):
         cli.error("--ui-difference requires --gameplay without --mismatch")
     try:
