@@ -93,8 +93,7 @@ pub fn validate_directory(root: &Path) -> Result<String, String> {
     let mut keys = BTreeSet::new();
     let mut count = 0;
     for (i, p) in project.plugins.iter().enumerate() {
-        let hud =
-            presentation::Hud::load(p, (i + 1) as u8).map_err(|e| format!("{}: {e}", p.id))?;
+        let hud = presentation::Hud::load(p).map_err(|e| format!("{}: {e}", p.id))?;
         count += hud.widgets.len();
         for w in &hud.widgets {
             if !w.hotkey.is_empty() && !keys.insert(w.hotkey.to_ascii_uppercase()) {

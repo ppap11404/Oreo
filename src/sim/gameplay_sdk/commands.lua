@@ -99,7 +99,9 @@ extensions[#extensions+1]={install=function(p,env)
         assert(integer(spec.cooldown,0,1000000),"invalid cooldown")
         assert(spec.relation=="any" or spec.relation=="friendly" or relation_id[spec.relation],"invalid relation")
         p.commands[name]=spec
-        publish(-1,p.id..":cmd."..name,spec.kind+(spec.actor and 4 or 0))
+        -- Bind schema and slot together. The local HUD may have been reloaded
+        -- from a different directory order while this VM kept its old slots.
+        publish(-1,p.id..":cmd."..name,(p.index<<8) | spec.kind | (spec.actor and 4 or 0))
         publish(-1,p.id..":duration."..name,spec.cooldown)
     end
 end}

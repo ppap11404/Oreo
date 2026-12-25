@@ -3,7 +3,7 @@
 pub(crate) mod developer;
 #[cfg(all(test, tests_app))]
 mod tests;
-use super::{AppState, ClientView};
+use super::ClientView;
 use crate::app::presentation::layout_parts::HudShape as Shape;
 use crate::sim::gameplay_sdk::{
     Project,
@@ -68,9 +68,26 @@ struct Hit {
     value: i64,
     disabled: bool,
 }
+// A plugin's local HUD index need not equal its synchronized VM slot.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Route {
+    slot: u8,
+    schema: u8,
+}
+fn routes<'a>(
+    id: &str,
+    fields: impl Iterator<Item = (&'a str, i64)>,
+) -> impl Iterator<Item = (&'a str, Route)> {
+    fields.filter_map(move |(key, value)| {
+        let name = key.strip_prefix(id)?.strip_prefix(":cmd.")?;
+        let [schema, slot] = u16::try_from(value).ok()?.to_le_bytes();
+        (slot != 0 && matches!(schema, 0..=2 | 4..=6)).then_some((name, Route { slot, schema }))
+    })
+}
 #[derive(Clone)]
 struct Targeting {
     hud: usize,
+    route: Route,
     action: Intent,
     actor: i64,
     kind: u8,
@@ -98,7 +115,7 @@ pub(super) struct Gameplay {
     ms: u64,
     dirty: bool,
     pub(super) pressed: u8,
-    schema: BTreeMap<(usize, String), u8>,
+    routes: BTreeMap<(usize, String), Route>,
     stamp: Option<(u32, u64, Rect, i64, i64, [i32; 2])>,
 }
 impl Gameplay {
@@ -110,8 +127,8 @@ impl Gameplay {
             ..Self::default()
         };
         let mut total = 0;
-        for (i, p) in project.plugins.iter().enumerate() {
-            let hud = Hud::load(p, (i + 1) as u8).map_err(|e| format!("{} UI: {e}", p.id))?;
+        for p in &project.plugins {
+            let hud = Hud::load(p).map_err(|e| format!("{} UI: {e}", p.id))?;
             total += hud.widgets.len();
             if total > 512 {
                 return Err("project exceeds 512 controls".into());
@@ -169,12 +186,16 @@ impl Gameplay {
         true
     }
     fn queue(&mut self, armed: &Targeting, target: i64) {
+        if self.routes.get(&(armed.hud, armed.action.command.clone())) != Some(&armed.route) {
+            self.feedback("指令已更改，请重新选择");
+            return;
+        }
         if self.packets.len() >= 8 {
             self.feedback("指令队列已满，请稍后重试");
             return;
         }
         if let Some(bytes) = packet(
-            self.huds[armed.hud].slot,
+            armed.route.slot,
             &armed.action.command,
             armed.actor,
             armed.kind,
@@ -230,10 +251,11 @@ impl Gameplay {
             None
         };
         let Some(action) = intent else { return };
-        let Some(&schema) = self.schema.get(&(h.hud, action.command.clone())) else {
+        let Some(&route) = self.routes.get(&(h.hud, action.command.clone())) else {
             self.feedback(format!("未注册的指令  {}", action.command));
             return;
         };
+        let schema = route.schema;
         let actor = if schema & 4 != 0 { self.selected } else { 0 };
         if schema & 4 != 0 && actor == 0 {
             self.feedback("请先选中一个己方单位");
@@ -241,6 +263,7 @@ impl Gameplay {
         }
         let pending = Targeting {
             hud: h.hud,
+            route,
             action,
             actor,
             kind: schema & 3,
@@ -469,6 +492,7 @@ impl Gameplay {
         let Some(values) = sim.ext_modules().gameplay_view() else {
             self.shapes.clear();
             self.hits.clear();
+            self.routes.clear();
             self.world.clear();
             self.armed = None;
             self.dev.draw(
@@ -504,13 +528,11 @@ impl Gameplay {
         let mut world = Vec::new();
         let mut tooltip = None;
         self.hits.clear();
-        self.schema.clear();
+        self.routes.clear();
         for (i, hud) in self.huds.iter().enumerate() {
             let id = &hud.id;
-            for (k, v) in values.fields(-1) {
-                if let Some(name) = k.strip_prefix(id).and_then(|k| k.strip_prefix(":cmd.")) {
-                    self.schema.insert((i, name.to_owned()), v as u8);
-                }
+            for (name, route) in routes(id, values.fields(-1)) {
+                self.routes.insert((i, name.to_owned()), route);
             }
             for (j, w) in hud.widgets.iter().enumerate() {
                 if w.hidden || !w.show_if.is_empty() && read.read(id, &w.show_if, 0) == 0 {
@@ -522,7 +544,7 @@ impl Gameplay {
                 let mut max = read.read(id, &w.maximum, w.max);
                 let mut disabled =
                     w.disabled || !w.enable_if.is_empty() && read.read(id, &w.enable_if, 0) == 0;
-                let schema = self.schema.get(&(i, w.command.clone())).copied();
+                let schema = self.routes.get(&(i, w.command.clone())).map(|r| r.schema);
                 if !w.command.is_empty() {
                     let actor = schema.is_some_and(|s| s & 4 != 0);
                     let scope = if actor { self.selected } else { self.viewer };
@@ -722,21 +744,4 @@ impl Gameplay {
             self.revision = self.revision.wrapping_add(1);
         }
     }
-}
-
-pub(super) fn picked(state: &AppState) -> Option<u64> {
-    let ms = &state.match_state;
-    let runtime = ms.sim_runtime.home_runtime()?;
-    let (x, y) = crate::app::match_runtime::sim_tick::screen_point_to_world(
-        &ms.input,
-        ms.input.cursor_x,
-        ms.input.cursor_y,
-    );
-    crate::app::input::commands::visible_object_under_point(
-        &state.config,
-        ms,
-        Some(&runtime.resources.rules),
-        x,
-        y,
-    )
 }

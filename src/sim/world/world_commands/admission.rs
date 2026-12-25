@@ -545,6 +545,70 @@ pub(super) fn network_command_actor_foreign(
     }
 }
 
+impl Simulation {
+    /// Hero control uses the receiver's full subject mapping, including raw
+    /// missions and planning records that have no module order equivalent.
+    pub(crate) fn gameplay_accepts_actor(
+        &self,
+        owner: InternedId,
+        cmd: &Command,
+        rules: &RuleSet,
+    ) -> bool {
+        gameplay_accepts_actor(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            &self.substrate.entities,
+            &self.bombs,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
+            self.ext_modules().gameplay_controller(&self.houses, owner),
+            cmd,
+            rules,
+        )
+    }
+}
+
+fn gameplay_accepts_actor(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    entities: &EntityStore,
+    bombs: &crate::sim::bomb::BombList,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    controlled: Option<i64>,
+    cmd: &Command,
+    rules: &RuleSet,
+) -> bool {
+    let Some(actor) = controlled else {
+        return true;
+    };
+    // Zero is the respawn interval. House and UI commands stay live.
+    let allowed = |id: u64| actor > 0 && id == actor as u64;
+    match resolve_command_subject(
+        playfield_bounds,
+        playfield_size_height,
+        entities,
+        bombs,
+        houses,
+        terrain,
+        overlays,
+        cmd,
+        rules,
+    ) {
+        CommandSubject::Actor(id, _)
+        | CommandSubject::Bunker(id)
+        | CommandSubject::Trench(id, _) => allowed(id),
+        CommandSubject::Actors(ids, _) => ids.iter().copied().all(allowed),
+        CommandSubject::Refused => false,
+        CommandSubject::Local
+        | CommandSubject::Primary(_)
+        | CommandSubject::House(..)
+        | CommandSubject::TargetHouse(_) => true,
+    }
+}
+
 fn resolve_command_subject<'a>(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,

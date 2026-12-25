@@ -54,7 +54,7 @@ required-features = ["telemetry-dashboard"]
 # Test groups: the module path prefixes each one owns; the longest prefix
 # decides. `python -m tools.group_tests check` holds the test modules to it.
 [package.metadata.test-groups]
-app = ["app"]
+app = ["app", "gameplay_studio_project"]
 app-frontend = ["app::frontend"]
 app-input-a-c = ["app::input::a", "app::input::b", "app::input::c"]
 app-input-d-z = ["app::input"]

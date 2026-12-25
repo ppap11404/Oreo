@@ -110,7 +110,13 @@ pub(crate) fn in_game_key_edge(
     }
     #[cfg(not(target_arch = "wasm32"))]
     if crate::app::ui_modules::gameplay_key(
-        state,
+        &mut state.match_state,
+        crate::app::ui_modules::InspectorControls {
+            assets: state.process_assets.manager(),
+            frame_step: &mut state.diag.frame_step,
+            pacer: &mut state.platform.frame_pacer,
+            paused_event: false,
+        },
         edge.physical,
         edge.state.is_pressed(),
         edge.repeat,

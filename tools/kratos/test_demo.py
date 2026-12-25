@@ -5,7 +5,10 @@ import sys
 import tempfile
 import unittest
 
-from demo import HERE, merge_demo
+if __package__:
+    from .demo import HERE, merge_demo
+else:
+    from demo import HERE, merge_demo
 
 EXAMPLE = (HERE / "example.ini").read_bytes()
 BASE = b"; \x94\xe1\xdb\r\n[General] ; defaults\r\nKey=1\r\n[htnk]\r\nStrength=400"

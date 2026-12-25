@@ -70,7 +70,7 @@ pub(crate) mod field;
 #[cfg(not(target_arch = "wasm32"))]
 mod gameplay;
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use gameplay::developer::{key as gameplay_key, paused_key as gameplay_paused_key};
+pub(crate) use gameplay::developer::InspectorControls;
 pub(crate) mod host;
 pub(crate) mod local;
 pub(crate) mod paint;
@@ -1172,7 +1172,7 @@ pub(crate) fn pointer_button(
         .is_some_and(|ui| ui.gameplay.is_some())
     {
         let target = if pressed && index == 0 && cell.is_some() {
-            gameplay::picked(state)
+            gameplay_target(&state.match_state, &state.config)
         } else {
             None
         };
@@ -1261,9 +1261,60 @@ pub(crate) fn key_unused(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn gameplay_wheel(state: &mut AppState, lines: f32) -> bool {
+fn gameplay_target(ms: &MatchState, config: &crate::app::config::Config) -> Option<u64> {
+    let runtime = ms.sim_runtime.home_runtime()?;
+    let (x, y) = crate::app::match_runtime::sim_tick::screen_point_to_world(
+        &ms.input,
+        ms.input.cursor_x,
+        ms.input.cursor_y,
+    );
+    crate::app::input::commands::visible_object_under_point(
+        config,
+        ms,
+        Some(&runtime.resources.rules),
+        x,
+        y,
+    )
+}
+
+/// Only the UI boundary borrows the match. The inspector gets the active
+/// HUD, the offline simulation host and the two pause states.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn gameplay_key(
+    s: &mut MatchState,
+    controls: InspectorControls<'_>,
+    code: winit::keyboard::KeyCode,
+    pressed: bool,
+    repeat: bool,
+) -> bool {
+    if !gameplay::developer::handles(code)
+        || s.live_network.is_some()
+        || s.match_diagnostics.is_replay_playback()
+        || s.match_presentation.in_game_menu.is_open()
+        || (controls.paused_event && s.local_modal_paused())
+        || !s
+            .sim_runtime
+            .runtime()
+            .is_some_and(|r| !r.simulation.session().execution_topology().is_lockstep())
+    {
+        return false;
+    }
+    let paused = s.paused();
+    let Some(hud) = s.ui_modules.as_mut().and_then(|ui| ui.gameplay.as_mut()) else {
+        return false;
+    };
+    let session = gameplay::developer::Session {
+        hud,
+        host: &mut s.sim_runtime,
+        debug_pause: &mut s.debug_pause,
+        paused,
+    };
+    gameplay::developer::key(session, controls, code, pressed, repeat)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn gameplay_wheel(state: &mut MatchState, lines: f32) -> bool {
     state
-        .match_state
         .ui_modules
         .as_mut()
         .and_then(|ui| ui.gameplay.as_mut())

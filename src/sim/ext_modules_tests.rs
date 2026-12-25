@@ -1832,6 +1832,7 @@ bonus=9
             "Plugins/Lib/logic.lua",
             r#"
 private=1
+Commands.register("ping",{},function() View.set("received",1) end)
 Plugin.provide("add",function(a)
     a.sum=a.n+Plugin.settings.bonus
     return a
@@ -1857,6 +1858,7 @@ simulation="logic.lua"
             "Plugins/Game/logic.lua",
             r#"
 private=2
+Commands.register("ping",{},function() View.set("received",2) end)
 local lib=Plugin.require("lib")
 local count=0
 function on_start()
@@ -1902,6 +1904,21 @@ end
     }
     let lines = resumed.runtime.simulation.ext_modules_mut().take_log();
     assert!(lines.iter().any(|x| x == "[game] restored"), "{lines:?}");
+    for scene in [&mut live, &mut resumed] {
+        let view = scene.sim().ext_modules().gameplay_view().unwrap();
+        assert_eq!(view.get(-1, "lib:cmd.ping"), Some(1 << 8));
+        let route = view.get(-1, "game:cmd.ping").unwrap();
+        assert_eq!(route, 2 << 8);
+        let msg =
+            crate::sim::gameplay_sdk::presentation::packet((route >> 8) as u8, "ping", 0, 0, 0, 0)
+                .unwrap();
+        let owner = scene.sim().session().current_house().unwrap();
+        sdk_send(scene, owner, &msg);
+        let view = scene.sim().ext_modules().gameplay_view().unwrap();
+        assert_eq!(view.get(0, "game:received"), Some(2));
+        assert_eq!(view.get(0, "lib:received"), None);
+    }
+    assert_eq!(ext_hash(&live), ext_hash(&resumed));
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -2369,8 +2386,41 @@ Commands.register("win",{},function(e) Mode.award(e.sender,2) end)
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
+fn gameplay_sdk_area_timer_starts_at_sample_frame() {
+    let Some(mut scene) = sdk_mode_scene(
+        "{}",
+        r#"
+function on_frame(t)
+    if t~=3 then return end
+    local owner=vera.humans()[1]
+    local targets=vera.find{owner=owner,where={{"Health",">",1}}}
+    local cell=assert(vera.get(assert(targets[1]),"Cell"))
+    Events.on("OnEnterArea",function(e)
+        View.set("entered",e.frame)
+        Timer.after(1,function(_,when) View.set("fired",when) end)
+    end,{area={owner=owner,cell=cell,width=1,height=1},frames=3})
+end
+"#,
+    ) else {
+        return;
+    };
+    for _ in 0..9 {
+        scene.tick();
+        assert_eq!(
+            scene.sim().ext_modules().status(),
+            [(ModuleSource::Mod, None)]
+        );
+    }
+    let view = scene.sim().ext_modules().gameplay_view().unwrap();
+    assert_eq!(view.get(0, "arena:entered"), Some(4));
+    assert_eq!(view.get(0, "arena:fired"), Some(5));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
 fn gameplay_sdk_hero_only_blocks_commands_and_respawns_original_type() {
     use crate::sim::command::Command;
+    use crate::sim::mission::MissionType;
     let Some(mut scene) = sdk_mode_scene(
         r#"{
         "mode":{"id":"survival","victory":"survive","duration":250,"vision":"revealed",
@@ -2406,23 +2456,53 @@ end
         .find(|(i, u)| *i != id && u.owner() == player)
         .unwrap()
         .0;
-    let can = |s: &HeadlessScenario, id| {
-        s.sim().gameplay_accepts_actor(
-            player,
-            &Command::Stop { entity_id: id },
-            &s.runtime.resources.rules,
-        )
+    let allowed = |s: &HeadlessScenario, cmd: &Command| {
+        s.sim()
+            .gameplay_accepts_actor(player, cmd, &s.runtime.resources.rules)
+    };
+    let check = |s: &HeadlessScenario, actor, expected| {
+        assert_eq!(allowed(s, &Command::Stop { entity_id: actor }), expected);
+        for mission in [MissionType::Move, MissionType::Guard, MissionType::Capture] {
+            let cmd = Command::MegaMission {
+                entity_id: actor,
+                mission,
+                target: None,
+                destination: None,
+            };
+            assert_eq!(allowed(s, &cmd), expected);
+        }
+        assert_eq!(
+            allowed(
+                s,
+                &Command::ArchiveObject {
+                    entity_id: actor,
+                    target_id: candidate,
+                }
+            ),
+            expected
+        );
+        assert!(allowed(s, &Command::Cheer));
     };
     assert!(scene.sim().ext_modules().gameplay_flag("no_production"));
     assert_eq!(value(&scene, owner, "@follow"), Some(id as i64));
-    assert!(can(&scene, id));
-    assert!(!can(&scene, candidate));
+    check(&scene, id, true);
+    check(&scene, candidate, false);
+    assert!(!allowed(
+        &scene,
+        &Command::SetRally {
+            rx: 1,
+            ry: 1,
+            producer_ids: vec![id, candidate],
+        }
+    ));
     let original = scene.sim().entities().get(id).unwrap().type_ref();
     super::decide_tests::hit(&mut scene, id, 50000);
     for _ in 0..5 {
         scene.tick();
     }
     assert_eq!(value(&scene, owner, "@controlled"), Some(0));
+    check(&scene, id, false);
+    check(&scene, candidate, false);
     let mut resumed = saved_and_loaded(&scene);
     resumed.runtime.resources = std::sync::Arc::clone(&scene.runtime.resources);
     assert!(scene.sim().retains_snapshot_continuation());
@@ -2459,7 +2539,9 @@ end
         assert_ne!(id, next);
         assert_eq!(value(s, owner, "@controlled"), Some(next as i64));
         assert_eq!(value(s, owner, "@follow"), Some(next as i64));
-        assert!(can(s, next));
+        check(s, next, true);
+        check(s, candidate, false);
+        check(s, id, false);
         let hero = s.sim().entities().get(next).unwrap();
         assert_eq!(hero.type_ref(), original);
         assert_eq!(hero.owner(), player);

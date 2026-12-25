@@ -2,7 +2,10 @@
 //! Projection is strictly local. Nothing about wall time, selection or
 //! rendering enters the deterministic plugin VM.
 use super::*;
-use crate::app::match_runtime::state::MatchState;
+use crate::app::diagnostics::state::DebugFrameStep;
+use crate::app::match_runtime::frame_pacer::LocalFramePacer;
+use crate::app::match_runtime::sim_host::SimHost;
+use crate::assets::asset_manager::AssetManager;
 use crate::sim::ext_modules::PreparedExtModules;
 use winit::keyboard::KeyCode;
 
@@ -20,21 +23,26 @@ pub(super) struct Inspector {
     pane_len: usize,
 }
 
-fn available(s: &MatchState) -> bool {
-    s.live_network.is_none()
-        && !s.match_diagnostics.is_replay_playback()
-        && s.sim_runtime
-            .runtime()
-            .is_some_and(|r| !r.simulation.session().execution_topology().is_lockstep())
-        && !s.match_presentation.in_game_menu.is_open()
-}
-fn inspector(s: &mut MatchState) -> Option<&mut Gameplay> {
-    s.ui_modules.as_mut()?.gameplay.as_mut()
+pub(in crate::app::ui_modules) struct Session<'a> {
+    pub hud: &'a mut Gameplay,
+    pub host: &'a mut SimHost,
+    pub debug_pause: &'a mut bool,
+    pub paused: bool,
 }
 
-fn reload(state: &mut AppState, logic: bool) -> Result<&'static str, String> {
-    let s = &mut state.match_state;
-    let hud = inspector(s).ok_or("no gameplay project")?;
+pub(crate) struct InspectorControls<'a> {
+    pub assets: Option<&'a AssetManager>,
+    pub frame_step: &'a mut DebugFrameStep,
+    pub pacer: &'a mut LocalFramePacer,
+    pub paused_event: bool,
+}
+
+fn reload(
+    hud: &mut Gameplay,
+    host: &mut SimHost,
+    assets: Option<&AssetManager>,
+    logic: bool,
+) -> Result<&'static str, String> {
     if hud.pressed != 0 || hud.armed.is_some() || !hud.packets.is_empty() {
         return Err("finish input before reloading".into());
     }
@@ -49,22 +57,15 @@ fn reload(state: &mut AppState, logic: bool) -> Result<&'static str, String> {
         return Err("changed plugin order requires restart".into());
     }
     let changed = if logic {
-        let assets = state
-            .process_assets
-            .manager()
-            .ok_or("asset catalogue absent")?;
+        let assets = assets.ok_or("asset catalogue absent")?;
         let bytes = PreparedExtModules::read_mod_file(assets)?.ok_or("no rules found")?;
         // Reclaim any lent tick at a complete frame boundary. The load
         // function swaps atomically or leaves both old VMs untouched.
-        let (r, _) = s
-            .sim_runtime
-            .tick_parts()
-            .ok_or("simulation not installed")?;
+        let (r, _) = host.tick_parts().ok_or("simulation not installed")?;
         r.simulation.reload_gameplay_logic(&bytes)?
     } else {
         false
     };
-    let hud = inspector(s).ok_or("gameplay project was detached")?;
     fresh.dev = std::mem::take(&mut hud.dev);
     fresh.dev.loads = fresh.dev.loads.saturating_add(1);
     fresh.revision = hud.revision.wrapping_add(1);
@@ -78,28 +79,28 @@ fn reload(state: &mut AppState, logic: bool) -> Result<&'static str, String> {
     })
 }
 
-pub(crate) fn paused_key(state: &mut AppState, code: KeyCode, pressed: bool, repeat: bool) -> bool {
-    let s = &mut state.match_state;
-    if !s.debug_pause
-        || s.local_modal_paused()
-        || !inspector(s).is_some_and(|h| h.dev.open && h.dev.owns_pause)
-    {
-        return false;
-    }
-    key(state, code, pressed, repeat)
+pub(in crate::app::ui_modules) fn handles(code: KeyCode) -> bool {
+    use KeyCode::*;
+    matches!(code, F12 | F5 | F6 | F8 | F9 | F10 | PageUp | PageDown)
 }
 
-pub(crate) fn key(state: &mut AppState, code: KeyCode, pressed: bool, repeat: bool) -> bool {
+pub(in crate::app::ui_modules) fn key(
+    session: Session<'_>,
+    controls: InspectorControls<'_>,
+    code: KeyCode,
+    pressed: bool,
+    repeat: bool,
+) -> bool {
     use KeyCode::*;
-    if !matches!(code, F12 | F5 | F6 | F8 | F9 | F10 | PageUp | PageDown) {
+    let Session {
+        hud: h,
+        host,
+        debug_pause,
+        paused,
+    } = session;
+    if controls.paused_event && !(*debug_pause && h.dev.open && h.dev.owns_pause) {
         return false;
     }
-    if !available(&state.match_state) {
-        return false;
-    }
-    let Some(h) = inspector(&mut state.match_state) else {
-        return false;
-    };
     if code != F12 && !h.dev.open {
         return false;
     }
@@ -126,20 +127,20 @@ pub(crate) fn key(state: &mut AppState, code: KeyCode, pressed: bool, repeat: bo
             if h.dev.owns_pause {
                 h.dev.owns_pause = false;
                 resume = true;
-            } else if !state.match_state.paused() {
-                inspector(&mut state.match_state).unwrap().dev.owns_pause = true;
-                state.match_state.debug_pause = true;
+            } else if !paused {
+                h.dev.owns_pause = true;
+                *debug_pause = true;
             }
         }
         F10 => {
-            if h.dev.owns_pause && state.match_state.debug_pause {
-                state.diag.frame_step.request();
-            } else if let Some(h) = inspector(&mut state.match_state) {
+            if h.dev.owns_pause && *debug_pause {
+                controls.frame_step.request();
+            } else {
                 h.dev.notice = Some(("请先按 F8 暂停".into(), true));
             }
         }
         F5 | F6 => {
-            let msg = match reload(state, code == F5) {
+            let msg = match reload(h, host, controls.assets, code == F5) {
                 Ok(msg) => {
                     log::info!(target:"gameplay","SDK {code:?}: {msg}");
                     (msg.into(), false)
@@ -149,17 +150,15 @@ pub(crate) fn key(state: &mut AppState, code: KeyCode, pressed: bool, repeat: bo
                     (format!("未替换  {msg}"), true)
                 }
             };
-            if let Some(h) = inspector(&mut state.match_state) {
-                h.dev.offset = 0;
-                h.dev.notice = Some(msg);
-            }
+            h.dev.offset = 0;
+            h.dev.notice = Some(msg);
         }
         _ => return false,
     }
     if resume {
-        state.match_state.debug_pause = false;
-        state.diag.frame_step.consume();
-        state.platform.frame_pacer.reset_for_immediate_frame();
+        *debug_pause = false;
+        controls.frame_step.consume();
+        controls.pacer.reset_for_immediate_frame();
     }
     true
 }

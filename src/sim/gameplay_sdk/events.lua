@@ -67,6 +67,7 @@ local function subscribe(p,name,fn,opt)
         local kind=name=="OnEnterArea" and "AreaEnter" or "AreaLeave"
         local handle,rc=vera.watch_area(assert(opt.area,"expected area"),function(e)
             if e.name==kind then
+                frame=e.frame
                 e.name=name
                 mark(p,name,e.subject)
                 call(p,fn,e)

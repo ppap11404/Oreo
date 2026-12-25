@@ -691,6 +691,23 @@ impl ExtModules {
             .find_map(|s| s.module.gameplay_view())
     }
 
+    /// None permits ordinary control. A zero actor locks orders until respawn.
+    pub(crate) fn gameplay_controller(
+        &self,
+        houses: &crate::sim::houses::Houses,
+        owner: crate::sim::intern::InternedId,
+    ) -> Option<i64> {
+        #[cfg(not(target_arch = "wasm32"))]
+        return self
+            .gameplay_view()?
+            .get(house_ref(houses.index_of(owner)?), "@controlled");
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = (houses, owner);
+            None
+        }
+    }
+
     pub(crate) fn gameplay_flag(&self, key: &str) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
         return self.gameplay_view().and_then(|v| v.get(-2, key)) == Some(1);
@@ -2810,7 +2827,7 @@ impl Simulation {
                 .map_err(|e| format!("the {source:?} module: {e}"))?;
         }
         // The mod's INI triggers, once their modules can answer names.
-        self.session.gameplay_continuation = self.ext_modules.has_gameplay_bundle();
+        self.session.bind_gameplay_modules(&self.ext_modules);
         self.install_ini_triggers(rules, &ini_triggers)
             .map_err(|e| format!("the mod's rulesmd.ini: {e}"))
     }
@@ -2898,9 +2915,7 @@ impl Simulation {
             return;
         };
         let vision = crate::sim::gameplay_sdk::mode::Vision::read(slot.module.bytes());
-        if let Some(fog) = vision.fog {
-            self.session.set_gameplay_fog(fog);
-        }
+        self.session.apply_gameplay_visibility(&vision);
         if vision.reveal {
             let owners: Vec<_> = self
                 .houses
@@ -2912,37 +2927,6 @@ impl Simulation {
                 self.reveal_map_for_owner(owner, rules);
             }
         }
-    }
-
-    pub(crate) fn gameplay_accepts_actor(
-        &self,
-        owner: crate::sim::intern::InternedId,
-        cmd: &crate::sim::command::Command,
-        rules: &RuleSet,
-    ) -> bool {
-        #[cfg(not(target_arch = "wasm32"))]
-        if let Some(v) = self.ext_modules.gameplay_view()
-            && let Some(index) = self.houses.index_of(owner)
-            && let Some(actor) = v.get(house_ref(index), "@controlled")
-            && let Some(request) = orders::command_request(
-                self.playfield_bounds(),
-                self.playfield_size_height(),
-                &self.interner,
-                &self.session,
-                &self.houses,
-                self.map.resolved_terrain.as_ref(),
-                rules,
-                cmd,
-            )
-        {
-            return request
-                .actors
-                .iter()
-                .all(|&id| actor > 0 && id as i64 == actor);
-        }
-        #[cfg(target_arch = "wasm32")]
-        let _ = (owner, cmd, rules);
-        true
     }
 
     pub fn ext_modules(&self) -> &ExtModules {

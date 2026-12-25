@@ -159,11 +159,10 @@ fn parsed(text: &str) -> Result<Output, String> {
 pub struct Hud {
     pub widgets: Vec<Widget>,
     pub id: String,
-    pub slot: u8,
     vm: Option<PresentationLua>,
 }
 impl Hud {
-    pub fn load(p: &Plugin, slot: u8) -> Result<Self, String> {
+    pub fn load(p: &Plugin) -> Result<Self, String> {
         let mut script = String::from(include_str!("presentation.lua"));
         script.push_str("\nUI.settings=");
         lua_value(&p.settings, &mut script);
@@ -186,7 +185,6 @@ impl Hud {
         Ok(Self {
             widgets: output.nodes,
             id: p.id.clone(),
-            slot,
             vm: active.then_some(vm),
         })
     }

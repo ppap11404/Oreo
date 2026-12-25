@@ -72,7 +72,8 @@ layout="ui.json"
         value: 0,
         disabled: false,
     });
-    g.schema.insert((0, "move".into()), 0);
+    g.routes
+        .insert((0, "move".into()), Route { slot: 1, schema: 0 });
     g
 }
 
@@ -99,6 +100,44 @@ fn gameplay_sdk_drag_preserves_local_state_across_callbacks_and_rejects_stale_it
         assert!(g.wheel(1.));
         assert_eq!(g.offsets[&(0, 0)], 0);
     }
+}
+
+#[test]
+fn gameplay_sdk_hud_uses_live_plugin_slot_and_rejects_stale_targets() {
+    let mut g = grid(true, true);
+    // Only belt remains in the local UI. Both live plugins implement move.
+    let fields = [
+        ("belt.extra:cmd.move", 1 << 8),
+        ("belt:cmd.move", 2 << 8),
+        ("belt:cmd.missing", 1),
+        ("belt:cmd.malformed", 0x107),
+    ];
+    g.routes = routes(&g.huds[0].id, fields.into_iter())
+        .map(|(name, route)| ((0, name.to_owned()), route))
+        .collect();
+    assert_eq!(g.routes.len(), 1);
+    assert!(g.pointer(0, true, [63, 20], None, None));
+    assert!(g.pointer(0, false, [15, 20], None, None));
+    assert_eq!(
+        g.take_packets(),
+        [packet(2, "move", 0, 0, 0, (2 << 16) | 1).unwrap()]
+    );
+    let stale = Targeting {
+        hud: 0,
+        route: Route { slot: 1, schema: 1 },
+        action: Intent {
+            command: "move".into(),
+            arg: 0,
+        },
+        actor: 0,
+        kind: 1,
+    };
+    g.queue(&stale, 42);
+    assert!(g.take_packets().is_empty());
+    g.routes.clear();
+    assert!(g.pointer(0, true, [63, 20], None, None));
+    assert!(g.pointer(0, false, [15, 20], None, None));
+    assert!(g.take_packets().is_empty());
 }
 
 #[test]

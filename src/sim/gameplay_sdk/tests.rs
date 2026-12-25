@@ -43,6 +43,19 @@ fn gameplay_sdk_order_identity_and_lua_diagnostics() {
         ["b.hud", "z.stats", "a.game"]
     );
     let bytes = p.bundle(None).unwrap();
+    // Reverse both creation order and folder order. Plugin slots and the
+    // simulation source are assigned by dependency and ID alone.
+    let other = tempfile::tempdir().unwrap();
+    plugin(other.path(), "middle", "b.hud", "");
+    plugin(other.path(), "first", "z.stats", "");
+    plugin(
+        other.path(),
+        "last",
+        "a.game",
+        "[dependencies]\n\"z.stats\"=\"^1.0\"",
+    );
+    let reordered = Project::read(other.path()).unwrap();
+    assert_eq!(reordered.bundle(None).unwrap(), bytes);
     let compile = || Project::read(root).unwrap().bundle(None).unwrap();
     fs::write(a.join("hud.lua"), "return {label='test'}").unwrap();
     fs::write(a.join("logic.lua"), "function on_start() end\r\n").unwrap();
@@ -102,7 +115,7 @@ end}
     )
     .unwrap();
     let p = Project::read(root).unwrap();
-    let mut hud = Hud::load(&p.plugins[0], 1).unwrap();
+    let mut hud = Hud::load(&p.plugins[0]).unwrap();
     assert_eq!(hud.widgets[0].text, "Ready");
     let action = hud.interact("button", [4, 2, 77, 9, 91]).unwrap().unwrap();
     assert_eq!(
@@ -131,7 +144,7 @@ fn gameplay_sdk_bound_ui_errors_and_rejects_invalid_data() {
     ] {
         fs::write(path.join("hud.lua"), source).unwrap();
         let p = Project::read(tmp.path()).unwrap();
-        assert!(Hud::load(&p.plugins[0], 1).is_err());
+        assert!(Hud::load(&p.plugins[0]).is_err());
     }
 }
 
