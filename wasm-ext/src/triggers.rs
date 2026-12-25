@@ -67,6 +67,8 @@ pub const EVENT_PROMOTED: i32 = 1052;
 pub const EVENT_EXPERIENCE_GAINED: i32 = 1053;
 pub const EVENT_CLOAKED: i32 = 1054;
 pub const EVENT_DECLOAKED: i32 = 1055;
+/// Factory progress entered the paid, ready state (once per product).
+pub const EVENT_PRODUCTION_COMPLETE: i32 = 1066;
 
 /// The stock event kinds (appendix 4.1).
 pub const STOCK_EVENTS: std::ops::RangeInclusive<i32> = 0..=61;

@@ -10,7 +10,16 @@ pub const API: &str = "1.0";
 const MAX_PLUGINS: usize = 32;
 const MAX_FILE: usize = 256 * 1024;
 const MAX_PROJECT: usize = 1024 * 1024;
-const FRAMEWORK: &str = include_str!("runtime.lua");
+const FRAMEWORK: &str = concat!(
+    include_str!("runtime.lua"),
+    "\n",
+    include_str!("events.lua"),
+    "\n",
+    include_str!("timers.lua"),
+    "\n",
+    include_str!("attributes.lua"),
+    "\n",
+);
 
 fn key(s: &str) -> bool {
     s.len() <= 48

@@ -1788,27 +1788,36 @@ fn an_install_stop_quotes_the_last_line_vera_init_logged() {
         .expect("vera_init returns");
 }
 
-#[cfg(not(target_arch="wasm32"))]
-fn gameplay_sdk_scenario(files:&[(&str,&str)])->Option<HeadlessScenario>{
-    let (retail,_)=crate::rules::retail_ini_fixture::retail_assets()?;
-    let tmp=tempfile::tempdir().unwrap();
-    let root=tmp.path();
-    std::fs::write(root.join("mod.ini"),"[Mod]\nName=Gameplay SDK\n").unwrap();
-    for (name,src) in files {
-        let path=root.join(name);
+#[cfg(not(target_arch = "wasm32"))]
+fn gameplay_sdk_scenario(files: &[(&str, &str)]) -> Option<HeadlessScenario> {
+    let (retail, _) = crate::rules::retail_ini_fixture::retail_assets()?;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    std::fs::write(root.join("mod.ini"), "[Mod]\nName=Gameplay SDK\n").unwrap();
+    for (name, src) in files {
+        let path = root.join(name);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path,src).unwrap();
+        std::fs::write(&path, src).unwrap();
     }
-    Some(crate::headless_scenario::load_with_mod_folder(
-        &retail,MAP,SEED,session_against_computer(MAP),root,
-    ).expect("gameplay SDK mod loads"))
+    Some(
+        crate::headless_scenario::load_with_mod_folder(
+            &retail,
+            MAP,
+            SEED,
+            session_against_computer(MAP),
+            root,
+        )
+        .expect("gameplay SDK mod loads"),
+    )
 }
 
-#[cfg(not(target_arch="wasm32"))]
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
-fn gameplay_sdk_private_namespaces_coexist_and_restore(){
-    let Some(mut live)=gameplay_sdk_scenario(&[
-        ("Plugins/Lib/plugin.toml",r#"
+fn gameplay_sdk_private_namespaces_coexist_and_restore() {
+    let Some(mut live) = gameplay_sdk_scenario(&[
+        (
+            "Plugins/Lib/plugin.toml",
+            r#"
 [plugin]
 id="lib"
 version="1.2.0"
@@ -1817,8 +1826,11 @@ api="1.0"
 simulation="logic.lua"
 [settings]
 bonus=9
-"#),
-        ("Plugins/Lib/logic.lua",r#"
+"#,
+        ),
+        (
+            "Plugins/Lib/logic.lua",
+            r#"
 private=1
 Plugin.provide("add",function(a)
     a.sum=a.n+Plugin.settings.bonus
@@ -1826,8 +1838,11 @@ Plugin.provide("add",function(a)
 end)
 function on_start() Plugin.log("start") end
 function on_frame() assert(private==1) end
-"#),
-        ("Plugins/Game/plugin.toml",r#"
+"#,
+        ),
+        (
+            "Plugins/Game/plugin.toml",
+            r#"
 [plugin]
 id="game"
 version="1.0.0"
@@ -1836,8 +1851,11 @@ api="1.0"
 lib="1.0"
 [runtime]
 simulation="logic.lua"
-"#),
-        ("Plugins/Game/logic.lua",r#"
+"#,
+        ),
+        (
+            "Plugins/Game/logic.lua",
+            r#"
 private=2
 local lib=Plugin.require("lib")
 local count=0
@@ -1852,18 +1870,205 @@ function on_frame(tick)
     count=count+1
     if count==8 then Plugin.log("restored") end
 end
-"#),
-        ("rules.lua","private=3\nfunction on_frame() assert(private==3) end")
-    ]) else{return};
-    for _ in 0..4 {live.tick();}
-    let lines=live.runtime.simulation.ext_modules_mut().take_log();
-    assert_eq!(live.sim().ext_modules().status(),[(ModuleSource::Mod,None)],"{lines:?}");
-    assert!(lines.windows(2).any(|x|x==["[lib] start","[game] start"]),"{lines:?}");
-    let mut resumed=saved_and_loaded(&live);
-    for _ in 0..6{
-        live.tick();resumed.tick();
-        assert_eq!(ext_hash(&live),ext_hash(&resumed));
+"#,
+        ),
+        (
+            "rules.lua",
+            "private=3\nfunction on_frame() assert(private==3) end",
+        ),
+    ]) else {
+        return;
+    };
+    for _ in 0..4 {
+        live.tick();
     }
-    let lines=resumed.runtime.simulation.ext_modules_mut().take_log();
-    assert!(lines.iter().any(|x|x=="[game] restored"),"{lines:?}");
+    let lines = live.runtime.simulation.ext_modules_mut().take_log();
+    assert_eq!(
+        live.sim().ext_modules().status(),
+        [(ModuleSource::Mod, None)],
+        "{lines:?}"
+    );
+    assert!(
+        lines
+            .windows(2)
+            .any(|x| x == ["[lib] start", "[game] start"]),
+        "{lines:?}"
+    );
+    let mut resumed = saved_and_loaded(&live);
+    for _ in 0..6 {
+        live.tick();
+        resumed.tick();
+        assert_eq!(ext_hash(&live), ext_hash(&resumed));
+    }
+    let lines = resumed.runtime.simulation.ext_modules_mut().take_log();
+    assert!(lines.iter().any(|x| x == "[game] restored"), "{lines:?}");
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn gameplay_sdk_timers_and_attributes_resume_exactly() {
+    let Some(mut live) = gameplay_sdk_scenario(&[
+        (
+            "Plugins/Rules/plugin.toml",
+            r#"
+[plugin]
+id="probe"
+version="1.0.0"
+api="1.0"
+[runtime]
+simulation="rules.lua"
+data="game.json"
+"#,
+        ),
+        (
+            "Plugins/Rules/game.json",
+            r#"{
+            "attributes":{
+                "hp":{"scope":"global","initial":10,"max":100},
+                "mana":{"scope":"global","initial":1,"max":5,"regen":2,"period":3}
+            }
+        }"#,
+        ),
+        (
+            "Plugins/Rules/rules.lua",
+            r#"
+local A=Attributes
+local ticks=0
+function on_start(f)
+    assert(A.get(0,"mana")==1)
+    State.set("a",{value=7})
+    local a=State.snapshot()
+    State.set("a",false)
+    State.restore(a)
+    a.a.value=10
+    assert(State.get("a").value==7)
+    local events=0
+    Events.on("OnAttributeChanged",function(e)
+        events=events+1
+        View.set("events",events)
+    end)
+    assert(A.modify(0,"hp","boots","flat",10)==20)
+    assert(A.modify(0,"hp","aura","percent",5000,4)==30)
+    assert(A.modify(0,"hp","gear","final",-1)==29)
+    assert(A.modify(0,"hp","boots","flat",12)==32)
+    assert(A.inspect(0,"hp").flat==12)
+    local bad=Timer.after(5,function() error("cancel failed") end)
+    assert(Timer.cancel(bad) and not Timer.cancel(bad))
+    Timer.every(2,function(id,now)
+        ticks=ticks+1
+        if ticks==3 then assert(Timer.cancel(id)) end
+    end)
+    Timer.after(7,function() View.set("order",1) end)
+    Timer.after(7,function() View.set("order",2) end)
+    Timer.after(9,function()
+        assert(ticks==3 and A.get(0,"hp")==21 and A.get(0,"mana")==5)
+        Plugin.log("scheduled")
+    end)
+end
+"#,
+        ),
+    ]) else {
+        return;
+    };
+    for _ in 0..3 {
+        live.tick();
+    }
+    let fields =
+        |s: &HeadlessScenario, k: &str| s.sim().ext_modules().gameplay_view().unwrap().get(0, k);
+    assert_eq!(fields(&live, "probe:attr.hp"), Some(32));
+    let mut resumed = saved_and_loaded(&live);
+    assert_eq!(fields(&resumed, "probe:attr.hp"), Some(32));
+    for _ in 0..10 {
+        live.tick();
+        resumed.tick();
+        assert_eq!(ext_hash(&live), ext_hash(&resumed));
+    }
+    assert_eq!(fields(&resumed, "probe:attr.mana"), Some(5));
+    assert_eq!(fields(&resumed, "probe:attr.hp"), Some(21));
+    assert_eq!(fields(&resumed, "probe:order"), Some(2));
+    assert_eq!(fields(&resumed, "probe:events"), Some(7));
+    let lines = resumed.runtime.simulation.ext_modules_mut().take_log();
+    assert!(lines.iter().any(|x| x == "[probe] scheduled"), "{lines:?}");
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn gameplay_sdk_damage_decision_consumes_shield_before_health() {
+    use super::decide_tests::{health, hit};
+    let Some(mut live) = gameplay_sdk_scenario(&[
+        (
+            "Plugins/Shield/plugin.toml",
+            r#"
+[plugin]
+id="shield"
+version="1.0.0"
+api="1.0"
+[runtime]
+simulation="logic.lua"
+"#,
+        ),
+        (
+            "Plugins/Shield/logic.lua",
+            r#"
+local A=Attributes
+A.define("shield",{initial=13,max=13})
+function on_start()
+    local units=vera.find{where={{"Health",">",100}}}
+    local unit=assert(units[1])
+    View.set("unit",unit)
+    Events.on("BeforeDamage",function(e)
+        assert(e.previous==10 and e.native==10)
+        local absorbed=A.get(unit,"shield")
+        if absorbed>e.previous then absorbed=e.previous end
+        A.add(unit,"shield",-absorbed)
+        return e.previous-absorbed
+    end,{target=unit})
+    Events.on("AfterDamage",function(e) View.set("actual",e.value) end,{target=unit})
+end
+"#,
+        ),
+    ]) else {
+        return;
+    };
+    live.tick();
+    assert_eq!(
+        live.sim().ext_modules().status(),
+        [(ModuleSource::Mod, None)]
+    );
+    let victim = live
+        .sim()
+        .ext_modules()
+        .gameplay_view()
+        .unwrap()
+        .get(0, "shield:unit")
+        .unwrap() as u64;
+    let initial = health(&live, victim);
+    hit(&mut live, victim, 10);
+    assert_eq!(health(&live, victim), initial);
+    live.tick();
+    let mut resumed = saved_and_loaded(&live);
+    for scene in [&mut live, &mut resumed] {
+        assert_eq!(
+            scene
+                .sim()
+                .ext_modules()
+                .gameplay_view()
+                .unwrap()
+                .get(victim as i64, "shield:attr.shield"),
+            Some(3)
+        );
+        hit(scene, victim, 10);
+        assert_eq!(health(scene, victim), initial - 7);
+        scene.tick();
+        assert_eq!(
+            scene
+                .sim()
+                .ext_modules()
+                .gameplay_view()
+                .unwrap()
+                .get(0, "shield:actual"),
+            Some(7)
+        );
+    }
+    assert_eq!(ext_hash(&live), ext_hash(&resumed));
 }

@@ -991,6 +991,7 @@ impl Simulation {
                     // UpdateFactoryQueues `10013250`), before the sweep.
                     self.apply_call_follow_ups(rules, effects);
                 }
+                let watched = self.sdk_running_factories();
                 production::step_factories(
                     &mut self.production,
                     &self.session,
@@ -998,6 +999,9 @@ impl Simulation {
                     &self.ext_modules,
                     &mut self.houses,
                 );
+                if !watched.is_empty() {
+                    self.sdk_finished_factories(rules, effects, &watched);
+                }
                 #[cfg(any(test, feature = "test-support"))]
                 trace_house_ai_activation_order(
                     &mut self.house_ai_activation_order_test_trace,

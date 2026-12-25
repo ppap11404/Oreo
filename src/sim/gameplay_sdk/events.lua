@@ -1,0 +1,171 @@
+-- Synchronous scalar decisions use the engine's decision pool.
+-- Ordinary gameplay notifications are delivered after the simulation event.
+local decide, publish, trace, release = _sdk_decide, _sdk_publish, _sdk_trace, _sdk_off
+_sdk_decide, _sdk_publish, _sdk_trace, _sdk_off = nil, nil, nil, nil
+local decisions, deferred, in_decision = {}, {}, false
+local decision_ids={
+    BeforeDamage=1000, BeforeDeath=1003, BeforeProduction=1032, BeforeDefeat=1033,
+    BeforeOrder=1034, OnProjectileUpdate=1036, BeforeFire=1044, BeforeRetaliate=1045,
+    BeforeDeploy=1050, IdleMission=1060, ProductionAllowed=1031
+}
+local engine_ids={
+    OnProductionComplete="ProductionComplete", AfterDamage="TakeDamage", OnKill="Killed", AfterFire="Fire", OnBirth="Birth",
+    OnOrder="Commanded", OnOwnershipChanged="HouseTransferred", OnDetonate="Detonated",
+    OnTargetChanged="TargetChanged", OnPromotion="Promoted", OnDeploy="Deployed",
+    OnOrderRefused="OrderRefused", OnSuperWeapon="SuperWeaponLaunched"
+}
+local locals={OnAttributeChanged=true,OnResourceChanged=true,OnMatchEnd=true,
+    OnScoreChanged=true,OnCommandRejected=true}
+local function notify(p,name,value)
+    local handlers=p.listeners[name]
+    if not handlers then return end
+    if in_decision then
+        assert(#deferred<1024,"deferred event limit")
+        deferred[#deferred+1]={p,name,copy(value)}
+        return
+    end
+    for i=1,#handlers do
+        local h=handlers[i]
+        if h.active then call(p,h.fn,copy(value)) end
+    end
+end
+local function listen(p,name,fn)
+    local h={active=true,fn=fn}
+    p.listeners[name]=p.listeners[name] or {}
+    table.insert(p.listeners[name],h)
+    return function() h.active=false end
+end
+local function mark(p,name,who)
+    trace(tostring(frame).." "..p.id.." "..name.." "..tostring(who or 0))
+end
+local function subscribe(p,name,fn,opt)
+    if locals[name] then return listen(p,name,fn) end
+    local host_name=engine_ids[name]
+    if host_name then
+        local handle,rc=vera.on(host_name,function(e)
+            frame=e.frame
+            e.name=name
+            mark(p,name,e.subject)
+            call(p,fn,e)
+        end,opt)
+        assert(handle,p.id.." "..name.." needs target or type, status "..rc)
+        return function() vera.off(handle) end
+    end
+    if name=="OnEnterArea" or name=="OnLeaveArea" then
+        local kind=name=="OnEnterArea" and "AreaEnter" or "AreaLeave"
+        local handle,rc=vera.watch_area(assert(opt.area,"expected area"),function(e)
+            if e.name==kind then
+                e.name=name
+                mark(p,name,e.subject)
+                call(p,fn,e)
+            elseif e.name=="AreaIncomplete" then
+                trace(p.id.." incomplete area; narrow filters")
+            end
+        end,opt.interval or 1,opt.frames)
+        assert(handle,p.id.." "..name.." status "..rc)
+        return function() vera.off(handle) end
+    end
+    local kind=decision_ids[name]
+    assert(kind,"unknown event "..tostring(name))
+    local target=opt.target
+    if opt.type then target=assert(vera.type_ref(opt.type)) end
+    if opt.projectile then
+        local id=assert(vera.try_lookup("Projectile",opt.projectile))
+        target=(1<<48) | (3<<32) | id
+    end
+    if kind==1033 then target=0 end
+    assert(target,"expected event type or target")
+    local handle,rc=decide(kind,target)
+    assert(handle,p.id.." "..name.." status "..rc)
+    decisions[handle]={p=p,fn=fn,name=name}
+    return function()
+        if decisions[handle] then decisions[handle]=nil release(handle) end
+    end
+end
+
+function on_decide(e,native,previous)
+    local h=decisions[e.trigger]
+    if not h then return end
+    frame=e.frame
+    e.name,e.native,e.previous=h.name,native,previous
+    in_decision=true
+    local answer=call(h.p,h.fn,e)
+    in_decision=false
+    -- Projectile data is observational. A full flight plan requires the
+    -- engine's structured result area, never an unvalidated scalar.
+    if h.name=="OnProjectileUpdate" or answer==nil then return end
+    if type(answer)=="boolean" then return answer and 1 or 0 end
+    assert(integer(answer,-0x80000000,0x7fffffff),"expected integer decision")
+    return answer
+end
+
+extensions[#extensions+1]={
+    install=function(p,env)
+        p.listeners,p.unsub,p.next_listener={},{},0
+        local E={}
+        env.Events=E
+        function E.on(name,fn,opt)
+            assert(type(fn)=="function","expected event function")
+            p.next_listener=p.next_listener+1
+            local id=p.next_listener
+            p.unsub[id]=subscribe(p,name,fn,opt or {})
+            return id
+        end
+        function E.off(id)
+            if not p.unsub[id] then return false end
+            p.unsub[id]()
+            p.unsub[id]=nil
+            return true
+        end
+        function E.listen(source,name,fn)
+            assert((source==p.id or p.requires[source]) and key(name) and type(fn)=="function","bad custom listener")
+            p.next_listener=p.next_listener+1
+            local id=p.next_listener
+            p.unsub[id]=listen(p,source..":"..name,fn)
+            return id
+        end
+        function E.emit(name,data)
+            assert(key(name),"bad event name")
+            for _,target in ipairs(plugins) do notify(target,p.id..":"..name,data) end
+        end
+        local state={}
+        env.State={
+            set=function(k,v) assert(key(k),"invalid state key") state[k]=copy(v) end,
+            get=function(k,default)
+                if state[k]==nil then return copy(default) end
+                return copy(state[k])
+            end,
+            snapshot=function() return copy(state) end,
+            restore=function(values)
+                assert(type(values)=="table","expected a state table")
+                for k in next,values do assert(key(k),"invalid state key") end
+                state=copy(values)
+            end
+        }
+        env.View={
+            set=function(name,value,scope)
+                assert(key(name) and (value==nil or integer(value,-0x7fffffff,0x7fffffff)),"bad view value")
+                assert(integer(scope or 0,0,(1<<48)-1),"bad view scope")
+                publish(scope or 0,p.id..":"..name,value)
+            end
+        }
+        publish(-1,p.id..":budget",p.budget)
+    end,
+    tick=function()
+        local queue=deferred
+        deferred={}
+        for _,item in ipairs(queue) do notify(item[1],item[2],item[3]) end
+    end,
+    finish=function(tick)
+        for _,p in ipairs(plugins) do
+            if tick%10==0 or tick<=2 then
+                publish(-1,p.id..":ops",p.used)
+                publish(-1,p.id..":peak",p.peak)
+                publish(-1,p.id..":calls",p.calls)
+            end
+            p.used,p.calls=0,0
+        end
+    end
+}
+
+function on_message(sender,packet) end

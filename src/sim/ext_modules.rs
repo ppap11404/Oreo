@@ -683,6 +683,12 @@ impl ExtModules {
             .collect()
     }
 
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn gameplay_view(&self)->Option<&vera20k_wasm_ext::GameplayView>{
+        self.slots.iter().filter(|s| s.source==ModuleSource::Mod && s.disabled.is_none())
+            .find_map(|s|s.module.gameplay_view())
+    }
+
     /// Operations used by each module's latest `on_frame`.
     pub fn last_frame_ops(&self) -> Vec<u64> {
         self.slots.iter().map(|s| s.last_frame_ops).collect()

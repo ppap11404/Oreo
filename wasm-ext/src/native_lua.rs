@@ -7,6 +7,7 @@ use crate::{
     host::{self, Ctx, Guest, Stop},
     sections::Sections,
 };
+use std::collections::{BTreeMap, VecDeque};
 use std::ffi::{c_int, c_void};
 use std::ptr::NonNull;
 use std::sync::Arc;
@@ -26,6 +27,7 @@ unsafe extern "C" {
         events: *const u8,
         count: c_int,
         error: *mut u8,
+        answer: *mut i64,
     ) -> c_int;
 }
 
@@ -54,7 +56,57 @@ const MAX_CALL: usize = 16 * 1024 * 1024;
 const SEED: u64 = 0xcbf29ce484222325;
 const ERROR: i64 = i64::MIN;
 
+/// Bounded, write-only from the gameplay VM. Reconstructed during history
+/// replay. The presentation thread only sees borrowed or copied Rust data.
+#[derive(Default, Debug)]
+pub struct GameplayView {
+    values: BTreeMap<i64, BTreeMap<String, i64>>,
+    count: usize,
+    trace: VecDeque<String>,
+}
+impl GameplayView {
+    pub fn get(&self, scope: i64, key: &str) -> Option<i64> {
+        self.values.get(&scope)?.get(key).copied()
+    }
+    pub fn fields(&self, scope: i64) -> impl Iterator<Item = (&str, i64)> {
+        self.values
+            .get(&scope)
+            .into_iter()
+            .flatten()
+            .map(|(k, v)| (k.as_str(), *v))
+    }
+    pub fn trace(&self) -> impl DoubleEndedIterator<Item = &str> {
+        self.trace.iter().map(String::as_str)
+    }
+    fn put(&mut self, scope: i64, k: &str, value: Option<i64>) -> i32 {
+        if let Some(n) = value {
+            if let Some(old) = self.values.get_mut(&scope).and_then(|map| map.get_mut(k)) {
+                *old = n;
+            } else {
+                if self.count >= 32768 {
+                    return 3;
+                }
+                self.values
+                    .entry(scope)
+                    .or_default()
+                    .insert(k.to_owned(), n);
+                self.count += 1;
+            }
+        } else if let Some(map) = self.values.get_mut(&scope) {
+            if map.remove(k).is_some() {
+                self.count -= 1;
+            }
+            if map.is_empty() {
+                self.values.remove(&scope);
+            }
+        }
+        0
+    }
+}
+
 pub(crate) struct Lua {
+    pub view: GameplayView,
+    pub answer: Option<i64>,
     vm: NonNull<c_void>,
     sections: Arc<Sections>,
     blocks: Vec<u8>,
@@ -79,6 +131,7 @@ struct Bridge<'a> {
     replies: &'a mut Vec<u8>,
     replay: Option<&'a [u8]>,
     trace: u64,
+    view: &'a mut GameplayView,
 }
 struct Scratch<'a> {
     ctx: &'a mut Ctx,
@@ -179,7 +232,7 @@ impl Bridge<'_> {
         // Hash the referenced input as well as the scalar parameters. Never
         // hash native addresses, the allocator, or unused scratch bytes.
         let n = match op {
-            2 => a[1],
+            2 | 19 | 20 => a[1],
             4 => a[2],
             10 | 14 => a[1],
             17 => a[3],
@@ -198,6 +251,23 @@ impl Bridge<'_> {
             n as usize
         };
         self.trace = hash(self.trace, memory.get(256..256usize.checked_add(n)?)?);
+        // Derived outputs have no host replies. Run the same bounded
+        // operation when restoring, even with no game context attached.
+        if matches!(op, 19 | 20) {
+            *left = left.checked_sub(crate::HOST_CALL_COST + n as u64)?;
+            let data = memory.get(256..256 + n)?;
+            if op == 19 {
+                let key = std::str::from_utf8(data).ok()?;
+                return Some(self.view.put(a[0], key, (a[3] == 0).then_some(a[2])));
+            }
+            if self.view.trace.len() >= 64 {
+                self.view.trace.pop_front();
+            }
+            self.view
+                .trace
+                .push_back(String::from_utf8_lossy(data).into_owned());
+            return Some(0);
+        }
         if let Some(data) = &mut self.replay {
             if take(data, 1)?[0] != op as u8 {
                 return None;
@@ -281,6 +351,8 @@ impl Lua {
             NonNull::new(unsafe { oreo_lua_create(dispatch) }).ok_or("Lua allocation failed")?;
         Ok(Self {
             vm,
+            view: GameplayView::default(),
+            answer: None,
             sections,
             blocks: Vec::new(),
             raw_bytes: 0,
@@ -322,7 +394,9 @@ impl Lua {
             replies: &mut self.tail,
             replay,
             trace: self.digest,
+            view: &mut self.view,
         };
+        let mut answer = [0i64; 2];
         // SAFETY: all slices remain live for this protected synchronous call.
         // The VM owns its allocator. All error unwinding occurs within C.
         let rc = unsafe {
@@ -336,6 +410,7 @@ impl Lua {
                 events.as_ptr(),
                 (events.len() / 120) as i32,
                 error.as_mut_ptr(),
+                answer.as_mut_ptr(),
             )
         };
         if rc != 0 || b.replay.is_some_and(|bytes| !bytes.is_empty()) {
@@ -352,6 +427,13 @@ impl Lua {
         }
         let used = budget.saturating_sub(left);
         self.digest = hash(b.trace, &used.to_le_bytes());
+        self.answer = (answer[0] != 0).then_some(answer[1]);
+        if export == Export::Decide {
+            self.digest = hash(
+                hash(self.digest, &answer[0].to_le_bytes()),
+                &answer[1].to_le_bytes(),
+            );
+        }
         if let Some(bytes) = replay {
             self.digest = hash(hash(self.digest, events), bytes);
         } else {
@@ -410,6 +492,8 @@ impl Lua {
                 1 => Export::ScenarioStart,
                 2 => Export::Frame,
                 4 => Export::Events,
+                5 => Export::Decide,
+                6 => Export::Message,
                 _ => return None,
             };
             let count = take(&mut data, 1)?[0] as usize;
@@ -417,7 +501,12 @@ impl Lua {
             let n = pop32(&mut data)? as usize;
             if budget > 5_000_000
                 || count > crate::MAX_BATCH
-                || (entry == Export::Events) != (count > 0)
+                || !match entry {
+                    Export::Events => count > 0,
+                    Export::Message => count == 1,
+                    Export::Decide => count == 2,
+                    _ => count == 0,
+                }
             {
                 return None;
             }

@@ -162,7 +162,7 @@ fn i64_at(bytes: &[u8], at: usize) -> i64 {
     i64::from_le_bytes(bytes[at..at + 8].try_into().expect("8 bytes"))
 }
 
-fn health(scene: &HeadlessScenario, id: u64) -> i32 {
+pub(super) fn health(scene: &HeadlessScenario, id: u64) -> i32 {
     scene
         .sim()
         .entities()
@@ -173,7 +173,7 @@ fn health(scene: &HeadlessScenario, id: u64) -> i32 {
 }
 
 /// One direct hit of `damage` with the `SA` warhead and no attacker.
-fn hit(scene: &mut HeadlessScenario, victim: u64, damage: i32) {
+pub(super) fn hit(scene: &mut HeadlessScenario, victim: u64, damage: i32) {
     let runtime = &mut scene.runtime;
     let rules = &runtime.resources.rules;
     let warhead = runtime.simulation.interner.intern("SA");
