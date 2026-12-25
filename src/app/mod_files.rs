@@ -138,7 +138,20 @@ impl Differences {
 /// [`FileList::digest`], and what the mod's list says of them, which the
 /// rules parts report (`app::rules_parts`).
 pub(crate) fn read_for_match(dir: &Path) -> std::io::Result<Checked> {
-    check(dir, &AtomicBool::new(false))
+    let mut result = check(dir, &AtomicBool::new(false))?;
+    // Keep the entire list for Check Files and publishing. Only the match
+    // input leaves out the local presentation roles of validated packages.
+    // An arbitrary .lua, .json, or similarly named folder still counts.
+    #[cfg(not(target_arch = "wasm32"))]
+    if dir.join("Plugins").try_exists()? {
+        let project =
+            crate::sim::gameplay_sdk::Project::read(dir).map_err(std::io::Error::other)?;
+        result
+            .found
+            .entries
+            .retain(|e| !project.local_files.contains(&e.path.to_ascii_uppercase()));
+    }
+    Ok(result)
 }
 
 impl FileList {
@@ -585,6 +598,54 @@ mod tests {
 
     fn checked(dir: &Path) -> Checked {
         check(dir, &AtomicBool::new(false)).unwrap()
+    }
+
+    #[test]
+    fn gameplay_sdk_agrees_on_rules_but_permits_local_huds() {
+        let (root, write) = folder("sdk-agreement");
+        for dir in ["Host", "Peer"] {
+            write(
+                &format!("{dir}/Plugins/Lab/plugin.toml"),
+                br#"
+[plugin]
+id="lab"
+version="1.0.0"
+api="1.0"
+[runtime]
+simulation="ui.lua"
+presentation="local/view.lua"
+data="logic.json"
+layout="local/layout.json"
+"#,
+            );
+            write(&format!("{dir}/Plugins/Lab/ui.lua"), b"return {}");
+            write(
+                &format!("{dir}/Plugins/Lab/local/view.lua"),
+                format!("-- {dir}").as_bytes(),
+            );
+            write(&format!("{dir}/Plugins/Lab/local/layout.json"), b"[]");
+            write(&format!("{dir}/Plugins/Lab/logic.json"), b"{}");
+        }
+        write("Peer/Plugins/Lab/studio.json", b"{}");
+        write(
+            "Peer/Plugins/Lab/local/layout.json",
+            br#"[{"kind":"label","id":"v","w":4,"h":8}]"#,
+        );
+        let digest = |dir: &str| read_for_match(&root.join(dir)).unwrap().found.digest();
+        assert_eq!(digest("Host"), digest("Peer"));
+        assert_ne!(
+            checked(&root.join("Host")).found.len(),
+            checked(&root.join("Peer")).found.len()
+        );
+        write("Peer/Plugins/Lab/ui.lua", b"return 1");
+        assert_ne!(digest("Host"), digest("Peer"));
+        write("Peer/Plugins/Lab/ui.lua", b"return {}");
+        write("Peer/Plugins/Lab/logic.json", br#"{"x":2}"#);
+        assert_ne!(digest("Host"), digest("Peer"));
+        write("Peer/Plugins/Lab/logic.json", b"{}");
+        write("Peer/Elsewhere/studio.json", b"{}");
+        assert_ne!(digest("Host"), digest("Peer"));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

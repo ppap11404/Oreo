@@ -2521,3 +2521,57 @@ end
         Some(8)
     );
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn gameplay_sdk_computer_assault_uses_actor_sight() {
+    let Some(mut game) = sdk_mode_scene(
+        r#"{
+      "mode":{"id":"practice","victory":"script"},
+      "behaviors":{"hunt":{"interval":2,"root":"root","nodes":[
+        {"id":"root","kind":"sequence","children":["scan","attack"]},
+        {"id":"scan","kind":"findEnemy","radius":20},
+        {"id":"attack","kind":"attack"}
+      ]}}
+    }"#,
+        r#"
+Events.on("OnBehaviorStep",function(e)
+    if e.status=="success" and e.node=="attack" and e.target>0 then View.set("engaged",e.target) end
+end)
+function on_start()
+    local us=vera.humans()[1]
+    local ours=vera.find{owner=us,where={{"Health",">",1}}}
+    local enemies=vera.find{viewpoint=us,where={{"Relation","==",2},{"Health",">",1}}}
+    local foe=vera.get(assert(enemies[1]),"Owner")
+    local source=vera.get(assert(ours[1]),"Cell")
+    local attacker
+    for dy=-3,3 do
+        attacker=Mode.spawn(foe,"MTNK",vera.offset_cell(source,3,dy))
+        if attacker and attacker>0 then break end
+    end
+    assert(attacker and attacker>0 and AI.start(attacker,"hunt"))
+    View.set("attacker",attacker)
+end
+"#,
+    ) else {
+        return;
+    };
+    for _ in 0..8 {
+        game.tick();
+    }
+    assert_eq!(
+        game.sim().ext_modules().status(),
+        [(ModuleSource::Mod, None)]
+    );
+    let v = game.sim().ext_modules().gameplay_view().unwrap();
+    let target = v
+        .get(0, "arena:engaged")
+        .expect("computer should see a nearby human unit");
+    let player = game.sim().session().current_house().unwrap();
+    assert_eq!(
+        game.sim().entities().get(target as u64).unwrap().owner(),
+        player
+    );
+    let attacker = v.get(0, "arena:attacker").unwrap();
+    assert_eq!(v.get(attacker, "arena:ai.node"), Some(3));
+}

@@ -850,16 +850,22 @@ impl PreparedScenarioRules {
     }
 }
 
-/// The scenario's Wasm extension modules (RFC 0001): the selected mod's
-/// `rules.wasm`, then the map's, under the mod's `[VeraWasm]` policy.
+/// The selected mod's native Lua bundle, then the embedded map module,
+/// under the mod's `[VeraWasm]` policy.
 fn load_scenario_ext_modules(
     owner: &crate::rules::process_owner::NativeRulesProcessOwner,
     assets: &AssetManager,
     map_ini: &crate::rules::ini_parser::IniFile,
     mod_ai_seats: usize,
+    network: bool,
 ) -> Result<crate::sim::ext_modules::PreparedExtModules> {
-    let mod_module = crate::sim::ext_modules::PreparedExtModules::read_mod_file(assets)
-        .map_err(anyhow::Error::msg)?;
+    let load = crate::sim::ext_modules::PreparedExtModules::read_mod_file;
+    let mod_module = if network && cfg!(not(target_arch = "wasm32")) {
+        assets.network_module(load)
+    } else {
+        load(assets)
+    }
+    .map_err(anyhow::Error::msg)?;
     let mut modules = crate::sim::ext_modules::PreparedExtModules::load(
         owner.selected_rules_root(),
         mod_module.as_deref(),
@@ -885,11 +891,12 @@ fn prepare_scenario_rules(
     rule_policy: RulePolicy,
     ai_file: crate::rules::retail_sources::AiFile,
     mod_ai_seats: usize,
+    network: bool,
 ) -> Result<PreparedScenarioRules> {
     if ai_file == crate::rules::retail_sources::AiFile::Original {
         log::info!("Network match AI file: the original game's; it seats no computer");
     }
-    let mut ext_modules = load_scenario_ext_modules(owner, assets, map_ini, mod_ai_seats)?;
+    let mut ext_modules = load_scenario_ext_modules(owner, assets, map_ini, mod_ai_seats, network)?;
     let (native, team_ai_registry, rules_at_ai_read) = if let Some(tmcj4f) = tmcj4f {
         let after_map = |rules_at_read| {
             (
@@ -2088,6 +2095,7 @@ pub(crate) fn load_map_initial_with_assets(
             // RESIDUAL: a random map's load has no launch session here, so
             // its "mod AI" seats get no extra module memory.
             0,
+            full_init_entry_mode.is_network(),
         )?;
         let terrain_rules = &generated_rules.native.rules().terrain_rules;
         let resolved = crate::map::rmg::build::ResolvedTheaterInputs::from_theater(
@@ -2711,6 +2719,7 @@ fn load_map_first_step(
                     rule_policy,
                     ai_file,
                     skirmish_launch_session.map_or(0, |launch| launch.mod_ai_slots.len()),
+                    full_init_entry_mode.is_network(),
                 )?
             };
             let (

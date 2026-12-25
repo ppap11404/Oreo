@@ -8,7 +8,7 @@ mod manifest;
 pub(crate) mod mode;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod presentation;
-use manifest::Manifest;
+pub use manifest::Manifest;
 use serde_json::Value;
 use std::{collections::BTreeMap, fmt::Write as _, fs, io::Read as _, path::Path};
 
@@ -101,6 +101,9 @@ pub struct Plugin {
 #[derive(Debug, Default)]
 pub struct Project {
     pub plugins: Vec<Plugin>,
+    /// Relative paths below the mod with ASCII case folded to uppercase.
+    /// Only declared HUD files and editor coordinates qualify.
+    pub local_files: std::collections::BTreeSet<String>,
 }
 
 impl Project {
@@ -147,6 +150,19 @@ impl Project {
         let mut project = Project::default();
         let mut size = 0;
         for (m, path) in manifest::resolve(discovered)? {
+            let folder = path
+                .file_name()
+                .and_then(|v| v.to_str())
+                .ok_or("expected UTF-8 plugin folder")?;
+            for name in ["presentation", "layout"]
+                .into_iter()
+                .filter_map(|role| m.runtime.get(role).map(String::as_str))
+                .chain(["studio.json"])
+            {
+                project
+                    .local_files
+                    .insert(format!("Plugins/{folder}/{name}").to_ascii_uppercase());
+            }
             let mut text = |kind: &str| -> Result<Option<String>, String> {
                 let Some(file) = m.runtime.get(kind) else {
                     return Ok(None);

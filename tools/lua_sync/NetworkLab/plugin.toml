@@ -1,0 +1,10 @@
+[plugin]
+id = "sdk.networklab"
+version = "1.0.0"
+api = "1.0"
+
+[runtime]
+simulation = "logic.lua"
+presentation = "ui.lua"
+data = "game.json"
+layout = "ui.json"

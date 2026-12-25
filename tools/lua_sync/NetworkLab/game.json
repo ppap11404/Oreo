@@ -1,0 +1,30 @@
+{
+  "resources": {
+    "power": {"initial": 25, "max": 150, "income": 3, "period": 17}
+  },
+  "attributes": {
+    "stance": {"scope": "unit", "max": 120, "initial": 72, "regen": 1, "period": 9}
+  },
+  "behaviors": {
+    "cycle": {
+      "root": "route", "interval": 5,
+      "nodes": [
+        {"id":"route", "kind":"sequence", "children":["a","b","c"]},
+        {"id":"a", "kind":"wait", "frames":10},
+        {"id":"b", "kind":"action", "name":"exercise"},
+        {"id":"c", "kind":"play", "name":"exercise"}
+      ]
+    }
+  },
+  "timelines": {
+    "exercise": {
+      "duration": 13,
+      "keys": [
+        {"at": 2, "kind":"event", "name":"phase", "value":1},
+        {"at": 7, "kind":"event", "name":"phase", "value":2},
+        {"at": 7, "kind":"event", "name":"phase", "value":3},
+        {"at": 11, "kind":"event", "name":"phase", "value":4}
+      ]
+    }
+  }
+}

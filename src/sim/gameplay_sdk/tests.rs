@@ -257,3 +257,46 @@ fn gameplay_sdk_checks_topology_and_animation_before_start() {
     }
     check(r#"{"behaviors":{"unit":{"root":"first","nodes":[{"id":"first","kind":"play","name":"spark"}]}},"timelines":{"spark":{"duration":30,"keys":[{"at":11,"kind":"rotate","from":120,"to":0,"frames":16,"anchor":"actor"}]}}}"#).unwrap();
 }
+
+#[test]
+fn gameplay_sdk_reserves_authoring_metadata_and_keeps_roles_distinct() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = plugin(tmp.path(), "First", "first", "");
+    let path = p.join("plugin.toml");
+    let raw = fs::read_to_string(&path).unwrap();
+    for text in [
+        raw.replace("hud.lua", "LOGIC.lua"),
+        format!("{raw}data=\"studio.json\"\n"),
+    ] {
+        fs::write(&path, text).unwrap();
+        assert!(
+            Project::read(tmp.path())
+                .unwrap_err()
+                .contains("distinct runtime")
+        );
+    }
+    fs::write(&path, raw).unwrap();
+    let p = Project::read(tmp.path()).unwrap();
+    assert!(p.local_files.contains("PLUGINS/FIRST/HUD.LUA"));
+    assert!(p.local_files.contains("PLUGINS/FIRST/STUDIO.JSON"));
+    assert!(!p.local_files.contains("PLUGINS/FIRST/LOGIC.LUA"));
+}
+
+#[test]
+fn gameplay_sdk_network_match_loads_only_agreed_bytes_while_editor_can_reload() {
+    use crate::assets::asset_manager::AssetManager;
+    use crate::sim::ext_modules::PreparedExtModules;
+    let tmp = tempfile::tempdir().unwrap();
+    let game = tempfile::tempdir().unwrap();
+    let p = plugin(tmp.path(), "First", "first", "");
+    let assets = AssetManager::from_loose_roots_with_mod_for_test(game.path(), tmp.path());
+    let load = PreparedExtModules::read_mod_file;
+    let old = assets.network_module(load).unwrap().unwrap();
+    fs::write(
+        p.join("logic.lua"),
+        "function on_frame(tick) return 7 end\n",
+    )
+    .unwrap();
+    assert_ne!(load(&assets).unwrap().unwrap(), old);
+    assert_eq!(assets.network_module(load).unwrap().unwrap(), old);
+}

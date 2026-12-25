@@ -7,7 +7,7 @@ use std::{collections::BTreeMap, path::Path};
 use toml_edit::{Document, Item, Table};
 
 #[derive(Debug)]
-pub(super) struct Manifest {
+pub struct Manifest {
     pub id: String,
     pub version: Version,
     pub dependencies: BTreeMap<String, VersionReq>,
@@ -130,6 +130,15 @@ impl Manifest {
                 };
                 if !file.ends_with(ext) {
                     return Err(format!("{k} requires a {ext} file"));
+                }
+                if file.eq_ignore_ascii_case("studio.json")
+                    || runtime
+                        .values()
+                        .any(|name: &String| name.eq_ignore_ascii_case(&file))
+                {
+                    return Err(format!(
+                        "{id}: use distinct runtime filenames and reserve studio.json for the editor"
+                    ));
                 }
                 runtime.insert(k.to_owned(), file);
             }

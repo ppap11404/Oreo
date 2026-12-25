@@ -123,7 +123,21 @@ def prepare(w, i, ports, args):
     (w / ".oreo-sync-probe").touch(exist_ok=False)
     (mod / "mod.ini").write_text("[Mod]\nName=SyncProbe\nVersion=1\n", encoding="ascii")
     shutil.copyfile(Path(__file__).with_name("sync_probe.lua"), mod / "rules.lua")
-    if args.mismatch and i:
+    if args.gameplay:
+        src = Path(__file__).with_name("NetworkLab")
+        lab = mod / "Plugins" / "NetworkLab"
+        shutil.copytree(src, lab)
+        if i and args.mismatch:
+            data = lab / "game.json"
+            parsed = json.loads(data.read_text(encoding="utf8"))
+            parsed["resources"]["power"]["income"] += 1
+            data.write_text(json.dumps(parsed), encoding="utf8")
+        if i and args.ui_difference:
+            with (lab / "ui.lua").open("a", encoding="utf8") as f:
+                f.write('\nUI.set("counter", "text", "GUEST {value}")\n')
+            view = lab / "ui.json"
+            view.write_text(view.read_text(encoding="utf8").replace('"x":14', '"x":48'), encoding="utf8")
+    elif args.mismatch and i:
         with (mod / "rules.lua").open("ab") as f:
             f.write(b"\n-- deliberately different source\n")
     shutil.copyfile(args.map, w / "spawnmap.ini")
@@ -182,6 +196,14 @@ Port={ports[1-i]}
 [SpawnLocations]
 Multi1={i}
 Multi2={1-i}
+[Intro]
+Play=no
+[Audio]
+SoundVolume=0
+VoiceVolume=0
+ScoreVolume=0
+MusicVolume=0
+InGameMusic=no
 """
     (w / "spawn.ini").write_text(ini, encoding="ascii")
 
@@ -248,6 +270,16 @@ def duel(args):
         (root / "report.json").write_text(json.dumps(report,indent=2),encoding="utf8")
         return report
     summary = compare(*(w / "sync.jsonl" for w in dirs))
+    if args.gameplay:
+        summary["sdk"] = {
+            "ui_difference": args.ui_difference,
+            "timelines_completed": [
+                "SDK_NETWORK_TIMELINES_OK" in (w / "logs" / "ra2.log").read_text(
+                    encoding="utf8", errors="replace") for w in dirs
+            ],
+        }
+        if summary["status"] == "equal" and not all(summary["sdk"]["timelines_completed"]):
+            summary["status"] = "incomplete"
     summary["results"] = results
     summary["seed"] = args.seed
     if summary["status"] == "equal" and (
@@ -276,7 +308,11 @@ def main():
     run.add_argument("--timeout", type=int, default=240)
     run.add_argument("--seed", type=int, default=77)
     run.add_argument("--mismatch", action="store_true")
+    run.add_argument("--gameplay", action="store_true", help="Run the SDK network lab alongside rules.lua")
+    run.add_argument("--ui-difference", action="store_true", help="Give the guest a different local HUD")
     args = cli.parse_args()
+    if args.cmd == "stress" and args.ui_difference and (not args.gameplay or args.mismatch):
+        cli.error("--ui-difference requires --gameplay without --mismatch")
     try:
         result = compare(args.left, args.right) if args.cmd == "compare" else duel(args)
     except (OSError, ValueError, TypeError, KeyError, IndexError) as error:

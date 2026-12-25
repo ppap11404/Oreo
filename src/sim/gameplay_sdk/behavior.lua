@@ -28,7 +28,7 @@ local function behavior(p,env,data)
     local function acquire(b,radius)
         local at=vera.get(b.actor,"Cell")
         if not at then return false end
-        local candidates=vera.find{viewpoint=b.owner,cell=at,radius=radius*256,limit=64,
+        local candidates=vera.find{viewpoint=b.actor,cell=at,radius=radius*256,limit=64,
             where={{"Visible","==",1},{"Relation","==",2},{"Health",">",0}}}
         local best,distance=nil,0x7fffffff
         for _,target in ipairs(candidates) do

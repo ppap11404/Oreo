@@ -1,0 +1,3 @@
+[
+  {"id":"counter","kind":"label","text":"SDK {value}","bind":"global.runs","x":14,"y":90,"w":152,"h":28}
+]
