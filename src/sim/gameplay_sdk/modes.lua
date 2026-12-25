@@ -98,6 +98,7 @@ local function mode(p,env,data)
         env.Resources.open(owner)
         publish(owner,p.id..":score",0)
         publish(owner,p.id..":team",team)
+        publish(owner,p.id..":teamScore",M.teamScore(team))
         publish(owner,p.id..":active",1)
         if options.heroOnly then controlled[owner]=0 publish(owner,"@controlled",0) end
     end
@@ -142,6 +143,10 @@ local function mode(p,env,data)
         local s=entry(owner)
         if ended or not s.alive then return end
         s.alive=false
+        eliminated[owner]=true
+        heroes[owner]=nil
+        publish(owner,p.id..":hero",0)
+        publish(owner,p.id..":respawn",nil)
         if options.heroOnly then controlled[owner]=0 publish(owner,"@controlled",0) end
         if options.followCamera then publish(owner,"@follow",0) end
         publish(owner,p.id..":active",0)

@@ -1,6 +1,6 @@
 -- The engine stamps the sending house. The packet contains only an intent:
 -- version, plugin slot, target kind, command id, actor, target and one int32.
-local controlled={}
+local controlled,eliminated={},{}
 local target_id={none=0,cell=1,unit=2}
 local relation_id={own=0,ally=1,enemy=2,neutral=3}
 local function reject(p,sender,name,reason)
@@ -35,6 +35,7 @@ local function accept(p,sender,name,kind,actor,target,arg)
     local spec=p.commands[name]
     if not spec then return end
     local function no(reason) reject(p,sender,name,reason) end
+    if eliminated[sender] then return no("eliminated") end
     if spec.kind~=kind or arg<spec.min or arg>spec.max then return no("schema") end
     local owner=sender
     if spec.actor then

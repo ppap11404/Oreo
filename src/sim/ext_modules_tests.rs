@@ -2199,6 +2199,111 @@ simulation="play.lua"
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
+fn gameplay_sdk_unsubscribe_releases_handlers_and_preserves_nested_dispatch_order() {
+    let Some(mut scene) = sdk_mode_scene(
+        "{}",
+        r#"
+local n=0
+local function watch(f) return Events.listen(Plugin.id,"ping",f) end
+function on_start()
+    local first,removed,last,late
+    local order=""
+    first=watch(function(v)
+        order=order.."A"
+        assert(Events.off(first) and not Events.off(first))
+        assert(Events.off(removed))
+        late=watch(function() order=order.."D" end)
+        Events.emit("ping",2)
+    end)
+    removed=watch(function() error("removed listener ran") end)
+    last=watch(function(v) order=order..(v==2 and "C" or "c") end)
+    Events.emit("ping",1)
+    assert(order=="ACDc",order)
+    assert(Events.off(late) and Events.off(last))
+    watch(function() n=n+1 end)
+end
+local ticks=0
+function on_frame()
+    ticks=ticks+1
+    -- Cancel 2,048 temporary subscriptions, then send 64 events in a
+    -- single callback. Scanning inactive entries would exceed its budget.
+    if ticks<=32 then
+        for i=1,64 do
+            local temp=watch(function() error("stale callback") end)
+            assert(Events.off(temp))
+        end
+    elseif ticks==33 then
+        for i=1,64 do Events.emit("ping",i) end
+        View.set("received",n)
+    end
+end
+"#,
+    ) else {
+        return;
+    };
+    for _ in 0..36 {
+        scene.tick();
+    }
+    assert_eq!(
+        scene.sim().ext_modules().status(),
+        [(ModuleSource::Mod, None)]
+    );
+    let view = scene.sim().ext_modules().gameplay_view().unwrap();
+    assert_eq!(view.get(0, "arena:received"), Some(64));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn gameplay_sdk_eliminated_player_cannot_cast_an_actorless_command() {
+    use crate::sim::gameplay_sdk::presentation::packet;
+    let Some(mut scene) = sdk_mode_scene(
+        r#"{"mode":{"id":"arena","victory":"script","heroOnly":true,"respawnFrames":5}}"#,
+        r#"
+function on_start()
+    local h=vera.humans()[1]
+    local units=vera.find{owner=h,where={{"Health",">",1}}}
+    Mode.hero(h,assert(units[1]))
+end
+Commands.register("leave",{},function(e)
+    Mode.eliminate(e.sender)
+    assert(Mode.actor(e.sender)==nil)
+end)
+Commands.register("cast",{},function() error("eliminated player cast a command") end)
+Events.on("OnCommandRejected",function(e)
+    assert(e.reason=="eliminated" and e.name=="cast")
+    View.set("rejected",1)
+end)
+"#,
+    ) else {
+        return;
+    };
+    scene.tick();
+    let player = scene.sim().session().current_house().unwrap();
+    let house = super::house_ref(scene.sim().houses.index_of(player).unwrap());
+    let value = |s: &HeadlessScenario, scope: i64, key: &str| {
+        s.sim()
+            .ext_modules()
+            .gameplay_view()
+            .unwrap()
+            .get(scope, key)
+    };
+    assert_eq!(value(&scene, house, "arena:teamScore"), Some(0));
+    assert!(value(&scene, house, "arena:hero").unwrap() > 0);
+    sdk_send(&mut scene, player, &packet(1, "leave", 0, 0, 0, 0).unwrap());
+    let mut resumed = saved_and_loaded(&scene);
+    for s in [&mut scene, &mut resumed] {
+        sdk_send(s, player, &packet(1, "cast", 0, 0, 0, 0).unwrap());
+        assert_eq!(s.sim().ext_modules().status(), [(ModuleSource::Mod, None)]);
+        assert_eq!(value(s, house, "arena:hero"), Some(0));
+        assert_eq!(value(s, house, "arena:active"), Some(0));
+        assert_eq!(value(s, house, "arena:respawn"), None);
+        assert_eq!(value(s, 0, "arena:rejected"), Some(1));
+    }
+    assert_eq!(ext_hash(&scene), ext_hash(&resumed));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
 fn gameplay_sdk_resources_and_real_team_victory() {
     use crate::sim::gameplay_sdk::presentation::packet;
     let Some(mut scene) = sdk_mode_scene(

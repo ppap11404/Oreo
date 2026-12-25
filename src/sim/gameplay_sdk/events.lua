@@ -24,16 +24,28 @@ local function notify(p,name,value)
         deferred[#deferred+1]={p,name,copy(value)}
         return
     end
-    for i=1,#handlers do
-        local h=handlers[i]
-        if h.active then call(p,h.fn,copy(value)) end
+    -- Only dispatch subscriptions that existed when this delivery began.
+    -- Handlers can unsubscribe themselves or a neighbour and emit recursively.
+    local h,limit=handlers.first,p.next_listener
+    while h and h.id<=limit do
+        if h.fn then call(p,h.fn,copy(value)) end
+        h=h.after
     end
 end
 local function listen(p,name,fn)
-    local h={active=true,fn=fn}
-    p.listeners[name]=p.listeners[name] or {}
-    table.insert(p.listeners[name],h)
-    return function() h.active=false end
+    local handlers=p.listeners[name] or {}
+    p.listeners[name]=handlers
+    local h={id=p.next_listener,fn=fn,before=handlers.last}
+    if h.before then h.before.after=h else handlers.first=h end
+    handlers.last=h
+    return function()
+        if h.before then h.before.after=h.after else handlers.first=h.after end
+        if h.after then h.after.before=h.before else handlers.last=h.before end
+        if not handlers.first then p.listeners[name]=nil end
+        -- An in-flight walk may still need the forward link. Drop the
+        -- closure immediately, including any state captured from the game.
+        h.fn,h.before=nil,nil
+    end
 end
 local function mark(p,name,who)
     trace(tostring(frame).." "..p.id.." "..name.." "..tostring(who or 0))
