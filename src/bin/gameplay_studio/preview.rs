@@ -83,6 +83,38 @@ pub(super) fn project_maps(root: &Path) -> Result<BTreeSet<PathBuf>> {
         .collect()
 }
 
+// Match the result and process status together. Disconnects and failures
+// never count as completed trials. The frame requirement is checked separately.
+fn completed_match(report: &Value, code: Option<i32>) -> bool {
+    let expected = match report["result"].as_str() {
+        Some("quit") => 0,
+        Some("won") => 10,
+        Some("lost") => 11,
+        Some("draw") => 12,
+        _ => return false,
+    };
+    code == Some(expected) && report["exit_code"] == expected
+}
+
+#[cfg(test)]
+#[test]
+fn gameplay_studio_validates_match_exit_pairs() {
+    for (outcome, code) in [("quit", 0), ("won", 10), ("lost", 11), ("draw", 12)] {
+        let report = json!({"result": outcome, "exit_code": code});
+        assert!(completed_match(&report, Some(code)));
+        assert!(!completed_match(&report, Some(1)));
+        assert!(!completed_match(&report, None));
+    }
+    assert!(!completed_match(
+        &json!({"result": "disconnected", "exit_code": 13}),
+        Some(13)
+    ));
+    assert!(!completed_match(
+        &json!({"result": "won", "exit_code": 0}),
+        Some(0)
+    ));
+}
+
 // A stopped module is a warning: the engine can keep simulating without it.
 fn script_failure(line: &str) -> bool {
     (line.contains(" ERROR ")
@@ -330,9 +362,7 @@ impl Workspace {
         let ok = loaded
             && hud
             && errors.is_empty()
-            && exit.success()
-            && report["exit_code"] == 0
-            && report["result"] != "failed"
+            && completed_match(&report, exit.code())
             && frames > 0
             && run.expected.is_none_or(|n| frames >= u64::from(n));
         Ok(

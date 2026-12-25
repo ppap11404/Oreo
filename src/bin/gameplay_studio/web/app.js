@@ -229,7 +229,10 @@ function watchPreview(){
     try{
       const status=await api('status')
       if(status.running)watchPreview()
-      else if(status.ok)info('试玩结束 · 已运行 '+status.report.frames+' 帧')
+      else if(status.ok){
+        const outcome={won:'胜利',lost:'战败',draw:'平局'}[status.report.result]||'试玩结束'
+        info(outcome+' · 已运行 '+status.report.frames+' 帧')
+      }
       else info(status.script_errors?.[0]||status.report.reason||'对局或玩法加载未完成，请检查插件、游戏配置和地图。',true)
     }catch(e){info(e.message,true)}
   },1500)

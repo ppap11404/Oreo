@@ -354,6 +354,17 @@ impl ExternalLaunch {
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub(crate) fn request_leave_at_frame(&mut self, leave_at: u32, on_score: bool) {
         let progress = &mut self.progress;
+        // A hidden Studio trial can finish before its requested frame. No
+        // simulation frames advance on the score page. Skip the in-game Leave
+        // and request Continue once, preserving the real frame count and verdict.
+        if on_score
+            && progress.mode == ExternalLaunchMode::Single
+            && !progress.actions_fired.leave_at_frame
+            && std::env::var_os("OREO_STUDIO_PREVIEW").is_some_and(|v| v == "1")
+            && std::env::var_os("VERA20K_SPAWN_HIDDEN_WINDOW").is_some_and(|v| v == "1")
+        {
+            progress.actions_fired.leave_at_frame = true;
+        }
         if let Some(action) = leave_at_frame_due(
             leave_at,
             progress.frames,
