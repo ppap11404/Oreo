@@ -1,5 +1,6 @@
 //! The desktop editor runs without a cloud account or a running game.
-//! The browser cannot supply a project path, program path or launch arguments.
+//! The standard desktop entry uses Slint directly, with no listener or browser.
+#![cfg_attr(windows, windows_subsystem = "windows")]
 #![allow(unused_crate_dependencies)]
 #[cfg(not(target_arch = "wasm32"))]
 mod project;
@@ -24,6 +25,11 @@ fn main() -> std::process::ExitCode {
                 );
             } else {
                 eprintln!("{e:#}");
+                if std::env::args_os().len() == 1 {
+                    let _ = oreo_studio::show_startup_error(&format!(
+                        "{e:#}\n\n请检查游戏目录下的 Mods 项目及其读写权限。"
+                    ));
+                }
             }
             return std::process::ExitCode::FAILURE;
         }
@@ -145,7 +151,45 @@ fn run() -> anyhow::Result<Option<serde_json::Value>> {
     }
     let mut workspace = project::Workspace::open(&root, launch.as_deref(), demo)?;
     let Some(op) = action else {
-        server::serve(workspace, auto, web)?;
+        if !auto || web.is_some() {
+            // Explicit compatibility path for automation against the previous UI.
+            server::serve(workspace, auto, web)?;
+        } else {
+            let parent = root
+                .canonicalize()?
+                .parent()
+                .context("项目没有父目录")?
+                .to_owned();
+            oreo_studio::open(move |op, body| {
+                if op == "projects" {
+                    let mut projects = vec![];
+                    for item in std::fs::read_dir(&parent)?.take(4096) {
+                        let dir = item?;
+                        if dir.file_type()?.is_dir() && dir.path().join("Plugins").is_dir() {
+                            projects.push(dir.file_name().to_string_lossy().into_owned());
+                        }
+                    }
+                    projects.sort();
+                    return Ok(json!(projects));
+                }
+                if matches!(op, "switch" | "new") {
+                    let name = body.as_str().context("请输入项目名称")?;
+                    ensure!(
+                        project::safe_component(name),
+                        "项目名不能包含路径或特殊符号"
+                    );
+                    let path = parent.join(name);
+                    if op == "new" {
+                        project::create_project(&path)?;
+                    }
+                    let mut next = project::Workspace::open(&path, launch.as_deref(), false)?;
+                    let response = next.dispatch("/api/open", b"{}")?;
+                    workspace = next;
+                    return Ok(response);
+                }
+                workspace.dispatch(&format!("/api/{op}"), &serde_json::to_vec(&body)?)
+            })?;
+        }
         return Ok(None);
     };
     let mut result = match op {

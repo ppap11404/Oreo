@@ -1,0 +1,81 @@
+import { Icon } from "icons.slint";
+
+export global Guide {
+    in-out property <string> body;
+    in-out property <string> heading;
+    in-out property <bool> lower;
+    public function set(h: string, t: string, active: bool, bottom: bool) {
+        if active && t != "" { heading = h; body = t; lower = bottom; }
+        else if body == t { body = ""; }
+    }
+}
+export component Label inherits Text {
+    font-size: 14px; color: #eee; vertical-alignment: center;
+    wrap: no-wrap; overflow: elide;
+}
+export component Mono inherits Label {
+    font-family: "Consolas"; font-size: 13px; color: #aaa;
+}
+export component Rule inherits Rectangle {height: 1px; background: #303030;}
+export component Hot inherits TouchArea {
+    in property<string> title;
+    in property<string> tip;
+    changed has-hover => { Guide.set(title,tip,self.has-hover,self.absolute-position.y > 430px); }
+    mouse-cursor: pointer;
+}
+export component Btn inherits Rectangle {
+    in property<string> title;
+    in property<string> glyph;
+    in property<string> tip;
+    in property<bool> strong;
+    in property<bool> outline;
+    in property<bool> muted;
+    in property<bool> active;
+    in property<bool> left;
+    in property<length> size: 17px;
+    callback click;
+    height: 34px; width: 34px; border-radius: 5px;
+    background: strong ? (hit.pressed ? #bbb : hit.has-hover ? #dadada : white)
+        : hit.pressed ? #444 : active ? #292929 : hit.has-hover ? #222 : outline ? #111 : transparent;
+    border-color: strong ? transparent : hit.has-hover ? #999 : active ? #666 : #444;
+    border-width: outline || hit.has-hover || active ? 1px : 0px;
+    private property <color> fg: strong ? black : muted && !hit.has-hover ? #999 : #fafafa;
+    if glyph != "": Icon {
+        glyph: root.glyph; width: root.size; ink: root.fg;
+        x: root.title == "" ? (parent.width - self.width)/2 : root.left ? 10px : (parent.width - self.width - 7px - txt.preferred-width)/2;
+        y: (parent.height - self.height)/2;
+    }
+    txt := Label { text: root.title; font-size: 13px; font-weight: root.strong ? 700 : 500;
+        x: root.left ? (root.glyph == "" ? 10px : root.size + 20px) : root.glyph == "" ? 0px : root.size + 7px;
+        width: parent.width - self.x - (root.left ? 6px : 0px); height: parent.height;
+        horizontal-alignment: root.left ? TextHorizontalAlignment.left : center; color: root.fg;
+    }
+    hit := Hot { title: root.title; tip: root.tip; clicked => { root.click(); } }
+}
+export component Entry inherits Rectangle {
+    in property<string> placeholder;
+    in property<string> title;
+    in property<string> tip;
+    in-out property<string> value <=> input.text;
+    in property<bool> find;
+    callback edited(string);
+    callback submit(string);
+    public function activate() { input.focus(); input.select-all(); }
+    height: 34px; border-radius: 4px; background:#090909; border-width:1px;
+    border-color: input.has-focus ? white : hover.has-hover ? #999 : #414141;
+    hover := Hot { title: root.title; tip: root.tip; mouse-cursor: text; clicked => {input.focus();} }
+    if find: Icon { x:10px; y:(parent.height - self.height)/2; glyph:"search"; width:15px; ink:#aaa; }
+    if value == "": Label { x:input.x; width:input.width; height:parent.height; text:root.placeholder; color:#828282; font-size:13px; }
+    input := TextInput {
+        x:root.find ? 33px : 10px; width:parent.width - self.x - (root.find ? 27px : 8px);
+        height:parent.height; color:white; single-line:true; font-size:14px;
+        vertical-alignment:center; selection-background-color:#ddd; selection-foreground-color:#080808;
+        edited => { root.edited(self.text); }
+        accepted => { root.submit(self.text); }
+    }
+    if find && value != "": Btn { x:parent.width - 27px; y:4px; height:26px; width:24px; glyph:"x"; size:13px; tip:"清空搜索并显示全部条目。";click => { root.value="";root.edited(""); } }
+}
+export struct Item { key:string, title:string, sub:string, glyph:string, tip:string, active:bool }
+export struct Field { key:string, title:string, val:string, tip:string, choice:bool }
+export struct Tile { id:int, name:string, sub:string, glyph:string, tip:string, x:float, y:float, w:float, h:float, group:bool, selected:bool, start:bool, ghost:bool }
+export struct Link { sx:float, sy:float, ex:float, ey:float, selected:bool }

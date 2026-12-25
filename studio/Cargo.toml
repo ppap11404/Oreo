@@ -1,0 +1,24 @@
+[package]
+name = "oreo-studio"
+version = "1.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "oreo-studio"
+path = "../src/bin/gameplay_studio/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+vera20k-core = { path = "../src" }
+tempfile = "=3.27.0"
+zip = { version = "=9.8.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+slint = { version = "=1.19.1", default-features = false, features = ["std", "backend-winit", "renderer-software", "software-renderer-systemfonts", "software-renderer-path", "compat-1-2"] }
+getrandom = "=0.3.4"

@@ -84,7 +84,7 @@ fn plain(p: &Path) -> Result<fs::Metadata> {
     );
     Ok(m)
 }
-fn safe_component(v: &str) -> bool {
+pub(super) fn safe_component(v: &str) -> bool {
     !v.is_empty()
         && v.len() <= 155
         && !v.starts_with('.')

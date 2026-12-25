@@ -1,0 +1,136 @@
+import { Label, Mono, Btn, Hot, Tile, Link } from "controls.slint";
+import { Icon } from "icons.slint";
+
+export component Board inherits Rectangle {
+    in property<int> tab;
+    in property<[Tile]> tiles;
+    in property<[Link]> links;
+    in property<float> span-x;
+    in property<float> span-y;
+    in property<float> zoom: 1;
+    in property<string> wire;
+    in property<int> frame;
+    in property<int> duration;
+    in property<bool> preview;
+    in property<string> error;
+    in-out property<length> pan-x;
+    in-out property<length> pan-y;
+    private property<float> fit: min((self.width - 60px)/1px / max(1, span-x), (self.height - 96px)/1px / max(1,span-y));
+    out property<float> scale: zoom * clamp(fit, 0.09, tab==0 ? 1.16 : 1.5);
+    callback action(string,string);
+    callback drop(int,float,float);
+    callback seek(int);
+    clip:true; background:#080808;
+    Image {width:parent.width; height:parent.height; source:@image-url("dots.svg"); horizontal-tiling:repeat; vertical-tiling:repeat; image-fit:preserve; }
+    pan := TouchArea {
+        mouse-cursor: self.pressed ? grabbing : grab;
+        pointer-event(event) => {
+            if event.kind==PointerEventKind.up {
+                root.pan-x+=self.mouse-x - self.pressed-x;
+                root.pan-y+=self.mouse-y - self.pressed-y;
+            }
+        }
+        scroll-event(e) => { root.action(e.delta-y > 0px ? "in" : "out",""); accept }
+    }
+    plane := Rectangle {
+        width:root.span-x * root.scale * 1px; height:root.span-y * root.scale * 1px;
+        x:(root.width - self.width)/2 + root.pan-x + (pan.pressed ? pan.mouse-x - pan.pressed-x : 0px);
+        y:(root.height - self.height)/2 + root.pan-y + (pan.pressed ? pan.mouse-y - pan.pressed-y : 0px) - 9px;
+        if root.tab==2: Rectangle {
+            width:parent.width;height:parent.height;background:#161616;border-color:#777;border-width:1px;
+            Label { y:-27px; text:"战术界面    /    " + root.span-x + " × " + root.span-y; color:#aaa; font-size:12px; }
+            Rectangle {width:1px; height:parent.height;x:parent.width/2; background:#2c2c2c;}
+            Rectangle {height:1px; width:parent.width;y:parent.height/2; background:#2c2c2c;}
+        }
+        if root.tab==1: Rectangle {
+            width:parent.width;height:parent.height;background:#101010; border-width:1px;border-color:#444;
+            for i in 6: Rectangle {
+                x: (110 + (root.span-x - 150) * i/5)*1px * root.scale; width:1px; height:parent.height; background:#353535;
+                Mono { y:-25px; text:round(i*root.duration/5); color:#ccc; }
+            }
+            for row[j] in root.tiles: Label {
+                x:8px; y:row.y*1px * root.scale; height:row.h*1px*root.scale;
+                width:100px*root.scale; text:row.name;font-size:clamp(14px*root.scale,10px,15px); color:row.selected ? white : #aaa;
+            }
+            t := TouchArea {
+                mouse-cursor:crosshair;
+                clicked => { root.seek(round(clamp((self.mouse-x / root.scale / 1px - 110) / (root.span-x - 150),0,1)*root.duration)); }
+                moved => { if self.pressed { root.seek(round(clamp((self.mouse-x / root.scale / 1px - 110) / (root.span-x - 150),0,1)*root.duration)); } }
+            }
+            Rectangle { x:(110 + (root.span-x - 150)*root.frame/max(1,root.duration))*root.scale*1px; width:1px; height:parent.height; background:white;
+                Rectangle { x:-4px; width:9px;height:8px;y:0px;background:white;}
+            }
+        }
+        for l in root.links: Path {
+            width:parent.width; height:parent.height;viewbox-width:root.span-x;viewbox-height:root.span-y;
+            stroke:l.selected ? white : #999;stroke-width:l.selected ? 2px : 1.4px;
+            MoveTo { x:l.sx; y:l.sy; }
+            CubicTo { control-1-x:l.sx; control-1-y:(l.sy + l.ey)/2;control-2-x:l.ex;control-2-y:(l.sy + l.ey)/2; x:l.ex; y:l.ey; }
+        }
+        for node in root.tiles: box := Rectangle {
+            property<float> ratio:root.scale;
+            property<length> dx;
+            property<length> dy;
+            x:node.x*1px*self.ratio + self.dx; y:node.y*1px*self.ratio + self.dy;
+            width:max(3px,node.w*self.ratio*1px);height:max(3px,node.h*self.ratio*1px);
+            property<bool> bright: node.selected && !root.preview;
+            background: root.tab==2 ? (node.glyph=="panel" ? #242424 : node.glyph=="bar" ? #5c5c5c : #151515) : bright ? #fafafa : hit.has-hover ? #222 : #121212;
+            border-width:root.tab==2 && bright ? 2px : 1px;
+            border-color:bright || hit.has-hover ? white : (root.tab==0 ? #999 : #676767);
+            border-radius:root.tab==0 ? 7px*self.ratio : 2px;
+            opacity:node.ghost ? 0.38 : 1;
+            if root.tab==0: Rectangle {
+                x:12px*box.ratio; y:11px*box.ratio;width:30px*box.ratio;height:self.width;
+                background:box.bright ? #111 : #242424; border-radius:4px;
+                Icon {x:(parent.width - self.width)/2; y:self.x; width:19px*box.ratio; glyph:node.glyph; }
+            }
+            if root.tab==0: Label { x:52px*box.ratio;y:8px*box.ratio; height:34px*box.ratio;width:parent.width - self.x - 6px;
+                text:node.name;font-size:16px*box.ratio;font-weight:700; color:box.bright ? #101010 : white; }
+            if root.tab==0: Mono {x:14px*box.ratio; y:44px*box.ratio;height:25px*box.ratio;width:parent.width - self.x - 10px;
+                text:node.sub; font-size:13px*box.ratio; color:box.bright ? #414141 : #bbb; }
+            if root.tab==0 && node.start: Mono { y:-27px; width:parent.width; height:20px; text:"ROOT";font-weight:700; horizontal-alignment:center;letter-spacing:2px;color:#ddd; }
+            if root.tab!=0: Label { x:2px; width:max(0px,parent.width - 4px);height:parent.height;
+                text:root.tab==2 ? node.name : node.sub; horizontal-alignment:center;font-size:clamp(14px*box.ratio,9px,18px);
+                color:root.tab==1 && box.bright ? #080808 : white; }
+            hit := Hot {
+                enabled:!root.preview; title:node.name;tip:node.tip;
+                mouse-cursor: self.pressed ? grabbing : root.wire!="" ? pointer : grab;
+                moved => { if self.pressed && root.wire=="" {
+                    box.dx+=self.mouse-x - self.pressed-x;
+                    if root.tab!=1 {box.dy+=self.mouse-y - self.pressed-y;}
+                }}
+                pointer-event(e) => {
+                    if e.kind==PointerEventKind.up {
+                        if abs(box.dx)+abs(box.dy)>3px {root.drop(node.id,box.dx/1px/box.ratio,box.dy/1px/box.ratio);}
+                        else {root.action("choose",node.id);}
+                        box.dx=0px; box.dy=0px;
+                    }
+                    if e.kind==PointerEventKind.cancel {box.dx=0px;box.dy=0px;}
+                }
+            }
+            if root.tab==0 && !node.start: Rectangle {
+                width:10px*box.ratio;height:self.width;x:(parent.width - self.width)/2; y:-self.height/2;
+                background:#151515; border-width:1.5px; border-color:#fff; border-radius:10px;
+                Hot {title:"输入端口";tip:"先点父节点下方的输出端口，再点这里或整个子节点，即可重新连接。"; clicked => { root.action("choose",node.id); }}
+            }
+            if root.tab==0 && node.group: Rectangle {
+                width:14px*box.ratio; height:self.width;x:(parent.width - self.width)/2;y:parent.height - self.height/2;
+                border-width:1px;border-color:#fff; background:port.has-hover ? #181818 : white;border-radius:10px;
+                Icon { glyph:"plus";ink:port.has-hover ? white : black;width:12px*box.ratio; x:(parent.width - self.width)/2;y:self.x; }
+                port := Hot {x:-4px;y:-4px;width:parent.width + 8px;height:self.width; title:"连接子节点";tip:"点这里后选择要连接的子节点。原连接会自动移除，按 Esc 取消。"; clicked => { root.action("wire",node.id); } }
+            }
+            if root.tab==2 && box.bright: Rectangle {
+                width:12px;height:12px;x:parent.width - 6px; y:parent.height - 6px;background:white;
+                Hot {title:"调整尺寸"; tip:"按住右下角拖动以调整宽度和高度。";mouse-cursor:nwse-resize;
+                    pointer-event(e) => { if e.kind==PointerEventKind.up {root.drop(-1 - node.id,(self.mouse-x - self.pressed-x)/1px/box.ratio,(self.mouse-y - self.pressed-y)/1px/box.ratio);} }
+                }
+            }
+        }
+    }
+    if root.tiles.length == 0 || root.error!="": Rectangle {
+        width:parent.width - 60px; height:120px; x:30px; y:(parent.height - self.height)/2;
+        Label { text:root.error!="" ? root.error : "从左侧选择一个组件开始"; width:parent.width;height:64px;wrap:word-wrap;font-size:16px;horizontal-alignment:center;color:#ccc;}
+        if root.error!="": Btn { y:72px;x:(parent.width - self.width)/2; width:129px; outline:true; glyph:"code"; title:"查看源码"; click => { root.action("tab","4"); }}
+    }
+    if root.wire!="": Btn {width:260px;height:32px; x:(parent.width - self.width)/2; y:8px; glyph:"link";strong:true;title:"选择子节点  ·  Esc 取消连接"; click => { root.action("cancel",""); }}
+}
