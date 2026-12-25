@@ -719,13 +719,13 @@ pub struct Seldom {
     /// AutoDeath. `start_frame() == PAUSED_START_FRAME` is `HasStarted() ==
     /// false`.
     #[serde(default)]
-    pub(crate) auto_death_timer: crate::sim::timer::CdTimer,
+    auto_death_timer: crate::sim::timer::CdTimer,
     /// Phobos `TechnoExt::ShouldBeDead` (`Ext/Techno/Body.h`): set by the
     /// owner-change hook (`0x7015C9`) and consumed by
     /// `CheckDeathConditions`, which kills on it first
     /// (`Ext/Techno/Body.Update.cpp:159-163`).
     #[serde(default)]
-    pub(crate) should_be_dead: bool,
+    should_be_dead: bool,
     /// Phobos `TechnoExt::PassengerDeletionTimer` (`Ext/Techno/Body.h:40`),
     /// started by `TechnoExt::EatPassengers` (`Ext/Techno/Body.Update.cpp:261`)
     /// and stopped by `FootExt::UpdateTypeData` when the new type configures no
@@ -738,7 +738,7 @@ pub struct Seldom {
     /// (`Ext/Foot/Body.cpp:952`). The AutoDeath owner-change hook reads it
     /// (`Ext/House/Hooks.cpp:225`).
     #[serde(default)]
-    pub(crate) phobos_revert_on_exit_latch: bool,
+    phobos_revert_on_exit_latch: bool,
     /// Low word of the one raw Scenario RNG draw performed by the active-retail
     /// `TechnoClass` constructor (`0x006F3254`, stored at native `+0x3C8`).
     /// Later report-selection consumers read this persistent value; placement
@@ -1301,8 +1301,18 @@ impl GameEntity {
         self.seldom.auto_death_timer
     }
 
-    pub(crate) fn auto_death_timer_mut(&mut self) -> &mut crate::sim::timer::CdTimer {
-        &mut self.seldom.auto_death_timer
+    /// Start on first visit; an unstarted timer must not count as expired.
+    pub(crate) fn advance_auto_death(&mut self, frame: i32, delay: i32) -> bool {
+        let timer = &mut self.seldom.auto_death_timer;
+        if timer.start_frame() == crate::sim::timer::PAUSED_START_FRAME {
+            timer.start(frame, delay);
+            return false;
+        }
+        timer.expired(frame)
+    }
+
+    pub(crate) fn cancel_auto_death_countdown(&mut self) {
+        self.seldom.auto_death_timer = Default::default();
     }
 
     pub(crate) fn passenger_deletion_timer(&self) -> crate::sim::timer::CdTimer {
@@ -1317,16 +1327,21 @@ impl GameEntity {
         self.seldom.should_be_dead
     }
 
-    pub(crate) fn set_should_be_dead(&mut self, value: bool) {
-        self.seldom.should_be_dead = value;
-    }
-
-    pub(crate) fn phobos_revert_on_exit_latch(&self) -> bool {
-        self.seldom.phobos_revert_on_exit_latch
-    }
-
-    pub(crate) fn set_phobos_revert_on_exit_latch(&mut self, value: bool) {
-        self.seldom.phobos_revert_on_exit_latch = value;
+    /// An owner transfer can arm death, preserve a previous trigger, or
+    /// cancel it for an ignored exit revert or protected passenger.
+    pub(crate) fn apply_auto_death_transfer(
+        &mut self,
+        trigger: bool,
+        ignore_exit_revert: bool,
+        allow_limboed: bool,
+    ) {
+        let reverting = self.seldom.phobos_revert_on_exit_latch;
+        let cancel = if reverting {
+            ignore_exit_revert
+        } else {
+            !allow_limboed && self.passenger_role().transporter().is_some()
+        };
+        self.seldom.should_be_dead = !cancel && (self.seldom.should_be_dead || trigger);
     }
 
     /// Infantry+6D9: building survivor identity, not Type.Nominal.

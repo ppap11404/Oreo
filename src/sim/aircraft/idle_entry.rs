@@ -482,7 +482,7 @@ impl IdleHost for WorldIdle<'_> {
     }
 
     fn foot_enter_idle(&mut self) -> bool {
-        self.sim.foot_enter_idle_base_with(
+        self.sim.foot_enter_idle_base(
             self.id,
             self.rules,
             Some(self.rules.overlay_registry()),

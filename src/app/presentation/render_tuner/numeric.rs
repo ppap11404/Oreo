@@ -55,7 +55,7 @@ impl NumberEdit {
             if !page.available(effects, row) {
                 return None;
             }
-            let mut tuning = effects.tuning;
+            let mut tuning = effects.tuning();
             (page.unit(row), *field(&mut tuning))
         };
         Some(Self::new(row, unit, value))
@@ -168,7 +168,7 @@ impl NumberEdit {
             }
         } else {
             let (_, _, [min, max], field) = page.controls()[self.row];
-            *field(&mut effects.tuning) = page.round_value(self.row, value.clamp(min, max));
+            effects.edit_tuning(|t| *field(t) = page.round_value(self.row, value.clamp(min, max)));
         }
     }
 }

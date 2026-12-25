@@ -1,7 +1,7 @@
 //! Native battlefield effects inspired by ReShade for Yuri's Revenge.
 //! wgpu validates the WGSL and creates the battlefield pipelines at startup.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -256,14 +256,18 @@ struct CustomFilter {
     pipeline: Option<wgpu::RenderPipeline>,
     options: ShaderOptions,
     saved: BTreeMap<String, f32>,
-    clock: Cell<ShaderClock>,
+    clock: ShaderClock,
 }
 
 impl CustomFilter {
     fn new(path: PathBuf, library_name: Option<String>) -> Self {
         Self {
-            path, library_name, pipeline: None, options: ShaderOptions::default(),
-            saved: BTreeMap::new(), clock: Cell::default(),
+            path,
+            library_name,
+            pipeline: None,
+            options: ShaderOptions::default(),
+            saved: BTreeMap::new(),
+            clock: ShaderClock::default(),
         }
     }
 
@@ -362,17 +366,17 @@ pub(crate) struct Effects {
     sampler: wgpu::Sampler,
     scratch: RefCell<Option<wgpu::Texture>>,
     water: Option<WaterRipples>,
-    pub(crate) water_mask: WaterMask,
+    water_mask: WaterMask,
     laser: Option<wgpu::RenderPipeline>,
     cloud: Option<wgpu::RenderPipeline>,
     snow: Option<Snow>,
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    pub(crate) preview_ready: bool,
-    pub(crate) tuning: Tuning,
+    preview_ready: bool,
+    tuning: Tuning,
     custom: Option<CustomFilter>,
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     wgsl_history: FilterHistory,
-    pub(crate) live: super::live_light::LivePlane,
+    live: super::live_light::LivePlane,
     model_surfaces: super::reshade_qgr::surfaces::Surfaces,
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     custom_layout: wgpu::PipelineLayout,
@@ -389,6 +393,25 @@ pub(crate) enum Stage {
 }
 
 impl Effects {
+    pub(crate) fn tuning(&self) -> Tuning {
+        self.tuning
+    }
+    pub(crate) fn edit_tuning(&mut self, edit: impl FnOnce(&mut Tuning)) {
+        edit(&mut self.tuning);
+    }
+    pub(crate) fn preview_ready(&self) -> bool {
+        self.preview_ready
+    }
+    pub(crate) fn live(&self) -> &super::live_light::LivePlane {
+        &self.live
+    }
+    pub(crate) fn live_mut(&mut self) -> &mut super::live_light::LivePlane {
+        &mut self.live
+    }
+    pub(crate) fn water_mask_mut(&mut self) -> &mut WaterMask {
+        &mut self.water_mask
+    }
+
     pub(crate) fn load(gpu: &GpuContext, batch: &BatchRenderer, directory: Option<&Path>) -> Option<Self> {
         Self::load_with_preview(gpu, batch, directory, false)
     }
@@ -610,6 +633,15 @@ impl Effects {
         })
     }
 
+    pub(crate) fn prepare_water(
+        &mut self,
+        device: &wgpu::Device,
+        target: &wgpu::Texture,
+    ) -> Option<(&Self, &WaterRipples)> {
+        self.water.as_mut()?.prepare(device, target);
+        Some((self, self.water()?))
+    }
+
     pub(crate) fn water(&self) -> Option<&WaterRipples> {
         self.water.as_ref().filter(|_| self.tuning.water > 0.0)
     }
@@ -733,15 +765,20 @@ impl Effects {
     }
 
     fn encode_custom(
-        &self, gpu: &GpuContext, encoder: &mut wgpu::CommandEncoder, target: &wgpu::Texture,
-        viewport: [u32; 4], batch: &BatchRenderer, water: Option<&wgpu::BindGroup>, seconds: f32,
+        &self,
+        gpu: &GpuContext,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::Texture,
+        viewport: [u32; 4],
+        batch: &BatchRenderer,
+        water: Option<&wgpu::BindGroup>,
+        seconds: f32,
         snapshot: Option<&wgpu::Texture>,
+        clock: Option<([f32; 2], f32)>,
     ) {
         let Some(filter) = &self.custom else { return };
         if filter.pipeline.is_none() { return; }
-        let mut clock = filter.clock.get();
-        let (times, speed) = clock.advance(seconds, filter.options.speed());
-        filter.clock.set(clock);
+        let Some((times, speed)) = clock else { return };
         let mut quad = custom_quad(viewport);
         let parameters = filter.options.effect_parameters();
         for (slot, parameter) in quad.args.iter_mut().chain(quad.params[..2].iter_mut())
@@ -763,7 +800,7 @@ impl Effects {
     }
 
     pub(crate) fn encode_battlefield(
-        &self,
+        &mut self,
         gpu: &GpuContext,
         encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::Texture,
@@ -777,8 +814,22 @@ impl Effects {
         surfaces: &[super::reshade_qgr::SurfaceDraw<'_>],
     ) {
         let camera = batch.camera_uniform();
+        if viewport[2] == 0 || viewport[3] == 0 {
+            return;
+        }
+        // Advance once per submitted frame, before the glow pass borrows its inputs.
+        let clock = self
+            .custom
+            .as_mut()
+            .filter(|filter| filter.pipeline.is_some())
+            .map(|filter| filter.clock.advance(seconds, filter.options.speed()));
+        if self.needs_model_surfaces(!emitters.is_empty()) {
+            self.live.resize_normals(gpu.device(), target.size());
+        }
         let custom = |encoder: &mut wgpu::CommandEncoder, snapshot: Option<&wgpu::Texture>| {
-            self.encode_custom(gpu, encoder, target, viewport, batch, water, seconds, snapshot);
+            self.encode_custom(
+                gpu, encoder, target, viewport, batch, water, seconds, snapshot, clock,
+            );
             self.enabled(Stage::Custom)
         };
         if self.cloud.is_some() && self.tuning.cloud > 0.0 {
@@ -786,11 +837,15 @@ impl Effects {
             quad.params = [self.tuning.cloud, self.tuning.cloud_speed, 0.0, 0.0];
             self.encode(Stage::Cloud, gpu, encoder, target, viewport, camera, seconds, &[quad], None);
         }
-        if viewport[2] == 0 || viewport[3] == 0 { return; }
         if self.needs_model_surfaces(!emitters.is_empty()) {
-            self.live.resize_normals(gpu.device(), target.size());
             self.model_surfaces.encode(
-                gpu.device(), encoder, batch, &self.live.data.borrow().normals, depth, viewport, surfaces,
+                gpu.device(),
+                encoder,
+                batch,
+                &self.live.data.normals,
+                depth,
+                viewport,
+                surfaces,
             );
         }
         let Some(qgr) = self.qgr.as_ref().filter(|qgr| qgr.active(self.tuning, !emitters.is_empty())) else {
@@ -800,7 +855,7 @@ impl Effects {
         let device = gpu.device();
         let scratch = self.scratch(device, target);
         let group = self.frame_group(device, &scratch, viewport, camera, seconds, false, FilterUniforms::default());
-        let live = self.live.data.borrow();
+        let live = &self.live.data;
         qgr.encode(
             gpu, encoder, target, &scratch, &group, viewport, atlas, emitters, self.tuning,
             batch, &live.normals, &live.group, custom,
@@ -816,7 +871,7 @@ impl Effects {
     }
 
     pub(crate) fn encode_snow(
-        &self,
+        &mut self,
         gpu: &GpuContext,
         encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::TextureView,
@@ -825,7 +880,7 @@ impl Effects {
         mask: Option<&wgpu::BindGroup>,
         seconds: f32,
     ) {
-        if let Some(snow) = &self.snow {
+        if let Some(snow) = &mut self.snow {
             snow.encode(
                 gpu, encoder, target, viewport, batch,
                 mask.unwrap_or_else(|| self.water_mask.dry()), seconds, self.tuning,
@@ -890,7 +945,7 @@ impl Effects {
             })],
             ..Default::default()
         });
-        let live = self.live.data.borrow();
+        let live = &self.live.data;
         pass.set_pipeline(pipeline);
         pass.set_scissor_rect(x, y, width, height);
         pass.set_bind_group(0, &group, &[]);

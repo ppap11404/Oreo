@@ -233,10 +233,10 @@ pub(crate) fn install_world_presentation(
     // Decode the building patches, roof samples and upload once during
     // loading, before the first glowing animation needs the atlas.
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    if let Some(effects) = &renderer.reshade
+    if let Some(effects) = &mut renderer.reshade
         && (effects.indexed_bloom_enabled() || effects.live_lighting())
     {
-        effects.live.ensure_loaded(&renderer.gpu);
+        effects.live_mut().ensure_loaded(&renderer.gpu);
     }
     // Prepare only models already represented in the incoming world. The
     // browser intentionally keeps GLBs lazy, including their decoded images.

@@ -8,7 +8,13 @@ use vera20k_gui::Rect;
 use winit::event::{ElementState, KeyEvent, MouseButton};
 use winit::keyboard::{KeyCode, PhysicalKey};
 
-use crate::app::AppState;
+use crate::app::renderer_state::RendererState;
+
+pub(crate) struct Controls<'a> {
+    pub(crate) tuner: &'a mut RenderTuner,
+    pub(crate) renderer: &'a mut RendererState,
+    pub(crate) directory: Option<&'a std::path::Path>,
+}
 use crate::app::presentation::text_hud::{TextHud, rgb};
 use crate::render::batch::SpriteInstance;
 use crate::render::reshade::{Effects, MAX_SNOW_FADE_SECONDS, SNOW_SIZE_RANGE, Stage, Tuning, wgsl_files};
@@ -243,8 +249,12 @@ impl RenderTuner {
     }
 }
 
-pub(crate) fn key(state: &mut AppState, event: &KeyEvent) -> bool {
-    let modifiers = state.platform.modifiers.live();
+pub(crate) fn key(
+    state: &mut Controls<'_>,
+    event: &KeyEvent,
+    modifiers: winit::keyboard::ModifiersState,
+    can_open: bool,
+) -> bool {
     let toggle = event.physical_key == PhysicalKey::Code(KeyCode::F7)
         && modifiers.control_key()
         && modifiers.shift_key()
@@ -253,15 +263,17 @@ pub(crate) fn key(state: &mut AppState, event: &KeyEvent) -> bool {
     if toggle {
         if event.state.is_pressed() && !event.repeat {
             commit_number(state);
-            let tuner = &mut state.diag.render_tuner;
+            let tuner = &mut *state.tuner;
             if tuner.open {
                 tuner.close();
-            } else if !state.match_state.paused()
-                && !state.platform.capture.running()
-                && !crate::app::input::layout_edit::active(&state.match_state.match_presentation)
-            {
-                if !state.renderer.reshade.as_ref().is_some_and(|effects| effects.preview_ready) {
-                    let directory = state.config.game_config().map(|config| config.paths.settings_dir());
+            } else if can_open {
+                if !state
+                    .renderer
+                    .reshade
+                    .as_ref()
+                    .is_some_and(|effects| effects.preview_ready())
+                {
+                    let directory = state.directory;
                     if let Some(effects) = Effects::load_for_developer(
                         &state.renderer.gpu,
                         &state.renderer.batch_renderer,
@@ -271,30 +283,30 @@ pub(crate) fn key(state: &mut AppState, event: &KeyEvent) -> bool {
                     }
                 }
                 if tuner.initial.is_none() {
-                    tuner.initial = state.renderer.reshade.as_ref().map(|effects| effects.tuning);
+                    tuner.initial = state
+                        .renderer
+                        .reshade
+                        .as_ref()
+                        .map(|effects| effects.tuning());
                 }
-                state.match_state.input.cancel_tactical_drag();
-                state.match_state.input.keys_held.clear();
-                crate::app::input::chrome_input::cancel(&mut state.match_state.match_presentation);
                 tuner.open = true;
             }
-            state.platform.window.request_redraw();
         }
         return true;
     }
-    if !state.diag.render_tuner.open {
+    if !state.tuner.open {
         return false;
     }
-    if let Some(edit) = &mut state.diag.render_tuner.edit {
+    if let Some(edit) = &mut state.tuner.edit {
         if event.state.is_pressed() && let PhysicalKey::Code(code) = event.physical_key {
             match code {
-                KeyCode::Escape => state.diag.render_tuner.edit = None,
+                KeyCode::Escape => state.tuner.edit = None,
                 KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Tab => {
                     if !event.repeat && edit.value().is_some() {
                         let row = edit.row;
                         commit_number(state);
                         if code == KeyCode::Tab && let Some(effects) = &state.renderer.reshade {
-                            let tuner = &mut state.diag.render_tuner;
+                            let tuner = &mut *state.tuner;
                             let count = if tuner.page == Page::WgslSettings {
                                 effects.wgsl_parameters().len()
                             } else {
@@ -312,14 +324,13 @@ pub(crate) fn key(state: &mut AppState, event: &KeyEvent) -> bool {
                 }
                 _ => {}
             }
-            state.platform.window.request_redraw();
         }
         return true;
     }
     if event.physical_key == PhysicalKey::Code(KeyCode::Escape)
         && event.state.is_pressed() && !event.repeat
     {
-        let tuner = &mut state.diag.render_tuner;
+        let tuner = &mut *state.tuner;
         if tuner.page == Page::WgslSettings {
             tuner.navigate(Page::Wgsl);
         } else if tuner.page != Page::Effects {
@@ -327,17 +338,17 @@ pub(crate) fn key(state: &mut AppState, event: &KeyEvent) -> bool {
         } else {
             tuner.close();
         }
-        state.platform.window.request_redraw();
     }
     true
 }
 
-fn refresh_wgsl(state: &mut AppState, reload: bool) {
-    let tuner = &mut state.diag.render_tuner;
+fn refresh_wgsl(state: &mut Controls<'_>, reload: bool) {
+    let tuner = &mut *state.tuner;
     tuner.save_status = None;
     tuner.wgsl_status = match (|| -> anyhow::Result<bool> {
-        let directory = state.config.game_config()
-            .ok_or_else(|| anyhow::anyhow!("No game settings directory"))?.paths.settings_dir();
+        let directory = state
+            .directory
+            .ok_or_else(|| anyhow::anyhow!("No game settings directory"))?;
         tuner.wgsl_files = wgsl_files(directory)?;
         tuner.wgsl_offset = 0;
         if reload && let Some(effects) = &mut state.renderer.reshade {
@@ -354,14 +365,14 @@ fn refresh_wgsl(state: &mut AppState, reload: bool) {
     };
 }
 
-fn activate_button(state: &mut AppState, button: Button, rows: usize) {
-    let tuner = &mut state.diag.render_tuner;
+fn activate_button(state: &mut Controls<'_>, button: Button, rows: usize) {
+    let tuner = &mut *state.tuner;
     match button {
         Button::Close => tuner.close(),
         Button::Snow => tuner.navigate(Page::Snow),
         Button::Vxl => {
             if let Some(effects) = &mut state.renderer.reshade {
-                effects.tuning.vxl_surface = !effects.tuning.vxl_surface;
+                effects.edit_tuning(|t| t.vxl_surface = !t.vxl_surface);
                 tuner.save_status = None;
             }
         }
@@ -374,8 +385,9 @@ fn activate_button(state: &mut AppState, button: Button, rows: usize) {
         Button::Settings => tuner.navigate(Page::WgslSettings),
         Button::Refresh => refresh_wgsl(state, true),
         Button::Save => {
-            let saved = match (state.renderer.reshade.as_ref(), state.config.game_config()) {
-                (Some(effects), Some(config)) => effects.save_preset(config.paths.settings_dir())
+            let saved = match (state.renderer.reshade.as_ref(), state.directory) {
+                (Some(effects), Some(config)) => effects
+                    .save_preset(config)
                     .inspect_err(|error| log::warn!("Could not save render preset: {error:#}"))
                     .is_ok(),
                 _ => false,
@@ -394,12 +406,12 @@ fn activate_button(state: &mut AppState, button: Button, rows: usize) {
         Button::Filter(row) => {
             let selected = (
                 state.renderer.reshade.as_mut(),
-                state.config.game_config(),
+                state.directory,
                 tuner.wgsl_files.get(tuner.wgsl_offset + row),
             );
             let loaded = match selected {
                 (Some(effects), Some(config), Some(name)) => effects
-                    .load_wgsl(&state.renderer.gpu, config.paths.settings_dir(), name)
+                    .load_wgsl(&state.renderer.gpu, config, name)
                     .inspect_err(|error| log::warn!("Could not load WGSL filter: {error:#}"))
                     .is_ok(),
                 _ => false,
@@ -410,17 +422,17 @@ fn activate_button(state: &mut AppState, button: Button, rows: usize) {
     }
 }
 
-fn save_filter_edit(state: &mut AppState) {
-    if let (Some(effects), Some(config)) = (&state.renderer.reshade, state.config.game_config())
-        && let Err(error) = effects.save_wgsl_values(config.paths.settings_dir())
+fn save_filter_edit(state: &mut Controls<'_>) {
+    if let (Some(effects), Some(config)) = (&state.renderer.reshade, state.directory)
+        && let Err(error) = effects.save_wgsl_values(config)
     {
-        state.diag.render_tuner.save_status = Some(false);
+        state.tuner.save_status = Some(false);
         log::warn!("Could not remember WGSL parameters: {error:#}");
     }
 }
 
-fn commit_number(state: &mut AppState) {
-    let tuner = &mut state.diag.render_tuner;
+fn commit_number(state: &mut Controls<'_>) {
+    let tuner = &mut *state.tuner;
     if let Some(edit) = tuner.edit.take()
         && edit.dirty
         && let Some(value) = edit.value()
@@ -434,32 +446,31 @@ fn commit_number(state: &mut AppState) {
     }
 }
 
-pub(crate) fn pointer(state: &mut AppState, button: Option<(MouseButton, ElementState)>) {
-    let page = state.diag.render_tuner.page;
+pub(crate) fn pointer(
+    state: &mut Controls<'_>,
+    (frame_x, frame_y): (i32, i32),
+    button: Option<(MouseButton, ElementState)>,
+) {
+    let page = state.tuner.page;
     let parameter_count = state.renderer.reshade.as_ref().map_or(0, |effects| effects.wgsl_parameters().len());
     let layout = Layout::new(state.renderer.composition_size(&GameScreen::InGame), page, parameter_count);
-    let (frame_x, frame_y) = state.match_state.input.cursor_px();
     let scale = state.renderer.frame_scale(&GameScreen::InGame);
     let x = (frame_x as f32 * scale).round() as i32;
     let y = (frame_y as f32 * scale).round() as i32;
-    if let Some((button, edge)) = button {
-        state.match_state.input.tactical_mouse.record_physical_button(button, edge.is_pressed());
-    }
     if button == Some((MouseButton::Left, ElementState::Pressed)) && page != Page::Wgsl {
         commit_number(state);
         if let Some(row) = (0..layout.rows).find(|&row| layout.number(row).contains(x, y))
             && let Some(effects) = &state.renderer.reshade
             && let Some(edit) = NumberEdit::begin(page, effects, row)
         {
-            let tuner = &mut state.diag.render_tuner;
+            let tuner = &mut *state.tuner;
             tuner.pressed = None;
             tuner.drag = None;
             tuner.edit = Some(edit);
-            state.platform.window.request_redraw();
             return;
         }
     }
-    let tuner = &mut state.diag.render_tuner;
+    let tuner = &mut *state.tuner;
     match button {
         Some((MouseButton::Left, ElementState::Pressed)) => {
             let contains = |&button: &Button| layout.button(button).contains(x, y);
@@ -481,10 +492,10 @@ pub(crate) fn pointer(state: &mut AppState, button: Option<(MouseButton, Element
                         save_filter_edit(state);
                     } else if let Some(mut initial) = tuner.initial {
                         if page == Page::Effects {
-                            effects.tuning.vxl_surface = initial.vxl_surface;
+                            effects.edit_tuning(|t| t.vxl_surface = initial.vxl_surface);
                         }
                         for &(_, _, _, field) in page.controls() {
-                            *field(&mut effects.tuning) = *field(&mut initial);
+                            effects.edit_tuning(|t| *field(t) = *field(&mut initial));
                         }
                         tuner.save_status = None;
                     }
@@ -507,54 +518,65 @@ pub(crate) fn pointer(state: &mut AppState, button: Option<(MouseButton, Element
         }
         _ => {}
     }
-    if let Some(row) = state.diag.render_tuner.drag
+    if let Some(row) = state.tuner.drag
         && let Some(effects) = &mut state.renderer.reshade
     {
         let track = layout.track(row);
         let fraction = ((x - track.x) as f32 / (track.w - 1) as f32).clamp(0.0, 1.0);
-        state.diag.render_tuner.save_status = None;
+        state.tuner.save_status = None;
         if page == Page::WgslSettings {
             effects.set_wgsl_parameter(row, fraction);
         } else {
             let field = page.controls()[row].3;
-            *field(&mut effects.tuning) = page.value_at(row, fraction);
+            effects.edit_tuning(|t| *field(t) = page.value_at(row, fraction));
         }
     }
-    state.platform.window.request_redraw();
 }
 
-pub(crate) fn instances(state: &mut AppState) -> (Vec<SpriteInstance>, Vec<SpriteInstance>) {
-    let page = state.diag.render_tuner.page;
-    let options = state.renderer.reshade.as_ref();
+pub(crate) fn instances(
+    tuner: &mut RenderTuner,
+    renderer: &RendererState,
+    camera: [f32; 2],
+) -> (Vec<SpriteInstance>, Vec<SpriteInstance>) {
+    let page = tuner.page;
+    let options = renderer.reshade.as_ref();
     let parameters = options.map(Effects::wgsl_parameters).unwrap_or_default();
-    let layout = Layout::new(state.renderer.composition_size(&GameScreen::InGame), page, parameters.len());
+    let layout = Layout::new(
+        renderer.composition_size(&GameScreen::InGame),
+        page,
+        parameters.len(),
+    );
     let (x, y) = (layout.x, layout.y);
-    let text_scale = state.renderer.frame_scale(&GameScreen::InGame).recip();
+    let text_scale = renderer.frame_scale(&GameScreen::InGame).recip();
     let to_frame = |pixel: i32| (pixel as f32 * text_scale).round() as i32;
     let frame_rect = |rect: Rect| {
         let x = to_frame(rect.x);
         let y = to_frame(rect.y);
         Rect::new(x, y, to_frame(rect.x + rect.w) - x, to_frame(rect.y + rect.h) - y)
     };
-    let camera = [state.match_state.input.camera_x, state.match_state.input.camera_y];
-    let font = &state.renderer.bit_font;
+    let font = &renderer.bit_font;
     let chinese = crate::i18n::selected_language().starts_with("zh");
     let sliders: Vec<_> = if page == Page::WgslSettings {
         parameters.iter().map(|Parameter { en, zh, range, unit, value, .. }| {
             (en.as_str(), zh.as_str(), *range, *unit, Some(*value))
         }).collect()
     } else {
-        page.controls().iter().enumerate().map(|(row, &(en, zh, range, field))| {
-            let value = options.filter(|effects| page.available(effects, row)).map(|effects| {
-                let mut tuning = effects.tuning;
-                *field(&mut tuning)
-            });
-            (en, zh, range, page.unit(row), value)
-        }).collect()
+        page.controls()
+            .iter()
+            .enumerate()
+            .map(|(row, &(en, zh, range, field))| {
+                let value = options
+                    .filter(|effects| page.available(effects, row))
+                    .map(|effects| {
+                        let mut tuning = effects.tuning();
+                        *field(&mut tuning)
+                    });
+                (en, zh, range, page.unit(row), value)
+            })
+            .collect()
     };
     let close = layout.button(Button::Close);
     let save = layout.button(Button::Save);
-    let tuner = &mut state.diag.render_tuner;
     let save_status = tuner.save_status;
     let wgsl_status = tuner.wgsl_status;
     let active_wgsl = options.and_then(Effects::active_wgsl);
@@ -583,7 +605,7 @@ pub(crate) fn instances(state: &mut AppState) -> (Vec<SpriteInstance>, Vec<Sprit
     }
     for &button in &buttons {
         let selected = matches!(button, Button::Filter(row) if active_wgsl == Some(files[row].as_str()))
-            || (matches!(button, Button::Vxl) && options.is_some_and(|e| e.tuning.vxl_surface));
+            || (matches!(button, Button::Vxl) && options.is_some_and(|e| e.tuning().vxl_surface));
         fill(
             layout.button(button),
             if selected { [33, 104, 112] } else { [39, 64, 82] },
@@ -638,8 +660,20 @@ pub(crate) fn instances(state: &mut AppState) -> (Vec<SpriteInstance>, Vec<Sprit
     for &button in &buttons {
         let rect = layout.button(button);
         let label = match (button, chinese) {
-            (Button::Vxl, true) => if options.is_some_and(|e| e.tuning.vxl_surface) { "VXL 精细 2x" } else { "VXL 原版" },
-            (Button::Vxl, false) => if options.is_some_and(|e| e.tuning.vxl_surface) { "VXL Surface 2x" } else { "VXL Native" },
+            (Button::Vxl, true) => {
+                if options.is_some_and(|e| e.tuning().vxl_surface) {
+                    "VXL 精细 2x"
+                } else {
+                    "VXL 原版"
+                }
+            }
+            (Button::Vxl, false) => {
+                if options.is_some_and(|e| e.tuning().vxl_surface) {
+                    "VXL Surface 2x"
+                } else {
+                    "VXL Native"
+                }
+            }
             (Button::Snow, true) => "下雪滤镜 >",
             (Button::Snow, false) => "Snow filter >",
             (Button::Wgsl, true) => "WGSL 滤镜 >",
@@ -722,7 +756,7 @@ pub(crate) fn instances(state: &mut AppState) -> (Vec<SpriteInstance>, Vec<Sprit
     (hud.boxes().copied().collect(), hud.glyphs().copied().collect())
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_presentation_render))]
 mod tests {
     use super::{Button, Effects, KeyCode, Layout, NumberEdit, Page, RenderTuner, Unit, numeric};
 

@@ -116,6 +116,15 @@ impl DebugOverlays {
         self.terrain_cost_speed_type.unwrap_or_else(selected)
     }
 
+    #[cfg(feature = "dev-overlays")]
+    pub(crate) fn cycle_selected_cost(
+        &mut self,
+        forward: bool,
+        sim: &SimHost,
+    ) -> Option<SpeedType> {
+        self.cycle_terrain_cost_speed_type(forward, || selected_speed_type(sim))
+    }
+
     /// Step the terrain-cost wash's SpeedType forward or back from the one it
     /// shows and keep it until the wash turns off. Nothing while it is off.
     #[cfg(feature = "dev-overlays")]

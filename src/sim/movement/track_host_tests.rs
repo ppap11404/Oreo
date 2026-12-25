@@ -560,7 +560,8 @@ fn inherited_foot_idle_latch_roundtrips_and_hashes_for_every_foot_category() {
             1,
             crate::rules::ruleset::RuleSet::empty_for_test(),
             None,
-            &mut crate::sim::world::FrameEffects::default()
+            &mut crate::sim::world::FrameEffects::default(),
+            true,
         ));
         assert_eq!(
             rng_state(

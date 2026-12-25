@@ -12,6 +12,9 @@ use std::{
 };
 use vera20k_core::sim::gameplay_sdk::{Manifest, check::validate_directory};
 
+#[path = "preview.rs"]
+mod preview;
+
 const LIMIT: usize = 256 * 1024;
 const AUTHORING: &str = "studio.json";
 const INIS: &[&str] = &[
@@ -47,8 +50,7 @@ pub struct Workspace {
     root: PathBuf,
     name: String,
     game: Option<PathBuf>,
-    demo: bool,
-    child: Option<Child>,
+    child: Option<preview::Preview>,
 }
 
 fn pretty(p: &Path) -> String {
@@ -300,7 +302,6 @@ impl Workspace {
             root,
             name,
             game,
-            demo,
             child: None,
         })
     }
@@ -395,18 +396,7 @@ impl Workspace {
             }
         }
         if export && check_path(&self.root, Path::new("Maps"), true)? {
-            for f in fs::read_dir(self.root.join("Maps"))?.take(1025) {
-                let path = f?.path();
-                if path
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .is_some_and(|ext| {
-                        matches!(ext.to_ascii_lowercase().as_str(), "map" | "mpr" | "yrm")
-                    })
-                {
-                    names.insert(PathBuf::from("Maps").join(path.file_name().unwrap()));
-                }
-            }
+            names.extend(preview::project_maps(&self.root)?);
         }
         ensure!(names.len() <= 1024, "资源过多");
         for f in &names {
@@ -540,7 +530,14 @@ impl Workspace {
     pub fn export(&self) -> Result<PathBuf> {
         let doc = Document::read(&self.root)?;
         self.staged_check(&doc)?;
-        let out = self.output()?;
+        self.export_checked(&doc)
+    }
+
+    fn export_checked(&self, doc: &Document) -> Result<PathBuf> {
+        self.export_into(doc, self.output()?)
+    }
+
+    fn export_into(&self, doc: &Document, out: PathBuf) -> Result<PathBuf> {
         let archive = out.join(format!("{}-{}.zip", self.name, time_id()));
         let temp = tempfile::NamedTempFile::new_in(&out)?;
         let mut z = zip::ZipWriter::new(temp);
@@ -562,7 +559,7 @@ impl Workspace {
             append(p, b)?;
         }
         let mut total = 0;
-        for rel in self.extra(&doc, true)? {
+        for rel in self.extra(doc, true)? {
             if doc.files.contains_key(&rel) {
                 continue;
             }
@@ -579,55 +576,26 @@ impl Workspace {
         temp.persist_noclobber(&archive).map_err(|e| e.error)?;
         Ok(archive)
     }
-    fn launch(&mut self) -> Result<Value> {
-        let exe = self
-            .game
-            .as_ref()
-            .ok_or_else(|| anyhow!("未配置试玩程序"))?;
-        if let Some(c) = self.child.as_mut()
-            && c.try_wait()?.is_none()
-        {
-            bail!("试玩正在运行。在对局中按 F12 后用 F5 或 F6 重载。")
-        }
-        let cwd = exe.parent().unwrap();
-        // -SPAWN must only be selected explicitly for our offline sample.
-        // Never reuse a CnCNet client's last session as the editor preview.
-        let use_spawn = self.demo;
-        if use_spawn {
-            let spawn = normalized(&read_bounded(&cwd.join("spawn.ini"), 16384)?)?;
-            const DEMO: &str = include_str!("offline.ini");
-            ensure!(
-                spawn.trim() == DEMO.replace("\r\n", "\n").trim(),
-                "试玩入口只允许自带单机配置，请恢复示例的 spawn.ini"
-            );
-            ensure!(
-                check_path(&self.root, Path::new("Maps/breakwater.map"), false)?
-                    && read_bounded(&self.root.join("Maps/breakwater.map"), 16 << 20)?
-                        == read_bounded(&cwd.join("spawnmap.ini"), 16 << 20)?,
-                "示例地图与启动目录不同，请同步 spawnmap.ini"
-            );
-        }
-        let mut command = Command::new(exe);
-        command
-            .current_dir(cwd)
-            .env_remove("RA2_DIR")
-            .env_remove("VERA20K_REQUIRE_RETAIL_ASSETS")
-            .arg("--mod")
-            .arg(&self.name)
-            .arg("-WIN");
-        if use_spawn {
-            command.arg("-SPAWN");
-        }
-        command
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        self.child = Some(command.spawn()?);
-        Ok(json!({"started":true,"spawn":use_spawn}))
-    }
-
     pub fn dispatch(&mut self, path: &str, body: &[u8]) -> Result<Value> {
+        if path == "/api/status" {
+            return self.status();
+        }
+        if path == "/api/maps" {
+            return self.map_list();
+        }
         let mut doc = Document::read(&self.root)?;
+        if path == "/api/play" {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Play {
+                revision: String,
+                map: String,
+            }
+            let req: Play = serde_json::from_slice(body)?;
+            ensure!(req.revision == doc.revision, "项目已更新，请重新读取后试玩");
+            self.staged_check(&doc)?;
+            return self.launch(&doc, &req.map, None);
+        }
         if path == "/api/open" {
             return Ok(self.response(doc));
         }
@@ -642,21 +610,20 @@ impl Workspace {
                 let changes = next.apply(draft)?;
                 let report = self.staged_check(&next)?;
                 let backup = self.commit(&doc, &next, &changes)?;
+                let warning = self
+                    .refresh_preview(&next)
+                    .err()
+                    .map(|e| format!("已保存，但同步试玩失败，请重新启动对局。{e:#}"));
                 Ok(
-                    json!({"report":report,"backup":backup,"project":self.response(Document::read(&self.root)?)}),
+                    json!({"report":report,"backup":backup,"warning":warning,"project":self.response(Document::read(&self.root)?)}),
                 )
             }
-            "/api/play" | "/api/export" => {
+            "/api/export" => {
                 ensure!(
                     draft.revision == doc.revision && draft.edits.is_empty(),
                     "请先保存或重新读取磁盘项目"
                 );
-                if path == "/api/play" {
-                    self.staged_check(&doc)?;
-                    self.launch()
-                } else {
-                    Ok(json!({"archive":pretty(&self.export()?)}))
-                }
+                Ok(json!({"archive":pretty(&self.export()?)}))
             }
             _ => bail!("未知操作"),
         }
@@ -852,8 +819,46 @@ mod tests {
         fs::write(&exe, "placeholder").unwrap();
         fs::write(base.path().join("spawn.ini"), "[Settings]\nPlayerCount=2\n").unwrap();
         let mut w = Workspace::open(&root, Some(&exe), true).unwrap();
-        let e = w.launch().unwrap_err();
-        assert!(e.to_string().contains("spawn.ini"), "{e}");
+        let revision = w.dispatch("/api/open", b"{}").unwrap()["revision"].clone();
+        for id in [
+            "../spawnmap.ini",
+            "game/../spawn.ini",
+            "project/missing.map",
+        ] {
+            let request = json!({"revision":revision,"map":id});
+            assert!(
+                w.dispatch("/api/play", request.to_string().as_bytes())
+                    .is_err()
+            );
+        }
+        fs::write(
+            base.path().join("config.toml"),
+            "[paths]\nra2_dir = \"data\"\nsettings_dir = \".\"\n",
+        )
+        .unwrap();
+        fs::create_dir(base.path().join("data")).unwrap();
+        let doc = Document::read(&w.root).unwrap();
+        let sub = root.join("Maps/arena");
+        fs::create_dir_all(&sub).unwrap();
+        fs::write(sub.join("test.map"), b"map content").unwrap();
+        let mut zip = zip::ZipArchive::new(File::open(w.export().unwrap()).unwrap()).unwrap();
+        assert_eq!(zip.by_name("Maps/arena/test.map").unwrap().size(), 11);
+        let tmp = w.prepare(&doc, "sample/breakwater.map").unwrap();
+        assert_eq!(
+            fs::read_to_string(base.path().join("spawn.ini")).unwrap(),
+            "[Settings]\nPlayerCount=2\n"
+        );
+        assert!(!base.path().join("spawnmap.ini").exists());
+        assert!(
+            fs::read_to_string(tmp.path().join("spawn.ini"))
+                .unwrap()
+                .contains("PlayerCount=1")
+        );
+        assert!(
+            tmp.path()
+                .join("Mods/Main/Plugins/Main/logic.lua")
+                .is_file()
+        );
         assert!(w.child.is_none());
     }
 }

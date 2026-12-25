@@ -71,7 +71,7 @@ export function head(s,p){
   ${select('plugin',s.index,Object.fromEntries(s.plugins.map((v,i)=>[i,v.id])),'当前插件')}</div>
   <span id="saved"></span><div class="spacer"></div>
   <div class="actions">${btn('undo','undo','','撤销   Ctrl+Z',disabled(!s.undo.length),'ghost')}${btn('redo','redo','','重做   Ctrl+Y',disabled(!s.redo.length),'ghost')}${rule}
-  ${btn('check','check','校验','校验全部插件   Ctrl+Enter','','ghost tight')}${btn('save','save','保存','校验并保存   Ctrl+S','','plain')}${btn('export','export','导出','生成独立玩法包','','plain tight')}${btn('play','play','试玩',s.base.playable?'保存后在游戏内验证   F5':'从游戏目录使用 --game 打开可启用试玩',disabled(!s.base.playable),'primary')}</div>`
+  ${btn('check','check','校验','校验全部插件   Ctrl+Enter','','ghost tight')}${btn('save','save','保存','校验并保存   Ctrl+S','','plain')}${btn('export','export','导出','生成独立玩法包','','plain tight')}${btn('play','play','试玩',s.base.playable?'选择地图后直接进入对局   F5':'从游戏目录使用 --game 打开可启用试玩',disabled(!s.base.playable),'primary')}</div>`
 }
 export function nav(s){
   return Object.entries(tabNames).map(([k,v])=>btn('tab',ico[k],v,v,val(k),on(k===s.tab))).join('')+

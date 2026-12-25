@@ -160,6 +160,11 @@ impl Extend<ObjectPieceInstance> for PieceSink<'_> {
 /// [`lower_object_instances`] restores the Display order.
 #[derive(Default)]
 pub(crate) struct PlannedObjects {
+    pub(crate) collect_shatter_poses: bool,
+    pub(crate) shatter_poses: Vec<(
+        u64,
+        crate::app::presentation::instances::model_shatter::Pose,
+    )>,
     objects: Vec<PlannedObjectInstance>,
     sprites: PlannedSprites,
 }

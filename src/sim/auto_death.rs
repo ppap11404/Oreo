@@ -25,8 +25,61 @@
 use crate::rules::phobos_auto_death::{AutoDeathBehavior, AutoDeathPowerStatus};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::{KillCallback, KillSource};
-use crate::sim::timer::PAUSED_START_FRAME;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
 use crate::sim::world::{FrameEffects, Simulation, UninitContext};
+
+/// Stable first-registration order is part of the deterministic sweep and hash.
+#[derive(Default, Clone, Debug, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
+pub(crate) struct AutoDeathRoster {
+    ids: Vec<u64>,
+}
+
+impl AutoDeathRoster {
+    pub(crate) fn register(&mut self, id: u64) {
+        if !self.ids.contains(&id) {
+            self.ids.push(id);
+        }
+    }
+
+    /// `ScenarioExt::ExtData::RegisterAutoDeath` (`Ext/Scenario/Body.cpp:123-134`):
+    /// add the Techno to `AutoDeathObjects` when its type sets
+    /// `AutoDeath.Behavior=` and it is not already listed, in first-registration
+    /// order. Native reaches this only from the three Ares initial-payload
+    /// admissions (`Misc/Hooks.Ares.cpp:31-57`); ordinary boarding, a Chrono
+    /// limbo and a sell/repair limbo never register.
+    pub(crate) fn register_payload(
+        &mut self,
+        id: u64,
+        entities: &EntityStore,
+        interner: &StringInterner,
+        rules: &RuleSet,
+    ) {
+        let keyed = entities
+            .get(id)
+            .and_then(|entity| interner.object_type(entity.type_ref(), rules))
+            .is_some_and(|object| object.phobos_auto_death().behavior.is_some());
+        if keyed {
+            self.register(id);
+        }
+    }
+
+    pub(crate) fn unregister(&mut self, id: u64) {
+        self.ids.retain(|&candidate| candidate != id);
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.ids.is_empty()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn registered(&self) -> &[u64] {
+        &self.ids
+    }
+}
 
 impl Simulation {
     /// `TechnoExt::CheckDeathConditions`, called from
@@ -51,6 +104,97 @@ impl Simulation {
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
     ) -> bool {
+        let Some((behavior, in_limbo)) = Self::auto_death_request(
+            &mut self.substrate.entities,
+            &self.interner,
+            &self.houses,
+            &self.house_alliances,
+            &self.power_states,
+            self.session.binary_frame(),
+            id,
+            rules,
+        ) else {
+            return false;
+        };
+        if in_limbo {
+            return self.kill_self_in_limbo(id, rules, effects);
+        }
+        if behavior == AutoDeathBehavior::Vanish {
+            return self.vanish_self(id, rules, effects);
+        }
+        if behavior == AutoDeathBehavior::Sell {
+            // `TechnoExt::KillSelf`'s `Sell` arm (`:792-807`): a Building with a bound
+            // Buildup SHP (`+0x6E9`) takes the Selling mission unless it is already
+            // selling (`Queue_Mission(Selling, 0)` then Commence, the owner
+            // [`crate::sim::production::begin_selling`]); anything else falls through
+            // to the `Kill` arm, as the native developer warning does.
+            let sellable = self.substrate.entities.get(id).is_some_and(|entity| {
+                entity.category() == crate::map::entities::EntityCategory::Structure
+                    && self
+                        .interner
+                        .object_type(entity.type_ref(), rules)
+                        .is_some_and(|object| rules.has_buildup(&object.id))
+            });
+            if sellable {
+                let selling = self.substrate.entities.get(id).is_some_and(|entity| {
+                    entity.mission.current().known()
+                        == Some(crate::sim::mission::MissionType::Selling)
+                });
+                if !selling {
+                    let terrain = self.map.resolved_terrain.as_ref();
+                    let frame = self.session.binary_frame();
+                    crate::sim::production::begin_selling(
+                        &mut self.substrate,
+                        &self.interner,
+                        &mut self.sound_events,
+                        &self.houses,
+                        terrain,
+                        frame,
+                        rules,
+                        id,
+                        crate::sim::building_construction::BuildingDown::commenced(0, false),
+                    );
+                }
+                return true;
+            }
+        }
+        // `TechnoExt::KillSelf`'s non-limbo `Kill` arm (`:809-821`):
+        // `[CombatDamage] C4Warhead=` with the object's own Health, no attacker,
+        // no source house and ignoring defenses, through the shared self-kill
+        // owner. arg6 is `false`, unlike the locomotor self-destruct's `true`.
+        // RESIDUAL: Phobos calls Ares `SpawnSurvivors(pThis, nullptr, false,
+        // false)` immediately before this hit `:810-816`, because the hit's
+        // `ignoreDefenses` makes the death path's own survivor release refuse
+        // (it marks the transport handled and ejects nobody). VERA's
+        // `release_ares_vehicle_survivors` assumes the damage path has already
+        // lifted the unit (`foot_mark_remove`), so calling it from here places
+        // no survivor; trigger: `AutoDeath.Behavior=kill` on a `Crewed=` or
+        // driver Unit/Aircraft in an Ares build; effect: the crew is lost where
+        // native ejects it. Reproducing it needs the survivor owner taught the
+        // pre-damage context, which is its own chain.
+        crate::sim::world::receive_own_health_c4(
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &mut self.interner,
+            id,
+            rules,
+        );
+        self.apply_call_follow_ups(rules, effects);
+        true
+    }
+
+    /// Conditions only advance the object's timer. Resolve destructive callbacks
+    /// after releasing all of these borrows, and only once for the first match.
+    fn auto_death_request(
+        entities: &mut EntityStore,
+        interner: &StringInterner,
+        houses: &Houses,
+        alliances: &HouseAlliances,
+        power: &crate::sim::power_system::PowerStates,
+        now: u32,
+        id: u64,
+        rules: &RuleSet,
+    ) -> Option<(AutoDeathBehavior, bool)> {
         // Only the scalar keys are copied: the type's presence lists are read
         // later, under a borrow that ends before any mutation.
         let (
@@ -64,11 +208,11 @@ impl Simulation {
             money_min,
             should_be_dead,
         ) = {
-            let Some(entity) = self.substrate.entities.get(id) else {
-                return false;
+            let Some(entity) = entities.get(id) else {
+                return None;
             };
-            let Some(object) = self.interner.object_type(entity.type_ref(), rules) else {
-                return false;
+            let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+                return None;
             };
             let settings = object.phobos_auto_death();
             (
@@ -87,41 +231,45 @@ impl Simulation {
         };
         // `:142-143`: the type key is tested before the limbo gate.
         let Some(behavior) = behavior else {
-            return false;
+            return None;
         };
         // `:147-153`: a limboed object is reached by the scenario-level
         // `AutoDeathObjects` sweep, and survives the visit unless this type (or
         // the `[CombatDamage]` global, which constructs `yes`) allows it.
         if in_limbo && !allow_limboed {
-            return false;
+            return None;
         }
         // `:159-163`: a flag another hook set kills the object on this visit.
         if should_be_dead {
-            return self.self_death(id, behavior, in_limbo, rules, effects);
+            return Some((behavior, in_limbo));
         }
         // `:165-170`: a type with an `Ammo=` capacity dies at zero or below.
         if on_ammo_depletion {
             let (capacity, current) = {
-                let Some(entity) = self.substrate.entities.get(id) else {
-                    return false;
+                let Some(entity) = entities.get(id) else {
+                    return None;
                 };
                 (
-                    self.interner
+                    interner
                         .object_type(entity.type_ref(), rules)
                         .map_or(0, |object| object.ammo),
                     entity.ammo().map_or(0, |ammo| ammo.current()),
                 )
             };
             if capacity > 0 && current <= 0 {
-                return self.self_death(id, behavior, in_limbo, rules, effects);
+                return Some((behavior, in_limbo));
             }
         }
         // `:172-184`: the timed arm. Phobos tests `HasStarted()` before
         // `Completed()`, which matters because an unstarted `CDTimerClass`
         // reads as already completed.
         if after_delay > 0 {
-            if self.auto_death_clock_expires(id, after_delay) {
-                return self.self_death(id, behavior, in_limbo, rules, effects);
+            let frame = now as i32;
+            if entities
+                .get_mut(id)
+                .is_some_and(|actor| actor.advance_auto_death(frame, after_delay))
+            {
+                return Some((behavior, in_limbo));
             }
         }
         // `:210-221`: the low-power predicate. Phobos writes
@@ -130,55 +278,55 @@ impl Simulation {
         // `Low` arm only and a `Full` type dies on frame 0 too. Reproduced as
         // written rather than as it reads.
         if power_state != AutoDeathPowerStatus::None {
-            let low_power = self
-                .power_states()
+            let low_power = power
                 .get(
-                    &self
-                        .substrate
-                        .entities
+                    &entities
                         .get(id)
                         .map_or(crate::sim::intern::InternedId::default(), |entity| {
                             entity.owner()
                         }),
                 )
                 .is_some_and(crate::sim::power_system::PowerState::is_low_power);
-            let first_frame = self.session.binary_frame() == 0;
+            let first_frame = now == 0;
             let dies = (power_state == AutoDeathPowerStatus::Full && !low_power)
                 || (power_state == AutoDeathPowerStatus::Low && low_power && !first_frame);
             if dies {
-                return self.self_death(id, behavior, in_limbo, rules, effects);
+                return Some((behavior, in_limbo));
             }
         }
         // `:223-234`: `-1` on either bound means that bound is open.
         if money_max != -1 || money_min != -1 {
-            let Some(owner) = self.substrate.entities.get(id).map(|entity| entity.owner()) else {
-                return false;
+            let Some(owner) = entities.get(id).map(|entity| entity.owner()) else {
+                return None;
             };
-            let money = self
-                .houses()
+            let money = houses
                 .get(&owner)
                 .map_or(0, |house| house.economy().available_money());
             let (max, min) = (money_max, money_min);
             if (max == -1 || money <= max) && (min == -1 || money >= min) {
-                return self.self_death(id, behavior, in_limbo, rules, effects);
+                return Some((behavior, in_limbo));
             }
         }
-        let Some(owner) = self.substrate.entities.get(id).map(|entity| entity.owner()) else {
-            return false;
+        let Some(owner) = entities.get(id).map(|entity| entity.owner()) else {
+            return None;
         };
         // `:236-255`: both presence scans, evaluated under one immutable borrow
         // so no type settings are cloned per visit.
         let kill = {
-            let Some(entity) = self.substrate.entities.get(id) else {
-                return false;
+            let Some(entity) = entities.get(id) else {
+                return None;
             };
-            let Some(object) = self.interner.object_type(entity.type_ref(), rules) else {
-                return false;
+            let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+                return None;
             };
             let settings = object.phobos_auto_death();
-            let dont = self.auto_death_resolve_technos(&settings.technos_dont_exist, rules);
+            let dont =
+                Self::auto_death_resolve_technos(interner, &settings.technos_dont_exist, rules);
             let dont_kills = !dont.is_empty()
-                && !self.auto_death_technos_exist(
+                && !Self::auto_death_technos_exist(
+                    houses,
+                    alliances,
+                    interner,
                     &dont,
                     settings.technos_dont_exist_houses,
                     !settings.technos_dont_exist_any,
@@ -192,9 +340,13 @@ impl Simulation {
             if dont_kills {
                 true
             } else {
-                let exist = self.auto_death_resolve_technos(&settings.technos_exist, rules);
+                let exist =
+                    Self::auto_death_resolve_technos(interner, &settings.technos_exist, rules);
                 !exist.is_empty()
-                    && self.auto_death_technos_exist(
+                    && Self::auto_death_technos_exist(
+                        houses,
+                        alliances,
+                        interner,
                         &exist,
                         settings.technos_exist_houses,
                         settings.technos_exist_any,
@@ -206,9 +358,9 @@ impl Simulation {
             }
         };
         if kill {
-            return self.self_death(id, behavior, in_limbo, rules, effects);
+            return Some((behavior, in_limbo));
         }
-        false
+        None
     }
 
     /// The native list is a `ValueableVector<TechnoTypeClass*>`: unknown tokens
@@ -216,7 +368,7 @@ impl Simulation {
     /// the arm's emptiness guard in charge rather than changing the decision.
     /// Tokens arrive untrimmed, as `strtok(",")` yields them.
     fn auto_death_resolve_technos(
-        &self,
+        interner: &StringInterner,
         list: &[String],
         rules: &RuleSet,
     ) -> Vec<(
@@ -245,7 +397,7 @@ impl Simulation {
                     crate::map::entities::EntityCategory::Structure
                 }
             };
-            resolved.push((self.interner.get(name), category));
+            resolved.push((interner.get(name), category));
         }
         resolved
     }
@@ -262,25 +414,19 @@ impl Simulation {
     /// IgnoreRevertOnExit` chain also reads the latch and still sees
     /// `false` there.
     pub(crate) fn check_auto_death_owner_change(
-        &mut self,
+        entities: &mut EntityStore,
+        interner: &StringInterner,
+        houses: &Houses,
+        policy: crate::rules::rule_policy::RulePolicy,
         id: u64,
         new_owner: crate::sim::intern::InternedId,
         rules: &RuleSet,
     ) {
-        let (
-            master,
-            to_computer,
-            to_human,
-            ignore_revert_key,
-            allow_limboed,
-            old_owner,
-            has_transporter,
-            revert_latch,
-        ) = {
-            let Some(entity) = self.substrate.entities.get(id) else {
+        let (master, to_computer, to_human, ignore_revert_key, allow_limboed, old_owner) = {
+            let Some(entity) = entities.get(id) else {
                 return;
             };
-            let Some(object) = self.interner.object_type(entity.type_ref(), rules) else {
+            let Some(object) = interner.object_type(entity.type_ref(), rules) else {
                 return;
             };
             let settings = object.phobos_auto_death();
@@ -294,19 +440,14 @@ impl Simulation {
                 settings.on_owner_change_ignore_revert_on_exit,
                 settings.allow_limboed,
                 entity.owner(),
-                entity.passenger_role().transporter().is_some(),
-                entity.phobos_revert_on_exit_latch(),
             )
         };
         // `HouseClass::IsControlledByHuman`, the same mode-aware predicate the
         // AttachEffect owner-change hook reads.
-        let policy = self.session.rule_policy();
-        let old_human = self
-            .houses()
+        let old_human = houses
             .get(&old_owner)
             .is_some_and(|house| house.is_controlled_by_human(policy));
-        let new_human = self
-            .houses()
+        let new_human = houses
             .get(&new_owner)
             .is_some_and(|house| house.is_controlled_by_human(policy));
         let to_computer = to_computer.unwrap_or(master);
@@ -324,33 +465,16 @@ impl Simulation {
         // and the direction arms do not run. Native `:253-258` then clears
         // `ShouldBeDead` on a transported object unless `AllowLimboed`
         // (default `yes`) or the latch is set.
-        let already = self
-            .substrate
-            .entities
-            .get(id)
-            .is_some_and(crate::sim::game_entity::GameEntity::should_be_dead);
-        let ignore_revert = revert_latch
-            && ignore_revert_key.unwrap_or(
-                rules
-                    .combat_damage
-                    .auto_death_on_owner_change_ignore_revert_on_exit,
+        if let Some(entity) = entities.get_mut(id) {
+            entity.apply_auto_death_transfer(
+                should,
+                ignore_revert_key.unwrap_or(
+                    rules
+                        .combat_damage
+                        .auto_death_on_owner_change_ignore_revert_on_exit,
+                ),
+                allow_limboed.unwrap_or(rules.combat_damage.auto_death_allow_limboed),
             );
-        let mut value = if ignore_revert {
-            false
-        } else {
-            already || should
-        };
-        if value
-            && has_transporter
-            && !revert_latch
-            && !allow_limboed.unwrap_or(rules.combat_damage.auto_death_allow_limboed)
-        {
-            value = false;
-        }
-        if value != already
-            && let Some(entity) = self.substrate.entities.get_mut(id)
-        {
-            entity.set_should_be_dead(value);
         }
     }
 
@@ -363,7 +487,9 @@ impl Simulation {
     /// proven here. `allow_limbo` adds the distinct limbo count.
     #[allow(clippy::too_many_arguments)]
     fn auto_death_technos_exist(
-        &self,
+        states: &Houses,
+        alliances: &HouseAlliances,
+        interner: &StringInterner,
         list: &[(
             Option<crate::sim::intern::InternedId>,
             crate::map::entities::EntityCategory,
@@ -392,19 +518,11 @@ impl Simulation {
                 }
             };
             if houses == crate::rules::phobos_shields::AffectedHouse::OWNER {
-                return self
-                    .houses()
-                    .get(&owner)
-                    .is_some_and(|house| count_in(house) > 0);
+                return states.get(&owner).is_some_and(|house| count_in(house) > 0);
             }
-            self.houses().iter().any(|(house_id, house)| {
+            states.iter().any(|(house_id, house)| {
                 crate::sim::combat::can_target_house(
-                    houses,
-                    owner,
-                    *house_id,
-                    self.houses(),
-                    self.house_alliances(),
-                    self.interner(),
+                    houses, owner, *house_id, states, alliances, interner,
                 ) && count_in(house) > 0
             })
         };
@@ -412,73 +530,6 @@ impl Simulation {
             list.iter().any(|name| exist_single(name))
         } else {
             list.iter().all(|name| exist_single(name))
-        }
-    }
-
-    /// The `AfterDelay` arm's clock
-    /// whether it has completed. `HasStarted()` is the `PAUSED_START_FRAME`
-    /// test VERA uses everywhere else for an unstarted `CDTimerClass`.
-    fn auto_death_clock_expires(&mut self, id: u64, after_delay: i32) -> bool {
-        let frame = self.session.binary_frame() as i32;
-        let Some(timer) = self
-            .substrate
-            .entities
-            .get(id)
-            .map(crate::sim::game_entity::GameEntity::auto_death_timer)
-        else {
-            return false;
-        };
-        // `:175-183`: start on the first visit, then kill once `Completed()`.
-        // Phobos checks `HasStarted()` before `Completed()`, which matters
-        // because an unstarted `CDTimerClass` reads as already completed.
-        if timer.start_frame() == PAUSED_START_FRAME {
-            if let Some(entity) = self.substrate.entities.get_mut(id) {
-                entity.auto_death_timer_mut().start(frame, after_delay);
-            }
-            return false;
-        }
-        timer.expired(frame)
-    }
-
-    /// `TechnoExt::KillSelf`'s dispatch (`Ext/Techno/Body.Update.cpp:719-823`)
-    /// on the type's `AutoDeath.Behavior`. Every trigger calls it and reports
-    /// the visit as handled, exactly as `CheckDeathConditions` returns true
-    /// after any `KillSelf`. A limboed caller ignores the behavior: native
-    /// tests `isInLimbo` first and returns from that arm (`:721-766`), so
-    /// `kill`, `vanish` and `sell` all take the same limbo path there.
-    fn self_death(
-        &mut self,
-        id: u64,
-        behavior: AutoDeathBehavior,
-        in_limbo: bool,
-        rules: &RuleSet,
-        effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        if in_limbo {
-            return self.kill_self_in_limbo(id, rules, effects);
-        }
-        match behavior {
-            AutoDeathBehavior::Kill => self.kill_self(id, rules, effects),
-            AutoDeathBehavior::Vanish => self.vanish_self(id, rules, effects),
-            AutoDeathBehavior::Sell => self.sell_self(id, rules, effects),
-        }
-    }
-
-    /// `ScenarioExt::ExtData::RegisterAutoDeath` (`Ext/Scenario/Body.cpp:123-134`):
-    /// add the Techno to `AutoDeathObjects` when its type sets
-    /// `AutoDeath.Behavior=` and it is not already listed, in first-registration
-    /// order. Native reaches this only from the three Ares initial-payload
-    /// admissions (`Misc/Hooks.Ares.cpp:31-57`); ordinary boarding, a Chrono
-    /// limbo and a sell/repair limbo never register.
-    pub(crate) fn register_auto_death(&mut self, id: u64, rules: &RuleSet) {
-        let keyed = self
-            .substrate
-            .entities
-            .get(id)
-            .and_then(|entity| self.interner.object_type(entity.type_ref(), rules))
-            .is_some_and(|object| object.phobos_auto_death().behavior.is_some());
-        if keyed && !self.auto_death_objects.contains(&id) {
-            self.auto_death_objects.push(id);
         }
     }
 
@@ -498,7 +549,7 @@ impl Simulation {
             return;
         }
         let pending = std::mem::take(&mut self.auto_death_objects);
-        for &id in &pending {
+        for &id in &pending.ids {
             // `!IsInLogic && IsAlive`: `Object+0x98` is the object's own
             // membership byte, which `ObjectClass::Conceal`
             // (`sim::world::lifecycle`) clears, and the visit itself may kill
@@ -511,13 +562,17 @@ impl Simulation {
             }
         }
         let mut survivors = pending;
-        survivors.retain(|id| {
+        survivors.ids.retain(|id| {
             self.substrate
                 .entities
                 .get(*id)
                 .is_some_and(|entity| entity.lifecycle.object_alive())
         });
-        std::mem::swap(&mut self.auto_death_objects, &mut survivors);
+        // A death callback may admit another object. Keep it for the next sweep.
+        for id in self.auto_death_objects.ids.drain(..) {
+            survivors.register(id);
+        }
+        self.auto_death_objects = survivors;
     }
 
     /// `TechnoExt::KillSelf`'s `Vanish` arm (`:771-790`): a random
@@ -553,18 +608,23 @@ impl Simulation {
                     && entity.bunker.occupant().is_some(),
             )
         };
-        self.spawn_random_owned_anim(
+        if let Some(request) = crate::sim::anim_class::spawn::OwnedAnim::random(
             rules,
             &anims,
+            &mut self.interner,
+            &mut self.scenario_rng,
             crate::sim::anim_class::AnimWorldCoord {
                 x: coords.x,
                 y: coords.y,
                 z: coords.z,
             },
             owner,
-            None,
-            Some(id),
-        );
+            id,
+        ) && let Ok(anim) =
+            self.spawn_anim_at_world(rules, request.descriptor(), request.position)
+        {
+            request.attach(&mut self.substrate, anim);
+        }
         if structure_with_bunker {
             // `BuildingClass::UnloadBunker @ 0x004593A0`: the sell/death
             // release, which does not reposition the unit or queue a Move.
@@ -608,69 +668,6 @@ impl Simulation {
             context.reborrow(),
         );
         self.uninit_with_context(id, context);
-        true
-    }
-
-    /// `TechnoExt::KillSelf`'s `Sell` arm (`:792-807`): a Building with a bound
-    /// Buildup SHP (`+0x6E9`) takes the Selling mission unless it is already
-    /// selling (`Queue_Mission(Selling, 0)` then Commence, the owner
-    /// [`crate::sim::production::begin_selling`]); anything else falls through
-    /// to the `Kill` arm, as the native developer warning does.
-    fn sell_self(&mut self, id: u64, rules: &RuleSet, effects: &mut FrameEffects<'_>) -> bool {
-        let sellable = self.substrate.entities.get(id).is_some_and(|entity| {
-            entity.category() == crate::map::entities::EntityCategory::Structure
-                && self
-                    .interner
-                    .object_type(entity.type_ref(), rules)
-                    .is_some_and(|object| rules.has_buildup(&object.id))
-        });
-        if sellable {
-            let selling = self.substrate.entities.get(id).is_some_and(|entity| {
-                entity.mission.current().known() == Some(crate::sim::mission::MissionType::Selling)
-            });
-            if !selling {
-                let terrain = self.map.resolved_terrain.as_ref();
-                let frame = self.session.binary_frame();
-                crate::sim::production::begin_selling(
-                    &mut self.substrate,
-                    &self.interner,
-                    &mut self.sound_events,
-                    &self.houses,
-                    terrain,
-                    frame,
-                    rules,
-                    id,
-                    crate::sim::building_construction::BuildingDown::commenced(0, false),
-                );
-            }
-            return true;
-        }
-        self.kill_self(id, rules, effects)
-    }
-
-    /// `TechnoExt::KillSelf`'s non-limbo `Kill` arm (`:809-821`):
-    /// `[CombatDamage] C4Warhead=` with the object's own Health, no attacker,
-    /// no source house and ignoring defenses, through the shared self-kill
-    /// owner. arg6 is `false`, unlike the locomotor self-destruct's `true`.
-    fn kill_self(&mut self, id: u64, rules: &RuleSet, effects: &mut FrameEffects<'_>) -> bool {
-        // RESIDUAL: Phobos calls Ares `SpawnSurvivors(pThis, nullptr, false,
-        // false)` immediately before this hit `:810-816`, because the hit's
-        // `ignoreDefenses` makes the death path's own survivor release refuse
-        // (it marks the transport handled and ejects nobody). VERA's
-        // `release_ares_vehicle_survivors` assumes the damage path has already
-        // lifted the unit (`foot_mark_remove`), so calling it from here places
-        // no survivor; trigger: `AutoDeath.Behavior=kill` on a `Crewed=` or
-        // driver Unit/Aircraft in an Ares build; effect: the crew is lost where
-        // native ejects it. Reproducing it needs the survivor owner taught the
-        // pre-damage context, which is its own chain.
-        crate::sim::world::receive_own_health_c4(
-            &self.substrate.entities,
-            &mut self.substrate.call_follow_ups,
-            &mut self.interner,
-            id,
-            rules,
-        );
-        self.apply_call_follow_ups(rules, effects);
         true
     }
 

@@ -1,23 +1,25 @@
 //! Collect visible building states and explosion animations in world coordinates.
 use super::super::draw_plan_lowering::PlannedObjects;
-use crate::app::match_runtime::state::MatchState;
+use crate::app::match_runtime::sim_host::SimHost;
 use crate::app::renderer_state::RendererState;
 
 pub(super) fn update(
-    renderer: &RendererState,
-    match_state: &MatchState,
+    renderer: &mut RendererState,
+    match_state: &SimHost,
+    presentation: &crate::app::presentation::state::MatchPresentationState,
+    sandbox_full_visibility: bool,
+    local_owner: Option<String>,
     planned_objects: &mut PlannedObjects,
     sprites_glow: bool,
 ) {
-    let presentation = &match_state.match_presentation;
     let have_sources = sprites_glow
         || !presentation.lasers.is_empty()
         || !presentation.electric_bolts.is_empty()
         || !presentation.radiation_beams.is_empty();
-    if let Some(effects) = renderer.reshade.as_ref().filter(|effects| {
-        (effects.live_lighting() || (have_sources && effects.indexed_bloom_enabled()))
-            && effects.live.ensure_loaded(&renderer.gpu)
-    }) {
+    if let Some(effects) = renderer.reshade.as_mut().filter(|effects| {
+        effects.live_lighting() || (have_sources && effects.indexed_bloom_enabled())
+    }) && effects.live_mut().ensure_loaded(&renderer.gpu)
+    {
         // The built-in glow only needs receivers. The optional sun filter owns
         // shadow replacement and its separate authored blast parameter.
         let sun = effects.live_lighting();
@@ -27,21 +29,17 @@ pub(super) fn update(
         let mut grid = crate::render::live_light::LightGrid::new(camera.camera_pos, world_size);
         let mut active = crate::util::lookup_hash::LookupSet::default();
         let mut tick = 0;
-        if let (Some(runtime), Some(frame)) = (
-            match_state.sim_runtime.presentation(),
-            match_state.sim_runtime.frame(),
-        ) {
+        if let (Some(runtime), Some(frame)) = (match_state.presentation(), match_state.frame()) {
             let sim = &runtime.simulation;
             tick = sim.session().binary_frame();
-            let viewer = crate::app::input::commands::preferred_local_owner_name(match_state)
-                .and_then(|name| sim.interner().get(&name));
+            let viewer = local_owner.and_then(|name| sim.interner().get(&name));
             let cells = sim
                 .resolved_terrain()
                 .map(crate::map::resolved_terrain::NativeCellQuery::isolated);
             let bodies = planned_objects.building_body_origins();
             for building in frame.structures() {
                 let id = sim.interner().resolve(building.type_ref());
-                let Some((asset, raw_rect, bounds)) = effects.live.lookup(id) else {
+                let Some((asset, raw_rect, bounds)) = effects.live().lookup(id) else {
                     continue;
                 };
                 if building.in_limbo()
@@ -66,12 +64,12 @@ pub(super) fn update(
                 }
                 let pos = &building.position;
                 let cell = (pos.rx(), pos.ry());
-                if !match_state.sandbox_full_visibility
+                if !sandbox_full_visibility
                     && viewer.is_some_and(|v| sim.fog().is_object_fogged(v, building.stable_id()))
                 {
                     continue;
                 }
-                if !match_state.sandbox_full_visibility
+                if !sandbox_full_visibility
                     && viewer.zip(cells.as_ref()).is_some_and(|(id, map)| {
                         crate::sim::vision::cell_is_shrouded(sim.fog(), map, id, cell)
                     })
@@ -92,7 +90,10 @@ pub(super) fn update(
                 let [left, top, right, bottom] = if sun {
                     bounds.map(f32::from)
                 } else {
-                    effects.live.front_bounds(asset).unwrap_or_else(|| bounds.map(f32::from))
+                    effects
+                        .live()
+                        .front_bounds(asset)
+                        .unwrap_or_else(|| bounds.map(f32::from))
                 };
                 grid.insert(
                     [x, y, lift, -1. - f32::from(asset)],
@@ -123,7 +124,7 @@ pub(super) fn update(
                     }
                     let (rx, ry, sub_x, sub_y, _) = coord.to_cell_sub_z();
                     if !drawn.contains(&id)
-                        && !match_state.sandbox_full_visibility
+                        && !sandbox_full_visibility
                         && viewer.is_some_and(|v| !sim.fog().is_cell_visible(v, rx, ry))
                     {
                         continue;
@@ -144,6 +145,6 @@ pub(super) fn update(
         if sun {
             planned_objects.replace_embedded_shadows(&active);
         }
-        effects.live.update(&renderer.gpu, grid, tick);
+        effects.live_mut().update(&renderer.gpu, grid, tick);
     }
 }

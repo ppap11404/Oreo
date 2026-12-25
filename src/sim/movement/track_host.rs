@@ -1625,19 +1625,8 @@ impl Simulation {
     /// The class tail runs even when this base returns false for the latch.
     /// Scatter+687 and Formation+520 remain named
     /// sibling residuals; fresh factory E1 has their constructor-empty state.
+    /// Aircraft supply their planning-arrival latch. Other classes always process arrival.
     pub(crate) fn foot_enter_idle_base(
-        &mut self,
-        id: u64,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        effects: &mut FrameEffects<'_>,
-    ) -> bool {
-        self.foot_enter_idle_base_with(id, rules, registry, effects, true)
-    }
-
-    /// [`Self::foot_enter_idle_base`] with an Aircraft's `+0x6D5` as
-    /// `planning_arrival` ([`Self::planning_enter_idle`]).
-    pub(crate) fn foot_enter_idle_base_with(
         &mut self,
         id: u64,
         rules: &RuleSet,
@@ -1791,7 +1780,7 @@ impl Simulation {
         effects: &mut FrameEffects<'_>,
     ) -> bool {
         let saved_base_return =
-            self.foot_enter_idle_base(id, rules, Some(rules.overlay_registry()), effects);
+            self.foot_enter_idle_base(id, rules, Some(rules.overlay_registry()), effects, true);
         let Some(entity) = self.substrate.entities.get(id) else {
             return saved_base_return;
         };

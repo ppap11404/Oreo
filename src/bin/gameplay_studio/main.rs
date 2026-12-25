@@ -1,6 +1,5 @@
-//! The desktop editor runs without a cloud account, external packages or
-//! the game itself. The loopback UI edits one explicit mod directory.
-//! A browser cannot supply a project path, process path or launch arguments.
+//! The desktop editor runs without a cloud account or a running game.
+//! The browser cannot supply a project path, program path or launch arguments.
 #![allow(unused_crate_dependencies)]
 #[cfg(not(target_arch = "wasm32"))]
 mod project;
@@ -8,8 +7,35 @@ mod project;
 mod server;
 
 #[cfg(not(target_arch = "wasm32"))]
-fn main() -> anyhow::Result<()> {
-    use std::path::PathBuf;
+fn main() -> std::process::ExitCode {
+    match run() {
+        Ok(Some(value)) => {
+            println!("{value}");
+            if value["ok"] == false {
+                return std::process::ExitCode::FAILURE;
+            }
+        }
+        Ok(None) => (),
+        Err(e) => {
+            if std::env::args_os().any(|a| a == "--json") {
+                println!(
+                    "{}",
+                    serde_json::json!({"ok":false,"error":format!("{e:#}")})
+                );
+            } else {
+                eprintln!("{e:#}");
+            }
+            return std::process::ExitCode::FAILURE;
+        }
+    }
+    std::process::ExitCode::SUCCESS
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn run() -> anyhow::Result<Option<serde_json::Value>> {
+    use anyhow::{Context, bail, ensure};
+    use serde_json::json;
+    use std::{io::Read, path::PathBuf};
     let mut args = std::env::args_os().skip(1);
     let mut root = None;
     let mut launch = None;
@@ -17,50 +43,158 @@ fn main() -> anyhow::Result<()> {
     let mut auto = true;
     let mut demo = false;
     let mut init = false;
-    let mut export = false;
+    let mut json_mode = false;
+    let mut action = None;
+    let mut input = None;
+    let mut map = None;
+    let mut frames = 180u32;
     while let Some(arg) = args.next() {
         match arg.to_str() {
-            Some("--mod") => {
-                root = Some(PathBuf::from(
-                    args.next()
-                        .ok_or_else(|| anyhow::anyhow!("missing --mod path"))?,
-                ))
-            }
+            Some("--mod") => root = Some(PathBuf::from(args.next().context("missing --mod path")?)),
             Some("--game") => {
-                launch = Some(PathBuf::from(
-                    args.next()
-                        .ok_or_else(|| anyhow::anyhow!("missing --game path"))?,
-                ))
+                launch = Some(PathBuf::from(args.next().context("missing --game path")?))
             }
-            Some("--web") => {
-                web = Some(PathBuf::from(
-                    args.next()
-                        .ok_or_else(|| anyhow::anyhow!("missing --web path"))?,
-                ))
-            }
+            Some("--web") => web = Some(PathBuf::from(args.next().context("missing --web path")?)),
             Some("--new") => init = true,
             Some("--no-open") => auto = false,
             Some("--demo") => demo = true,
-            Some("--export") => export = true,
+            Some("--json") => json_mode = true,
+            Some("--draft") => {
+                input = Some(PathBuf::from(
+                    args.next().context("missing --draft file or -")?,
+                ))
+            }
+            Some("--frames") => {
+                frames = args
+                    .next()
+                    .context("missing --frames")?
+                    .to_string_lossy()
+                    .parse()?
+            }
+            Some(
+                op @ ("--inspect" | "--check" | "--apply" | "--maps" | "--play" | "--run"
+                | "--export" | "--describe"),
+            ) => {
+                ensure!(
+                    action.replace(op.to_owned()).is_none(),
+                    "Choose one operation"
+                );
+                if matches!(op, "--play" | "--run") {
+                    map = Some(
+                        args.next()
+                            .context("missing map ID")?
+                            .into_string()
+                            .map_err(|_| anyhow::anyhow!("invalid map ID"))?,
+                    );
+                }
+            }
             Some("--help" | "-h") => {
                 println!(
-                    "OreoStudio --mod <directory> [--new] [--game <Oreo.exe>] [--no-open] [--demo] [--export]"
+                    "OreoStudio [--mod Mods/Name] [--new] [--game Oreo.exe] [--no-open]\n\
+                    Automation: --json [--describe | --inspect | --check [--draft FILE] | --apply --draft FILE | --maps | --play ID [--frames 180] | --run ID --draft FILE | --export]\n\
+                    FILE can be - for stdin. --play runs a muted, hidden test. GUI Play asks for a map."
                 );
-                return Ok(());
+                return Ok(None);
             }
-            _ => anyhow::bail!("invalid option: {:?}", arg),
+            _ => bail!("invalid option: {:?}", arg),
         }
     }
-    let root = root.unwrap_or_else(|| PathBuf::from("Mods").join("Breakwater"));
-    if init {
+    let action = action.as_deref().or(json_mode.then_some("--inspect"));
+    if action == Some("--describe") {
+        return Ok(Some(
+            json!({"ok":true,"api":1,"workflow":"--run ID --draft - --frames 180 validates and tests before saving and exporting","steps":["--new --json","--inspect","--check --draft -","--apply --draft -","--maps","--play ID --frames 180","--export"],"draft":{"revision":"from --inspect","edits":[{"folder":"Main","role":"presentation","text":"-- full UTF-8 source\n"}]},"limits":{"bytes":16777216,"frames":[1,3600]},"roles":"Use keys from plugins[].sources. Re-read after each save.","launch":"--play accepts a returned map ID. Use trusted maps only."}),
+        ));
+    }
+    ensure!(
+        input.is_none() || matches!(action, Some("--apply" | "--check" | "--run")),
+        "--draft requires --check, --apply or --run"
+    );
+    ensure!(
+        !matches!(action, Some("--apply" | "--run")) || input.is_some(),
+        "--apply and --run require --draft FILE"
+    );
+    let home = std::env::current_exe()?
+        .canonicalize()?
+        .parent()
+        .context("missing executable directory")?
+        .to_owned();
+    let default = root.is_none();
+    let root = root.unwrap_or_else(|| {
+        let mods = home.join("Mods");
+        let sample = mods.join("Breakwater");
+        if sample.join("Plugins").is_dir() {
+            sample
+        } else {
+            mods.join("MyMode")
+        }
+    });
+    if init || (default && action.is_none() && !root.try_exists()?) {
         project::create_project(&root)?;
     }
-    let workspace = project::Workspace::open(&root, launch.as_deref(), demo)?;
-    if export {
-        println!("{}", workspace.export()?.display());
-        return Ok(());
+    if launch.is_none()
+        && root
+            .canonicalize()?
+            .parent()
+            .and_then(std::path::Path::parent)
+            == Some(home.as_path())
+    {
+        launch = ["Oreo.exe", "vera20k.exe", "vera20k"]
+            .into_iter()
+            .map(|name| home.join(name))
+            .find(|p| p.is_file());
     }
-    server::serve(workspace, auto, web)
+    let mut workspace = project::Workspace::open(&root, launch.as_deref(), demo)?;
+    let Some(op) = action else {
+        server::serve(workspace, auto, web)?;
+        return Ok(None);
+    };
+    let mut result = match op {
+        "--inspect" => workspace.dispatch("/api/open", b"{}")?,
+        "--maps" => workspace.dispatch("/api/maps", b"{}")?,
+        "--play" => workspace.play_test(&map.context("missing map ID")?, frames)?,
+        "--export" => {
+            let archive = workspace.export()?;
+            if !json_mode {
+                println!("{}", archive.display());
+                return Ok(None);
+            }
+            json!({"archive":archive})
+        }
+        "--apply" | "--check" | "--run" => {
+            let body = if let Some(file) = input {
+                let reader: Box<dyn Read> = if file.as_os_str() == "-" {
+                    Box::new(std::io::stdin())
+                } else {
+                    Box::new(std::fs::File::open(file)?)
+                };
+                let mut data = Vec::new();
+                reader.take((16 << 20) + 1).read_to_end(&mut data)?;
+                ensure!(data.len() <= 16 << 20, "Draft exceeds 16 MiB");
+                data
+            } else {
+                let current = workspace.dispatch("/api/open", b"{}")?;
+                serde_json::to_vec(&json!({"revision":current["revision"],"edits":[]}))?
+            };
+            let body = body.strip_prefix(&[239, 187, 191]).unwrap_or(&body);
+            if op == "--run" {
+                workspace.run_draft(body, &map.context("missing map ID")?, frames)?
+            } else {
+                workspace.dispatch(
+                    if op == "--apply" {
+                        "/api/save"
+                    } else {
+                        "/api/check"
+                    },
+                    body,
+                )?
+            }
+        }
+        _ => bail!("unknown action"),
+    };
+    if result.get("ok").is_none() {
+        result["ok"] = json!(true);
+    }
+    Ok(Some(result))
 }
 
 #[cfg(target_arch = "wasm32")]

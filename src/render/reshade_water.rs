@@ -1,4 +1,3 @@
-use std::cell::RefCell;
 use std::path::Path;
 
 use anyhow::Result;
@@ -16,13 +15,13 @@ pub(crate) struct WaterRipples {
     qgr_assets: Option<wgpu::BindGroup>,
     shore_reflection: bool,
     mixed_water: bool,
-    intermediate: RefCell<Option<wgpu::Texture>>,
+    intermediate: Option<wgpu::Texture>,
 }
 
 pub(crate) struct WaterMask {
     layout: wgpu::BindGroupLayout,
     dry: wgpu::BindGroup,
-    targets: RefCell<Option<WaterMaskTargets>>,
+    targets: Option<WaterMaskTargets>,
 }
 
 struct WaterMaskTargets {
@@ -66,7 +65,11 @@ impl WaterMask {
             wgpu::TextureFormat::Rgba8Unorm, wgpu::TextureUsages::TEXTURE_BINDING,
         ).create_view(&Default::default());
         let dry = mask_group(device, &layout, &dry);
-        Self { layout, dry, targets: RefCell::new(None) }
+        Self {
+            layout,
+            dry,
+            targets: None,
+        }
     }
 
     pub(super) fn layout(&self) -> &wgpu::BindGroupLayout {
@@ -78,7 +81,7 @@ impl WaterMask {
     }
 
     pub(crate) fn encode(
-        &self,
+        &mut self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         extent: wgpu::Extent3d,
@@ -91,7 +94,7 @@ impl WaterMask {
         threshold: f32,
     ) -> Option<wgpu::BindGroup> {
         let material = atlas.water_mask_group.as_ref()?;
-        let mut slot = self.targets.borrow_mut();
+        let slot = &mut self.targets;
         if slot.as_ref().is_none_or(|targets| targets.mask.texture().size() != extent) {
             *slot = Some(WaterMaskTargets::new(device, extent, &self.layout));
         }
@@ -163,7 +166,7 @@ impl WaterRipples {
                         qgr_assets: Some(qgr.assets),
                         shore_reflection: qgr.shore_reflection,
                         mixed_water,
-                        intermediate: RefCell::new(None),
+                        intermediate: None,
                     });
                 }
                 Err(error) => {
@@ -189,12 +192,34 @@ impl WaterRipples {
             qgr_assets: None,
             shore_reflection: false,
             mixed_water,
-            intermediate: RefCell::new(None),
+            intermediate: None,
         })
     }
 
     pub(crate) fn bounds(&self, bounds: [u32; 4], viewport: [u32; 4], zoom: f32) -> [u32; 4] {
         if self.shore_reflection { reflection_bounds(bounds, viewport, zoom) } else { bounds }
+    }
+
+    pub(super) fn prepare(&mut self, device: &wgpu::Device, target: &wgpu::Texture) {
+        let format = if self.qgr_assets.is_some() {
+            INTERMEDIATE_FORMAT
+        } else {
+            target.format()
+        };
+        let slot = &mut self.intermediate;
+        let extent = target.size();
+        if slot
+            .as_ref()
+            .is_none_or(|texture| texture.size() != extent || texture.format() != format)
+        {
+            *slot = Some(target_texture(
+                device,
+                extent,
+                "Horizontal water",
+                format,
+                wgpu::TextureUsages::TEXTURE_BINDING,
+            ));
+        }
     }
 
     pub(crate) fn mixed_water(&self) -> bool {
@@ -213,19 +238,19 @@ impl WaterRipples {
         mask: &wgpu::BindGroup,
         seconds: f32,
     ) {
-        let format = if self.qgr_assets.is_some() { INTERMEDIATE_FORMAT } else { target.format() };
-        let mut slot = self.intermediate.borrow_mut();
-        let extent = target.size();
-        if slot.as_ref().is_none_or(|texture| texture.size() != extent || texture.format() != format) {
-            *slot = Some(target_texture(
-                device, extent, "Horizontal water", format, wgpu::TextureUsages::TEXTURE_BINDING,
-            ));
-        }
-        let horizontal = slot.as_ref().expect("intermediate matches the composition");
+        let horizontal = self
+            .intermediate
+            .as_ref()
+            .expect("intermediate matches the composition");
         let [x, y, width, height] = bounds;
 
         let mut quad = custom_quad(bounds);
-        quad.params = [effects.tuning.water, effects.tuning.water_speed, 0.0, 0.0];
+        quad.params = [
+            effects.tuning().water,
+            effects.tuning().water_speed,
+            0.0,
+            0.0,
+        ];
         let vertices = quad_buffer(device, &[quad]);
         let intermediate = horizontal.create_view(&Default::default());
         let output = target.create_view(&Default::default());

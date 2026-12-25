@@ -2,7 +2,7 @@
 //! The later draw supplies its actual coverage (including holes, animated
 //! parts and model depth). Never turn the footprint into a screen-space mask.
 use super::{BuildingPieceKind, ObjectTexture, ParentSprites, PlannedObjects, RenderZPolicy};
-use crate::app::match_runtime::state::MatchState;
+use crate::app::match_runtime::sim_host::SimHost;
 use crate::render::batch::SpriteInstance;
 use crate::rules::foundation::Foundation;
 
@@ -47,12 +47,10 @@ fn behind(foundation: &Foundation, [x, y]: [i32; 2], lift: f32, roof: f32) -> bo
 impl PlannedObjects {
     pub(crate) fn resolve_effect_occlusion(
         &mut self,
-        state: &MatchState,
-        _renderer: &crate::app::renderer_state::RendererState,
+        state: &SimHost,
+        _renderer: &mut crate::app::renderer_state::RendererState,
     ) {
-        let (Some(runtime), Some(frame)) =
-            (state.sim_runtime.presentation(), state.sim_runtime.frame())
-        else {
+        let (Some(runtime), Some(frame)) = (state.presentation(), state.frame()) else {
             return;
         };
         if !self.objects.iter().any(|p| p.effect_anchor.is_some()) {
@@ -153,8 +151,8 @@ impl PlannedObjects {
                 let far_side = behind(foundation, local, 0., roof);
                 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
                 let measured = if far_side && lift > 0. {
-                    _renderer.reshade.as_ref().and_then(|effects| {
-                        let live = &effects.live;
+                    _renderer.reshade.as_mut().and_then(|effects| {
+                        let live = effects.live_mut();
                         if !live.ensure_loaded(&_renderer.gpu) {
                             return None;
                         }

@@ -1616,7 +1616,7 @@ pub(crate) fn unit_visitor<'a>(
                 if carried.is_none()
                     && declared_model.is_none()
                     && entity.category() == EntityCategory::Unit
-                    && match_state.match_presentation.shatters.borrow().enabled
+                    && objects.collect_shatter_poses
                     && let Some(part) = pieces[body_pieces_start..].iter().find(|p| {
                         let s = &p.instance;
                         s.draw_state.fx_flags & FX_SHADOW == 0
@@ -1634,38 +1634,34 @@ pub(crate) fn unit_visitor<'a>(
                             )
                     })
                 {
-                    match_state
-                        .match_presentation
-                        .shatters
-                        .borrow_mut()
-                        .remember(
-                            entity.stable_id(),
-                            super::model_shatter::Pose {
-                                tick: sim.session().binary_frame(),
-                                kind: type_str.into(),
-                                origin: body_point,
-                                base: part.instance,
-                                params: crate::render::vxl_raster::VxlRenderParams {
-                                    frame: anim_frame,
-                                    facing: body_facing,
-                                    slope_type: stable_slope_for_key(slope_state),
-                                    slope_blend: slope_blend_for_render_state(slope_state),
-                                    ..Default::default()
-                                },
-                                tilt: match body {
-                                    BodyDraw::Pose(tilt) => Some(tilt),
-                                    _ => ground_pose.map(PoseTilt::Ground),
-                                },
-                                turret_frame,
-                                turret_facing: (render_pose.turret >> 8) as u8,
-                                turret_offset: model.turret_offset,
-                                turret_index,
-                                pitch: crate::render::vxl_raster::voxel_facing_step_u16(
-                                    render_pose.barrel,
-                                ) as i8
-                                    - 8,
+                    objects.shatter_poses.push((
+                        entity.stable_id(),
+                        super::model_shatter::Pose {
+                            tick: sim.session().binary_frame(),
+                            kind: type_str.into(),
+                            origin: body_point,
+                            base: part.instance,
+                            params: crate::render::vxl_raster::VxlRenderParams {
+                                frame: anim_frame,
+                                facing: body_facing,
+                                slope_type: stable_slope_for_key(slope_state),
+                                slope_blend: slope_blend_for_render_state(slope_state),
+                                ..Default::default()
                             },
-                        );
+                            tilt: match body {
+                                BodyDraw::Pose(tilt) => Some(tilt),
+                                _ => ground_pose.map(PoseTilt::Ground),
+                            },
+                            turret_frame,
+                            turret_facing: (render_pose.turret >> 8) as u8,
+                            turret_offset: model.turret_offset,
+                            turret_index,
+                            pitch: crate::render::vxl_raster::voxel_facing_step_u16(
+                                render_pose.barrel,
+                            ) as i8
+                                - 8,
+                        },
+                    ));
                 }
                 if let Some(frame) = entity.local_look().model_frame {
                     super::model_frame::apply(frame, body_point, pieces, |p| &mut p.instance);

@@ -1241,6 +1241,8 @@ impl App {
                                 electric_bolts: Default::default(),
                                 radiation_beams: Default::default(),
                                 tactical_composite: Default::default(),
+                                #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+                                render_tuner: Default::default(),
                                 shatters: Default::default(),
                                 unit_motion: Default::default(),
                                 airstrike_shades: Default::default(),

@@ -166,7 +166,7 @@ impl Simulation {
             if actor.auto_death_timer().start_frame() != crate::sim::timer::PAUSED_START_FRAME
                 && destination.phobos_auto_death().after_delay <= 0
             {
-                *actor.auto_death_timer_mut() = crate::sim::timer::CdTimer::default();
+                actor.cancel_auto_death_countdown();
             }
         }
         // `FootExt::UpdateTypeData` (`Ext/Foot/Body.cpp:227-232`) removes a
@@ -174,7 +174,7 @@ impl Simulation {
         if source.phobos_auto_death().behavior.is_some()
             && destination.phobos_auto_death().behavior.is_none()
         {
-            self.auto_death_objects.retain(|&candidate| candidate != id);
+            self.auto_death_objects.unregister(id);
         }
         // Phobos `FootExt::UpdateTypeData` (`Ext/Foot/Body.cpp:223-225`): the
         // passenger-deletion countdown stops when the new type configures a

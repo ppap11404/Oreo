@@ -535,19 +535,10 @@ impl Simulation {
     /// sound. Foot4DE630..4DE668 receives a Gunner only when count==1.
     /// This is not ordinary boarding admission: it writes neither Transporter
     /// nor OpenTopped, and does not clear the incoming object's orders.
-    pub(crate) fn add_passenger_with_context(
-        &mut self,
-        carrier: u64,
-        head_first: &[(u64, f64)],
-        context: UninitContext<'_>,
-    ) -> bool {
-        self.add_passenger_voiced(carrier, head_first, true, context)
-    }
-
-    /// [`Self::add_passenger_with_context`] under VocClass::VoicesEnabled
+    /// Under VocClass::VoicesEnabled
     /// `voices`: while it is clear, VocClass::PlayGlobal (`0x00750920`)
     /// plays nothing, so the entry sound is skipped.
-    fn add_passenger_voiced(
+    pub(crate) fn add_passenger_with_context(
         &mut self,
         carrier: u64,
         head_first: &[(u64, f64)],
@@ -640,7 +631,7 @@ impl Simulation {
             enter_open_topped(&mut self.substrate.call_follow_ups, passenger);
             self.apply_call_follow_ups(context.rules(), context.effects());
         }
-        self.add_passenger_voiced(carrier, &[(passenger, size)], voices, context)
+        self.add_passenger_with_context(carrier, &[(passenger, size)], voices, context)
     }
 }
 
@@ -1602,7 +1593,7 @@ pub(crate) fn board_passenger(
             &[(pax_id, pax_size)],
         )
     } else {
-        sim.add_passenger_with_context(carrier_id, &[(pax_id, pax_size)], context.reborrow())
+        sim.add_passenger_with_context(carrier_id, &[(pax_id, pax_size)], true, context.reborrow())
     };
     // The admitted carrier survives Limbo; Cargo creates its hold if needed.
     debug_assert!(boarded, "boarding admission changed during one transaction");

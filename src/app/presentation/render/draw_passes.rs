@@ -481,7 +481,7 @@ pub(super) fn dispatch_draw_passes(
     );
     let tactical = [tac_x, tac_y, tac_w, tac_h];
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    let water = renderer.reshade.as_ref().and_then(|effects| {
+    let water = renderer.reshade.as_mut().and_then(|effects| {
         let batch = &renderer.batch_renderer;
         let camera = batch.camera_uniform();
         let ripples = effects.water().filter(|_| camera._pad <= 0.5);
@@ -510,7 +510,9 @@ pub(super) fn dispatch_draw_passes(
                 (None, None) => return None,
             }
         };
-        let mask = effects.water_mask.encode(
+        let ripple_bounds = ripple_draw.map(|(_, bounds)| bounds);
+        let threshold = effects.tuning().water_threshold;
+        let mask = effects.water_mask_mut().encode(
             renderer.gpu.device(),
             encoder,
             view.texture().size(),
@@ -520,12 +522,14 @@ pub(super) fn dispatch_draw_passes(
             tiles,
             pool.generation("terrain"),
             match_state.match_presentation.shroud_buffer.as_ref().map_or(0, |shroud| shroud.generation()),
-            effects.tuning.water_threshold,
+            threshold,
         )?;
-        Some((effects, ripple_draw, mask, camera))
+        Some((ripple_bounds, mask, camera))
     });
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    let ground_only = water.as_ref().is_some_and(|(_, ripples, _, _)| ripples.is_some());
+    let ground_only = water
+        .as_ref()
+        .is_some_and(|(ripples, _, _)| ripples.is_some());
     #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     let ground_only = false;
     let ground = GroundFrame {
@@ -646,7 +650,11 @@ pub(super) fn dispatch_draw_passes(
         }
     );
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    if let Some((effects, Some((ripples, bounds)), mask, camera)) = &water {
+    if let Some((Some(bounds), mask, camera)) = &water
+        && let Some(effects) = &mut renderer.reshade
+        && let Some((effects, ripples)) =
+            effects.prepare_water(renderer.gpu.device(), view.texture())
+    {
         drop(pass);
         if keep_layer {
             renderer.terrain_picture.keep(renderer.gpu.device(), encoder);
@@ -1087,7 +1095,7 @@ pub(super) fn dispatch_draw_passes(
             data.reshade_seconds,
             data.reshade_lasers,
         );
-        if let Some(effects) = &renderer.reshade {
+        if let Some(effects) = &mut renderer.reshade {
             use super::draw_plan_lowering::ObjectTexture;
             use crate::render::reshade_qgr::SurfaceDraw;
             let mut surfaces = Vec::new();
@@ -1118,9 +1126,9 @@ pub(super) fn dispatch_draw_passes(
             effects.encode_battlefield(
                 &renderer.gpu,
                 encoder,
-                renderer.game_frame_texture(),
+                renderer.combat_light_renderer.composition_texture(),
                 viewport,
-                water.as_ref().map(|(_, _, mask, _)| mask),
+                water.as_ref().map(|(_, mask, _)| mask),
                 data.reshade_seconds,
                 match_state.match_presentation.sprite_atlas.as_ref(),
                 data.qgr_emitters,
@@ -1134,7 +1142,7 @@ pub(super) fn dispatch_draw_passes(
                 view,
                 viewport,
                 &renderer.batch_renderer,
-                water.as_ref().map(|(_, _, mask, _)| mask),
+                water.as_ref().map(|(_, mask, _)| mask),
                 data.reshade_seconds,
             );
         }

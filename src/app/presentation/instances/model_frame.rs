@@ -120,8 +120,7 @@ pub(super) fn building_layer<T: Clone>(
     }
     let (x, y) = crate::render::locomotor_visual::building_art_anchor(screen[0], screen[1]);
     let pivot = [x, y];
-    static CHECK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    let check = *CHECK.get_or_init(|| std::env::var_os("VIOLET_LAYER_CHECK").is_some());
+    let check = super::layer_check();
     let original = if check {
         pieces.first_mut().map(|p| *sprite(p))
     } else {

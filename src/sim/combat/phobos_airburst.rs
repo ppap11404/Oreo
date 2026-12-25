@@ -500,7 +500,14 @@ fn spawn_child(
     ) else {
         return;
     };
-    admit_fired_bullet(world, rules, context.weapon, bullet_id, bullet);
+    admit_fired_bullet(
+        world,
+        rules,
+        context.weapon,
+        bullet_id,
+        bullet,
+        super::BulletOrigin::Secondary,
+    );
     // `SimulatedFiringUnlimbo` sets `BulletExt::FirerHouse = pHouse` for
     // every child, so a later split keeps the house after the source dies.
     world

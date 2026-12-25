@@ -706,19 +706,6 @@ pub(crate) fn raise_module_line_events(
 }
 
 impl Simulation {
-    /// Offer a raised event its raiser left ([`ModuleOffer`]) to the trigger
-    /// `handle`, with `holder` the instance.
-    pub(crate) fn apply_module_offer(
-        &mut self,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-        handle: u64,
-        holder: u64,
-        offer: ModuleOffer,
-    ) {
-        self.offer_module_event(rules, frame_effects, handle, holder, &offer.event());
-    }
-
     /// The polling events whose check falls on this frame, from the start
     /// of the module phase: stock and Ares House and logic events on their
     /// stock cadence, the 4.4 polls on their interval.
@@ -1204,7 +1191,7 @@ pub(crate) enum ModuleOffer {
 }
 
 impl ModuleOffer {
-    fn event(self) -> ModuleEvent {
+    pub(crate) fn event(self) -> ModuleEvent {
         match self {
             Self::Global { kind, house, stock } => ModuleEvent {
                 house,

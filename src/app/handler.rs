@@ -282,7 +282,7 @@ impl App {
             && let Some(size) = profile.game_resolution()
         {
             return if platform.window.fullscreen().is_some() {
-                ZoomGeometry::for_fullscreen_resolution(width, height, size)
+                ZoomGeometry::for_fullscreen_resolution(width, height, [size.width, size.height])
             } else {
                 ZoomGeometry::new(width, height, 100, FrameShape::Window)
             };
@@ -986,22 +986,49 @@ impl App {
         };
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         if matches!(screen, ScreenPage::Battlefield) {
-            use super::diagnostics::render_tuner;
-            match input {
-                Input::Key(event) if render_tuner::key(state, event) => return,
-                Input::Move if state.diag.render_tuner.open() => {
-                    render_tuner::pointer(state, None);
-                    return;
+            use super::presentation::render_tuner::{self, Controls};
+            let game = &mut state.match_state;
+            let can_open = !game.paused()
+                && !state.platform.capture.running()
+                && !crate::app::input::layout_edit::active(&game.match_presentation);
+            let mut controls = Controls {
+                tuner: &mut game.match_presentation.render_tuner,
+                renderer: &mut state.renderer,
+                directory: state.config.game_config().map(|c| c.paths.settings_dir()),
+            };
+            let was_open = controls.tuner.open();
+            let consumed = match input {
+                Input::Key(event) => render_tuner::key(
+                    &mut controls,
+                    event,
+                    state.platform.modifiers.live(),
+                    can_open,
+                ),
+                Input::Move | Input::Button(..) if was_open => {
+                    let mut button = None;
+                    if let Input::Button(b, edge) = input {
+                        game.input
+                            .tactical_mouse
+                            .record_physical_button(b, edge.is_pressed());
+                        button = Some((b, edge));
+                    }
+                    render_tuner::pointer(&mut controls, game.input.cursor_px(), button);
+                    true
                 }
-                Input::Button(button, edge) if state.diag.render_tuner.open() => {
-                    render_tuner::pointer(state, Some((button, edge)));
-                    return;
-                }
-                Input::Wheel(_) if state.diag.render_tuner.open() => return,
-                _ => {}
+                Input::Wheel(_) if was_open => true,
+                _ => false,
+            };
+            if !was_open && controls.tuner.open() {
+                game.input.cancel_tactical_drag();
+                game.input.keys_held.clear();
+                crate::app::input::chrome_input::cancel(&mut game.match_presentation);
+            }
+            if consumed {
+                state.platform.window.request_redraw();
+                return;
             }
         } else {
-            state.diag.render_tuner.close();
+            state.match_state.match_presentation.render_tuner.close();
         }
         match input {
             Input::Key(event) => Self::screen_key(state, screen, event),

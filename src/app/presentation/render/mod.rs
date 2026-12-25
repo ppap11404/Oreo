@@ -376,9 +376,23 @@ pub(crate) fn render_game(
     let zooms_in = state.match_state.input.zoom_level
         * state.renderer.frame_scale(&state.frontend.screen)
         > 1.0;
-    let surface = state.renderer.reshade.as_ref().is_some_and(|fx| fx.tuning.vxl_surface);
-    state.renderer.batch_renderer.set_vxl_surface(state.renderer.gpu.queue(), surface);
-    let hd_voxels = state.renderer.hd_art_zoom.note_camera_zoom(zooms_in || hd_art_on) || surface;
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+    let surface = false;
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    let surface = state
+        .renderer
+        .reshade
+        .as_ref()
+        .is_some_and(|fx| fx.tuning().vxl_surface);
+    state
+        .renderer
+        .batch_renderer
+        .set_vxl_surface(state.renderer.gpu.queue(), surface);
+    let hd_voxels = state
+        .renderer
+        .hd_art_zoom
+        .note_camera_zoom(zooms_in || hd_art_on)
+        || surface;
     if let Some(atlas) = state.match_state.match_presentation.unit_atlas.as_mut() {
         atlas.set_hd_voxels(hd_voxels, surface);
     }
@@ -545,7 +559,7 @@ pub(crate) fn render_game(
     let mut world = build_instances::build_world_instances(
         &state.platform,
         &state.config,
-        &state.renderer,
+        &mut state.renderer,
         &state.diag,
         &state.frontend,
         &mut state.match_state,
@@ -1542,11 +1556,18 @@ fn upload_to_gpu(
     }
 
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    if state.diag.render_tuner.open()
+    if state.match_state.match_presentation.render_tuner.open()
         && state.frontend.screen == crate::ui::game_screen::GameScreen::InGame
         && !state.match_state.paused()
     {
-        (tooltip_fill, tooltip_text) = crate::app::diagnostics::render_tuner::instances(state);
+        (tooltip_fill, tooltip_text) = crate::app::presentation::render_tuner::instances(
+            &mut state.match_state.match_presentation.render_tuner,
+            &state.renderer,
+            [
+                state.match_state.input.camera_x,
+                state.match_state.input.camera_y,
+            ],
+        );
         tooltip_border.clear();
     }
 

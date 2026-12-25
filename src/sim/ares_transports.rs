@@ -168,7 +168,12 @@ impl Simulation {
                 // `Misc/Hooks.Ares.cpp:31-42`: each Ares payload is registered
                 // in `ScenarioExt::AutoDeathObjects` before it is attached, so
                 // the limbo sweep owns its `AutoDeath` visits.
-                self.register_auto_death(payload, rules);
+                self.auto_death_objects.register_payload(
+                    payload,
+                    &self.substrate.entities,
+                    &self.interner,
+                    rules,
+                );
                 if occupiable {
                     self.substrate.attach_garrison_occupant(id, payload);
                     refresh_spatial_threat(

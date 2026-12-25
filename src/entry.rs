@@ -261,6 +261,26 @@ pub fn start_game_workers() {
 }
 
 #[cfg(windows)]
+#[path = "studio_session.rs"]
+mod studio_session;
+
+/// The studio only writes into this match's private profile. Keep a per-run
+/// exclusive lock alive through shutdown. Other launches use their usual gate.
+#[cfg(windows)]
+fn studio_lock(mode: &AppLaunchMode) -> Result<Option<std::fs::File>> {
+    if !matches!(mode, AppLaunchMode::Spawn(_))
+        || std::env::var_os("OREO_STUDIO_PREVIEW").is_none_or(|v| v != "1")
+    {
+        return Ok(None);
+    }
+    let work = std::env::current_dir()?.canonicalize()?;
+    studio_session::validate(&work, &std::env::current_exe()?.canonicalize()?)?;
+    let file = std::fs::File::create_new(work.join(".studio-running"))?;
+    file.try_lock()?;
+    Ok(Some(file))
+}
+
+#[cfg(windows)]
 fn sync_probe_lock(mode: &AppLaunchMode) -> anyhow::Result<Option<std::fs::File>> {
     if !matches!(mode, AppLaunchMode::Spawn(_))
         || std::env::var_os("OREO_LUA_SYNC_PROBE").is_none_or(|v| v != "1")
@@ -329,9 +349,11 @@ fn run_with(
     // Hold a per-directory lock until the event loop and exit writes finish.
     #[cfg(windows)]
     let probe = sync_probe_lock(&launch_mode)?;
+    #[cfg(windows)]
+    let studio = studio_lock(&launch_mode)?;
     let _instance_guard = match &launch_mode {
         #[cfg(windows)]
-        AppLaunchMode::Spawn(_) if probe.is_some() => None,
+        AppLaunchMode::Spawn(_) if probe.is_some() || studio.is_some() => None,
         AppLaunchMode::Interactive(_) | AppLaunchMode::Spawn(_) | AppLaunchMode::Replay(_) => {
             match crate::util::single_instance::acquire(crate::app::WINDOW_TITLE) {
                 crate::util::single_instance::SingleInstance::Acquired(guard) => Some(guard),

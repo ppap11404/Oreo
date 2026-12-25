@@ -1690,7 +1690,12 @@ impl Simulation {
                     // The callee named a weapon the rules hold.
                     if let Some(weapon) = self.interner.weapon_type(weapon, rules) {
                         crate::sim::combat::admit_fired_bullet(
-                            self, rules, weapon, bullet_id, bullet,
+                            self,
+                            rules,
+                            weapon,
+                            bullet_id,
+                            bullet,
+                            crate::sim::combat::BulletOrigin::Secondary,
                         );
                     }
                 }
@@ -1813,7 +1818,7 @@ impl Simulation {
                     handle,
                     holder,
                     offer,
-                } => self.apply_module_offer(rules, frame_effects, handle, holder, offer),
+                } => self.offer_module_event(rules, frame_effects, handle, holder, &offer.event()),
                 CallFollowUp::FlyStepTail { id, registry } => {
                     let registry = registry.then(|| rules.overlay_registry());
                     fly_flight_step_tail(

@@ -41,6 +41,8 @@ pub(crate) mod radial_indicators;
 pub(crate) mod radiation_beams;
 pub(crate) mod render;
 pub(crate) mod render_pose;
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+pub(crate) mod render_tuner;
 pub(crate) mod screen_shake;
 pub(crate) mod selection_brackets;
 pub(crate) mod sidebar_build;

@@ -2924,8 +2924,15 @@ pub(super) fn emit_admitted_fire(
             )
             .and_then(|ask| super::fire_plan::fire_plan(world.decide(rules, ask)));
             match plan {
-                None => super::admit_techno_fired_bullet(world, rules, weapon, bullet_id, bullet)
-                    .then_some(weapon_id),
+                None => super::admit_fired_bullet(
+                    world,
+                    rules,
+                    weapon,
+                    bullet_id,
+                    bullet,
+                    super::BulletOrigin::Techno,
+                )
+                .then_some(weapon_id),
                 Some(plan) => {
                     planned = Some(super::fire_plan::launch_fire_plan(
                         world, rules, &shot, &plan,

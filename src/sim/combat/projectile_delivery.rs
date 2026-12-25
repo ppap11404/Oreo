@@ -393,6 +393,18 @@ impl ProjectileDelivery {
     }
 }
 
+pub(crate) enum BulletOrigin {
+    Secondary,
+    /// [`admit_fired_bullet`] for TechnoClass::Fire's own shot, whose Ares
+    /// TechnoClass_Fire_FSW (`10024C00`, hooks `0x6FF008` and `0x6FF860`) runs
+    /// between the construction and BulletClass::Fire
+    /// ([`Simulation::ares_fire_at_firestorm`]). False when BulletClass::Fire
+    /// refuses: a firestorm wall burnt the `Inviso=` bullet (Ares `1001A940`
+    /// UnInits it, so Fire answers its cleared IsAlive, `0x00468B5D`), and the
+    /// shot resumes as a failed launch (`0x006FF01E`).
+    Techno,
+}
+
 /// Admit `bullet`, fired with `weapon`'s BulletType, as `bullet_id`. Fire
 /// Unlimbos it at its coordinate, which appends it to the Logic vector
 /// (`0x005F5040`): it takes its first AI later in this frame's pass. An
@@ -400,40 +412,16 @@ impl ProjectileDelivery {
 /// [`ProjectileStore::fire_inviso`]) with [`FiredBullet::target_on_bridge`].
 ///
 /// [`ProjectileStore::fire_inviso`]: crate::sim::projectile::ProjectileStore::fire_inviso
+///
+/// Only actual Techno shots run the Ares firestorm hook. Secondary and
+/// deferred shots follow the same construction and placement ordering.
 pub(crate) fn admit_fired_bullet(
     world: &mut Simulation,
     rules: &RuleSet,
     weapon: &WeaponType,
     bullet_id: u64,
     bullet: FiredBullet,
-) {
-    let _ = admit_bullet(world, rules, weapon, bullet_id, bullet, false);
-}
-
-/// [`admit_fired_bullet`] for TechnoClass::Fire's own shot, whose Ares
-/// TechnoClass_Fire_FSW (`10024C00`, hooks `0x6FF008` and `0x6FF860`) runs
-/// between the construction and BulletClass::Fire
-/// ([`Simulation::ares_fire_at_firestorm`]). False when BulletClass::Fire
-/// refuses: a firestorm wall burnt the `Inviso=` bullet (Ares `1001A940`
-/// UnInits it, so Fire answers its cleared IsAlive, `0x00468B5D`), and the
-/// shot resumes as a failed launch (`0x006FF01E`).
-pub(crate) fn admit_techno_fired_bullet(
-    world: &mut Simulation,
-    rules: &RuleSet,
-    weapon: &WeaponType,
-    bullet_id: u64,
-    bullet: FiredBullet,
-) -> bool {
-    admit_bullet(world, rules, weapon, bullet_id, bullet, true)
-}
-
-fn admit_bullet(
-    world: &mut Simulation,
-    rules: &RuleSet,
-    weapon: &WeaponType,
-    bullet_id: u64,
-    bullet: FiredBullet,
-    techno_fire: bool,
+    origin: BulletOrigin,
 ) -> bool {
     let projectile_type = bullet
         .payload
@@ -467,7 +455,7 @@ fn admit_bullet(
             .admitted_spawns
             .push((bullet_id, delivery.inviso, spawn));
     }
-    if rules.ares() && techno_fire {
+    if rules.ares() && matches!(origin, BulletOrigin::Techno) {
         ares_fire_at_firestorm(
             &world.substrate.occupancy,
             &mut world.substrate.entities,

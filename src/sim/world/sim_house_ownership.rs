@@ -1201,7 +1201,15 @@ impl Simulation {
         }
         // `TechnoClass_Captured_UpdateTracking @ 0x7015C9`'s AutoDeath block
         // (`Ext/House/Hooks.cpp:231-259`), before the tracking transfer.
-        self.check_auto_death_owner_change(stable_id, new_owner, rules);
+        Self::check_auto_death_owner_change(
+            &mut self.substrate.entities,
+            &self.interner,
+            &self.houses,
+            self.session.rule_policy(),
+            stable_id,
+            new_owner,
+            rules,
+        );
         phobos_tracking_change_owner(
             &self.substrate.entities,
             &self.substrate.phobos_limbo_control,

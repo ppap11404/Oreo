@@ -45,7 +45,6 @@ const MAX_ACTIVE: usize = 64;
 
 #[derive(Default)]
 pub(crate) struct Shatters {
-    pub(crate) enabled: bool,
     recent: BTreeMap<u64, Pose>,
     templates: BTreeMap<Key, Ready>,
     worker: Option<mpsc::SyncSender<Job>>,
@@ -112,11 +111,6 @@ struct Settings {
     duration: u32,
     age: u32,
 }
-fn trace() -> bool {
-    static CHECK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *CHECK.get_or_init(|| std::env::var_os("VIOLET_LAYER_CHECK").is_some())
-}
-
 fn piece_count(n: usize) -> usize {
     if n <= 1500 {
         1
@@ -177,7 +171,7 @@ impl Job {
                 });
             }
         }
-        if trace() {
+        if super::layer_check() {
             eprintln!(
                 "OreoPrecut kind={} slot={} input={counts:?} sections={:?}",
                 self.key.0,
@@ -203,9 +197,6 @@ impl Pose {
     }
 }
 impl Shatters {
-    pub(crate) fn remember(&mut self, id: u64, pose: Pose) {
-        self.recent.insert(id, pose);
-    }
     pub(crate) fn kill(&mut self, id: u64, tick: u32, mode: VehicleBreakup) {
         if self.entries.len() >= MAX_ACTIVE || self.entries.contains_key(&id) {
             return;
@@ -300,6 +291,7 @@ impl Shatters {
         cache: &mut VxlPoseFrameCache,
         plan: &mut PlannedObjects,
     ) {
+        self.recent.extend(plan.shatter_poses.drain(..));
         self.recent.retain(|_, p| now.wrapping_sub(p.tick) <= 6);
         self.entries
             .retain(|_, e| now.saturating_sub(e.tick) < DURATION);
@@ -360,7 +352,7 @@ impl Shatters {
                 system.rendered = Some(now);
             }
             for (shift, sprite) in &system.images {
-                if trace() {
+                if super::layer_check() {
                     pixels += sprite.palette_indices.iter().filter(|&&p| p != 0).count();
                 }
                 let Some(region) = cache.place_fragment(Arc::clone(sprite)) else {
@@ -386,7 +378,9 @@ impl Shatters {
                     },
                 });
             }
-            if trace() && [0, 1, opts.duration / 2, opts.duration - 2].contains(&opts.age) {
+            if super::layer_check()
+                && [0, 1, opts.duration / 2, opts.duration - 2].contains(&opts.age)
+            {
                 eprintln!(
                     "OreoBreakDraw id={id} age={} chunks={} width={} pixels={pixels} alpha={:?}",
                     opts.age,
@@ -413,7 +407,7 @@ impl Shatters {
             );
             next -= 1;
         }
-        if trace() && draws > 1 {
+        if super::layer_check() && draws > 1 {
             eprintln!(
                 "OreoBurst tick={now} draws={draws} samples={}",
                 FRAME_SAMPLES - budget
@@ -518,7 +512,7 @@ impl System {
             bind_turret(&mut chunks);
         }
         let count = model.counts.iter().sum();
-        if trace() {
+        if super::layer_check() {
             eprintln!(
                 "OreoBreak id={id} kind={} source_tick={} input={:?} retained={} chunks={} mode={mode:?} launched={}",
                 p.kind,

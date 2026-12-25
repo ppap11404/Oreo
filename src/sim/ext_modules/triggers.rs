@@ -625,7 +625,7 @@ impl Simulation {
     /// One trigger instance meets one occurrence: its events of that kind
     /// whose clauses hold latch, and when every event has latched the
     /// trigger fires.
-    pub(super) fn offer_module_event(
+    pub(crate) fn offer_module_event(
         &mut self,
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
