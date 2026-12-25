@@ -2420,3 +2420,104 @@ end)
     }
     assert_eq!(ext_hash(&s), ext_hash(&restored));
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn gameplay_sdk_behavior_tree_and_timeline_continue_across_save() {
+    let Some(mut run) = sdk_mode_scene(
+        r#"{
+        "mode":{"id":"patrol","vision":"revealed","victory":"script"},
+        "test":{"budget":37},
+        "behaviors":{"patrol":{"root":"top","interval":2,"nodes":[
+            {"id":"top","kind":"selector","children":["act","idle"]},
+            {"id":"act","kind":"sequence","children":["ok","wait","emit","count","walk"]},
+            {"id":"ok","kind":"condition","name":"first"},
+            {"id":"wait","kind":"wait","frames":6},
+            {"id":"emit","kind":"play","name":"pulse"},
+            {"id":"count","kind":"action","name":"progress"},
+            {"id":"walk","kind":"move","point":"goal"},
+            {"id":"idle","kind":"action","name":"tick"}
+        ]}},
+        "timelines":{"pulse":{"duration":29,"keys":[
+            {"at":8,"kind":"event","name":"pulse","value":3},
+            {"at":1,"kind":"event","name":"pulse","value":1},
+            {"at":8,"kind":"event","name":"pulse","value":4},
+            {"at":22,"kind":"anim","asset":"EXPLOLRG","anchor":"actor"}
+        ]}}
+    }"#,
+        r#"
+local output=0
+AI.register("first",function(b) return not b.finished end)
+AI.register("progress",function(b)
+    b.finished=true
+    View.set("passed",Plugin.data("test").budget)
+    return true
+end)
+AI.register("tick",function(b)
+    b.n=(b.n or 0)+1
+    View.set("n",b.n)
+    return true
+end)
+Events.on("OnBehaviorStep",function(e)
+    if e.node=="walk" then View.set("walk",e.status=="success" and 1 or -1) end
+end)
+Events.on("OnTimelineKey",function(e)
+    if e.name=="pulse" then
+        output=output*10+e.value
+        View.set("digits",output)
+    else
+        View.set("status",e.status)
+    end
+end)
+Events.on("OnTimelineFinished",function(e) View.set("done",1) end)
+function on_start()
+    local humans=vera.humans()
+    local owned=vera.find{owner=humans[1],where={{"Health",">",1}}}
+    local obj=assert(owned[1])
+    View.set("actor",obj)
+    local cell=vera.offset_cell(vera.get(obj,"Cell"),5,1)
+    local first=Timeline.play("pulse",{actor=obj})
+    assert(Timeline.stop(first) and not Timeline.stop(first))
+    assert(AI.start(obj,"patrol",{goal=cell}))
+end
+"#,
+    ) else {
+        return;
+    };
+    for _ in 0..12 {
+        run.tick();
+    }
+    let view =
+        |s: &HeadlessScenario, k: &str| s.sim().ext_modules().gameplay_view().unwrap().get(0, k);
+    assert_eq!(
+        run.sim().ext_modules().status(),
+        [(ModuleSource::Mod, None)]
+    );
+    assert_eq!(view(&run, "arena:digits"), Some(1));
+    assert_eq!(view(&run, "arena:passed"), Some(37));
+    assert_eq!(view(&run, "arena:walk"), Some(1));
+    let mut resumed = saved_and_loaded(&run);
+    resumed.runtime.resources = std::sync::Arc::clone(&run.runtime.resources);
+    for i in 0..36 {
+        run.tick();
+        resumed.tick();
+        assert_eq!(ext_hash(&run), ext_hash(&resumed), "frame {i}");
+    }
+    assert_eq!(
+        run.sim().ext_modules().status(),
+        [(ModuleSource::Mod, None)]
+    );
+    assert_eq!(view(&run, "arena:digits"), Some(134));
+    assert_eq!(view(&run, "arena:done"), Some(1));
+    assert_eq!(view(&run, "arena:status"), Some(0));
+    assert!(view(&run, "arena:n").unwrap() > 5);
+    let id = view(&run, "arena:actor").unwrap();
+    assert_eq!(
+        run.sim()
+            .ext_modules()
+            .gameplay_view()
+            .unwrap()
+            .get(id, "arena:ai.node"),
+        Some(8)
+    );
+}

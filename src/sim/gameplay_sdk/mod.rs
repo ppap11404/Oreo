@@ -3,6 +3,7 @@
 //! Replays and saves use exactly those bytes, even if the mod changes.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod check;
+mod graphs;
 mod manifest;
 pub(crate) mod mode;
 #[cfg(not(target_arch = "wasm32"))]
@@ -27,6 +28,10 @@ const FRAMEWORK: &str = concat!(
     include_str!("commands.lua"),
     "\n",
     include_str!("modes.lua"),
+    "\n",
+    include_str!("timeline.lua"),
+    "\n",
+    include_str!("behavior.lua"),
     "\n",
 );
 
@@ -188,6 +193,9 @@ impl Project {
             });
         }
         mode::validate(&project.plugins)?;
+        for p in &project.plugins {
+            graphs::validate(p).map_err(|e| format!("{}: {e}", p.id))?;
+        }
         Ok(project)
     }
 

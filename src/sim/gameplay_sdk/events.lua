@@ -102,6 +102,7 @@ end
 extensions[#extensions+1]={
     install=function(p,env)
         p.listeners,p.unsub,p.next_listener={},{},0
+        p.mark=function(name,ref) mark(p,name,ref) end
         local E={}
         env.Events=E
         function E.on(name,fn,opt)
@@ -154,7 +155,10 @@ extensions[#extensions+1]={
     tick=function()
         local queue=deferred
         deferred={}
-        for _,item in ipairs(queue) do notify(item[1],item[2],item[3]) end
+        for _,item in ipairs(queue) do
+            if ending then return end
+            notify(item[1],item[2],item[3])
+        end
     end,
     finish=function(tick)
         for _,p in ipairs(plugins) do

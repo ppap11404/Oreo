@@ -81,6 +81,15 @@ local function api(p)
     local v=shallow(vera)
     v.log=function(s) vera.log("["..p.id.."] "..tostring(s)) end
     local plugin={id=p.id,api="1.0",version=p.version,settings=copy(p.settings)}
+    function plugin.data(name)
+        assert(key(name),"expected data key")
+        return copy(p.data[name])
+    end
+    function plugin.trace(name,ref)
+        assert(key(name) and (ref==nil or type(ref)=="number"),"invalid trace")
+        -- Resolve the trace writer captured by the trusted framework.
+        p.mark(name,ref)
+    end
     function plugin.provide(name,fn)
         assert(not started and key(name) and type(fn)=="function" and not p.exports[name],"bad or duplicate export")
         p.exports[name]=fn

@@ -58,7 +58,7 @@ extensions[#extensions+1]={
         }
     end,
     tick=function(tick)
-        while heap[1] and heap[1].due<=tick do
+        while not ending and heap[1] and heap[1].due<=tick do
             local t=heap[1]
             detach(t)
             local again=call(t.p,t.fn,t.id,tick)

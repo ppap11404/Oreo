@@ -202,3 +202,58 @@ fn gameplay_sdk_check_ini_assets_and_ui_without_a_game_window() {
     fs::write(root.join("rulesmd.ini"), "[Valid]\nAmount=3").unwrap();
     assert!(check::validate_directory(root).is_ok());
 }
+
+#[test]
+fn gameplay_sdk_checks_topology_and_animation_before_start() {
+    let t = tempfile::tempdir().unwrap();
+    let root = t.path();
+    let p = plugin(root, "graph", "test.graph", "");
+    let mf = p.join("plugin.toml");
+    fs::write(
+        &mf,
+        fs::read_to_string(&mf).unwrap() + "data=\"game.json\"\n",
+    )
+    .unwrap();
+    let check = |s: &str| {
+        fs::write(p.join("game.json"), s).unwrap();
+        Project::read(root)
+    };
+    for (bad, needle) in [
+        (
+            r#"{"behaviors":{"test":{"root":"a","nodes":[{"id":"a","kind":"sequence","children":["a"]}]}}}"#,
+            "cycle",
+        ),
+        (
+            r#"{"behaviors":{"test":{"root":"a","nodes":[{"id":"a","kind":"selector","children":["b"]}]}}}"#,
+            "missing node",
+        ),
+        (
+            r#"{"behaviors":{"test":{"root":"a","nodes":[{"id":"a","kind":"hunt"},{"id":"b","kind":"hunt"}]}}}"#,
+            "unreachable",
+        ),
+        (
+            r#"{"behaviors":{"test":{"root":"a","nodes":[{"id":"a","kind":"play","name":"missing"}]}}}"#,
+            "unknown timeline",
+        ),
+        (
+            r#"{"behaviors":{"test":{"root":"a","nodes":[{"id":"a","kind":"wait","frames":0}]}}}"#,
+            "frames",
+        ),
+        (
+            r#"{"timelines":{"test":{"duration":25,"keys":[{"at":26,"kind":"event","name":"x"}]}}}"#,
+            "expected at",
+        ),
+        (
+            r#"{"timelines":{"test":{"duration":25,"keys":[{"at":20,"kind":"scale","anchor":"actor","from":100,"to":50,"frames":7}]}}}"#,
+            "extends",
+        ),
+        (
+            r#"{"timelines":{"test":{"duration":25,"keys":[{"at":0,"kind":"event","name":"x","typo":1}]}}}"#,
+            "unknown field",
+        ),
+    ] {
+        let e = check(bad).unwrap_err();
+        assert!(e.contains(needle), "{e} missing {needle}");
+    }
+    check(r#"{"behaviors":{"unit":{"root":"first","nodes":[{"id":"first","kind":"play","name":"spark"}]}},"timelines":{"spark":{"duration":30,"keys":[{"at":11,"kind":"rotate","from":120,"to":0,"frames":16,"anchor":"actor"}]}}}"#).unwrap();
+}
