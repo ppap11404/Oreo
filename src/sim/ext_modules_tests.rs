@@ -2361,3 +2361,62 @@ end
     }
     assert_eq!(ext_hash(&scene), ext_hash(&resumed));
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn gameplay_sdk_reload_replays_without_reissuing_and_rejects_changed_history() {
+    use crate::sim::gameplay_sdk::{Project, presentation::packet};
+    let config = r#"{"mode":{"id":"demo"},"resources":{"gold":{"initial":100}}}"#;
+    let logic = r#"
+function on_start()
+    local players=vera.humans()
+    assert(Resources.pay(players[1],{gold=7}))
+    vera.action("AddMoney",players[1],{value=59})
+end
+Commands.register("future",{},function(e)
+    View.set("phase",4)
+end)
+"#;
+    let Some(mut s) = sdk_mode_scene(config, logic) else {
+        return;
+    };
+    s.tick();
+    let player = s.sim().session().current_house().unwrap();
+    let owner = super::house_ref(s.sim().houses.index_of(player).unwrap());
+    let credits = s.sim().houses[&player].economy().credits();
+    let bundle = |text: &str| {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("Plugins/Arena");
+        std::fs::create_dir_all(&p).unwrap();
+        std::fs::write(p.join("plugin.toml"),"[plugin]\nid=\"arena\"\nversion=\"1.0.0\"\napi=\"1.0\"\n[runtime]\ndata=\"game.json\"\nsimulation=\"play.lua\"\n").unwrap();
+        std::fs::write(p.join("play.lua"), text).unwrap();
+        std::fs::write(p.join("game.json"), config).unwrap();
+        Project::read(dir.path())
+            .unwrap()
+            .bundle(None)
+            .unwrap()
+            .unwrap()
+    };
+    let prev = ext_hash(&s);
+    let changed = bundle(&logic.replace("value=59", "value=61"));
+    assert!(
+        s.runtime
+            .simulation
+            .reload_gameplay_logic(&changed)
+            .is_err()
+    );
+    assert_eq!(ext_hash(&s), prev);
+    let next = bundle(&logic.replace("phase\",4", "phase\",9"));
+    assert!(s.runtime.simulation.reload_gameplay_logic(&next).unwrap());
+    assert!(!s.runtime.simulation.reload_gameplay_logic(&next).unwrap());
+    assert_eq!(ext_hash(&s), prev);
+    assert_eq!(credits, s.sim().houses[&player].economy().credits());
+    let mut restored = saved_and_loaded(&s);
+    for world in [&mut s, &mut restored] {
+        sdk_send(world, player, &packet(1, "future", 0, 0, 0, 0).unwrap());
+        let v = world.sim().ext_modules().gameplay_view().unwrap();
+        assert_eq!(v.get(0, "arena:phase"), Some(9));
+        assert_eq!(v.get(owner, "arena:resource.gold"), Some(93));
+    }
+    assert_eq!(ext_hash(&s), ext_hash(&restored));
+}

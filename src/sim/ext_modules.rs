@@ -3360,3 +3360,43 @@ mod movement_tests;
 #[cfg(all(test, tests_sim_c_g))]
 #[path = "ext_modules_message_tests.rs"]
 mod message_tests;
+
+// Rebuild in a separate VM. The native Lua save reader replays host
+// responses with no attached simulation. It also compares the digest of
+// host requests, decisions, order and instruction counts. Only swap after
+// all checks pass. A running script cannot amend a previous combat result.
+impl Simulation {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn reload_gameplay_logic(&mut self, bytes: &[u8]) -> Result<bool, String> {
+        if self.session.execution_topology().is_lockstep() {
+            return Err("live network sessions cannot reload".into());
+        }
+        let slot = self
+            .ext_modules
+            .slots
+            .iter_mut()
+            .find(|s| s.source == ModuleSource::Mod && s.module.gameplay_view().is_some())
+            .ok_or("no active Gameplay SDK")?;
+        if !slot.started || slot.disabled.is_some() {
+            return Err("restart required after a simulation fault".into());
+        }
+        let header = |b: &[u8]| {
+            b.strip_prefix(vera20k_wasm_ext::NATIVE_LUA_TAG)
+                .and_then(|s| s.strip_prefix(vera20k_wasm_ext::GAMEPLAY_HEADER))
+                .and_then(|s| s.split(|b| *b == b'\n').next())
+                .filter(|s| s.starts_with(b"-- visibility "))
+                .map(|v| v.to_vec())
+        };
+        if header(bytes).is_none() || header(bytes) != header(slot.module.bytes()) {
+            return Err("vision changes require a fresh match".into());
+        }
+        if slot.module.bytes() == bytes {
+            return Ok(false);
+        }
+        let state = slot.module.state();
+        let module = SimModule::load_lua(bytes, Some(&state))
+            .map_err(|_| "history mismatch: prior inputs or costs changed; restart required")?;
+        slot.module = module;
+        Ok(true)
+    }
+}

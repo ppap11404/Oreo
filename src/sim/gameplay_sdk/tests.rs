@@ -174,3 +174,31 @@ fn gameplay_sdk_invalid_ledgers_and_ambiguous_victory_fail_preflight() {
     fs::write(b.join("game.json"), valid).unwrap();
     assert!(Project::read(root).unwrap_err().contains("only one"));
 }
+
+#[test]
+fn gameplay_sdk_check_ini_assets_and_ui_without_a_game_window() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let p = plugin(root, "project", "arena", "");
+    fs::write(root.join("mod.ini"), "[Mod]\nName=Test\n").unwrap();
+    assert!(check::validate_directory(root).unwrap().contains("arena"));
+    fs::write(
+        p.join("hud.lua"),
+        r#"UI.create{id="portrait",kind="image",image="portrait.shp",x=0,y=0,w=20,h=20}"#,
+    )
+    .unwrap();
+    assert!(
+        check::validate_directory(root)
+            .unwrap_err()
+            .contains("portrait.shp")
+    );
+    fs::write(root.join("portrait.shp"), b"test only").unwrap();
+    fs::write(root.join("rulesmd.ini"), "[Broken\nName=x").unwrap();
+    assert!(
+        check::validate_directory(root)
+            .unwrap_err()
+            .contains("rulesmd.ini:1")
+    );
+    fs::write(root.join("rulesmd.ini"), "[Valid]\nAmount=3").unwrap();
+    assert!(check::validate_directory(root).is_ok());
+}

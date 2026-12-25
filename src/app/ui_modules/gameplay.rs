@@ -1,5 +1,6 @@
 //! Local gameplay widgets. All mutations travel through LocalState::send_message.
 //! The HUD keeps no simulation borrow, even across a lent simulation tick.
+pub(crate) mod developer;
 use super::{AppState, ClientView};
 use crate::app::presentation::layout_parts::HudShape as Shape;
 use crate::sim::gameplay_sdk::{
@@ -75,6 +76,7 @@ struct Targeting {
 #[derive(Default)]
 pub(super) struct Gameplay {
     pub root: PathBuf,
+    dev: developer::Inspector,
     huds: Vec<Hud>,
     pub shapes: Vec<Shape>,
     pub world: Vec<(u64, String, Color, i32, i32)>,
@@ -122,6 +124,10 @@ impl Gameplay {
         }
         Ok(state)
     }
+    pub(super) fn mirror_pause(&mut self, paused: bool) {
+        self.dirty |= self.dev.paused != paused;
+        self.dev.paused = paused;
+    }
     fn feedback(&mut self, text: impl Into<String>) {
         self.feedback = Some((text.into(), self.ms + 1800));
         self.dirty = true;
@@ -135,6 +141,11 @@ impl Gameplay {
         any
     }
     pub fn wheel(&mut self, lines: f32) -> bool {
+        if self.dev.open && inside(self.dev.rect, self.cursor) {
+            self.dev.scroll(-3 * lines.signum() as i32);
+            self.dirty = true;
+            return true;
+        }
         let Some(hit) = self.hits.iter().rev().find(|h| inside(h.rect, self.cursor)) else {
             return false;
         };
@@ -268,7 +279,18 @@ impl Gameplay {
     ) -> bool {
         self.cursor = at;
         let bit = 1 << index;
-        let hit = self.hits.iter().rev().find(|h| inside(h.rect, at)).cloned();
+        let on_panel = self.dev.open && inside(self.dev.rect, at);
+        if on_panel && down {
+            self.pressed |= bit;
+            self.drag = None;
+            return true;
+        }
+        let hit = self
+            .hits
+            .iter()
+            .rev()
+            .find(|h| !on_panel && inside(h.rect, at))
+            .cloned();
         if !down {
             if self.pressed & bit == 0 {
                 return false;
@@ -405,15 +427,6 @@ impl Gameplay {
         ms: u64,
     ) {
         let sim = &view.runtime.simulation;
-        let Some(values) = sim.ext_modules().gameplay_view() else {
-            if !self.shapes.is_empty() {
-                self.shapes.clear();
-                self.hits.clear();
-                self.world.clear();
-                self.revision = self.revision.wrapping_add(1);
-            }
-            return;
-        };
         self.viewer = view.viewer.house;
         self.selected = view.local.selected.first().copied().unwrap_or(0) as i64;
         self.tick = sim.session().binary_frame();
@@ -432,6 +445,23 @@ impl Gameplay {
         }
         self.stamp = Some(stamp);
         self.dirty = false;
+        let started = crate::util::time::Instant::now();
+        let Some(values) = sim.ext_modules().gameplay_view() else {
+            self.shapes.clear();
+            self.hits.clear();
+            self.world.clear();
+            self.armed = None;
+            self.dev.draw(
+                &mut self.shapes,
+                view,
+                canvas,
+                &self.huds,
+                self.selected,
+                self.tick,
+            );
+            self.revision = self.revision.wrapping_add(1);
+            return;
+        };
         let prop = |name: &str| {
             if self.selected == 0 {
                 return 0;
@@ -654,6 +684,19 @@ impl Gameplay {
             let r = [canvas[0] + (canvas[2] - 348) / 2, canvas[1] + 50, 348, 30];
             panel(&mut shapes, r, AMBER, BASE);
             label(&mut shapes, r, msg, AMBER, true);
+        }
+        if self.dev.open {
+            if self.tick % 10 == 0 || self.dev.micros == 0 {
+                self.dev.micros = started.elapsed().as_micros() as u64;
+            }
+            self.dev.draw(
+                &mut shapes,
+                view,
+                canvas,
+                &self.huds,
+                self.selected,
+                self.tick,
+            );
         }
         if shapes != self.shapes || world != self.world {
             self.shapes = shapes;

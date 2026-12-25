@@ -369,11 +369,23 @@ pub(super) fn literal_modifiers(names: &[String]) -> Result<Vec<winit::keyboard:
 /// still resolves the loaded binding and admits both press and release edges.
 pub(super) fn literal_key(key: &str) -> Result<(winit::keyboard::KeyCode, winit::keyboard::Key)> {
     use winit::keyboard::{Key, KeyCode, NamedKey};
+    let special = match key {
+        "F5" => Some((KeyCode::F5, NamedKey::F5)),
+        "F6" => Some((KeyCode::F6, NamedKey::F6)),
+        "F9" => Some((KeyCode::F9, NamedKey::F9)),
+        "F12" => Some((KeyCode::F12, NamedKey::F12)),
+        "PageUp" => Some((KeyCode::PageUp, NamedKey::PageUp)),
+        "PageDown" => Some((KeyCode::PageDown, NamedKey::PageDown)),
+        _ => None,
+    };
+    if let Some((code, named)) = special {
+        return Ok((code, Key::Named(named)));
+    }
     if key == "Escape" {
         return Ok((KeyCode::Escape, Key::Named(NamedKey::Escape)));
     }
     let [byte] = key.as_bytes() else {
-        bail!("key must be one ASCII letter/digit or Escape")
+        bail!("expected letter, digit, Escape or a supported SDK key")
     };
     let code = match byte.to_ascii_uppercase() {
         b'A'..=b'Z' => [
@@ -416,7 +428,7 @@ pub(super) fn literal_key(key: &str) -> Result<(winit::keyboard::KeyCode, winit:
             KeyCode::Digit8,
             KeyCode::Digit9,
         ][usize::from(*byte - b'0')],
-        _ => bail!("key must be one ASCII letter/digit or Escape"),
+        _ => bail!("expected letter, digit, Escape or a supported SDK key"),
     };
     Ok((code, Key::Character(key.into())))
 }

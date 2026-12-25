@@ -1,6 +1,8 @@
 //! Desktop gameplay packages. The match receives a canonical, self-contained
 //! Lua source bundle. No file I/O, clock, UI or directory lookup during play.
 //! Replays and saves use exactly those bytes, even if the mod changes.
+#[cfg(not(target_arch = "wasm32"))]
+pub mod check;
 mod manifest;
 pub(crate) mod mode;
 #[cfg(not(target_arch = "wasm32"))]

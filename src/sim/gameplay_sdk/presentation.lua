@@ -26,7 +26,10 @@ json=function(v,level)
     end
     table.sort(keys)
     for _,k in ipairs(keys) do
-        parts[#parts+1]=quote(k)..":"..json(v[k],level+1)
+        local value=v[k]
+        -- Lua cannot distinguish an empty list from an empty object.
+        local empty=k=="items" and type(value)=="table" and next(value)==nil
+        parts[#parts+1]=quote(k)..":"..(empty and "[]" or json(value,level+1))
     end
     return "{"..table.concat(parts,",").."}"
 end

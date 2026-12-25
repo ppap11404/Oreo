@@ -69,6 +69,8 @@
 pub(crate) mod field;
 #[cfg(not(target_arch = "wasm32"))]
 mod gameplay;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use gameplay::developer::key as gameplay_key;
 pub(crate) mod host;
 pub(crate) mod local;
 pub(crate) mod paint;
@@ -929,6 +931,7 @@ pub(crate) fn render_frame(state: &mut AppState) {
                 match_state.input.cursor_x as i32,
                 match_state.input.cursor_y as i32,
             ];
+            hud.mirror_pause(match_state.debug_pause);
             hud.update(&view, viewport, at, ms);
             for bytes in hud.take_packets() {
                 match ui
