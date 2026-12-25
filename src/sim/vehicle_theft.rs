@@ -498,8 +498,12 @@ impl Simulation {
                 .get(actor_id)
                 .and_then(|actor| entity_object_type(&self.interner, actor, rules))
                 .map_or(1.0, |ty| ty.size);
-            if !self.add_passenger_with_context(target_id, &[(actor_id, size)], context.reborrow())
-            {
+            if !self.add_passenger_with_context(
+                target_id,
+                &[(actor_id, size)],
+                true,
+                context.reborrow(),
+            ) {
                 return Err("captured vehicle retired during driver boarding".into());
             }
             if let Some(actor) = self.substrate.entities.get_mut(actor_id) {

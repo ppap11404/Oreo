@@ -1402,10 +1402,7 @@ fn hash_overlay_grid(overlay_grid_owner: &Option<OverlayGrid>, hasher: &mut impl
     1u8.hash(hasher);
     overlay_grid.retained_neighbor_counts().hash(hasher);
     // A token can remove walls on a future tick. Preserve stock hashes when idle.
-    if !overlay_grid.violet_walls.is_empty() {
-        b"violet-walls-v1".hash(hasher);
-        overlay_grid.violet_walls.hash(hasher);
-    }
+    overlay_grid.hash_violet_walls(hasher);
 }
 
 /// Fold every raw MapClass crate-slot word in fixed ascending order.

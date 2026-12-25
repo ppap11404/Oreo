@@ -2066,7 +2066,7 @@ impl Simulation {
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> bool {
-        let saved_base_return = self.foot_enter_idle_base(id, rules, registry, effects);
+        let saved_base_return = self.foot_enter_idle_base(id, rules, registry, effects, true);
         let Some(entity) = self.substrate.entities.get(id) else {
             return saved_base_return;
         };

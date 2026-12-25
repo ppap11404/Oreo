@@ -14,36 +14,42 @@
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
 use crate::rules::phobos_passenger_deletion::PassengerDeletionSettings;
+use crate::rules::rule_policy::RulePolicy;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::bounty::BountyText;
+use crate::sim::entity_store::EntityStore;
+use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
-use crate::sim::world::{FrameEffects, Simulation};
+use crate::sim::intern::StringInterner;
+use crate::sim::world::{ClientWorld, FrameEffects, Simulation};
 
-/// `TechnoExt::EatPassengers` for `id` at the current frame.
-pub(crate) fn eat_passengers(
-    sim: &mut Simulation,
-    rules: &RuleSet,
+/// A countdown borrows only its timer and selection inputs. The caller
+/// commits a completed deletion before clearing the timer.
+fn due<'a>(
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    houses: &Houses,
+    alliances: &crate::sim::house_diplomacy::HouseAlliances,
+    frame: u32,
+    rules: &'a RuleSet,
     id: u64,
-    effects: &mut FrameEffects<'_>,
-) {
-    let Some(entity) = sim.substrate.entities.get(id) else {
-        return;
+) -> Option<(InternedId, &'a PassengerDeletionSettings, u64)> {
+    let Some(entity) = entities.get(id) else {
+        return None;
     };
-    let Some(object) = sim.interner.object_type(entity.type_ref(), rules) else {
-        return;
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+        return None;
     };
     let Some(settings) = object.phobos_passenger_deletion() else {
-        return;
+        return None;
     };
-    let settings = settings.clone();
-    let frame = sim.session.binary_frame();
     // `Body.Update.cpp:271-277`: limbo always pauses, and so do deactivation
     // and EMP unless UnderEMP says otherwise. A running clock's start moves
     // forward one frame per visit.
     let paused = entity.lifecycle.in_limbo()
         || (!settings.under_emp && (entity.deactivated.is_offline() || entity.emp_remaining() > 0));
     if paused {
-        if let Some(entity) = sim.substrate.entities.get_mut(id) {
+        if let Some(entity) = entities.get_mut(id) {
             let timer = entity.passenger_deletion_timer();
             if timer.remaining(frame as i32) > 0
                 && timer.start_frame() != crate::sim::timer::PAUSED_START_FRAME
@@ -53,63 +59,55 @@ pub(crate) fn eat_passengers(
                     .start(timer.start_frame().wrapping_add(1), timer.duration());
             }
         }
-        return;
+        return None;
     }
     if !(settings.rate > 0 || settings.use_cost_as_rate) {
-        if let Some(entity) = sim.substrate.entities.get_mut(id) {
+        if let Some(entity) = entities.get_mut(id) {
             entity
                 .passenger_deletion_timer_mut()
                 .start(crate::sim::timer::PAUSED_START_FRAME, 0);
         }
-        return;
+        return None;
     }
-    let Some(cargo) = sim
-        .substrate
-        .entities
+    let Some(cargo) = entities
         .get(id)
         .and_then(|entity| entity.passenger_role().cargo())
     else {
-        return;
+        return None;
     };
-    let passengers = cargo.passengers().to_vec();
+    let passengers = cargo.passengers();
     if passengers.is_empty() {
-        stop_timer(sim, id);
-        return;
+        stop_timer(entities, id);
+        return None;
     }
-    let owner = sim.substrate.entities.get(id).map(|entity| entity.owner());
+    let owner = entities.get(id).map(|entity| entity.owner());
     let Some(owner) = owner else {
-        return;
+        return None;
     };
     // `Body.Update.cpp:284-301`: the loop keeps the LAST eligible passenger and
     // the one immediately before it in the list.
     let mut poor_guy = None;
-    for &passenger_id in &passengers {
-        let eligible = sim
-            .substrate
-            .entities
-            .get(passenger_id)
-            .is_some_and(|passenger| {
-                crate::sim::combat::can_target_house(
-                    settings.allowed_houses,
-                    owner,
-                    passenger.owner(),
-                    &sim.houses,
-                    sim.house_alliances(),
-                    &sim.interner,
-                )
-            });
+    for &passenger_id in passengers {
+        let eligible = entities.get(passenger_id).is_some_and(|passenger| {
+            crate::sim::combat::can_target_house(
+                settings.allowed_houses,
+                owner,
+                passenger.owner(),
+                houses,
+                alliances,
+                interner,
+            )
+        });
         if eligible {
             poor_guy = Some(passenger_id);
         }
     }
     let Some(poor_guy) = poor_guy else {
         // `Body.Update.cpp:303-307`: nothing eligible stops the clock.
-        stop_timer(sim, id);
-        return;
+        stop_timer(entities, id);
+        return None;
     };
-    let timer = sim
-        .substrate
-        .entities
+    let timer = entities
         .get(id)
         .map(|entity| entity.passenger_deletion_timer())
         .unwrap_or_default();
@@ -117,23 +115,22 @@ pub(crate) fn eat_passengers(
     if !started {
         // `Body.Update.cpp:309-334`: cost-as-rate or the explicit rate,
         // optionally scaled by the passenger's Size, capped when configured.
-        let duration = deletion_duration(sim, rules, &settings, poor_guy);
-        if let Some(entity) = sim.substrate.entities.get_mut(id) {
+        let duration = deletion_duration(entities, interner, rules, settings, poor_guy);
+        if let Some(entity) = entities.get_mut(id) {
             entity
                 .passenger_deletion_timer_mut()
                 .start(frame as i32, duration);
         }
-        return;
+        return None;
     }
     if timer.remaining(frame as i32) != 0 {
-        return;
+        return None;
     }
-    delete_passenger(sim, rules, id, owner, &settings, poor_guy, effects);
-    stop_timer(sim, id);
+    Some((owner, settings, poor_guy))
 }
 
-fn stop_timer(sim: &mut Simulation, id: u64) {
-    if let Some(entity) = sim.substrate.entities.get_mut(id) {
+fn stop_timer(entities: &mut EntityStore, id: u64) {
+    if let Some(entity) = entities.get_mut(id) {
         entity
             .passenger_deletion_timer_mut()
             .start(crate::sim::timer::PAUSED_START_FRAME, 0);
@@ -142,16 +139,17 @@ fn stop_timer(sim: &mut Simulation, id: u64) {
 
 /// The countdown length for `poor_guy` (`Body.Update.cpp:311-333`).
 fn deletion_duration(
-    sim: &Simulation,
+    entities: &EntityStore,
+    interner: &StringInterner,
     rules: &RuleSet,
     settings: &PassengerDeletionSettings,
     poor_guy: u64,
 ) -> i32 {
     use crate::util::native_x87::{MaskedX87Chop53 as X, NativeF64Bits};
-    let Some(passenger) = sim.substrate.entities.get(poor_guy) else {
+    let Some(passenger) = entities.get(poor_guy) else {
         return 0;
     };
-    let Some(object) = sim.interner.object_type(passenger.type_ref(), rules) else {
+    let Some(object) = interner.object_type(passenger.type_ref(), rules) else {
         return 0;
     };
     if settings.use_cost_as_rate {
@@ -174,16 +172,24 @@ fn deletion_duration(
     length
 }
 
-/// One completed deletion (`Body.Update.cpp:335-441`).
-fn delete_passenger(
+/// One completed deletion (Body.Update.cpp 335-441).
+pub(crate) fn eat_passengers(
     sim: &mut Simulation,
     rules: &RuleSet,
     transport: u64,
-    owner: InternedId,
-    settings: &PassengerDeletionSettings,
-    poor_guy: u64,
     effects: &mut FrameEffects<'_>,
 ) {
+    let Some((owner, settings, poor_guy)) = due(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        &sim.houses,
+        &sim.house_alliances,
+        sim.session.binary_frame(),
+        rules,
+        transport,
+    ) else {
+        return;
+    };
     // The transport's list splice and `--NumPassengers` happen before every
     // effect below.
     if let Some(cargo) = sim
@@ -232,14 +238,18 @@ fn delete_passenger(
                 as usize;
             if let Some(name) = settings.anim.get(pick) {
                 let type_id = sim.interner.intern(name);
-                sim.spawn_owned_anim(
-                    rules,
+                let request = crate::sim::anim_class::spawn::OwnedAnim::new(
                     type_id,
                     location,
                     owner,
                     Some(transport),
                     Some(transport),
                 );
+                if let Ok(anim) =
+                    sim.spawn_anim_at_world(rules, request.descriptor(), request.position)
+                {
+                    request.attach(&mut sim.substrate, anim);
+                }
             }
         }
     }
@@ -261,10 +271,18 @@ fn delete_passenger(
                     &sim.interner,
                 )
             });
+    let eater = sim
+        .substrate
+        .entities
+        .get(poor_guy)
+        .and_then(|passenger| passenger.parasite.eater());
+    let mut money_to_give = 0_i32;
     if soylent_allowed {
-        let mut money_to_give = 0_i32;
         money_to_give = money_to_give.wrapping_add(refund_amount(
-            sim,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.houses,
+            sim.session.rule_policy(),
             rules,
             poor_guy,
             settings.soylent_multiplier,
@@ -278,7 +296,10 @@ fn delete_passenger(
             .unwrap_or_default();
         for passenger in nested {
             money_to_give = money_to_give.wrapping_add(refund_amount(
-                sim,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.houses,
+                sim.session.rule_policy(),
                 rules,
                 passenger,
                 settings.soylent_multiplier,
@@ -286,20 +307,26 @@ fn delete_passenger(
         }
         // `pPoorGuy->ParasiteEatingMe`: the eater's refund, then suppression
         // 50 and `ExitUnit`.
-        let eater = sim
-            .substrate
-            .entities
-            .get(poor_guy)
-            .and_then(|passenger| passenger.parasite.eater());
         if let Some(eater) = eater {
             money_to_give = money_to_give.wrapping_add(refund_amount(
-                sim,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.houses,
+                sim.session.rule_policy(),
                 rules,
                 eater,
                 settings.soylent_multiplier,
             ));
-            suppress_and_detach_parasite(sim, rules, eater, effects);
         }
+    }
+    if let Some(eater) = eater {
+        let frame = sim.session.binary_frame();
+        if let Some(entity) = sim.substrate.entities.get_mut(eater) {
+            entity.parasite.suppress_parasite(frame, 50);
+        }
+        sim.parasite_exit_unit(eater, rules, effects);
+    }
+    if soylent_allowed {
         let hijacker = sim
             .substrate
             .entities
@@ -315,7 +342,8 @@ fn delete_passenger(
             let passenger_owner = sim.substrate.entities.get(poor_guy).map(|p| p.owner());
             if let Some(passenger_owner) = passenger_owner {
                 money_to_give = money_to_give.wrapping_add(scaled_refund(
-                    sim,
+                    &sim.houses,
+                    sim.session.rule_policy(),
                     rules,
                     hijacker_type,
                     passenger_owner,
@@ -326,16 +354,16 @@ fn delete_passenger(
         if money_to_give > 0 {
             crate::sim::credit_income::add_credits(&mut sim.houses, owner, money_to_give);
             if settings.display_soylent {
-                emit_soylent_text(sim, rules, transport, money_to_give, settings, effects);
+                emit_soylent_text(
+                    sim.client_world(),
+                    rules,
+                    transport,
+                    money_to_give,
+                    settings,
+                    effects,
+                );
             }
         }
-    } else if let Some(eater) = sim
-        .substrate
-        .entities
-        .get(poor_guy)
-        .and_then(|passenger| passenger.parasite.eater())
-    {
-        suppress_and_detach_parasite(sim, rules, eater, effects);
     }
     // Gunner change (`Body.Update.cpp:391-409`): the deleted passenger leaves
     // the turret and the list tail takes its place.
@@ -399,21 +427,31 @@ fn delete_passenger(
     if building_extra_power && let Some(power) = sim.power_states.get_mut(&owner) {
         power.invalidate(false);
     }
+    stop_timer(&mut sim.substrate.entities, transport);
 }
 
 /// `GetRefund(owner, true)` for `id`'s type and owner, scaled by `multiplier`.
-fn refund_amount(sim: &Simulation, rules: &RuleSet, id: u64, multiplier: f64) -> i32 {
-    let Some(entity) = sim.substrate.entities.get(id) else {
+fn refund_amount(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    houses: &Houses,
+    policy: RulePolicy,
+    rules: &RuleSet,
+    id: u64,
+    multiplier: f64,
+) -> i32 {
+    let Some(entity) = entities.get(id) else {
         return 0;
     };
-    let Some(object) = sim.interner.object_type(entity.type_ref(), rules) else {
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
         return 0;
     };
-    scaled_refund(sim, rules, object, entity.owner(), multiplier)
+    scaled_refund(houses, policy, rules, object, entity.owner(), multiplier)
 }
 
 fn scaled_refund(
-    sim: &Simulation,
+    houses: &Houses,
+    policy: RulePolicy,
     rules: &RuleSet,
     object: &crate::rules::object_type::ObjectType,
     owner: InternedId,
@@ -421,55 +459,35 @@ fn scaled_refund(
 ) -> i32 {
     use crate::util::native_x87::{MaskedX87Chop53 as X, NativeF64Bits};
     let (Some(house), Some(factors)) = (
-        sim.houses.get(&owner),
-        Simulation::house_cost_factors(&sim.houses, owner),
+        houses.get(&owner),
+        Simulation::house_cost_factors(houses, owner),
     ) else {
         return 0;
     };
-    let refund = crate::sim::production::type_refund(
-        rules,
-        object,
-        house,
-        &factors,
-        sim.session.rule_policy(),
-        true,
-    );
+    let refund = crate::sim::production::type_refund(rules, object, house, &factors, policy, true);
     X::ftol_i32_low_masked(X::mul(
         X::load_i32(refund),
         X::load_f64(NativeF64Bits::from_bits(multiplier.to_bits())),
     ))
 }
 
-fn suppress_and_detach_parasite(
-    sim: &mut Simulation,
-    rules: &RuleSet,
-    eater: u64,
-    effects: &mut FrameEffects<'_>,
-) {
-    let frame = sim.session.binary_frame();
-    if let Some(entity) = sim.substrate.entities.get_mut(eater) {
-        entity.parasite.suppress_parasite(frame, 50);
-    }
-    sim.parasite_exit_unit(eater, rules, effects);
-}
-
 fn emit_soylent_text(
-    sim: &mut Simulation,
+    view: ClientWorld<'_>,
     rules: &RuleSet,
     transport: u64,
     amount: i32,
     settings: &PassengerDeletionSettings,
     effects: &mut FrameEffects<'_>,
 ) {
-    let Some(entity) = sim.substrate.entities.get(transport) else {
+    let Some(entity) = view.entities().get(transport) else {
         return;
     };
     let coord =
-        crate::sim::movement::ground_pose::object_get_coords(entity, sim.resolved_terrain());
+        crate::sim::movement::ground_pose::object_get_coords(entity, view.resolved_terrain());
     // The client applies `DisplaySoylentToHouses` and the transport's
     // visibility; the event carries both the filter and the pixel offset.
     effects.emit_bounty_text(
-        sim.client_world(),
+        view,
         rules,
         BountyText {
             entity_id: transport,

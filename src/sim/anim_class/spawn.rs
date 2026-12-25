@@ -710,49 +710,56 @@ impl Simulation {
             world_coord,
         )
     }
+}
 
-    /// `AnimExt::CreateRandomAnim`'s construction half: a new anim at
-    /// `world_coord` with the `AnimClass` constructor defaults (`loop=1`,
-    /// flags `0x600`) and `owner_house` installed through the same
-    /// `SetAnimOwnerHouseKind(..., false, true)` tail the combat producer
-    /// uses for `SetOwnerObject`. `invoker` is retained for the native call's
-    /// invoker house; this owner keeps the invoker House.
-    pub(crate) fn spawn_owned_anim(
-        &mut self,
-        rules: &RuleSet,
+/// A pending animation owns no simulation data. The caller retains the
+/// existing placement transaction and attaches the invoker only on success.
+pub(crate) struct OwnedAnim {
+    type_name: InternedId,
+    pub(crate) position: AnimWorldCoord,
+    house: InternedId,
+    owner: Option<u64>,
+    invoker: Option<u64>,
+}
+
+impl OwnedAnim {
+    pub(crate) fn new(
         type_name: InternedId,
-        world_coord: AnimWorldCoord,
-        owner_house: InternedId,
-        owner_object: Option<u64>,
+        position: AnimWorldCoord,
+        house: InternedId,
+        owner: Option<u64>,
         invoker: Option<u64>,
-    ) -> Option<AnimId> {
-        let (rx, ry, sub_x, sub_y, z) = world_coord.to_cell_sub_z();
-        let descriptor = AnimClassSpawnDescriptor {
-            draw_flags: 0x600,
-            owner: owner_object,
-            ..AnimClassSpawnDescriptor::new(type_name, rx, ry, sub_x, sub_y, z)
-        };
-        let id = self
-            .spawn_anim_at_world(rules, descriptor, world_coord)
-            .ok()?;
-        self.substrate.set_anim_owner_house(id, owner_house);
-        self.substrate
-            .set_anim_invoker(id, invoker, Some(owner_house));
-        Some(id)
+    ) -> Self {
+        Self {
+            type_name,
+            position,
+            house,
+            owner,
+            invoker,
+        }
     }
 
-    /// `AnimExt::CreateRandomAnim`'s name/random half: only names with a
-    /// declared `[AnimTypes]` type take part in `RandomRanged(0, size - 1)`.
-    pub(crate) fn spawn_random_owned_anim(
-        &mut self,
+    pub(crate) fn descriptor(&self) -> AnimClassSpawnDescriptor {
+        let (rx, ry, sub_x, sub_y, z) = self.position.to_cell_sub_z();
+        let descriptor = AnimClassSpawnDescriptor {
+            draw_flags: 0x600,
+            owner: self.owner,
+            ..AnimClassSpawnDescriptor::new(self.type_name, rx, ry, sub_x, sub_y, z)
+        };
+        descriptor
+    }
+
+    /// Declared types only. No RNG draw for an empty candidate set.
+    pub(crate) fn random(
         rules: &RuleSet,
         names: &[String],
-        world_coord: AnimWorldCoord,
-        owner_house: InternedId,
-        owner_object: Option<u64>,
-        invoker: Option<u64>,
-    ) -> Option<AnimId> {
-        let anims: Vec<&str> = names
+        interner: &mut StringInterner,
+        rng: &mut crate::sim::rng::SimRng,
+        position: AnimWorldCoord,
+        house: InternedId,
+        invoker: u64,
+    ) -> Option<Self> {
+        let anims: Vec<_> = names
             .iter()
             .map(String::as_str)
             .filter(|name| rules.has_anim_type(name))
@@ -760,19 +767,19 @@ impl Simulation {
         if anims.is_empty() {
             return None;
         }
-        let pick = self
-            .scenario_rng
-            .next_range_i32_inclusive(0, anims.len() as i32 - 1) as usize;
-        let name = anims[pick];
-        let type_name = self.interner.intern(name);
-        self.spawn_owned_anim(
-            rules,
-            type_name,
-            world_coord,
-            owner_house,
-            owner_object,
-            invoker,
-        )
+        let pick = rng.next_range_i32_inclusive(0, anims.len() as i32 - 1) as usize;
+        Some(Self::new(
+            interner.intern(anims[pick]),
+            position,
+            house,
+            None,
+            Some(invoker),
+        ))
+    }
+
+    pub(crate) fn attach(self, substrate: &mut ObjectSubstrate, id: AnimId) {
+        substrate.set_anim_owner_house(id, self.house);
+        substrate.set_anim_invoker(id, self.invoker, Some(self.house));
     }
 }
 

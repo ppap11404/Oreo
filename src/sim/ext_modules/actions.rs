@@ -1358,49 +1358,12 @@ impl Run<'_, '_, '_, '_> {
         let token = self.params.value;
         let radius = self.params.arg.clamp(0, 1869);
         let scale = self.params.arg2.clamp(0, 100) as u8;
-        if radius > 0 && scale == 100 {
-            let extent = radius / 256;
-            for dx in -extent..=extent {
-                for dy in -extent..=extent {
-                    if (dx * dx + dy * dy) * 65536 > radius * radius {
-                        continue;
-                    }
-                    let x = (i32::from(cx) + dx) as u16;
-                    let y = (i32::from(cy) + dy) as u16;
-                    if x >= grid.width() || y >= grid.height() {
-                        continue;
-                    }
-                    let cell = *grid.cell(x, y);
-                    let Some(id) = cell.overlay_id else { continue };
-                    if registry.flags(id).is_some_and(|f| f.wall) {
-                        grid.violet_walls.entry((x, y)).or_insert((
-                            token,
-                            id,
-                            cell.overlay_data,
-                            scale,
-                        ));
-                    }
-                }
-            }
-        }
-        let mut remove = Vec::new();
-        let mut count = 0;
-        for (&pos, wall) in &mut grid.violet_walls {
-            if wall.0 != token {
-                continue;
-            }
-            wall.3 = scale;
-            count += 1;
-            if scale == 0 {
-                remove.push((pos, wall.1));
-            }
-        }
+        let (count, remove) = grid.scale_violet_walls(registry, (cx, cy), token, radius, scale);
         for ((x, y), id) in remove {
             let Some(grid) = self.sim.map.overlay_grid.as_mut() else {
                 break;
             };
-            grid.violet_walls.remove(&(x, y));
-            if x < grid.width() && y < grid.height() && grid.cell(x, y).overlay_id == Some(id) {
+            if grid.release_violet_wall(x, y, id) {
                 self.sim
                     .erase_violet_wall(x, y, self.ctx.rules, registry, self.ctx.frame_effects);
             }

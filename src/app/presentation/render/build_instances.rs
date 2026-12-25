@@ -231,7 +231,7 @@ where
 pub(super) fn build_world_instances(
     platform: &PlatformState,
     config: &crate::app::config::Config,
-    renderer: &RendererState,
+    renderer: &mut RendererState,
     diag: &DiagnosticsState,
     frontend: &FrontendState,
     match_state: &mut MatchState,
@@ -246,7 +246,6 @@ pub(super) fn build_world_instances(
     cursor: &crate::app::input::cursor::CursorTargets,
 ) -> WorldInstances {
     let breakup = config.game_config().is_none_or(|c| c.graphics.vxl_breakup);
-    match_state.match_presentation.shatters.get_mut().enabled = breakup;
     let hover = cursor.hover;
     let terrain_started = Instant::now();
     // The draw before hands its tile list back (`render_game`).
@@ -359,6 +358,7 @@ pub(super) fn build_world_instances(
         }
     };
     let mut planned_objects = super::draw_plan_lowering::PlannedObjects::default();
+    planned_objects.collect_shatter_poses = breakup;
     let mut bodies = Vec::new();
     instances::build_overlay_instances(
         config,
@@ -1000,7 +1000,7 @@ pub(super) fn build_world_instances(
             &rt.simulation,
         );
     }
-    planned_objects.resolve_effect_occlusion(match_state, renderer);
+    planned_objects.resolve_effect_occlusion(&match_state.sim_runtime, renderer);
     let impacts = planned_objects.iter_mut()
         .filter_map(|object| object.impact.take().map(|impact| *impact))
         .collect();
@@ -1094,7 +1094,10 @@ pub(super) fn build_world_instances(
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     live_buildings::update(
         renderer,
-        match_state,
+        &match_state.sim_runtime,
+        &match_state.match_presentation,
+        match_state.sandbox_full_visibility,
+        crate::app::input::commands::preferred_local_owner_name(match_state),
         &mut planned_objects,
         !qgr_emitters.is_empty(),
     );
@@ -1105,7 +1108,7 @@ pub(super) fn build_world_instances(
         && let Some(rt) = match_state.sim_runtime.presentation()
         && let Some(assets) = process_assets.manager()
     {
-        match_state.match_presentation.shatters.get_mut().draw(
+        match_state.match_presentation.shatters.draw(
             rt.simulation.session().binary_frame(),
             &rt.resources.rules,
             assets,

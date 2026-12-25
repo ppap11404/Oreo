@@ -46,6 +46,11 @@ fn pool_entry_count(code: &str) -> usize {
 /// world (`for_each_mut` hands out its own items).
 const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
     (
+        "app/presentation/instances/model_shatter.rs",
+        1,
+        "never looks a cell up: vxl-precut only partitions owned model samples and publishes an immutable template. No map, game RNG, or simulation enters the job.",
+    ),
+    (
         "app/presentation/display_members.rs",
         2,
         "never stamps the Dummy: each run's Display members are filed from the \

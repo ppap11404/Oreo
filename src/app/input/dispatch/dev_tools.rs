@@ -141,9 +141,7 @@ pub(crate) fn cycle_terrain_cost_speed_type(
     sim_runtime: &SimHost,
     forward: bool,
 ) {
-    if let Some(next) = overlays.cycle_terrain_cost_speed_type(forward, || {
-        crate::app::diagnostics::debug_overlays::selected_speed_type(sim_runtime)
-    }) {
+    if let Some(next) = overlays.cycle_selected_cost(forward, sim_runtime) {
         log::info!("Terrain cost overlay: {}", next.name());
     }
 }

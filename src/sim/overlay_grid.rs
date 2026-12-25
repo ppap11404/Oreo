@@ -142,7 +142,7 @@ impl OverlayPresence {
 pub struct OverlayGrid {
     /// Cell -> (cast token, original overlay, frozen frame, percentage).
     #[serde(default)]
-    pub violet_walls: std::collections::BTreeMap<(u16, u16), (i64, u8, u8, u8)>,
+    violet_walls: std::collections::BTreeMap<(u16, u16), (i64, u8, u8, u8)>,
     width: u16,
     height: u16,
     /// Synced in chunks into the presentation copy (docs/en/sim-thread.md).
@@ -200,6 +200,72 @@ pub struct OverlayRecalcOutcome {
 }
 
 impl OverlayGrid {
+    pub fn violet_wall_visual(&self, rx: u16, ry: u16, overlay: u8) -> Option<(u8, u8)> {
+        let &(_, id, frame, scale) = self.violet_walls.get(&(rx, ry))?;
+        (id == overlay).then_some((frame, scale))
+    }
+
+    pub(crate) fn hash_violet_walls(&self, state: &mut impl std::hash::Hasher) {
+        use std::hash::Hash;
+        if !self.violet_walls.is_empty() {
+            b"violet-walls-v1".hash(state);
+            self.violet_walls.hash(state);
+        }
+    }
+
+    pub(crate) fn scale_violet_walls(
+        &mut self,
+        registry: &crate::rules::overlay_types::OverlayTypeRegistry,
+        (cx, cy): (i16, i16),
+        token: i64,
+        radius: i32,
+        scale: u8,
+    ) -> (i64, Vec<((u16, u16), u8)>) {
+        if radius > 0 && scale == 100 {
+            let extent = radius / 256;
+            for dx in -extent..=extent {
+                for dy in -extent..=extent {
+                    if (dx * dx + dy * dy) * 65536 > radius * radius {
+                        continue;
+                    }
+                    let x = (i32::from(cx) + dx) as u16;
+                    let y = (i32::from(cy) + dy) as u16;
+                    if x >= self.width() || y >= self.height() {
+                        continue;
+                    }
+                    let cell = *self.cell(x, y);
+                    let Some(id) = cell.overlay_id else { continue };
+                    if registry.flags(id).is_some_and(|f| f.wall) {
+                        self.violet_walls.entry((x, y)).or_insert((
+                            token,
+                            id,
+                            cell.overlay_data,
+                            scale,
+                        ));
+                    }
+                }
+            }
+        }
+        let mut remove = Vec::new();
+        let mut count = 0;
+        for (&pos, wall) in &mut self.violet_walls {
+            if wall.0 != token {
+                continue;
+            }
+            wall.3 = scale;
+            count += 1;
+            if scale == 0 {
+                remove.push((pos, wall.1));
+            }
+        }
+        (count, remove)
+    }
+
+    pub(crate) fn release_violet_wall(&mut self, x: u16, y: u16, id: u8) -> bool {
+        self.violet_walls.remove(&(x, y));
+        x < self.width() && y < self.height() && self.cell(x, y).overlay_id == Some(id)
+    }
+
     /// Create an empty grid with no overlays and an all-zero wall plane.
     pub fn new(width: u16, height: u16) -> Self {
         let count = width as usize * height as usize;

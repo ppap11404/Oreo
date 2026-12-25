@@ -138,6 +138,7 @@ fn below_ground_drive_routes_through_burrowable_cell_then_resumes_object_target(
         &rules,
         Some(rules.overlay_registry()),
         &mut FrameEffects::default(),
+        true,
     ));
     let navigation = &sim.substrate.entities.get(mover).unwrap().navigation;
     assert_eq!(navigation.nav_com(), Some(requested));

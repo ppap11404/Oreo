@@ -261,7 +261,14 @@ pub(super) fn launch_fire_plan(
             bullet_id,
             spec.data,
         );
-        let admitted = super::admit_techno_fired_bullet(world, rules, weapon, bullet_id, bullet);
+        let admitted = super::admit_fired_bullet(
+            world,
+            rules,
+            weapon,
+            bullet_id,
+            bullet,
+            super::BulletOrigin::Techno,
+        );
         if !admitted || world.projectiles.get(bullet_id).is_none() {
             forget_module_projectile(&mut world.ext_modules, bullet_id);
             if !admitted {

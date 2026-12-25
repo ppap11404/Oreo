@@ -3,7 +3,6 @@ mod assets;
 mod roof;
 
 use std::{
-    cell::RefCell,
     collections::HashMap,
     path::{Path, PathBuf},
 };
@@ -109,10 +108,10 @@ pub(super) struct LiveData {
 }
 pub(crate) struct LivePlane {
     pub(super) layout: wgpu::BindGroupLayout,
-    pub(super) data: RefCell<LiveData>,
+    pub(super) data: LiveData,
     assets: Option<PathBuf>,
-    geometry: RefCell<HashMap<String, Geometry>>,
-    roofs: RefCell<Vec<roof::Roof>>,
+    geometry: HashMap<String, Geometry>,
+    roofs: Vec<roof::Roof>,
 }
 impl LivePlane {
     pub(super) fn new(gpu: &GpuContext, settings: Option<&Path>) -> anyhow::Result<Self> {
@@ -138,28 +137,28 @@ impl LivePlane {
             });
         let placeholder = texture(gpu.device(), 1, 1, wgpu::TextureFormat::Rgba8Uint);
         let view = placeholder.create_view(&Default::default());
-        let data = RefCell::new(Self::allocate(gpu, &layout, view.clone(), 1, None, view));
+        let data = Self::allocate(gpu, &layout, view.clone(), 1, None, view);
         Ok(Self {
             layout,
             data,
             assets: settings.map(|dir| dir.join(assets::DIRECTORY)),
-            geometry: RefCell::new(HashMap::new()),
-            roofs: RefCell::new(Vec::new()),
+            geometry: HashMap::new(),
+            roofs: Vec::new(),
         })
     }
 
-    pub(crate) fn ensure_loaded(&self, gpu: &GpuContext) -> bool {
-        let mut data = self.data.borrow_mut();
+    pub(crate) fn ensure_loaded(&mut self, gpu: &GpuContext) -> bool {
+        let data = &mut self.data;
         if let Some(loaded) = data.loaded {
             return loaded;
         }
-        let load = || -> anyhow::Result<wgpu::TextureView> {
+        let mut load = || -> anyhow::Result<wgpu::TextureView> {
             let limit = gpu.device().limits().max_texture_dimension_2d;
             let (image, geometry) = assets::load(self.assets.as_deref(), limit)?;
             log::info!("Loaded {} external building textures ({}x{})",
                 geometry.len(), image.width(), image.height());
-            *self.geometry.borrow_mut() = geometry;
-            *self.roofs.borrow_mut() = roof::Roof::decode(&image);
+            self.geometry = geometry;
+            self.roofs = roof::Roof::decode(&image);
             let atlas = texture(
                 gpu.device(),
                 image.width(),
@@ -193,16 +192,16 @@ impl LivePlane {
         };
         let left = blast.position[0] - x;
         let top = blast.position[1] - y;
-        self.roofs.borrow().get(usize::from(index))?.covers(
+        self.roofs.get(usize::from(index))?.covers(
             [left, top, left + blast.size[0], top + blast.size[1]], camera_depth - y)
     }
 
     pub(crate) fn front_bounds(&self, asset: u16) -> Option<[f32; 4]> {
-        self.roofs.borrow().get(usize::from(asset))?.front_bounds()
+        self.roofs.get(usize::from(asset))?.front_bounds()
     }
 
     pub(crate) fn lookup(&self, id: &str) -> Option<Geometry> {
-        let geometry = self.geometry.borrow();
+        let geometry = &self.geometry;
         geometry
             .get(id)
             .copied()
@@ -269,8 +268,8 @@ impl LivePlane {
 
     // One full-resolution surface for both solar lighting and local glow.
     // The caller clears it every active frame, including empty views.
-    pub(super) fn resize_normals(&self, device: &wgpu::Device, size: wgpu::Extent3d) {
-        let mut data = self.data.borrow_mut();
+    pub(super) fn resize_normals(&mut self, device: &wgpu::Device, size: wgpu::Extent3d) {
+        let data = &mut self.data;
         if data.normals.texture().size() == size
             && data.normals.texture().usage().contains(wgpu::TextureUsages::RENDER_ATTACHMENT)
         {
@@ -289,7 +288,7 @@ impl LivePlane {
         data.group = Self::bind(device, &self.layout, &data.scene, &data.atlas, &data.normals);
     }
 
-    pub(crate) fn update(&self, gpu: &GpuContext, grid: LightGrid, tick: u32) {
+    pub(crate) fn update(&mut self, gpu: &GpuContext, grid: LightGrid, tick: u32) {
         let mut records = grid.pack(tick);
         let mut rows = records.len().div_ceil(WIDTH) as u32;
         if rows > gpu.device().limits().max_texture_dimension_2d {
@@ -297,7 +296,7 @@ impl LivePlane {
             rows = 1;
         }
         records.resize(rows as usize * WIDTH, [0.; 4]);
-        let mut data = self.data.borrow_mut();
+        let data = &mut self.data;
         if rows > data.scene.height() {
             *data = Self::allocate(gpu, &self.layout, data.atlas.clone(), rows, data.loaded, data.normals.clone());
         }

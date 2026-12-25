@@ -1,7 +1,5 @@
 //! Alpha-blended snowfall using the battlefield camera and shroud plane.
 
-use std::cell::Cell;
-
 use anyhow::Result;
 use wgpu::util::DeviceExt;
 
@@ -46,7 +44,7 @@ impl SnowClock {
 
 pub(super) struct Snow {
     pipeline: wgpu::RenderPipeline,
-    clock: Cell<SnowClock>,
+    clock: SnowClock,
 }
 
 impl Snow {
@@ -100,11 +98,14 @@ impl Snow {
         if let Some(error) = block_on(scope.pop()) {
             return Err(error.into());
         }
-        Ok(Self { pipeline, clock: Cell::default() })
+        Ok(Self {
+            pipeline,
+            clock: SnowClock::default(),
+        })
     }
 
     pub(super) fn encode(
-        &self,
+        &mut self,
         gpu: &GpuContext,
         encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::TextureView,
@@ -114,10 +115,9 @@ impl Snow {
         seconds: f32,
         tuning: Tuning,
     ) {
-        let mut clock = self.clock.get();
+        let clock = &mut self.clock;
         let (x_direction, y_direction) = tuning.snow_direction.to_radians().sin_cos();
         clock.advance(seconds, tuning.snow_speed, [x_direction, y_direction]);
-        self.clock.set(clock);
         if !tuning.snow_visible() || width == 0 || height == 0 {
             return;
         }

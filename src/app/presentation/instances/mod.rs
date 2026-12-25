@@ -18,6 +18,11 @@
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
 
+fn layer_check() -> bool {
+    static CHECK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *CHECK.get_or_init(|| std::env::var_os("VIOLET_LAYER_CHECK").is_some())
+}
+
 mod helpers;
 pub(crate) mod model_frame;
 pub(crate) mod model_shatter;

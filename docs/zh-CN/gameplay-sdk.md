@@ -14,18 +14,20 @@
 
 ### 命令行
 
-在游戏目录运行下列命令。开发时可把仓库的 `examples/gameplay/Breakwater` 复制到 `Mods/Breakwater`，把 `src/bin/gameplay_studio/offline.ini` 复制到独立测试目录的 `spawn.ini`，把示例地图复制为同一目录的 `spawnmap.ini`。仅在独立测试目录使用这套单机启动文件。
+在游戏目录运行下列命令。通过工坊试玩只需把仓库的 `examples/gameplay/Breakwater` 复制到 `Mods/Breakwater`。仅在直接使用引擎 `-SPAWN` 命令时，先把 `src/bin/gameplay_studio/offline.ini` 复制到独立测试目录的 `spawn.ini`，把示例地图复制为同一目录的 `spawnmap.ini`。仅在独立测试目录使用这套单机启动文件。
 
 ```bat
 Oreo.exe --sdk-check Mods/Breakwater
 Oreo.exe --mod Breakwater -SPAWN -WIN
-OreoStudio.exe --mod Mods/Breakwater --game Oreo.exe --demo
+OreoStudio.exe --mod Mods/Breakwater --game Oreo.exe
 OreoStudio.exe --mod Mods/MyMode --new --game Oreo.exe
 OreoStudio.exe --mod Mods/MyMode --export
 ```
 
 - `--new` 建立一个带能量、脉冲按钮和示例行为树的起点，目标目录已经存在时拒绝覆盖。默认对局按引擎规则结算。
-- `--mod` 在工坊里是目录路径，在游戏里使用模组目录名。省略 `--game` 也可以编辑、校验与导出。`--no-open` 仅打印本机链接。`--demo` 只供附带的单机示例使用，启动前会同时核对启动配置和地图。一般项目从菜单选择自己的地图。
+- `--mod` 在工坊里是目录路径，在游戏里使用模组目录名。工坊优先识别同目录的 Oreo，省略 `--game` 也可以编辑、校验和导出。`--no-open` 仅打印本机链接。旧启动脚本仍可传入 `--demo`。
+- 双击 `OreoStudio.exe` 打开编辑器。点击「试玩」或按 F5 后搜索并选择地图，点击地图行直接进入独立单机对局。试玩局使用临时目录和静音设置，无需准备联机启动文件。普通遭遇战地图需有 0、1 号出生点。
+- [AI 自动化操作手册](gameplay-studio-ai.md) 提供命令、JSON 草稿格式和可运行的 Python 示例。`--run` 在保存和导出前先校验并试玩草稿。
 - `--sdk-check` 不需要进入地图。检查清单、依赖、脚本语法、控制项、图结构、数据取值、同名快捷键、部分 INI 和声明的松散资源。不会替你调用每个模拟回调，也不会验证游戏库里的每一个动画名或证明一局游戏可以通关。
 - 工坊监听本机临时端口，网页没有任意目录或可执行文件选择权。含临时密钥的链接仅供自己使用。保存和导出会校验，外部修改造成冲突时先复制尚未保存的源码，再从磁盘重新读取。备份和导出文件在 `StudioOutput`。退出前保存，长时间未访问时本机服务会结束。
 - 编译请遵循仓库构建说明。独立开发版可使用 `python -m tools.cargo_run -- build --profile fast -p vera20k --no-default-features --bin vera20k --bin oreo-studio`。将产物分别命名为 `Oreo.exe` 和 `OreoStudio.exe`。工坊网页已经内嵌，不需要 Node 服务。

@@ -188,6 +188,52 @@ function draw(){
   if(el('graph'))paintGraph(m)
   if(el('hud'))fitHud()
 }
+function chooseMap(ids){
+  return new Promise(resolve=>{
+    const d=el('dialog')
+    d.innerHTML='<div><strong>选择试玩地图</strong>'+V.btn('close','close','','关闭')+'</div>'+
+      '<p>单机 · 1 名电脑对手 · 选择可信地图后直接进入对局</p>'+
+      '<input type="search" id="mapSearch" placeholder="搜索地图或文件夹" aria-label="搜索地图" autocomplete="off">'+
+      '<section id="mapList" aria-label="试玩地图"></section><div><small id="mapCount"></small>'+V.btn('close','','取消','','','plain')+'</div>'
+    const list=el('mapList'), search=el('mapSearch')
+    const source={project:'项目',game:'游戏',sample:'内置'}
+    const render=()=>{
+      const query=search.value.trim().toLowerCase()
+      const visible=ids.filter(id=>id.toLowerCase().includes(query))
+      const rows=visible.map(id=>{
+        const button=document.createElement('button'), tag=document.createElement('span')
+        button.type='button'
+        button.dataset.map=id
+        tag.textContent=source[id.split('/')[0]]
+        button.append(tag,document.createTextNode(id.slice(id.indexOf('/')+1)))
+        button.onclick=()=>closeDialog?.(id)
+        return button
+      })
+      list.replaceChildren(...rows)
+      if(!rows.length)list.textContent='没有匹配的地图，请换个关键词。'
+      el('mapCount').textContent='共 '+rows.length+' 张地图'
+    }
+    closeDialog=answer=>{
+      if(answer===true)answer=list.querySelector('button:focus')?.dataset.map||list.querySelector('button')?.dataset.map
+      if(answer===undefined)return
+      d.close();d.replaceChildren();closeDialog=null;resolve(answer||null)
+    }
+    search.oninput=render;render();d.showModal();search.focus()
+  })
+}
+let previewTimer
+function watchPreview(){
+  clearTimeout(previewTimer)
+  previewTimer=setTimeout(async()=>{
+    if(s.ended)return
+    try{
+      const status=await api('status')
+      if(status.running)watchPreview()
+      else if(status.ok)info('试玩结束 · 已运行 '+status.report.frames+' 帧')
+      else info(status.report.reason||'对局未能正常启动，请检查游戏配置和地图。',true)
+    }catch(e){info(e.message,true)}
+  },1500)
+}
 async function operation(which){
   if(s.busy)return
   stop()
@@ -202,6 +248,8 @@ async function operation(which){
       await api('close');s.ended=true;s.dirty=false;sessionStorage.removeItem('studio')
       el('app').innerHTML='<div class="empty">已退出。可以关闭此页。</div>';return
     }
+    const map=which==='play'?await chooseMap((await api('maps')).maps):null
+    if(which==='play'&&!map)return
     const draft=M.changes(s.base,s.plugins)
     if(which==='check'){
       const result=await api('check',draft)
@@ -212,11 +260,12 @@ async function operation(which){
       s.base=result.project;sourceTime=0
       s.plugins=result.project.plugins.map(p=>({...p,sources:{...p.sources}}))
       dirty()
+      if(result.warning){await dialog('试玩同步',result.warning);return}
       if(which==='save'){info(result.backup?'已保存，旧文件已备份到 StudioOutput':'已校验，当前没有改动');return}
     }
-    const result=await api(which,{revision:s.base.revision,edits:[]})
+    const result=await api(which,map?{revision:s.base.revision,map}:{revision:s.base.revision,edits:[]})
     if(which==='export')await dialog('已导出玩法包',result.archive+'\n\n将 ZIP 解压到 Mods 下的独立目录即可载入。')
-    else info(result.spawn?'已经启动试玩对局':'已启动游戏，请从菜单选择地图')
+    else {info('正在进入对局 · '+result.map);watchPreview()}
   }catch(e){
     await dialog('操作未完成',e.message+'\n\n请修正内容并重试。编辑区中的修改仍然保留。')
   }finally{s.busy=false;el('app').inert=false;document.body.classList.remove('busy')}

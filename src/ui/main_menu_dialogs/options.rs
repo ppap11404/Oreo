@@ -250,16 +250,16 @@ impl ZoomGeometry {
     pub(crate) fn for_fullscreen_resolution(
         width: u32,
         height: u32,
-        size: crate::app::frontend::startup_options::ScreenSize,
+        [src_width, src_height]: [u32; 2],
     ) -> Self {
-        if size.width > width || size.height > height {
+        if src_width == 0 || src_height == 0 || src_width > width || src_height > height {
             return Self::new(width, height, 100, FrameShape::Window);
         }
-        let percent = (width * 100 / size.width).min(height * 100 / size.height);
+        let percent = (width * 100 / src_width).min(height * 100 / src_height);
         let ideal = Self {
             percent,
-            src_width: size.width,
-            src_height: size.height,
+            src_width,
+            src_height,
             origin: (0, 0),
         };
         let (frame_width, frame_height) = ideal.frame_size();
@@ -1821,8 +1821,7 @@ mod tests {
 
     #[test]
     fn fullscreen_resolution_fits_the_desktop_at_its_own_aspect() {
-        use crate::app::frontend::startup_options::ScreenSize;
-        let source = ScreenSize { width: 1600, height: 900 };
+        let source = [1600, 900];
         let fitted = ZoomGeometry::for_fullscreen_resolution(2560, 1600, source);
         assert_eq!((fitted.src_width, fitted.src_height), (1600, 900));
         assert_eq!(fitted.frame_size(), (2560, 1440));

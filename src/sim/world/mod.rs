@@ -1210,7 +1210,7 @@ pub struct Simulation {
     /// separate refused boundary until its record grammar is evidenced.
     pub(crate) team_script_vm: TeamScriptVm,
     #[serde(default)]
-    pub(crate) auto_death_objects: Vec<u64>,
+    pub(crate) auto_death_objects: crate::sim::auto_death::AutoDeathRoster,
     /// The HouseClass array: each House's state and registration order.
     pub(crate) houses: crate::sim::houses::Houses,
     /// Derived movement inputs reused across object turns (blocker plane).

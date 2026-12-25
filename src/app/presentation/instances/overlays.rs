@@ -1186,9 +1186,8 @@ fn build_cell_overlay_bodies(input: &CellOverlayInputs<'_>, bodies: &mut Vec<sup
         };
         let violet = input
             .live_grid
-            .and_then(|grid| grid.violet_walls.get(&(entry.rx, entry.ry)))
-            .filter(|wall| wall.1 == live_overlay_id);
-        let live_overlay_data = violet.map_or(live_overlay_data, |wall| wall.2);
+            .and_then(|grid| grid.violet_wall_visual(entry.rx, entry.ry, live_overlay_id));
+        let live_overlay_data = violet.map_or(live_overlay_data, |(frame, _)| frame);
         if body_draw_skips_live_identity(live_overlay_id) {
             continue;
         }
@@ -1354,19 +1353,19 @@ fn build_cell_overlay_bodies(input: &CellOverlayInputs<'_>, bodies: &mut Vec<sup
         }) {
             continue;
         }
-        if let Some(wall) = violet {
+        if let Some((_, scale)) = violet {
             instance.palette_light = instance.palette_light.with_colour_word(0x07e0);
-            let factor = f32::from(wall.3) * 0.01;
+            let factor = f32::from(scale) * 0.01;
             let anchor = [screen_x + TILE_WIDTH * 0.5, screen_y + TILE_HEIGHT * 0.5];
             for axis in 0..2 {
                 instance.position[axis] =
                     anchor[axis] + (instance.position[axis] - anchor[axis]) * factor;
                 instance.size[axis] *= factor;
             }
-            if std::env::var_os("VIOLET_LAYER_CHECK").is_some() {
+            if super::layer_check() {
                 eprintln!(
                     "VioletWall {} {} {} {} {}",
-                    entry.rx, entry.ry, wall.3, instance.size[0], instance.size[1]
+                    entry.rx, entry.ry, scale, instance.size[0], instance.size[1]
                 );
             }
         }

@@ -76,7 +76,7 @@ fn moving_light_swaps_the_bright_face_in_both_blitters() {
     let batch = BatchRenderer::new(&gpu);
     batch.update_camera(&gpu, 160., 128., 0., 0., 1., batch::DepthAxis::NONE);
     let mut effects = Effects::load(&gpu, &batch, None).unwrap();
-    effects.tuning.bloom = 1.;
+    effects.edit_tuning(|tuning| tuning.bloom = 1.);
     assert!(effects.indexed_bloom_enabled());
     let make = |format, usage| {
         super::super::texture(
@@ -113,7 +113,7 @@ fn moving_light_swaps_the_bright_face_in_both_blitters() {
         contents: bytemuck::bytes_of(&sprite),
         usage: wgpu::BufferUsages::VERTEX,
     });
-    let sample = |model, code, x, clear, lift: Option<Option<[i32; 2]>>| {
+    let mut sample = |model, code, x, clear, lift: Option<Option<[i32; 2]>>| {
         crate::render::atlas_growth::write_texels(
             gpu.queue(),
             page.texture(),
@@ -186,10 +186,17 @@ fn moving_light_swaps_the_bright_face_in_both_blitters() {
             .unwrap();
         bytes[4 * (64 * 160 + 80) + 2]
     };
-    let render = |model, code, x, clear| sample(model, code, x, clear, None);
     for model in [false, true] {
         for (x, normal) in [(40., Vec3::NEG_X), (120., Vec3::X)] {
-            let beam = |n, z| sample(model, vxl_raster::pack_surface_normal(n), x, 1., Some(Some(z)));
+            let mut beam = |n, z| {
+                sample(
+                    model,
+                    vxl_raster::pack_surface_normal(n),
+                    x,
+                    1.,
+                    Some(Some(z)),
+                )
+            };
             let low = beam(normal, [0, 0]);
             let high = beam(normal, [160, 160]);
             let behind = beam(-normal, [0, 0]);
@@ -202,6 +209,7 @@ fn moving_light_swaps_the_bright_face_in_both_blitters() {
             let halo = sample(model, vxl_raster::pack_surface_normal(normal), x, 1., Some(None));
             assert_eq!(high, halo);
             assert_eq!(sample(model, 255, x, 1., Some(Some([0, 0]))), halo);
+            let mut render = |model, code, x, clear| sample(model, code, x, clear, None);
             let lit = render(model, vxl_raster::pack_surface_normal(normal), x, 1.);
             let away = render(model, vxl_raster::pack_surface_normal(-normal), x, 1.);
             let blocked = render(model, vxl_raster::pack_surface_normal(normal), x, 0.);

@@ -3876,7 +3876,6 @@ fn finish_simulation_frame(
                         .match_state
                         .match_presentation
                         .shatters
-                        .get_mut()
                         .kill(id, tick, mode);
                 }
                 LifecycleOutput::ElectricBoltCreated(birth) => {
