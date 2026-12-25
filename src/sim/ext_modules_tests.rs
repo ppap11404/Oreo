@@ -2176,3 +2176,188 @@ Commands.register("heal",{actor=true,target="unit",relation="own",range=3},run)
     }
     assert_eq!(ext_hash(&scene), ext_hash(&restored));
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+fn sdk_mode_scene(config: &str, logic: &str) -> Option<HeadlessScenario> {
+    gameplay_sdk_scenario(&[
+        (
+            "Plugins/Arena/plugin.toml",
+            r#"
+[plugin]
+id="arena"
+version="1.0.0"
+api="1.0"
+[runtime]
+data="game.json"
+simulation="play.lua"
+"#,
+        ),
+        ("Plugins/Arena/game.json", config),
+        ("Plugins/Arena/play.lua", logic),
+    ])
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn gameplay_sdk_resources_and_real_team_victory() {
+    use crate::sim::gameplay_sdk::presentation::packet;
+    let Some(mut scene) = sdk_mode_scene(
+        r#"{
+        "mode":{"id":"race","sharedVision":false,"vision":"fog","victory":"score","scoreLimit":5,"baseBuilding":false,"harvest":false},
+        "resources":{"charge":{"initial":80,"max":100},"gold":{"initial":20,"max":50}}
+    }"#,
+        r#"
+local notifications=0
+Events.on("OnResourceChanged",function(e)
+    assert(Resources.get(e.subject,"gold")==10 and Resources.get(e.subject,"charge")==40)
+    notifications=notifications+1
+    View.set("changed",notifications)
+end)
+Events.on("OnMatchEnd",function(e) View.set("ended",e.team) end)
+Commands.register("buy",{},function(e)
+    assert(not Resources.pay(e.sender,{charge=40,gold=30}))
+    assert(Resources.get(e.sender,"charge")==80)
+    assert(Resources.pay(e.sender,{charge=40,gold=10}))
+    Mode.award(e.sender,3)
+end)
+Commands.register("win",{},function(e) Mode.award(e.sender,2) end)
+"#,
+    ) else {
+        return;
+    };
+    scene.tick();
+    let player = scene.sim().session().current_house().unwrap();
+    let actor = super::house_ref(scene.sim().houses.index_of(player).unwrap());
+    let value = |scene: &HeadlessScenario, s: i64, k: &str| {
+        scene.sim().ext_modules().gameplay_view().unwrap().get(s, k)
+    };
+    assert_eq!(
+        scene.sim().ext_modules().status(),
+        [(ModuleSource::Mod, None)]
+    );
+    assert!(scene.sim().session().game_options().fog_of_war);
+    assert!(!scene.runtime.resources.rules.general.ally_reveal);
+    assert!(scene.sim().ext_modules().gameplay_flag("no_build"));
+    assert!(!scene.sim().ext_modules().gameplay_flag("no_production"));
+    assert!(scene.sim().ext_modules().gameplay_flag("no_harvest"));
+    assert_eq!(value(&scene, actor, "arena:resource.charge"), Some(80));
+    sdk_send(&mut scene, player, &packet(1, "buy", 0, 0, 0, 0).unwrap());
+    assert_eq!(
+        scene.sim().ext_modules().status(),
+        [(ModuleSource::Mod, None)]
+    );
+    assert_eq!(value(&scene, 0, "arena:changed"), Some(2));
+    assert_eq!(value(&scene, actor, "arena:teamScore"), Some(3));
+    let mut resumed = saved_and_loaded(&scene);
+    for s in [&mut scene, &mut resumed] {
+        sdk_send(s, player, &packet(1, "win", 0, 0, 0, 0).unwrap());
+        assert_eq!(s.sim().ext_modules().status(), [(ModuleSource::Mod, None)]);
+        assert_eq!(value(s, actor, "arena:result"), Some(1));
+        assert_eq!(value(s, actor, "arena:team"), value(s, 0, "arena:ended"));
+        assert_eq!(
+            s.sim().houses[&player].outcome().map(|o| o.kind),
+            Some(crate::sim::house_state::HouseOutcomeKind::Victory)
+        );
+    }
+    assert_eq!(ext_hash(&scene), ext_hash(&resumed));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn gameplay_sdk_hero_only_blocks_commands_and_respawns_original_type() {
+    use crate::sim::command::Command;
+    let Some(mut scene) = sdk_mode_scene(
+        r#"{
+        "mode":{"id":"survival","victory":"survive","duration":250,"vision":"revealed",
+                "respawnFrames":12,"heroOnly":true,"followCamera":true,"production":false}
+    }"#,
+        r#"
+function on_start()
+    local humans=vera.humans()
+    local targets=vera.find{owner=humans[1],where={{"Health",">",1}}}
+    Mode.hero(humans[1],assert(targets[1]))
+    View.set("start",targets[1])
+    Events.on("OnRespawn",function(e) View.set("reborn",e.subject) end)
+end
+"#,
+    ) else {
+        return;
+    };
+    scene.tick();
+    assert_eq!(
+        scene.sim().ext_modules().status(),
+        [(ModuleSource::Mod, None)]
+    );
+    let player = scene.sim().session().current_house().unwrap();
+    let owner = super::house_ref(scene.sim().houses.index_of(player).unwrap());
+    let value = |s: &HeadlessScenario, r: i64, k: &str| {
+        s.sim().ext_modules().gameplay_view().unwrap().get(r, k)
+    };
+    let id = value(&scene, 0, "arena:start").unwrap() as u64;
+    let candidate = scene
+        .sim()
+        .entities()
+        .iter_sorted()
+        .find(|(i, u)| *i != id && u.owner() == player)
+        .unwrap()
+        .0;
+    let can = |s: &HeadlessScenario, id| {
+        s.sim().gameplay_accepts_actor(
+            player,
+            &Command::Stop { entity_id: id },
+            &s.runtime.resources.rules,
+        )
+    };
+    assert!(scene.sim().ext_modules().gameplay_flag("no_production"));
+    assert_eq!(value(&scene, owner, "@follow"), Some(id as i64));
+    assert!(can(&scene, id));
+    assert!(!can(&scene, candidate));
+    let original = scene.sim().entities().get(id).unwrap().type_ref();
+    super::decide_tests::hit(&mut scene, id, 50000);
+    for _ in 0..5 {
+        scene.tick();
+    }
+    assert_eq!(value(&scene, owner, "@controlled"), Some(0));
+    let mut resumed = saved_and_loaded(&scene);
+    resumed.runtime.resources = std::sync::Arc::clone(&scene.runtime.resources);
+    assert!(scene.sim().retains_snapshot_continuation());
+    assert!(resumed.sim().retains_snapshot_continuation());
+    assert_eq!(ext_hash(&scene), ext_hash(&resumed), "restore boundary");
+    for t in 0..40 {
+        scene.tick();
+        resumed.tick();
+        assert_eq!(
+            scene.sim().next_stable_object_id(),
+            resumed.sim().next_stable_object_id(),
+            "allocation diverged at frame {t}"
+        );
+        let runtime = |s: &HeadlessScenario| {
+            let slot = &s.sim().ext_modules().slots[0];
+            (
+                slot.module.globals().to_vec(),
+                slot.last_frame_ops,
+                value(s, 0, "arena:reborn"),
+                value(s, owner, "@controlled"),
+                s.sim().ext_modules().status(),
+            )
+        };
+        assert_eq!(runtime(&scene), runtime(&resumed), "frame {t}");
+        assert_eq!(
+            ext_hash(&scene),
+            ext_hash(&resumed),
+            "full module checksum, frame {t}"
+        );
+    }
+    for s in [&mut scene, &mut resumed] {
+        assert_eq!(s.sim().ext_modules().status(), [(ModuleSource::Mod, None)]);
+        let next = value(s, 0, "arena:reborn").unwrap() as u64;
+        assert_ne!(id, next);
+        assert_eq!(value(s, owner, "@controlled"), Some(next as i64));
+        assert_eq!(value(s, owner, "@follow"), Some(next as i64));
+        assert!(can(s, next));
+        let hero = s.sim().entities().get(next).unwrap();
+        assert_eq!(hero.type_ref(), original);
+        assert_eq!(hero.owner(), player);
+    }
+    assert_eq!(ext_hash(&scene), ext_hash(&resumed));
+}

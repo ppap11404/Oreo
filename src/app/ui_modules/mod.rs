@@ -845,6 +845,31 @@ pub(crate) fn render_frame(state: &mut AppState) {
         return;
     }
     let viewer = viewer(state);
+    #[cfg(not(target_arch = "wasm32"))]
+    if !viewer.spectator
+        && !state.match_state.match_diagnostics.is_replay_playback()
+        && let Some(runtime) = state.match_state.sim_runtime.home_runtime()
+        && let sim = &runtime.simulation
+        && let Some(id) = sim
+            .ext_modules()
+            .gameplay_view()
+            .and_then(|v| v.get(viewer.house, "@follow"))
+            .filter(|v| *v > 0)
+        && let Some(entity) = sim.entities().get(id as u64)
+        && !entity.lifecycle.in_limbo()
+    {
+        let (x, y, z) = crate::app::input::camera::entity_lepton_coord(sim, entity);
+        crate::app::input::camera::center_camera_on_lepton_point(
+            &state.platform,
+            &state.renderer,
+            &state.frontend.screen,
+            &mut state.match_state,
+            &state.settings,
+            x,
+            y,
+            z,
+        );
+    }
     let inputs = local_inputs(state);
     let rules = crate::app::shell_rules::active_rules(
         crate::app::shell_rules::RulesSource::of(

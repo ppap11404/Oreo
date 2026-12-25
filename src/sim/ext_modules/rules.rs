@@ -380,9 +380,17 @@ const fn source_of(layer: ExtRulesLayer) -> ModuleSource {
 impl ExtRulesHook for PreparedExtModules {
     fn runs_at(&self, layer: ExtRulesLayer) -> bool {
         let source = source_of(layer);
-        self.modules
-            .iter()
-            .any(|m| m.source == source && m.module.has_export(Export::Rules))
+        (source == ModuleSource::Mod
+            && self.modules.iter().any(|m| {
+                m.source == source
+                    && crate::sim::gameplay_sdk::mode::Vision::read(m.module.bytes())
+                        .shared
+                        .is_some()
+            }))
+            || self
+                .modules
+                .iter()
+                .any(|m| m.source == source && m.module.has_export(Export::Rules))
     }
 
     fn on_rules(
@@ -394,6 +402,19 @@ impl ExtRulesHook for PreparedExtModules {
         let source = source_of(layer);
         let vars = self.declared_vars();
         let mut writes = Vec::new();
+        if source == ModuleSource::Mod
+            && let Some(shared) = self
+                .modules
+                .iter()
+                .find(|m| m.source == source)
+                .and_then(|m| crate::sim::gameplay_sdk::mode::Vision::read(m.module.bytes()).shared)
+        {
+            writes.push((
+                "AudioVisual".into(),
+                "AllyReveal".into(),
+                if shared { "yes" } else { "no" }.into(),
+            ));
+        }
         let at_layer = self
             .modules
             .iter_mut()

@@ -147,8 +147,12 @@ function on_frame(tick)
     frame=tick
     for _,extension in ipairs(extensions) do
         if extension.tick then extension.tick(tick) end
+        if ending then return end
     end
-    for _,p in ipairs(plugins) do call(p,p.env.on_frame,tick) end
+    for _,p in ipairs(plugins) do
+        call(p,p.env.on_frame,tick)
+        if ending then return end
+    end
     for _,extension in ipairs(extensions) do
         if extension.finish then extension.finish(tick) end
     end

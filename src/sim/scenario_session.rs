@@ -970,6 +970,10 @@ pub struct ScenarioSession {
     multiplayer_mode_class: Option<crate::skirmish_modes::MpModeClass>,
     /// Admitted once at startup and read by simulation rules.
     rule_policy: RulePolicy,
+    /// Derived from the saved or installed gameplay bundle. SDK worlds
+    /// resume the same Scenario RNG and pending actions after loading.
+    #[serde(skip)]
+    pub(crate) gameplay_continuation: bool,
     /// Native `[0xAC1198]`, assigned by each observer's CreateHouses688116:
     /// one pointer, so the last observer in House creation order owns the
     /// observer's presentation. VERA's own game rooms admit several observers,
@@ -1290,6 +1294,10 @@ impl ScenarioSession {
 
     pub const fn game_options(&self) -> &GameOptions {
         &self.game_options
+    }
+
+    pub(crate) fn set_gameplay_fog(&mut self, enabled: bool) {
+        self.game_options.fog_of_war = enabled;
     }
 
     pub const fn fog_regrow_timer(&self) -> CdTimer {
@@ -2552,6 +2560,7 @@ impl ScenarioSession {
             },
             multiplayer_mode_class: None,
             rule_policy: desc.rule_policy,
+            gameplay_continuation: false,
             observers: Vec::new(),
             network_max_ahead_frames: None,
             network_command_timing: None,

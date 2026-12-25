@@ -134,3 +134,43 @@ fn gameplay_sdk_bound_ui_errors_and_rejects_invalid_data() {
         assert!(Hud::load(&p.plugins[0], 1).is_err());
     }
 }
+
+#[test]
+fn gameplay_sdk_invalid_ledgers_and_ambiguous_victory_fail_preflight() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let a = plugin(root, "a", "arena", "");
+    let b = plugin(root, "b", "other", "");
+    for path in [&a, &b] {
+        let manifest = path.join("plugin.toml");
+        fs::write(
+            &manifest,
+            fs::read_to_string(&manifest).unwrap() + "data=\"game.json\"\n",
+        )
+        .unwrap();
+        fs::write(path.join("game.json"), "{}").unwrap();
+    }
+    let set = |s: &str| fs::write(a.join("game.json"), s).unwrap();
+    for invalid in [
+        r#"{"mode":{"id":"test","victory":"score"}}"#,
+        r#"{"mode":{"id":"test","victory":"survive","duration":0}}"#,
+        r#"{"mode":{"id":"test","fog":true}}"#,
+        r#"{"attributes":{"hp":{"scope":"objects"}}}"#,
+        r#"{"attributes":{"hp":{"min":10,"max":1}}}"#,
+        r#"{"resources":{"ore":{"initial":100,"max":80}}}"#,
+        r#"{"resources":{"ore":{"regen":1}}}"#,
+        r#"{"resources":{"ore":{"period":0}}}"#,
+    ] {
+        set(invalid);
+        assert!(Project::read(root).is_err(), "{invalid}");
+    }
+    let valid = r#"{"mode":{"id":"base","victory":"score","scoreLimit":50,"vision":"revealed","sharedVision":false}}"#;
+    set(valid);
+    let bytes = Project::read(root).unwrap().bundle(None).unwrap().unwrap();
+    let vision = mode::Vision::read(&bytes);
+    assert_eq!(vision.shared, Some(false));
+    assert_eq!(vision.fog, Some(false));
+    assert!(vision.reveal);
+    fs::write(b.join("game.json"), valid).unwrap();
+    assert!(Project::read(root).unwrap_err().contains("only one"));
+}

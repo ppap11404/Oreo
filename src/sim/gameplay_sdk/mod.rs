@@ -2,6 +2,7 @@
 //! Lua source bundle. No file I/O, clock, UI or directory lookup during play.
 //! Replays and saves use exactly those bytes, even if the mod changes.
 mod manifest;
+pub(crate) mod mode;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod presentation;
 use manifest::Manifest;
@@ -22,6 +23,8 @@ const FRAMEWORK: &str = concat!(
     include_str!("attributes.lua"),
     "\n",
     include_str!("commands.lua"),
+    "\n",
+    include_str!("modes.lua"),
     "\n",
 );
 
@@ -182,6 +185,7 @@ impl Project {
                 budget: m.budget,
             });
         }
+        mode::validate(&project.plugins)?;
         Ok(project)
     }
 
@@ -196,6 +200,7 @@ impl Project {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let mut source = String::from_utf8(vera20k_wasm_ext::GAMEPLAY_HEADER.to_vec()).unwrap();
+            source.push_str(&mode::validate(&self.plugins)?.line());
             source.push_str(&FRAMEWORK.replace("\r\n", "\n"));
             source.push('\n');
             for p in &self.plugins {

@@ -683,10 +683,34 @@ impl ExtModules {
             .collect()
     }
 
-    #[cfg(not(target_arch="wasm32"))]
-    pub fn gameplay_view(&self)->Option<&vera20k_wasm_ext::GameplayView>{
-        self.slots.iter().filter(|s| s.source==ModuleSource::Mod && s.disabled.is_none())
-            .find_map(|s|s.module.gameplay_view())
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn gameplay_view(&self) -> Option<&vera20k_wasm_ext::GameplayView> {
+        self.slots
+            .iter()
+            .filter(|s| s.source == ModuleSource::Mod && s.disabled.is_none())
+            .find_map(|s| s.module.gameplay_view())
+    }
+
+    pub(crate) fn gameplay_flag(&self, key: &str) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        return self.gameplay_view().and_then(|v| v.get(-2, key)) == Some(1);
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = key;
+            false
+        }
+    }
+
+    /// A deserialized module is still data-only until world admission.
+    pub(crate) fn has_gameplay_bundle(&self) -> bool {
+        let sdk = |source: ModuleSource, bytes: &[u8]| {
+            source == ModuleSource::Mod
+                && bytes
+                    .strip_prefix(vera20k_wasm_ext::NATIVE_LUA_TAG)
+                    .is_some_and(|data| data.starts_with(vera20k_wasm_ext::GAMEPLAY_HEADER))
+        };
+        self.slots.iter().any(|s| sdk(s.source, s.module.bytes()))
+            || self.pending.iter().any(|s| sdk(s.source, &s.bytes))
     }
 
     /// Operations used by each module's latest `on_frame`.
@@ -2786,6 +2810,7 @@ impl Simulation {
                 .map_err(|e| format!("the {source:?} module: {e}"))?;
         }
         // The mod's INI triggers, once their modules can answer names.
+        self.session.gameplay_continuation = self.ext_modules.has_gameplay_bundle();
         self.install_ini_triggers(rules, &ini_triggers)
             .map_err(|e| format!("the mod's rulesmd.ini: {e}"))
     }
@@ -2861,6 +2886,65 @@ pub(crate) fn forget_ext_module_object(
 }
 
 impl Simulation {
+    /// Apply once to the fully staged participants and map, after launch
+    /// options have been installed but before the first fog pass.
+    pub(crate) fn apply_gameplay_vision(&mut self, rules: &RuleSet) {
+        let Some(slot) = self
+            .ext_modules
+            .slots
+            .iter()
+            .find(|s| s.source == ModuleSource::Mod)
+        else {
+            return;
+        };
+        let vision = crate::sim::gameplay_sdk::mode::Vision::read(slot.module.bytes());
+        if let Some(fog) = vision.fog {
+            self.session.set_gameplay_fog(fog);
+        }
+        if vision.reveal {
+            let owners: Vec<_> = self
+                .houses
+                .iter()
+                .filter(|(_, h)| h.is_human())
+                .map(|(&owner, _)| owner)
+                .collect();
+            for owner in owners {
+                self.reveal_map_for_owner(owner, rules);
+            }
+        }
+    }
+
+    pub(crate) fn gameplay_accepts_actor(
+        &self,
+        owner: crate::sim::intern::InternedId,
+        cmd: &crate::sim::command::Command,
+        rules: &RuleSet,
+    ) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(v) = self.ext_modules.gameplay_view()
+            && let Some(index) = self.houses.index_of(owner)
+            && let Some(actor) = v.get(house_ref(index), "@controlled")
+            && let Some(request) = orders::command_request(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &self.interner,
+                &self.session,
+                &self.houses,
+                self.map.resolved_terrain.as_ref(),
+                rules,
+                cmd,
+            )
+        {
+            return request
+                .actors
+                .iter()
+                .all(|&id| actor > 0 && id as i64 == actor);
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = (owner, cmd, rules);
+        true
+    }
+
     pub fn ext_modules(&self) -> &ExtModules {
         &self.ext_modules
     }

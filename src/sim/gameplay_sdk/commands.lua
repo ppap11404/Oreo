@@ -1,5 +1,6 @@
 -- The engine stamps the sending house. The packet contains only an intent:
 -- version, plugin slot, target kind, command id, actor, target and one int32.
+local controlled={}
 local target_id={none=0,cell=1,unit=2}
 local relation_id={own=0,ally=1,enemy=2,neutral=3}
 local function reject(p,sender,name,reason)
@@ -30,6 +31,7 @@ local function valid_unit(sender,target,relation)
     return false
 end
 local function accept(p,sender,name,kind,actor,target,arg)
+    if ending then return end
     local spec=p.commands[name]
     if not spec then return end
     local function no(reason) reject(p,sender,name,reason) end
@@ -37,6 +39,7 @@ local function accept(p,sender,name,kind,actor,target,arg)
     local owner=sender
     if spec.actor then
         if not live_unit(actor) or vera.get(actor,"Owner")~=sender then return no("actor") end
+        if controlled[sender] and controlled[sender]~=actor then return no("control") end
         if spec.type and vera.get(actor,"Type")~=spec.type then return no("type") end
         owner=actor
     elseif actor~=0 then return no("actor") end

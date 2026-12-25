@@ -382,6 +382,7 @@ where
     D: serde::Deserializer<'de>,
 {
     let mut simulation = Simulation::deserialize(deserializer)?;
+    simulation.session.gameplay_continuation = simulation.ext_modules.has_gameplay_bundle();
     if !retains_snapshot_continuation(&simulation.session) {
         // gamemd reads the saved ScenarioClass Random at +0x218, then
         // immediately reseeds it. MapGen starts at Seed(0) until the live
