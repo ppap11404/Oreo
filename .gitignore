@@ -35,6 +35,7 @@ Thumbs.db
 # by tools.run_test_map; the binary-map rule above is meant for retail maps.
 !/tests/maps/*.map
 !/src/map/bundled/*.map
+!/examples/gameplay/Breakwater/Maps/breakwater.map
 !/maps/Arctic_Circle_16_Ice_Passages.map
 *_todo.md
 

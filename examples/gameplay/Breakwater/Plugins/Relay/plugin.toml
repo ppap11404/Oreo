@@ -1,0 +1,14 @@
+[plugin]
+id = "breakwater.relay"
+api = "1.0"
+version = "1.0.0"
+budget = 120000
+
+[dependencies]
+"pilot.plating" = "^1.0"
+
+[runtime]
+simulation = "logic.lua"
+presentation = "ui.lua"
+data = "game.json"
+layout = "ui.json"
