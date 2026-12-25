@@ -285,7 +285,7 @@ end
 | `move`、`attackMove`、`attack`、`guard`、`hunt` | 下达移动、攻击移动、攻击当前目标、警戒和主动索敌任务。移动点可选 `home`、`goal`、`target`。下令成功只说明任务已接受 |
 | `play`、`condition`、`action` | 播放指定时间轴，或按 `name` 调用已注册 Lua 条件或动作 |
 
-`AI.start(actor, tree, seed)` 为该插件内的一个单位启动一棵树。`AI.board(actor)` 返回该单位的黑板，含 `actor/owner/home/goal/target` 和自定义字段。`AI.stop(actor)` 停止调度。单位死亡或转手会停止。用 `AI.register(name, function(board, frame) ... end)` 在顶层或 `on_load` 注册扩展节点，返回布尔值或 `AI.success`、`AI.failure`、`AI.running`。`OnBehaviorStep` 提供 `subject/tree/node/status/target/frame`。行为树按单位分摊第一次求值时间，之后按 `interval` 求值。
+`AI.start(actor, tree, seed)` 为该插件内的一个单位启动一棵树。`AI.board(actor)` 返回该单位的黑板，含 `actor`、`owner`、`home`、`goal`、`target` 和自定义字段。`AI.stop(actor)` 停止调度。单位死亡或转手会停止。用 `AI.register(name, function(board, frame) ... end)` 在顶层或 `on_load` 注册扩展节点，返回布尔值或 `AI.success`、`AI.failure`、`AI.running`。`OnBehaviorStep` 提供 `subject`、`tree`、`node`、`status`、`target`、`frame`。行为树按单位分摊第一次求值时间，之后按 `interval` 求值。
 
 每个插件最多 32 棵树，128 个活跃执行者。每棵树最多 128 个节点、深度 24 层。保存前必须连接好所有节点，不允许环、重复子节点或孤立分支。每个选择或顺序节点最多 24 个子节点。`interval` 默认 15 帧。
 
