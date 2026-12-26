@@ -148,7 +148,7 @@ end, {target=actor})
 - `Attributes.define(name, def)` 可以在 Lua 里声明。`unit` 传单位引用，`house` 传所属方引用，`global` 传 0。第一次读取创建实例。`get(ref,name)` 读结果，`base` 读基础值，`set` 和 `add` 改基础值，`inspect` 返回来源明细。
 - `Attributes.modify(ref,name,source,kind,value,duration)` 给每个来源保留一条修正，再次设置同名来源会替换。`duration` 可省略，存在时为正的有效帧数。`remove(ref,name,source)` 移除指定来源，`clear(ref)` 清理该引用在此插件的所有属性。
 - 结算先加 `flat`，再乘以 `(10000 + percent) / 10000` 并向下取整，然后加 `final`，最后限制在最小值和最大值之间。百分比用基点，`5000` 表示增加 50%。自动恢复只改变基础值，达到边界后停止安排计时器。属性本身不会凭名字修改原有武器，需要在伤害或施法逻辑中使用它。
-- `Timer.after(delay, fn)` 和 `Timer.every(period, fn)` 返回编号。回调接收编号和当前帧，周期回调返回 `false` 即停止。`Timer.remaining(id)` 查看剩余帧数，`Timer.cancel(id)` 只能取消本插件的计时器。同帧任务按安排顺序执行，每个插件各用一个带索引的最小堆，到期时从各堆顶按帧号和全局创建顺序取出任务。脚本任务和内部冷却、属性恢复、时间轴分开计数。脚本队列已满时返回 `nil,"quota"`，用 `Timer.stats()` 查看本插件的独立名额与占用，详见[计时器限制](engine-kit.md)。行为树使用单独的 Rust 调度队列。
+- `Timer.after(delay, fn)` 和 `Timer.every(period, fn)` 成功时返回编号。回调接收编号和实际执行帧，周期回调返回 `false` 即停止。`Timer.remaining(id)` 查看剩余帧数，`Timer.cancel(id)` 只能取消本插件的脚本任务。每个插件的脚本任务、规则任务和时间轴分别排队。通常按到期帧和创建顺序执行，过载时为规则任务和其他插件预留预算，余下任务延后。脚本队列已满时返回 `nil,"quota"`。用 `Timer.stats()` 查看本插件的独立名额、占用和迟到情况，详见[调度和计时器](engine-kit.md)。行为树使用单独的 Rust 调度队列。
 - `State.set(key, value)`、`State.get(key, default)`、`State.snapshot()`、`State.restore(table)` 管理本插件的普通数据。它们不负责客户端界面本地状态。新存档会带本局模拟源码和运行所需记录。读档从这些记录恢复，测试覆盖了新档后续帧，未测试旧版本存档。
 
 ## 三、界面与同步命令

@@ -7,8 +7,7 @@ local function timelines(p,env,data)
     local definitions,playing,next_id,count={},{},0,0
     local api={}
     env.Timeline=api
-    local limit=128
-    p.timeline_room=function() return count<limit and p.ruleTimers<timer_limit end
+    p.timeline_room=function() return count<timeline_limit end
     for name,source in sorted_pairs(data.timelines or {}) do
         local keys={}
         for i,k in ipairs(source.keys) do keys[i]={key=k,index=i} end
@@ -81,11 +80,11 @@ local function timelines(p,env,data)
         end
         local next_key=def.keys[r.next]
         local due=next_key and next_key.key.at or def.duration
-        r.timer=schedule(p,due-elapsed,nil,function() step(r) end)
+        r.timer=schedule(p,due-elapsed,nil,function() step(r) end,p.cueHeap)
     end
     function api.play(name,context)
         assert(definitions[name],"unknown timeline "..tostring(name))
-        assert(count<limit,"timeline quota")
+        assert(count<timeline_limit,"timeline quota")
         local c=copy(context or {})
         if c.actor then
             if not live_unit(c.actor) then return nil end

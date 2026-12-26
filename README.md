@@ -10,6 +10,8 @@ Oreo requires your own legitimate copy of Yuri’s Revenge for the original game
 
 This development branch includes a Lua gameplay SDK and Oreo Studio. Build the `vera20k` and `oreo-studio` binaries, then copy [Breakwater](examples/gameplay/Breakwater) to `Mods/Breakwater`. The [Chinese guide](docs/zh-CN/gameplay-sdk.md) covers offline play, plugin dependencies, commands, mode rules, behavior trees, timelines, debugging and export.
 
+For new projects, see the [engine guide](docs/zh-CN/engine-kit.md). Copy [EngineLab](examples/gameplay/EngineLab) and [ScaleTest](examples/gameplay/ScaleTest) into `Mods` to try chained abilities and large AI workloads. Press F5 in Studio to pick a map or F7 to test a draft. The [JSON command line](docs/zh-CN/gameplay-studio-ai.md) supports automated scenarios, simulation assertions and frame captures.
+
 ## Run Oreo
 
 Install Yuri’s Revenge through Steam or the EA app, then follow the [source build instructions](#build-from-source). Set `ra2_dir` under `[paths]` in `config.toml` to your game installation directory.

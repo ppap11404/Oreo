@@ -727,7 +727,9 @@ function on_start()
     for i=1,128 do assert(Timeline.play("Spark",{actor=id})) end
     assert(Ability.grant(id,"Pulse") and Ability.cast(id,"Pulse"))
     assert(keys==128 and Attributes.get(id,"charge")==1)
+    assert(Timer.stats().timelines==128 and Timer.stats().internal==1)
     Timer.after(16,function()
+        assert(Timer.stats().timelines==0 and Timer.stats().internal==0)
         assert(Ability.cast(id,"Pulse") and Attributes.get(id,"charge")==2)
         View.set("keys",keys)
     end)
@@ -892,4 +894,67 @@ end"#,
     }
     assert_eq!(field(&scene, "a:charge"), Some(1));
     assert_eq!(field(&scene, "b:seen"), Some(4));
+}
+
+#[test]
+fn gameplay_kit_burst_yields_without_losing_callbacks_or_delaying_other_owners() {
+    let Some(mut scene) = gameplay_sdk_scenario(&[
+        (
+            "Plugins/A/plugin.toml",
+            "[plugin]\nid=\"a\"\nversion=\"1.0.0\"\napi=\"1.0\"\nbudget=500000\n[runtime]\nsimulation=\"logic.lua\"\ndata=\"game.json\"",
+        ),
+        (
+            "Plugins/A/game.json",
+            r#"{"attributes":{"power":{"min":0,"max":100,"initial":7}},
+                "effects":{"gain":{"kind":"attribute","attribute":"power","value":1}},
+                "abilities":{"Load":{"cooldown":10,"effects":["gain"]}}}"#,
+        ),
+        (
+            "Plugins/A/logic.lua",
+            r#"
+local hits,last,unit=0
+function on_start()
+    unit=assert(vera.find{where={{"Health",">",0}},limit=1}[1])
+    for n=1,2048 do
+        last=assert(Timer.after(10,function(_,tick)
+            hits=hits+1
+            assert(hits==n and tick>=10)
+        end))
+    end
+    assert(Ability.grant(unit,"Load") and Ability.cast(unit,"Load"))
+end
+function on_frame(n)
+    if n==10 then
+        assert(Ability.state(unit,"Load").charges==1)
+        assert(hits>0 and hits<2048 and Timer.remaining(last)==0)
+        View.set("protected",1)
+    elseif n==60 then
+        local s=Timer.stats()
+        assert(s.user==0 and s.lag==0 and s.peakLag>0 and s.late>0)
+        assert(not Timer.remaining(last))
+        View.set("hits",hits)
+    end
+end"#,
+        ),
+        (
+            "Plugins/B/plugin.toml",
+            "[plugin]\nid=\"b\"\nversion=\"1.0.0\"\napi=\"1.0\"\n[runtime]\nsimulation=\"logic.lua\"",
+        ),
+        (
+            "Plugins/B/logic.lua",
+            r#"
+function on_start()
+    Timer.after(10,function(_,tick) View.set("when",tick) end)
+end"#,
+        ),
+    ]) else {
+        return;
+    };
+    for _ in 0..65 {
+        scene.tick();
+    }
+    assert_healthy(&scene);
+    assert_eq!(field(&scene, "a:protected"), Some(1));
+    assert_eq!(field(&scene, "a:hits"), Some(2048));
+    assert_eq!(field(&scene, "b:when"), Some(10));
 }
