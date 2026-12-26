@@ -70,25 +70,26 @@ impl Components {
         let get = |entity| ns.entities.get(&entity).and_then(|row| row.get(&ty));
         match op {
             1 if (1..=MAX_FIELDS).contains(&input.len()) => {
-                let old = get(id).map_or(0, |v| v.len());
-                if old != 0 && old != input.len() {
-                    return Err(BAD_REQUEST);
-                }
-                if old == 0 {
-                    if ns.rows >= MAX_PLUGIN_ROWS
-                        || self.rows >= MAX_ROWS
-                        || ns.words + input.len() > MAX_PLUGIN_WORDS
-                        || self.words + input.len() > MAX_WORDS
-                    {
-                        return Err(LIMIT);
+                if let Some(old) = ns.entities.get_mut(&id).and_then(|row| row.get_mut(&ty)) {
+                    if old.len() != input.len() {
+                        return Err(BAD_REQUEST);
                     }
-                    ns.rows += 1;
-                    self.rows += 1;
-                    ns.words += input.len();
-                    self.words += input.len();
+                    old.copy_from_slice(input);
+                    return Ok(vec![0]);
                 }
+                if ns.rows >= MAX_PLUGIN_ROWS
+                    || self.rows >= MAX_ROWS
+                    || ns.words + input.len() > MAX_PLUGIN_WORDS
+                    || self.words + input.len() > MAX_WORDS
+                {
+                    return Err(LIMIT);
+                }
+                ns.rows += 1;
+                self.rows += 1;
+                ns.words += input.len();
+                self.words += input.len();
                 ns.entities.entry(id).or_default().insert(ty, input.into());
-                Ok(vec![i64::from(old == 0)])
+                Ok(vec![1])
             }
             2 => Ok(get(id).map_or_else(Vec::new, |v| v.to_vec())),
             3 => {
@@ -124,13 +125,10 @@ impl Components {
                     if input.iter().all(|col| row.contains_key(col)) {
                         page.push(entity);
                     }
-                    if page.len() > arg as usize {
-                        if iter.peek().is_some() {
-                            page[0] = entity;
-                        }
-                        return Ok(page);
-                    }
                     page[0] = entity;
+                    if page.len() > arg as usize {
+                        break;
+                    }
                 }
                 if iter.peek().is_none() {
                     page[0] = 0;

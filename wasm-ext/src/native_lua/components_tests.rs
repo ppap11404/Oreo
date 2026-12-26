@@ -89,3 +89,41 @@ fn gameplay_component_batch_commit_has_no_partial_writes() {
     );
     assert_eq!(db.request([7, 1, 0, 0, 0], &[]), Ok(vec![2, 2, 4]));
 }
+
+#[test]
+fn gameplay_component_all_page_boundaries_are_exclusive_even_on_an_exact_final_page() {
+    let mut db = Components::default();
+    let mut ids = vec![];
+    for i in 1..=512 {
+        let id = 3 * i + 77;
+        ids.push(id);
+        db.request([1, 1, id, 1, 0], &[i]).unwrap();
+        if i % 32 == 0 {
+            db.request([1, 1, id, 2, 0], &[1]).unwrap();
+        }
+    }
+    for n in [1, 2, 3, 7, 8, 12, 16, 64, 127, 128, 256] {
+        for cols in [vec![], vec![1], vec![2], vec![1, 2], vec![3]] {
+            let expected: Vec<_> = ids
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &id)| {
+                    (!cols.contains(&3) && (!cols.contains(&2) || (i + 1) % 32 == 0)).then_some(id)
+                })
+                .collect();
+            let mut actual = vec![];
+            let mut after = 0;
+            loop {
+                let page = db.request([5, 1, after, 0, n], &cols).unwrap();
+                assert!(page.len() <= n as usize + 1);
+                actual.extend_from_slice(&page[1..]);
+                if page[0] == 0 {
+                    break;
+                }
+                assert!(page[0] > after && page[0] < *ids.last().unwrap());
+                after = page[0];
+            }
+            assert_eq!(actual, expected, "{cols:?} with page size {n}");
+        }
+    }
+}
