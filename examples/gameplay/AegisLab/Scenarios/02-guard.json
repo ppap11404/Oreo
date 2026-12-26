@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "title": "护盾吸收与回充",
+  "plugin": "lab.aegis",
+  "map": "project/range.map",
+  "seed": 20261226,
+  "frames": 59,
+  "captures": [37,44],
+  "actors": {
+    "pilot": {"owner":"human","type":"APOC"},
+    "foe": {"owner":"enemy","type":"APOC"},
+    "gun": {"owner":"enemy","type":"HTNK","at":[54,50]}
+  },
+  "actions": [
+    {"frame":7,"actor":"pilot","op":"cast","name":"Recharge","expect":false,"reason":"tags"},
+    {"frame":9,"actor":"gun","op":"attack","target":"pilot"},
+    {"frame":40,"actor":"pilot","op":"cast","name":"Recharge"},
+    {"frame":41,"actor":"pilot","op":"cast","name":"Recharge","expect":false,"reason":"cooldown"}
+  ],
+  "assertions": [
+    {"frame":8,"metric":"attribute","value":100,"op":"eq","name":"charge","actor":"pilot"},
+    {"frame":8,"metric":"event","value":1,"op":"eq","name":"OnAbilityRejected.Recharge","actor":"pilot"},
+    {"frame":29,"metric":"attribute","value":120,"op":"eq","name":"shield","actor":"pilot"},
+    {"frame":38,"metric":"attribute","value":30,"op":"eq","name":"shield","actor":"pilot"},
+    {"frame":38,"metric":"component","value":90,"op":"eq","name":"Reactor","field":"absorbed","actor":"pilot"},
+    {"frame":38,"metric":"component","value":0,"op":"eq","name":"Reactor","field":"returned","actor":"pilot"},
+    {"frame":38,"metric":"health","value":800,"op":"eq","actor":"pilot"},
+    {"frame":38,"metric":"health","value":400,"op":"eq","actor":"gun"},
+    {"frame":42,"metric":"attribute","value":102,"op":"eq","name":"shield","actor":"pilot"},
+    {"frame":42,"metric":"attribute","value":65,"op":"eq","name":"charge","actor":"pilot"},
+    {"frame":42,"metric":"component","value":1,"op":"eq","name":"Reactor","field":"repair","actor":"pilot"},
+    {"frame":42,"metric":"event","value":2,"op":"eq","name":"OnAbilityRejected.Recharge","actor":"pilot"},
+    {"frame":50,"metric":"attribute","value":105,"op":"eq","name":"shield","actor":"pilot"},
+    {"frame":56,"metric":"attribute","value":69,"op":"eq","name":"charge","actor":"pilot"}
+  ]
+}

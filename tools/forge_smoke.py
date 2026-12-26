@@ -146,6 +146,161 @@ class Smoke(unittest.TestCase):
         (self.mod / "Scenarios"/"arc.json").write_text("{}",encoding="utf-8")
         self.assertEqual(self.call("project.plan", {"base":self.root["revision"],"edits":[self.edit]},failed=True)["code"],-32009)
 
+
+    def test_reconnect_to_history_and_preserve_foreign_edits(self):
+        args, _ = self.plan(self.edit)
+        receipt = self.call("project.apply", args)["transaction"]
+        gate = self.start("--serve")
+        audit = invoke(gate, "project.history")
+        self.assertTrue(audit["journals"][0]["matches"])
+        self.assertEqual(receipt["undo"], audit["journals"][0]["undo"])
+        path = self.mod / receipt["files"][0]
+        path.write_bytes(path.read_bytes()+b" ")
+        changed = tree(self.mod)
+        invoke(gate,"project.undo",dict(undo=receipt["undo"],base=receipt["revision"]),failed=True)
+        self.assertEqual(tree(self.mod), changed)
+        self.assertFalse(invoke(gate,"project.history")["journals"][0]["matches"])
+
+    def test_cannot_write_unresolvable_scenarios(self):
+        sample = json.loads((self.mod/"Scenarios/arc.json").read_bytes())
+        for wrong in [dict(plugin="absent"),dict(map="project/not-there.map")]:
+            self.call("project.plan",{"base":self.root["revision"],"edits":[
+                dict(op="scenario",name="Invalid",scenario=dict(sample,**wrong))]},failed=True)
+        self.assertEqual(tree(self.mod),self.initial)
+        path = self.mod/"Scenarios/controller.json"
+        path.write_bytes(b"\xef\xbb\xbf"+path.read_bytes())
+        rev = self.call("project.index")["revision"]
+        ok = self.call("project.plan",dict(base=rev,edits=[self.edit]))
+        self.assertFalse(ok["saved"])
+        refs = self.call("project.index",dict(target="lab.arc/abilities/Arc"))["usedBy"]
+        self.assertTrue(any(x["object"]=="Scenarios/controller.json" and
+                            any(p.startswith("/assertions/") for p in x["paths"]) for x in refs))
+
+    def test_compiled_pack_and_corruption(self):
+        def build():
+            base = self.call("project.index")["revision"]
+            return self.call("pack.build",dict(base=base))
+        cold=build()
+        warm=build()
+        self.assertEqual(warm["id"],cold["id"])
+        self.assertTrue(warm["cache"]["exactInput"])
+        self.assertEqual(warm["cache"]["encoded"],0)
+        self.assertGreater(warm["cache"]["reused"],0)
+        record=self.call("pack.verify",dict(id=cold["id"]))
+        self.assertTrue(record["verified"])
+        self.assertIn("Gameplay.ogc",record["files"])
+        self.assertIn("Interface.ogc",record["files"])
+        self.assertFalse(any(k.startswith(("Plugins/","Scenarios/")) for k in record["files"]))
+        source=Path(cold["path"])
+        cache=source.parent.parent/"chunks"
+        next(cache.glob("*.z1")).write_bytes(b"unusable")
+        healed=build()
+        self.assertEqual(healed["id"],cold["id"])
+        self.assertEqual(healed["cache"]["encoded"],1)
+        dest=Path(self.call("pack.extract",dict(id=cold["id"]))["path"])
+        self.assertIn("Interface.ogc",tree(dest))
+        self.call("pack.extract",dict(id=cold["id"]),failed=True)
+        for bad in ("../../bad","", "0"*64):
+            self.call("pack.verify",dict(id=bad),failed=True)
+        original=source.read_bytes()
+        for raw in (original[:12],original+b"X",original[:-1]+bytes([original[-1]^1])):
+            source.write_bytes(raw)
+            self.call("pack.verify",dict(id=cold["id"]),failed=True)
+            # Reject even if the caller does not know the outer content key.
+            new=self.mod.parent/"Rejected"
+            r=subprocess.run([STUDIO,"--unpack",source,"--mod",new,"--json"],
+                             creationflags=FLAGS,stdout=subprocess.PIPE,timeout=15)
+            self.assertNotEqual(r.returncode,0)
+            self.assertFalse(new.exists())
+        self.assertEqual(self.initial,tree(self.mod))
+
+    def test_content_roles_and_checked_asset_replacement(self):
+        def build():
+            return self.call("pack.build",dict(base=self.call("project.index")["revision"]))
+        before=build()
+        # An accepted test changes the editable identity, never the distributable.
+        sample = json.loads((self.mod/"Scenarios/arc.json").read_bytes())
+        pending, info = self.plan(dict(op="scenario",name="Clone",scenario=sample))
+        self.assertTrue(info["recheckLooseMultiplayer"])
+        self.assertFalse(info["recheckPackMultiplayer"])
+        self.call("project.apply",pending)
+        self.assertEqual(build()["id"], before["id"])
+        def edit(*edits):
+            changes=dict(base=self.call("project.index")["revision"],edits=edits)
+            planned=self.call("project.plan",changes)
+            return self.call("project.apply",dict(changes,candidate=planned["candidate"]))
+        # Use two existing PNG payloads without depending on an image encoder.
+        def asset(name,src):
+            return dict(op="asset",plugin="lab.arc",name=name+".png",base64=src)
+        a=asset("Illustration","iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+        edit(a,dict(a,name="Copy.png"))
+        first=build()
+        self.assertGreaterEqual(first["cache"]["deduplicated"],1)
+        replacement=asset("Illustration","iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIW2P4z8DwHwAFAAH/QUVPXgAAAABJRU5ErkJggg==")
+        base=self.call("project.index")["revision"]
+        for entry in (replacement,dict(replacement,expected="invalid")):
+            self.call("project.plan",dict(base=base,edits=[entry]),failed=True)
+            self.assertEqual(self.call("project.index")["revision"],base)
+        edit(dict(replacement,expected=first["files"]["Illustration.png"]["sha256"]))
+        second=build()
+        delta=self.call("pack.diff",dict(id=first["id"],other=second["id"]))
+        self.assertTrue(delta["sameRules"])
+        self.assertTrue(delta["sameMatchInputs"])
+        self.assertFalse(delta["samePresentation"])
+        self.assertEqual(delta["changed"],["Illustration.png"])
+        edit(self.edit)
+        changed=build()
+        delta=self.call("pack.diff",dict(id=second["id"],other=changed["id"]))
+        self.assertFalse(delta["sameRules"])
+        self.assertFalse(delta["sameMatchInputs"])
+        self.assertTrue(delta["samePresentation"])
+        self.assertEqual(delta["changed"],["Gameplay.ogc"])
+
+    def test_probe_uses_the_planned_content_only(self):
+        args, dry = self.plan(self.edit)
+        method = dict(method="project.index", params={"target":"lab.arc/abilities/Arc"})
+        result = self.call("project.probe",dict(args,**method))
+        self.assertFalse(result["saved"])
+        self.assertEqual(result["result"]["revision"],dry["candidate"])
+        self.assertEqual(result["result"]["value"]["cost"]["attributes"]["charge"],40)
+        for forbidden in ("project.apply","project.undo","project.probe","pack.build","system.shutdown"):
+            self.call("project.probe",dict(args,method=forbidden),failed=True)
+        conflict = self.call("project.probe",dict(args,**method,candidate="stale"),failed=True)
+        self.assertEqual(conflict["code"],-32009)
+        conflict = self.call("project.plan",dict(base=args["base"],edits=[dict(self.edit,expected=500)]),failed=True)
+        self.assertEqual(conflict["code"],-32009)
+        self.assertEqual(tree(self.mod),self.initial)
+
+    def test_name_checks_prevent_vacuous_passes(self):
+        path="Scenarios/arc.json"
+        source=self.call("project.index",dict(target=path))
+        self.assertEqual(source["sha256"],self.initial[path])
+        self.assertEqual(source["scenario"],json.loads((self.mod/path).read_bytes()))
+        self.assertEqual(self.call("project.index",dict(target="mod.ini"))["text"],
+                         (self.mod/"mod.ini").read_text(encoding="utf-8-sig"))
+        def reject(sample,loc):
+            op=dict(op="scenario",name="Invalid",scenario=sample)
+            error=self.call("project.plan",dict(base=self.root["revision"],edits=[op]),failed=True)
+            self.assertIn(loc,error["message"])
+        case=source["scenario"]
+        for metric,name in [("event","OnAbilityCast.Arcc"),("event","OnEffectApplied.Shcok"),
+                            ("granted","Arcc"),("effect","Ionn")]:
+            check=dict(actor="pilot",metric=metric,name=name,value=0,frame=20)
+            reject(dict(case,assertions=[check]),"/assertions/0/name")
+        action=dict(case["actions"][0],name="Arcc",expect=False,reason="not_granted")
+        reject(dict(case,actions=[action]),"/actions/0/name")
+        self.assertEqual(self.initial,tree(self.mod))
+
+    def test_bad_envelopes_do_not_replace_the_operation(self):
+        for suffix in (b',"method":"system.shutdown"', b',"id":1', b',"params":{}'):
+            self.proc.stdin.write(request("system.status").rstrip()[:-1] + suffix + b'}\n')
+            self.proc.stdin.flush()
+            rejected = json.loads(self.proc.stdout.readline())
+            self.assertEqual(rejected["error"]["code"], -32600)
+            self.assertIsNone(rejected["id"])
+        self.assertEqual(self.call("system.status")["pid"], self.proc.pid)
+        self.assertEqual(tree(self.mod), self.initial)
+
     def test_persistent_endpoint(self):
         tcp = self.start("--listen","0")
         hello = json.loads(tcp.stdout.readline())

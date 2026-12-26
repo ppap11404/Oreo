@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "title": "发射车已被击毁时不反射",
+  "plugin": "lab.aegis",
+  "map": "project/range.map",
+  "seed": 20261226,
+  "frames": 52,
+  "captures": [29,37],
+  "actors": {
+    "pilot": {"owner":"human","type":"APOC"},
+    "foe": {"owner":"enemy","type":"APOC"},
+    "gun": {"owner":"enemy","type":"HTNK","at":[54,50]}
+  },
+  "actions": [
+    {"frame":3,"actor":"pilot","op":"cast","name":"Mirror"},
+    {"frame":9,"actor":"gun","op":"attack","target":"pilot"},
+    {"frame":27,"actor":"pilot","op":"damage","target":"gun","name":"AP","value":900}
+  ],
+  "assertions": [
+    {"frame":26,"metric":"health","value":400,"op":"eq","actor":"gun"},
+    {"frame":28,"metric":"alive","value":0,"op":"eq","actor":"gun"},
+    {"frame":40,"metric":"component","value":0,"op":"eq","name":"Reactor","field":"returned","actor":"pilot"},
+    {"frame":40,"metric":"component","value":0,"op":"eq","name":"Reactor","field":"outbound","actor":"pilot"},
+    {"frame":40,"metric":"component","value":0,"op":"eq","name":"Reactor","field":"flashes","actor":"pilot"},
+    {"frame":40,"metric":"attribute","value":30,"op":"eq","name":"shield","actor":"pilot"},
+    {"frame":40,"metric":"component","value":90,"op":"eq","name":"Reactor","field":"absorbed","actor":"pilot"},
+    {"frame":40,"metric":"health","value":800,"op":"eq","actor":"pilot"},
+    {"frame":40,"metric":"tag","value":1,"op":"eq","name":"Reflecting","actor":"pilot"}
+  ]
+}

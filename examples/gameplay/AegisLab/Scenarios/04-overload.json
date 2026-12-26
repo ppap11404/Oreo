@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "title": "过载实弹增伤与散热",
+  "plugin": "lab.aegis",
+  "map": "project/range.map",
+  "seed": 20261226,
+  "frames": 161,
+  "captures": [82,107,151],
+  "actors": {
+    "pilot": {"owner":"human","type":"APOC"},
+    "foe": {"owner":"enemy","type":"APOC"},
+    "gun": {"owner":"enemy","type":"HTNK","at":[54,50]}
+  },
+  "actions": [
+    {"frame":9,"actor":"gun","op":"attack","target":"pilot"},
+    {"frame":71,"actor":"pilot","op":"cast","name":"Overload"},
+    {"frame":72,"actor":"pilot","op":"cast","name":"Mirror","expect":false,"reason":"tags"},
+    {"frame":73,"actor":"pilot","op":"cast","name":"Recharge","expect":false,"reason":"tags"},
+    {"frame":82,"actor":"pilot","op":"attack","target":"gun"}
+  ],
+  "assertions": [
+    {"frame":70,"metric":"attribute","value":10000,"op":"eq","name":"gun","actor":"pilot"},
+    {"frame":74,"metric":"attribute","value":17500,"op":"eq","name":"gun","actor":"pilot"},
+    {"frame":74,"metric":"attribute","value":13500,"op":"eq","name":"drive","actor":"pilot"},
+    {"frame":74,"metric":"attribute","value":55,"op":"eq","name":"charge","actor":"pilot"},
+    {"frame":74,"metric":"tag","value":1,"op":"eq","name":"Vented","actor":"pilot"},
+    {"frame":74,"metric":"event","value":1,"op":"eq","name":"OnAbilityCast.Overload","actor":"pilot"},
+    {"frame":87,"metric":"health","value":400,"op":"eq","actor":"gun"},
+    {"frame":125,"metric":"health","value":50,"op":"eq","actor":"gun"},
+    {"frame":125,"metric":"lostHealth","value":350,"op":"eq","actor":"gun"},
+    {"frame":143,"metric":"tag","value":0,"op":"eq","name":"Vented","actor":"pilot"},
+    {"frame":143,"metric":"attribute","value":10000,"op":"eq","name":"gun","actor":"pilot"},
+    {"frame":143,"metric":"attribute","value":10000,"op":"eq","name":"drive","actor":"pilot"},
+    {"frame":143,"metric":"effect","value":0,"op":"eq","name":"Drive","actor":"pilot"},
+    {"frame":143,"metric":"effect","value":0,"op":"eq","name":"Power","actor":"pilot"},
+    {"frame":143,"metric":"cooldown","value":0,"op":"gt","name":"Overload","actor":"pilot"}
+  ]
+}

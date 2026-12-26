@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "title": "来弹反射与原弹折返",
+  "plugin": "lab.aegis",
+  "map": "project/range.map",
+  "seed": 20261226,
+  "frames": 64,
+  "captures": [30,34,42],
+  "actors": {
+    "pilot": {"owner":"human","type":"APOC"},
+    "foe": {"owner":"enemy","type":"APOC"},
+    "gun": {"owner":"enemy","type":"HTNK","at":[54,50]}
+  },
+  "actions": [
+    {"frame":3,"actor":"pilot","op":"cast","name":"Mirror"},
+    {"frame":7,"actor":"pilot","op":"cast","name":"Overload","expect":false,"reason":"tags"},
+    {"frame":9,"actor":"gun","op":"attack","target":"pilot"}
+  ],
+  "assertions": [
+    {"frame":2,"metric":"tag","value":1,"op":"eq","name":"Aegis","actor":"pilot"},
+    {"frame":2,"metric":"granted","value":1,"op":"eq","name":"Mirror","actor":"pilot"},
+    {"frame":5,"metric":"attribute","value":75,"op":"eq","name":"charge","actor":"pilot"},
+    {"frame":8,"metric":"tag","value":1,"op":"eq","name":"Reflecting","actor":"pilot"},
+    {"frame":8,"metric":"event","value":1,"op":"eq","name":"OnAbilityCast.Mirror","actor":"pilot"},
+    {"frame":26,"metric":"attribute","value":120,"op":"eq","name":"shield","actor":"pilot"},
+    {"frame":26,"metric":"component","value":0,"op":"eq","name":"Reactor","field":"returned","actor":"pilot"},
+    {"frame":32,"metric":"component","value":1,"op":"eq","name":"Reactor","field":"returned","actor":"pilot"},
+    {"frame":32,"metric":"component","value":1,"op":"eq","name":"Reactor","field":"outbound","actor":"pilot"},
+    {"frame":32,"metric":"component","value":1,"op":"eq","name":"Reactor","field":"flashes","actor":"pilot"},
+    {"frame":32,"metric":"attribute","value":102,"op":"eq","name":"shield","actor":"pilot"},
+    {"frame":32,"metric":"health","value":400,"op":"eq","actor":"gun"},
+    {"frame":41,"metric":"health","value":310,"op":"eq","actor":"gun"},
+    {"frame":41,"metric":"component","value":0,"op":"eq","name":"Reactor","field":"absorbed","actor":"pilot"},
+    {"frame":46,"metric":"attribute","value":105,"op":"eq","name":"shield","actor":"pilot"},
+    {"frame":61,"metric":"health","value":800,"op":"eq","actor":"pilot"},
+    {"frame":61,"metric":"tag","value":0,"op":"eq","name":"Reflecting","actor":"pilot"},
+    {"frame":61,"metric":"component","value":1,"op":"eq","name":"Reactor","field":"returned","actor":"pilot"}
+  ]
+}

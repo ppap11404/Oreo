@@ -51,16 +51,18 @@ python tools/lua_sync/lua_sync.py compare host.jsonl guest.jsonl
 在仓库根目录执行以下命令。将路径换成对应的引擎、已有游戏数据目录、支持两个出生点的多人地图文件和输出目录。测试包中的引擎位于 Game，示例使用解压后的目录结构。保留 Oreo 的运行库，可将更新包的 Game/Oreo.exe 放入已有的测试客户端。
 
 ```powershell
-python tools/lua_sync/lua_sync.py stress --exe Game/Oreo.exe --data D:/GameData --map D:/Maps/spawnmap.ini --out runs --frames 1800 --seed 1215
+python tools/lua_sync/lua_sync.py stress --exe Game/Oreo.exe --data D:/GameData --map D:/Maps/spawnmap.ini --out ../results/Oreo/Net --frames 1800 --seed 1215
 ```
 
-测试需要 Windows、Vulkan、两个可用的本机 UDP 端口和足够的显存。每次新建独立目录，放入静音配置、临时 SyncProbe 模组和地图副本。两个隐藏进程在本机直连，分开保存配置、日志和结果。仅限测试的进程用目录锁隔离，普通启动保留原单实例限制。模型绘制助手随引擎提供。需要额外的 WASM 时，使用内嵌规则或 UI 模块的地图。
+测试需要 Windows、Vulkan、两个可用的本机 UDP 端口和足够的显存。`--exe` 指定要复制的引擎。脚本始终从固定的 `Host/Oreo.exe` 和 `Guest/Oreo.exe` 启动，工作目录分别为 Host 和 Guest。在源码仓库运行时，默认放在仓库父目录的 `GameTest/Oreo` 下。独立开发包默认放在引擎目录的 `GameTest/Oreo` 下。可以用 `--runtime` 指定两端共用的固定父目录，后续各轮沿用同一位置。
+
+首次运行时，两端目录应为空或尚未创建。工具先取得目录锁，检查两端的归属标记、占用及前次遗留文件，再更新两份程序和运行资源。碰到未知文件或其他测试占用会停止。两个隐藏进程只通过 `127.0.0.1` 直连。启动前各自写入静音的 `RA2MD.ini`、`VERA.INI` 和 `spawn.ini`。普通启动保留原单实例限制。需要额外的 WASM 时，使用内嵌规则或 UI 模块的地图。
 
 - 房主与客机分处不同出生点，分别请求 1024×768 和 1280×720、1 和 4 个 Rayon 线程、不同的刷新、VXL 破碎和光照选项。实际 FPS 受驱动和隐藏窗口影响。
 - 脚本每帧从引擎取 12 个整数，交错订阅 4 个定时器，每隔 20 帧查询两方单位，应用限时速度修正并发送分玩家旋转通知。
 - --frames 是开始发出离开指令的逻辑帧。客户端可能继续运行若干帧，工具比较直至最后一条记录。双方正常退出、达到目标、确有随机调用和事件且记录相同才通过。可用 --timeout 调节进程总超时秒数。
 - `--mismatch` 在普通模式下给客机的脚本增加一行注释，在玩法模式下把客机 Warmup 技能的电量消耗从 10 改为 11。要求房主和客机各自停在第 0 帧，双方都以退出码 1 明确报告规则文件差异，并且未生成联机帧日志。单端拒绝、一般错误、断线和超时不算通过。
-- 每一轮结果在 runs 下的独立目录，report.json 汇总结果。host 和 guest 中的 sync.jsonl 可再次用 compare 比对。测试目录还含地图副本和本机日志，分享时只取所需诊断文件。
+- 每一轮结果在 `--out` 下的独立目录。`runtime.json` 记录引擎摘要和固定路径，`startup` 保留启动前的配置，`processes.json` 记录进程和退出码，`report.json` 汇总结果。进程退出后，双方的本机日志、地图和测试模组归档到 `host` 和 `guest`，可再次用 compare 比对其中的 `sync.jsonl`。分享时只取所需诊断文件。
 
 不需要联网服务器或旧存档。回环直连不覆盖跨机器、互联网延迟、丢包和真实隧道。
 
@@ -69,9 +71,9 @@ python tools/lua_sync/lua_sync.py stress --exe Game/Oreo.exe --data D:/GameData 
 `--gameplay` 会同时加载 `NetworkLab` 插件和模组的 `rules.lua`。测试地图可以另带自己的 WASM。正常运行时，工具还会检查两边的时间轴、组件、施法、拒绝重复施法、充能恢复及 AI 调度计数。任一插件在中途被停用，即使双方完全一致也判失败。下面三条命令在仓库根目录运行，请按本机情况替换引擎、数据和双人地图路径。
 
 ```powershell
-python tools/lua_sync/lua_sync.py stress --exe Game/Oreo.exe --data D:/GameData --map D:/Maps/spawnmap.ini --out runs --frames 1600 --seed 1215 --gameplay
-python tools/lua_sync/lua_sync.py stress --exe Game/Oreo.exe --data D:/GameData --map D:/Maps/spawnmap.ini --out runs --frames 1600 --seed 1215 --gameplay --ui-difference
-python tools/lua_sync/lua_sync.py stress --exe Game/Oreo.exe --data D:/GameData --map D:/Maps/spawnmap.ini --out runs --frames 100 --seed 1215 --gameplay --mismatch
+python tools/lua_sync/lua_sync.py stress --exe Game/Oreo.exe --data D:/GameData --map D:/Maps/spawnmap.ini --out ../results/Oreo/Net --frames 1600 --seed 1215 --gameplay
+python tools/lua_sync/lua_sync.py stress --exe Game/Oreo.exe --data D:/GameData --map D:/Maps/spawnmap.ini --out ../results/Oreo/Net --frames 1600 --seed 1215 --gameplay --ui-difference
+python tools/lua_sync/lua_sync.py stress --exe Game/Oreo.exe --data D:/GameData --map D:/Maps/spawnmap.ini --out ../results/Oreo/Net --frames 100 --seed 1215 --gameplay --mismatch
 ```
 
 - 第一轮比对相同内容，第二轮改变客机界面脚本和布局。两者都应得到 `equal`。
@@ -83,7 +85,7 @@ python tools/lua_sync/lua_sync.py stress --exe Game/Oreo.exe --data D:/GameData 
 Windows 下可以用 `--hud-clicks` 让两个静音的隐藏测试客户端各点击 3 次不同位置的测试按钮。它已包含 `--gameplay --ui-difference`。使用至少 360 个模拟帧，建议 1600 帧以上。测试使用标准侧栏和底栏。
 
 ```powershell
-python tools/lua_sync/lua_sync.py stress --exe Game/Oreo.exe --data D:/GameData --map D:/Maps/spawnmap.ini --out runs --frames 1650 --seed 1215 --hud-clicks
+python tools/lua_sync/lua_sync.py stress --exe Game/Oreo.exe --data D:/GameData --map D:/Maps/spawnmap.ini --out ../results/Oreo/Net --frames 1650 --seed 1215 --hud-clicks
 ```
 
 鼠标消息仅发给当前测试启动的两个进程，不移动桌面指针。两个界面分别通过 `UI.send` 提交 11 和 22 两种参数，模拟规则按发送方扣除 2 点资源。报告里的 `inputs.records` 依次列出发送方引用、参数、模拟帧、该方累计次数、扣款前余额和扣款后余额。双方记录必须完全相同，且每种参数各出现 3 次。缺少任何一方、同一玩家冒领全部指令、重复扣费和冷却间隔不够都判失败。实际执行帧受机器负载影响。请在仓库中执行 `python -m unittest tools.lua_sync.test_sync` 复核比较器。
@@ -93,13 +95,30 @@ python tools/lua_sync/lua_sync.py stress --exe Game/Oreo.exe --data D:/GameData 
 附带的 `SyncCheck.map` 从示例 Breakwater 派生，移除了任务专用的单位和建筑，适合直接启动双人自测。`--start-gap-ms` 将第二个进程延迟 0 到 5000 毫秒启动。加上 `--guest-first` 可先启动客机。`startup.order` 记录启动顺序，结果始终按房主、客机排列。
 
 ```powershell
-python tools/lua_sync/lua_sync.py stress --exe Game/Oreo.exe --data D:/GameData --map tools/lua_sync/SyncCheck.map --out runs --frames 100 --gameplay --mismatch --guest-first --start-gap-ms 2300
+python tools/lua_sync/lua_sync.py stress --exe Game/Oreo.exe --data D:/GameData --map tools/lua_sync/SyncCheck.map --out ../results/Oreo/Net --frames 100 --gameplay --mismatch --guest-first --start-gap-ms 2300
 ```
 
 故意让技能费用不一致时，只有两端都在第 0 帧明确报出规则不同，且都没开始写模拟记录，才算 `rejected`。单方拒绝、超时或普通断线均算测试失败。双方校验通过的对局仍可用相同参数检查错时启动。
+
+### 编译包和反弹盾
+
+加上 `--studio` 会为两端分别调用同版工坊的 `project.index`、`pack.build` 和 `pack.extract`，默认选择 NetworkLab。测试只部署解包得到的 `mod.ini`、`Gameplay.ogc` 和 `Interface.ogc`。构建记录、可编辑副本和包保留在本轮的 `build` 下。测试还核对每个运行文件的摘要、对局实际加载的 Mod 摘要和双方 HUD 加载记录。
+
+```powershell
+$probe = @('tools/lua_sync/lua_sync.py', 'stress', '--exe', 'Game/Oreo.exe', '--data', 'D:/GameData', '--map', 'tools/lua_sync/SyncCheck.map', '--out', '../results/Oreo/Net', '--studio', 'Game/OreoStudio.exe', '--seed', '1215')
+python @probe --hud-clicks --frames 1650
+python @probe --mismatch --frames 100
+python @probe --aegis examples/gameplay/AegisLab --ui-difference --frames 240
+python @probe --aegis examples/gameplay/AegisLab --mismatch --frames 100
+```
+
+- `--ui-difference` 或 `--hud-clicks` 要求只有 `Interface.ogc` 不同，两端的规则和对局输入摘要须一致。`--mismatch` 要求只有 `Gameplay.ogc` 不同，两端须明确拒绝。结果见 `compiled.changed` 和 `compiled.packages`。
+- `--aegis` 改用 AegisLab 示例的 Prism 插件。脚本只在副本内追加测试时序，让一方重坦开盾，另一方犀牛发射实弹。第 52 帧核对折返决策、返程确认和闪光各一次，普通吸收值为零，发射方掉血且重坦生命不变。两端的明细在 `aegis.host` 和 `aegis.guest`。`--mismatch` 将客机 Mirror 能量消耗增加一点。去掉 `--studio` 可测试松散源。六次双向点击专用于 NetworkLab。
 
 ### 开发包自测
 
 Windows 上的开发包可以直接运行 `Run-Network-Tests.cmd`。也可以在源码仓库执行 `python -B tools/lua_sync/local_suite.py --game D:/Game`，其中目录包含开发版 `Oreo.exe` 和 `config.toml`。使用 Python 3.10 或更新版本，无需第三方库。Python 3.10 下请按包内模板将 `[paths]` 的 `ra2_dir` 写成双引号包裹、正斜杠分隔的绝对路径。
 
-它先验证一次不同界面下的真实双向点击，再让两端分别晚启动，检查两次故意修改技能费用都被双方拒绝。索引位于 `StudioOutput/Network-*/report.json`，每个子目录保留双方的日志、配置和逐帧记录。只通过本机回环通信，不连接联机大厅或公网隧道。
+默认依次验证相同 SDK 规则、不同界面下的真实双向点击、房主先启动时拒绝不同规则、客机先启动时拒绝不同规则。加 `--studio Game/OreoStudio.exe` 对整套测试使用编译包，加 `--aegis examples/gameplay/AegisLab` 额外验证反弹及费用差异。`--data` 可以直接指定已有游戏数据目录。
+
+`--out` 指定归档父目录。默认在源码仓库父目录的 `results/<仓库名>/Net` 下，独立开发包默认使用 `StudioOutput`。每次生成 `Network-*/report.json`，各子目录保留双方的日志、配置和逐帧记录。只通过本机回环通信，不连接联机大厅或公网隧道。

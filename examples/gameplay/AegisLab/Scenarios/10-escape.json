@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "title": "折返后发射车传送离场",
+  "plugin": "lab.aegis",
+  "map": "project/range.map",
+  "seed": 20261226,
+  "frames": 114,
+  "captures": [31,37,107],
+  "actors": {
+    "pilot": {"owner":"human","type":"APOC"},
+    "foe": {"owner":"enemy","type":"APOC"},
+    "gun": {"owner":"enemy","type":"HTNK","at":[54,50]}
+  },
+  "actions": [
+    {"frame":3,"actor":"pilot","op":"cast","name":"Mirror"},
+    {"frame":9,"actor":"gun","op":"attack","target":"pilot"},
+    {"frame":32,"actor":"gun","op":"teleport","cell":[56,54]}
+  ],
+  "assertions": [
+    {"frame":30,"metric":"component","value":1,"op":"eq","name":"Reactor","field":"returned","actor":"pilot"},
+    {"frame":31,"metric":"x","value":54,"op":"eq","actor":"gun"},
+    {"frame":31,"metric":"y","value":50,"op":"eq","actor":"gun"},
+    {"frame":34,"metric":"component","value":1,"op":"eq","name":"Reactor","field":"outbound","actor":"pilot"},
+    {"frame":44,"metric":"health","value":400,"op":"eq","actor":"gun"},
+    {"frame":44,"metric":"health","value":800,"op":"eq","actor":"pilot"},
+    {"frame":107,"metric":"x","value":56,"op":"eq","actor":"gun"},
+    {"frame":107,"metric":"y","value":54,"op":"eq","actor":"gun"},
+    {"frame":107,"metric":"health","value":400,"op":"eq","actor":"gun"}
+  ]
+}

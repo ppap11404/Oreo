@@ -4,13 +4,133 @@ import unittest
 import json
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 if __package__:
-    from . import hud_probe
-    from .lua_sync import compare, compare_rows, difference, launch_order, rejection_report
+    from . import compiled_probe, hud_probe, local_suite, probe_runtime
+    from .lua_sync import aegis_report, compare, compare_rows, difference, launch_order, prepare, rejection_report
 else:
+    import compiled_probe
     import hud_probe
-    from lua_sync import compare, compare_rows, difference, launch_order, rejection_report
+    import local_suite
+    import probe_runtime
+    from lua_sync import aegis_report, compare, compare_rows, difference, launch_order, prepare, rejection_report
+
+
+class Installations(unittest.TestCase):
+    def test_reuse_keeps_executables_and_separates_traces_even_after_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            source, runtime = root / "engine", root / "fixed"
+            source.write_bytes(b"one")
+            options = SimpleNamespace(aegis=None, gameplay=False, mismatch=False, seed=1215,
+                                      data=root, map=Path(__file__).with_name("SyncCheck.map"))
+            for name in ("first", "second"):
+                archive = root / name
+                archive.mkdir()
+                with self.assertRaisesRegex(ValueError, "simulated failure"):
+                    with probe_runtime.installations(runtime, source, archive) as dirs:
+                        self.assertEqual(dirs, [runtime / "Host", runtime / "Guest"])
+                        for i, work in enumerate(dirs):
+                            self.assertFalse((work / "sync.jsonl").exists())
+                            self.assertEqual((work / "Oreo.exe").read_bytes(), source.read_bytes())
+                            prepare(work, i, [10001, 10002], options)
+                            for ini in ("spawn.ini", "RA2MD.ini", "VERA.INI"):
+                                settings = (work / ini).read_text().splitlines()
+                                for volume in ("Sound", "Voice", "Score", "Music"):
+                                    self.assertIn(volume + "Volume=0", settings)
+                            self.assertIn("Ip=127.0.0.1", (work / "spawn.ini").read_text())
+                            (work / "sync.jsonl").write_text(name)
+                        raise ValueError("simulated failure")
+                source.write_bytes(b"two")
+            for name in ("first", "second"):
+                for role in ("host", "guest"):
+                    self.assertEqual((root / name / role / "sync.jsonl").read_text(), name)
+
+    def test_foreign_or_unfinished_directory_prevents_both_updates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            source, runtime = root / "engine", root / "fixed"
+            source.write_bytes(b"new")
+            (runtime / "Guest").mkdir(parents=True)
+            foreign = runtime / "Guest" / "Oreo.exe"
+            foreign.write_bytes(b"old")
+            with self.assertRaisesRegex(ValueError, "unowned"):
+                with probe_runtime.installations(runtime, source, root):
+                    self.fail("should not reach launch")
+            self.assertEqual(foreign.read_bytes(), b"old")
+            self.assertFalse((runtime / "Host" / "Oreo.exe").exists())
+
+    def test_concurrent_runner_cannot_update_a_live_pair(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            source, runtime = root / "engine", root / "fixed"
+            source.write_bytes(b"original")
+            for name in ("current", "other"):
+                (root / name).mkdir()
+            with probe_runtime.installations(runtime, source, root / "current") as dirs:
+                source.write_bytes(b"replacement")
+                with self.assertRaises(OSError):
+                    with probe_runtime.installations(runtime, source, root / "other"):
+                        self.fail("concurrent setup was allowed")
+                for work in dirs:
+                    self.assertEqual((work / "Oreo.exe").read_bytes(), b"original")
+
+    def test_compiled_ui_and_rules_changes_are_disjoint(self):
+        host = dict(rules="a", matchInputs="b", presentation="c", loadOrder=["plugin"],
+                    files={"Gameplay.ogc": 1, "Interface.ogc": 2})
+        ui = dict(host, presentation="d", files={"Gameplay.ogc": 1, "Interface.ogc": 3})
+        rules = dict(host, rules="e", matchInputs="f", files={"Gameplay.ogc": 4, "Interface.ogc": 2})
+        compare = compiled_probe.compare_packages
+        self.assertTrue(compare([host, ui], False, True)["same_match_inputs"])
+        self.assertFalse(compare([host, rules], True, False)["same_match_inputs"])
+        for guest in (host, rules, dict(ui, rules="other"), dict(ui, matchInputs="other")):
+            with self.assertRaises(ValueError):
+                compare([host, guest], False, True)
+
+    def test_compiled_probe_must_load_the_built_rules_and_hud(self):
+        packages = [{"rules": "first"}, {"rules": "first"}]
+        modules = [{"slot": "Mod", "sha256": "first"}, {"slot": "Map", "sha256": "second"}]
+        log = "Oreo compiled gameplay loaded\nGameplay HUD installed"
+        self.assertTrue(compiled_probe.loaded(packages, modules, [log, log]))
+        for missing in ("", "Oreo compiled gameplay loaded", "Gameplay HUD installed"):
+            self.assertFalse(compiled_probe.loaded(packages, modules, [log, missing]))
+        packages[1]["rules"] = "second"
+        self.assertFalse(compiled_probe.loaded(packages, modules, [log, log]))
+
+    def test_compiled_suite_keeps_one_runtime_and_archives_six_cases(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            (root / "Oreo.exe").write_bytes(b"test")
+            studio = root / "OreoStudio.exe"
+            studio.write_bytes(b"test")
+            runtime, out = root / "fixed", root / "reports"
+
+            def mock_case(cmd, **_):
+                self.assertEqual(Path(cmd[cmd.index("--runtime") + 1]), runtime)
+                self.assertEqual(Path(cmd[cmd.index("--studio") + 1]), studio)
+                case = Path(cmd[cmd.index("--out") + 1]) / "sync-test"
+                case.mkdir(parents=True)
+                status = "rejected" if "--mismatch" in cmd else "equal"
+                (case / "report.json").write_text(json.dumps({"status": status}))
+                return SimpleNamespace(returncode=0)
+
+            with patch.object(local_suite.subprocess, "run", mock_case), patch("builtins.print"):
+                self.assertEqual(local_suite.run(root, root, out, runtime, studio, root), 0)
+            report, = out.glob("Network-*/report.json")
+            cases = json.loads(report.read_bytes())["cases"]
+            self.assertEqual(set(cases), {"sdk", "ui", "host-first", "guest-first",
+                                          "aegis-ui", "aegis-rules"})
+            self.assertTrue(all((report.parent / case["report"]).is_file() for case in cases.values()))
+
+    def test_reflection_requires_confirmed_reversal_and_shooter_damage(self):
+        good = "AEGIS_SHOT 1 1 1 0 400 310 800 800"
+        self.assertTrue(aegis_report([good, good])["ok"])
+        for bad in ("", good + "\n" + good, good.replace("1 1 1", "1 0 1"),
+                    good.replace("310", "400"), good.replace("800 800", "800 780")):
+            self.assertFalse(aegis_report([bad, bad])["ok"])
+        self.assertFalse(aegis_report([good, good.replace("310", "311")])["ok"])
 
 
 def row():
