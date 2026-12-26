@@ -53,7 +53,8 @@ static int plugin_guard(lua_State *L) {
     VM *v=owner(L);
     lua_Integer slot=luaL_checkinteger(L,1);
     lua_Integer allowance=luaL_checkinteger(L,2);
-    luaL_checktype(L,3,LUA_TFUNCTION);
+    luaL_checktype(L,3,LUA_TTABLE);
+    luaL_checktype(L,4,LUA_TFUNCTION);
     uint64_t parent=v->floor;
     /* Keep enough fuel for the dispatcher to isolate a failed plugin. */
     uint64_t reserve=parent ? parent+1024 : 8192;
@@ -64,7 +65,16 @@ static int plugin_guard(lua_State *L) {
     }
     uint64_t quota=(uint64_t)allowance;
     v->floor=quota>=v->left-reserve ? reserve : v->left-quota;
-    int status=lua_pcall(L,lua_gettop(L)-3,1,0);
+    /* The registry holds the current plugin's private acquisition table.
+     * Save its parent on this call's stack across nested plugin callbacks.
+     * Restore even when a hook or a host call aborts the callback. */
+    lua_rawgetp(L,LUA_REGISTRYINDEX,v);
+    lua_pushvalue(L,3);
+    lua_rawsetp(L,LUA_REGISTRYINDEX,v);
+    lua_replace(L,3);
+    int status=lua_pcall(L,lua_gettop(L)-4,1,0);
+    lua_pushvalue(L,3);
+    lua_rawsetp(L,LUA_REGISTRYINDEX,v);
     int spent=v->left<=v->floor;
     v->floor=parent;
     if (status!=LUA_OK && (v->fatal || status!=LUA_ERRRUN ||

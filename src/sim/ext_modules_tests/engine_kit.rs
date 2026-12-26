@@ -2,8 +2,19 @@
 //! Run with RA2_DIR and VERA20K_REQUIRE_RETAIL_ASSETS=1 so missing data fails.
 use super::{HeadlessScenario, ModuleSource, gameplay_sdk_scenario, sdk_mode_scene};
 
+#[path = "engine_kit_boundaries.rs"]
+mod boundaries;
+
 fn assert_healthy(s: &HeadlessScenario) {
-    assert_eq!(s.sim().ext_modules().status(), [(ModuleSource::Mod, None)]);
+    let modules = s.sim().ext_modules();
+    assert_eq!(
+        modules.status(),
+        [(ModuleSource::Mod, None)],
+        "gameplay faults: {:?}",
+        modules
+            .gameplay_view()
+            .map(|v| v.faults().collect::<Vec<_>>())
+    );
 }
 fn field(scene: &HeadlessScenario, key: &str) -> Option<i64> {
     assert_healthy(scene);

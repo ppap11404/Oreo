@@ -3,6 +3,7 @@
 local decide, publish, trace, release = _sdk_decide, _sdk_publish, _sdk_trace, _sdk_off
 _sdk_decide, _sdk_publish, _sdk_trace, _sdk_off = nil, nil, nil, nil
 local decisions, deferred, in_decision = {}, {}, false
+local releasing={}
 local decision_ids={
     BeforeDamage=1000, BeforeDeath=1003, BeforeProduction=1032, BeforeDefeat=1033,
     BeforeOrder=1034, OnProjectileUpdate=1036, BeforeFire=1044, BeforeRetaliate=1045,
@@ -79,11 +80,11 @@ local function subscribe(p,name,fn,opt)
             call(p,fn,e)
         end,opt)
         assert(handle,p.id.." "..name.." needs target or type, status "..rc)
-        return function() vera.off(handle) end
+        return function() vera.off(handle) end,handle
     end
     if name=="OnEnterArea" or name=="OnLeaveArea" then
         local kind=name=="OnEnterArea" and "AreaEnter" or "AreaLeave"
-        local handle,rc=vera.watch_area(assert(opt.area,"expected area"),function(e)
+        local handle,rc=watch(p,assert(opt.area,"expected area"),function(e)
             if p.disabled then return end
             if e.name==kind then
                 frame=e.frame
@@ -95,7 +96,7 @@ local function subscribe(p,name,fn,opt)
             end
         end,opt.interval or 1,opt.frames)
         assert(handle,p.id.." "..name.." status "..rc)
-        return function() vera.off(handle) end
+        return function() vera.off(handle) end,handle
     end
     local kind=decision_ids[name]
     assert(kind,"unknown event "..tostring(name))
@@ -111,8 +112,12 @@ local function subscribe(p,name,fn,opt)
     assert(handle,p.id.." "..name.." status "..rc)
     decisions[handle]={p=p,fn=fn,name=name}
     return function()
-        if decisions[handle] then decisions[handle]=nil release(handle) end
-    end
+        if not decisions[handle] then return end
+        -- A decision is read-only. Stop dispatch immediately, but retain a
+        -- durable reference until a writable frame can free its native slot.
+        if in_decision then releasing[handle]=true else release(handle) end
+        decisions[handle]=nil
+    end,handle
 end
 
 function on_decide(e,native,previous)
@@ -148,6 +153,19 @@ local function dispose(p)
     for _,name in ipairs(ordered(p.commands)) do publish(-1,p.id..":cmd."..name,nil) end
     p.raw,p.mods,p.listeners,p.commands={},{},{},{}
     p.unbind_all()
+    -- A guard can trip after a host allocation, before Lua stores its owner.
+    -- Removal is idempotent if the interrupt landed at the final handoff.
+    for _,h in ipairs(ordered(p.acquiring)) do
+        if p.acquiring[h]==8 then
+            vera.unmodify(h)
+        elseif h<0 then
+            vera.off(h)
+        else
+            if vera.off(h)==1 then release(h) end
+            decisions[h]=nil
+        end
+        p.acquiring[h]=nil
+    end
     p.drop_timers()
 end
 extensions[#extensions+1]={
@@ -160,7 +178,9 @@ extensions[#extensions+1]={
             assert(type(fn)=="function","expected event function")
             p.next_listener=p.next_listener+1
             local id=p.next_listener
-            p.unsub[id]=subscribe(p,name,fn,opt or {})
+            local undo,h=subscribe(p,name,fn,opt or {})
+            p.unsub[id]=undo
+            if h then p.acquiring[h]=nil end
             return id
         end
         function E.off(id)
@@ -204,6 +224,9 @@ extensions[#extensions+1]={
         publish(-1,p.id..":budget",p.budget)
     end,
     tick=function()
+        if next(releasing) then
+            for _,h in ipairs(ordered(releasing)) do release(h) releasing[h]=nil end
+        end
         for _,p in ipairs(plugins) do if p.cleanup then dispose(p) end end
         local queue=deferred
         deferred={}

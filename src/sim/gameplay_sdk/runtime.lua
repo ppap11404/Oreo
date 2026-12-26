@@ -98,7 +98,7 @@ local function call(p,fn,...)
         end
         -- Leave other plugins a share even if one declares the VM maximum.
         if #plugins>1 and budget>before*2//3 then budget=before*2//3 end
-        code,result=guard(p.index,budget,fn,...)
+        code,result=guard(p.index,budget,p.acquiring,fn,...)
     else
         result=fn(...)
     end
@@ -116,22 +116,43 @@ local function call(p,fn,...)
     if running and parent and parent.disabled then error("dependent plugin suspended") end
     if not p.disabled then return result end
 end
+-- Validate the complete filter in the same guard as the owning plugin.
+-- A delayed sample must not borrow a mutable table from its author.
+local function sample_area(q) return {vera.find(q)} end
+local function watch(p,options,fn,interval,frames)
+    if not integer(interval or 1,1,0x7fffffff) or
+        not integer(frames or 1,1,0x7fffffff) then return nil,3 end
+    local function query(q,tick)
+        frame=tick
+        local result=call(p,sample_area,q)
+        if not result then return {},0,3 end
+        return result[1],result[2],result[3]
+    end
+    return vera.watch_area(copy(options),fn,interval,frames,query,p.acquiring)
+end
 local function api(p)
     local v=shallow(vera)
     -- Low-level subscriptions must pass through the same callback boundary.
     -- A handle belonging to a different plugin is never released here.
-    p.raw,p.mods={},{}
-    for _,name in ipairs({"on","watch_area"}) do
-        v[name]=function(kind,fn,...)
-            assert(type(fn)=="function","callback expected")
-            local h,rc=vera[name](kind,function(e)
-                if p.disabled then return end
-                frame=e.frame
-                return call(p,fn,e)
-            end,...)
-            if h then p.raw[h]=true end
-            return h,rc
+    p.raw,p.mods,p.acquiring={},{},{}
+    local function guarded(fn)
+        assert(type(fn)=="function","callback expected")
+        return function(e)
+            if p.disabled then return end
+            frame=e.frame
+            return call(p,fn,e)
         end
+    end
+    local function retain(h,rc)
+        if h then
+            p.raw[h]=true
+            p.acquiring[h]=nil
+        end
+        return h,rc
+    end
+    v.on=function(name,fn,opt) return retain(vera.on(name,guarded(fn),opt)) end
+    v.watch_area=function(options,fn,interval,frames)
+        return retain(watch(p,options,guarded(fn),interval,frames))
     end
     v.off=function(h)
         if not p.raw[h] then return 1 end
@@ -141,7 +162,10 @@ local function api(p)
     end
     v.modify=function(...)
         local h,rc=vera.modify(...)
-        if h then p.mods[h]=true end
+        if h then
+            p.mods[h]=true
+            p.acquiring[h]=nil
+        end
         return h,rc
     end
     v.unmodify=function(h)

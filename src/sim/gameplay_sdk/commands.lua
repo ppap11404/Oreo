@@ -12,7 +12,7 @@ local function live_unit(ref)
     local hp=vera.get(ref,"Health")
     return hp and hp>0
 end
-local function valid_unit(sender,target,relation)
+local function valid_unit(sender,target,relation,actor)
     if not live_unit(target) then return false end
     if vera.get(target,"Owner")==sender then
         return relation=="own" or relation=="friendly" or relation=="any"
@@ -24,7 +24,7 @@ local function valid_unit(sender,target,relation)
     if relation~="any" then
         filters[2]={"Relation","==",relation_id[relation=="friendly" and "ally" or relation]}
     end
-    local found=vera.find{cell=at,width=1,height=1,limit=256,viewpoint=sender,where=filters}
+    local found=vera.find{cell=at,width=1,height=1,limit=256,viewpoint=actor or sender,where=filters}
     for _,candidate in ipairs(found) do
         if candidate==target then return true end
     end

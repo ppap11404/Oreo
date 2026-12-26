@@ -57,6 +57,23 @@ static int invoke(lua_State *L, int op, const int64_t *a) {
         return luaL_error(L,"simulation write inside read-only decision");
     int64_t rc = v->call(v->host, op, a, v->scratch, &v->left);
     if (rc == INT64_MIN) { v->fatal=1; return luaL_error(L, "simulation call failed"); }
+    /* A modifier or trigger already exists when the host returns. Record
+     * ownership before a budget check, trigger_bind or Lua count hook can
+     * interrupt the handoff to its regular SDK owner. No user code runs here. */
+    if (v->floor && !rc && (op==8 || op==14 || op==15)) {
+        int64_t handle;
+        lua_rawgetp(L,LUA_REGISTRYINDEX,v);
+        if (op==15) {
+            /* A failed trigger_bind undoes its own allocation. */
+            handle=a[0];
+            lua_pushnil(L);
+        } else {
+            memcpy(&handle,v->scratch,sizeof(handle));
+            lua_pushinteger(L,op);
+        }
+        lua_rawseti(L,-2,handle);
+        lua_pop(L,1);
+    }
     if (v->floor && v->left<=v->floor) return luaL_error(L,"plugin host operation limit");
     return (int)rc;
 }

@@ -28,7 +28,7 @@ local function targeting(p,env,data)
         if not d.targetRequired and not d.targetBlocked then return true end
         return env.Tags.matches(unit,d.targetRequired,d.targetBlocked)
     end
-    local function collect(d,owner,origin,aim,excluded,chain)
+    local function collect(d,actor,origin,aim,excluded,chain)
         local relation=d.relation or "enemy"
         local circle=chain or d.shape=="circle"
         local center=circle and aim or origin
@@ -42,7 +42,7 @@ local function targeting(p,env,data)
         local cx,cy=vera.cell_xy(center)
         local left,top=clamp(cx-radius,0,65535),clamp(cy-radius,0,65535)
         local q={cell=vera.cell(left,top),width=cx+radius-left+1,height=cy+radius-top+1,
-            viewpoint=owner,where=filters,limit=128}
+            viewpoint=actor,where=filters,limit=128}
         local rows={}
         for page=1,4 do
             local found,after,status=env.Entity.scan(q,{"Cell"})
@@ -54,16 +54,17 @@ local function targeting(p,env,data)
                         and allowed(r.ref,d) then rows[#rows+1]={id=r.ref,cell=r.Cell,dist=dist} end
                 end
             end
-            if after==0 then
+            if selection_complete(q,after,page) then
                 table.sort(rows,function(a,b) return a.dist<b.dist or a.dist==b.dist and a.id<b.id end)
                 return rows
             end
-            q.after=after
         end
         return nil,"dense"
     end
     local function select_targets(actor,d,target)
         if not env.Entity.alive(actor) then return nil,"actor" end
+        -- The actor supplies line of sight for an AI house; a human actor
+        -- still resolves to its owner's shroud. Compare ownership by house.
         local owner=vera.get(actor,"Owner")
         local origin=vera.get(actor,"Cell")
         if not owner or not origin or origin==0 then return nil,"actor" end
@@ -72,7 +73,7 @@ local function targeting(p,env,data)
         if kind=="self" then
             unit,aim=actor,origin
         elseif kind=="unit" then
-            if not env.Entity.alive(target) or not valid_unit(owner,target,d.relation or "enemy") then return nil,"unit" end
+            if not env.Entity.alive(target) or not valid_unit(owner,target,d.relation or "enemy",actor) then return nil,"unit" end
             unit,aim=target,vera.get(target,"Cell")
         else
             if not integer(target,0,(1<<50)-1) or not vera.cell_xy(target) or not vera.get(target,"LandType") then
@@ -89,7 +90,7 @@ local function targeting(p,env,data)
             if shape=="chain" then
                 local from=aim
                 while #out<limit do
-                    local rows,why=collect(d,owner,origin,from,used,true)
+                    local rows,why=collect(d,actor,origin,from,used,true)
                     if not rows then return nil,why end
                     if not rows[1] then break end
                     local r=rows[1]
@@ -98,7 +99,7 @@ local function targeting(p,env,data)
             end
             return out,aim
         end
-        local rows,why=collect(d,owner,origin,aim,{},false)
+        local rows,why=collect(d,actor,origin,aim,{},false)
         if not rows then return nil,why end
         if #rows==0 then return nil,"empty" end
         local out={}

@@ -34,6 +34,7 @@ local function attributes(p,env,data)
         if rc~=0 or not handle then error("attribute binding refused: "..row.name.." status "..rc) end
         row.handle=handle
         handles[handle]=row
+        p.acquiring[handle]=nil
     end
     p.has_bindings=function() return next(pending)~=nil end
     p.has_attributes=function() return #objects>0 end

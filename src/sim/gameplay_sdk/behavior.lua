@@ -1,6 +1,17 @@
 -- Native due-queue. Time is the simulation tick, never frame rendering or
 -- host latency. Backpressure leaves actors ordered in the queue. The Lua
 -- side owns the trees and blackboards only.
+-- A full last page may carry a cursor even when the result is complete.
+-- Probe just one more row at the four-page boundary. An interrupted scan
+-- or a non-empty tail is never safe to use for selection.
+local function selection_complete(query,cursor,page)
+    if cursor==0 then return true end
+    query.after=cursor
+    if page<4 then return false end
+    query.limit=1
+    local tail,more,status=vera.find(query)
+    return status==0 and #tail==0 and more==0
+end
 locals.OnBehaviorStep=true
 local function behavior(p,env,data)
     local trees,agents,handlers,total={},{},{},0
@@ -48,7 +59,7 @@ local function behavior(p,env,data)
         local x,y=vera.cell_xy(at)
         -- A sparse early page must not hide the closest target on a later
         -- page. Bounded overload is a failed acquisition, never a partial one.
-        for _=1,4 do
+        for page=1,4 do
             local candidates,after,rc=vera.find(opt)
             if rc~=0 then break end
             if #candidates>0 then
@@ -62,11 +73,10 @@ local function behavior(p,env,data)
                     end
                 end
             end
-            if after==0 then
+            if selection_complete(opt,after,page) then
                 b.target=best
                 return best~=nil
             end
-            opt.after=after
         end
         b.target=nil
         return false

@@ -109,7 +109,7 @@ end)
 
 ### 事件
 
-`Events.on(name, fn, options)` 返回可交给 `Events.off(handle)` 的订阅号。取消订阅会释放回调。在当前通知中取消后续处理器会跳过它，新加的处理器从下一次通知起生效，包括嵌套发送。对引擎事件尽量用 `{target=单位引用}`、`{type="MTNK"}` 或适当的弹体类型筛选，按目标销毁时机解绑。普通通知在事实发生后送达，决策在引擎应用结果之前调用。
+`Events.on(name, fn, options)` 返回可交给 `Events.off(handle)` 的订阅号。取消订阅会释放回调。在只读决策中取消决策监听会立即停止后续分发，原生句柄在下一次可写帧释放。在当前通知中取消后续处理器会跳过它，新加的处理器从下一次通知起生效，包括嵌套发送。对引擎事件尽量用 `{target=单位引用}`、`{type="MTNK"}` 或适当的弹体类型筛选，按目标销毁时机解绑。普通通知在事实发生后送达，决策在引擎应用结果之前调用。
 
 | 类别 | 事件 | 用法 |
 | --- | --- | --- |
@@ -117,7 +117,7 @@ end)
 | 命令与生产 | `BeforeOrder`、`BeforeProduction`、`ProductionAllowed`、`BeforeDefeat` | 规则拦截。`BeforeDefeat` 由模式结算也会订阅，避免多个插件互相覆盖 |
 | 弹体 | `OnProjectileUpdate` | 观察回调，可按 `projectile` 过滤，标量返回值不改变飞行轨迹 |
 | 模拟通知 | `AfterDamage`、`OnKill`、`AfterFire`、`OnBirth`、`OnOrder`、`OnOrderRefused`、`OnProductionComplete`、`OnOwnershipChanged`、`OnDetonate`、`OnTargetChanged`、`OnPromotion`、`OnDeploy`、`OnSuperWeapon` | 按对应底层事件读取 `subject`、`frame` 等字段 |
-| 区域 | `OnEnterArea`、`OnLeaveArea` | 传入 `area`，可选 `interval` 和 `frames`，复用 `vera.watch_area` 的查询定义 |
+| 区域 | `OnEnterArea`、`OnLeaveArea` | 传入 `area`，可选 `interval` 和 `frames`，复用 `vera.watch_area` 的查询定义。注册时复制筛选条件，采样消耗所属插件的执行预算 |
 | SDK 通知 | `OnAttributeChanged`、`OnResourceChanged`、`OnScoreChanged`、`OnCommandRejected`、`OnRespawn`、`OnMatchEnd`、`OnBehaviorStep`、`OnTimelineKey`、`OnTimelineFinished` | 通常只通知所属插件。结束事件会发给所有插件。决策期间的 SDK 通知延后处理 |
 
 `Events.emit("shieldDown", {actor=id})` 发布自定义消息。`Events.listen("pilot.plating", "shieldDown", function(e) ... end)` 只允许监听自身或声明过的直接依赖。跨插件传递的是副本。
