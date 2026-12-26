@@ -208,18 +208,28 @@ fn read_metadata(dir: &Path, frame: u32) -> Result<(Vec<u8>, Value)> {
     Ok((raw, meta))
 }
 
-pub(in super::super) fn collect(tmp: &Path, artifacts: &Path, frame: u32) -> Result<Value> {
+pub(in super::super) fn presented(png: &[u8]) -> Result<Value> {
+    let (width, height) = dimensions(png)?;
+    Ok(json!({"width":width, "height":height, "sha256":sha256_hex(png)}))
+}
+
+pub(in super::super) fn collect(
+    tmp: &Path,
+    artifacts: &Path,
+    frame: u32,
+    screen: &Value,
+) -> Result<Value> {
     let (_, mut meta) = read_metadata(tmp, frame)?;
     let mut names = vec!["final"];
-    let final_bytes = read_bounded(&tmp.join(path_name(frame, "final")), PNG_LIMIT)?;
-    let (w, h) = dimensions(&final_bytes)?;
+    let w = serde_json::from_value(screen["width"].clone())?;
+    let h = serde_json::from_value(screen["height"].clone())?;
     let [x, y]: [u32; 2] = serde_json::from_value(meta["geometry"]["origin"].clone())?;
     let [cw, ch]: [u32; 2] = serde_json::from_value(meta["geometry"]["size"].clone())?;
     ensure!(
         fits([x, y, cw, ch], (w, h)),
         "composition exceeds presented frame"
     );
-    meta["presented"] = json!({"width":w,"height":h,"sha256":sha256_hex(&final_bytes)});
+    meta["presented"] = screen.clone();
     let mut total = 0usize;
     for &(layer, encoding) in LAYERS {
         let l = &meta["layers"][layer];
@@ -269,34 +279,55 @@ struct Capture {
     dir: PathBuf,
     frame: u32,
     meta: Value,
+    screen: Value,
 }
 impl Capture {
     fn open(root: &Path, id: &str, frame: u32) -> Result<Self> {
         let dir = folder(root, id)?;
         let report: Value =
             serde_json::from_slice(&read_bounded(&dir.join("report.json"), 8 << 20)?)?;
+        let mut matches = report["captures"]
+            .as_array()
+            .context("missing captures")?
+            .iter()
+            .filter(|c| c["frame"] == frame);
+        let capture = matches
+            .next()
+            .with_context(|| format!("this report has no frame {frame}"))?;
         ensure!(
-            report["captures"].as_array().is_some_and(|ls| ls
-                .iter()
-                .any(|p| p["frame"] == frame && p["captured"] == true)),
-            "this report has no captured frame {frame}"
+            matches.next().is_none() && capture["captured"] == true,
+            "absent or duplicate capture"
         );
-        let meta = if check_path(&dir, Path::new(&path_name(frame, "meta")), true)? {
+        let screen = json!({"width":capture["width"], "height":capture["height"],
+            "sha256":field(capture,"sha256").context("unverified capture, rerun the trial")?});
+        // Whether this frame includes diagnostic layers is part of the report.
+        // Never silently downgrade a damaged capture or adopt a stray manifest.
+        let visual = &capture["visual"];
+        let exists = check_path(&dir, Path::new(&path_name(frame, "meta")), true)?;
+        ensure!(
+            exists == !visual.is_null(),
+            "visual manifest does not match capture type"
+        );
+        let meta = if exists {
             let (bytes, meta) = read_metadata(&dir, frame)?;
-            let capture = report["captures"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|p| p["frame"] == frame)
-                .unwrap();
-            if let Some(expected) = capture["visual"]["manifestSha256"].as_str() {
-                ensure!(expected == sha256_hex(&bytes), "modified visual manifest");
-            }
+            ensure!(
+                visual["trial"] == id
+                    && visual["frame"] == frame
+                    && visual["manifestSha256"] == sha256_hex(&bytes)
+                    && visual["presented"] == screen
+                    && meta["presented"] == screen,
+                "modified visual manifest"
+            );
             meta
         } else {
             Value::Null
         };
-        Ok(Self { dir, frame, meta })
+        Ok(Self {
+            dir,
+            frame,
+            meta,
+            screen,
+        })
     }
     fn native(&self, name: &str) -> Result<DynamicImage> {
         let layer = &self.meta["layers"][name];
@@ -305,20 +336,12 @@ impl Capture {
             "layer {name} unavailable for this frame"
         );
         let bytes = read_bounded(&self.dir.join(path_name(self.frame, name)), PNG_LIMIT)?;
-        if !self.meta.is_null() {
-            let check = if name == "final" {
-                &self.meta["presented"]
-            } else {
-                layer
-            };
-            let (w, h) = dimensions(&bytes)?;
-            ensure!(
-                check["sha256"] == sha256_hex(&bytes)
-                    && check["width"] == w
-                    && check["height"] == h,
-                "modified visual layer {name}"
-            );
-        }
+        let check = if name == "final" { &self.screen } else { layer };
+        let (w, h) = dimensions(&bytes)?;
+        ensure!(
+            check["sha256"] == sha256_hex(&bytes) && check["width"] == w && check["height"] == h,
+            "modified visual layer {name}"
+        );
         decode_png(&bytes)
     }
     fn origin(&self) -> Result<[u32; 2]> {

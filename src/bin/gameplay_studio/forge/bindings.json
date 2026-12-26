@@ -212,274 +212,508 @@
   },
   "events": {
     "AfterDamage": {
+      "optionsRequired": true,
       "phase": "after",
+      "selector": "targetOrType",
+      "subscribe": "Events.on",
       "via": "TakeDamage"
     },
     "AfterFire": {
+      "optionsRequired": true,
       "phase": "after",
+      "selector": "targetOrType",
+      "subscribe": "Events.on",
       "via": "Fire"
     },
     "BeforeDamage": {
       "id": 1000,
-      "phase": "decision"
+      "optionsRequired": true,
+      "phase": "decision",
+      "selector": "decisionTarget",
+      "subscribe": "Events.on"
     },
     "BeforeDeath": {
       "id": 1003,
-      "phase": "decision"
+      "optionsRequired": true,
+      "phase": "decision",
+      "selector": "decisionTarget",
+      "subscribe": "Events.on"
     },
     "BeforeDefeat": {
       "id": 1033,
-      "phase": "decision"
+      "optionsRequired": false,
+      "phase": "decision",
+      "selector": "global",
+      "subscribe": "Events.on"
     },
     "BeforeDeploy": {
       "id": 1050,
-      "phase": "decision"
+      "optionsRequired": true,
+      "phase": "decision",
+      "selector": "decisionTarget",
+      "subscribe": "Events.on"
     },
     "BeforeFire": {
       "id": 1044,
-      "phase": "decision"
+      "optionsRequired": true,
+      "phase": "decision",
+      "selector": "decisionTarget",
+      "subscribe": "Events.on"
     },
     "BeforeOrder": {
       "id": 1034,
-      "phase": "decision"
+      "optionsRequired": true,
+      "phase": "decision",
+      "selector": "decisionTarget",
+      "subscribe": "Events.on"
     },
     "BeforeProduction": {
       "id": 1032,
-      "phase": "decision"
+      "optionsRequired": true,
+      "phase": "decision",
+      "selector": "productionType",
+      "subscribe": "Events.on"
     },
     "BeforeRetaliate": {
       "id": 1045,
-      "phase": "decision"
+      "optionsRequired": true,
+      "phase": "decision",
+      "selector": "decisionTarget",
+      "subscribe": "Events.on"
     },
     "IdleMission": {
       "id": 1060,
-      "phase": "decision"
+      "optionsRequired": true,
+      "phase": "decision",
+      "selector": "decisionTarget",
+      "subscribe": "Events.on"
     },
     "OnAbilityCast": {
-      "phase": "sdk"
+      "optionsRequired": false,
+      "phase": "sdk",
+      "selector": "none",
+      "subscribe": "Events.on"
     },
     "OnAbilityEnd": {
-      "phase": "sdk"
+      "optionsRequired": false,
+      "phase": "sdk",
+      "selector": "none",
+      "subscribe": "Events.on"
     },
     "OnAbilityPulse": {
-      "phase": "sdk"
+      "optionsRequired": false,
+      "phase": "sdk",
+      "selector": "none",
+      "subscribe": "Events.on"
     },
     "OnAbilityRejected": {
-      "phase": "sdk"
+      "optionsRequired": false,
+      "phase": "sdk",
+      "selector": "none",
+      "subscribe": "Events.on"
     },
     "OnArchetype": {
-      "phase": "sdk"
+      "optionsRequired": false,
+      "phase": "sdk",
+      "selector": "none",
+      "subscribe": "Events.on"
     },
     "OnAttributeChanged": {
-      "phase": "sdk"
+      "optionsRequired": false,
+      "phase": "sdk",
+      "selector": "none",
+      "subscribe": "Events.on"
     },
     "OnBehaviorStep": {
-      "phase": "sdk"
+      "optionsRequired": false,
+      "phase": "sdk",
+      "selector": "none",
+      "subscribe": "Events.on"
     },
     "OnBirth": {
+      "optionsRequired": true,
       "phase": "after",
+      "selector": "targetOrType",
+      "subscribe": "Events.on",
       "via": "Birth"
     },
     "OnChargeRestored": {
-      "phase": "sdk"
+      "optionsRequired": false,
+      "phase": "sdk",
+      "selector": "none",
+      "subscribe": "Events.on"
     },
     "OnCommandRejected": {
-      "phase": "sdk"
+      "optionsRequired": false,
+      "phase": "sdk",
+      "selector": "none",
+      "subscribe": "Events.on"
     },
     "OnComponentChanged": {
-      "phase": "sdk"
+      "optionsRequired": false,
+      "phase": "sdk",
+      "selector": "none",
+      "subscribe": "Events.on"
     },
     "OnDeploy": {
+      "optionsRequired": true,
       "phase": "after",
+      "selector": "targetOrType",
+      "subscribe": "Events.on",
       "via": "Deployed"
     },
     "OnDetonate": {
+      "optionsRequired": true,
       "phase": "after",
+      "selector": "targetOrType",
+      "subscribe": "Events.on",
       "via": "Detonated"
     },
     "OnEffectApplied": {
-      "phase": "sdk"
+      "optionsRequired": false,
+      "phase": "sdk",
+      "selector": "none",
+      "subscribe": "Events.on"
     },
     "OnEffectRemoved": {
-      "phase": "sdk"
+      "optionsRequired": false,
+      "phase": "sdk",
+      "selector": "none",
+      "subscribe": "Events.on"
     },
     "OnEnterArea": {
+      "optionsRequired": true,
       "phase": "after",
-      "requires": "area"
+      "requires": "area",
+      "selector": "area",
+      "subscribe": "Events.on"
     },
     "OnKill": {
+      "optionsRequired": true,
       "phase": "after",
+      "selector": "targetOrType",
+      "subscribe": "Events.on",
       "via": "Killed"
     },
     "OnLeaveArea": {
+      "optionsRequired": true,
       "phase": "after",
-      "requires": "area"
+      "requires": "area",
+      "selector": "area",
+      "subscribe": "Events.on"
     },
     "OnMatchEnd": {
-      "phase": "sdk"
+      "optionsRequired": false,
+      "phase": "sdk",
+      "selector": "none",
+      "subscribe": "Events.on"
     },
     "OnOrder": {
+      "optionsRequired": true,
       "phase": "after",
+      "selector": "targetOrType",
+      "subscribe": "Events.on",
       "via": "Commanded"
     },
     "OnOrderRefused": {
+      "optionsRequired": false,
       "phase": "after",
+      "selector": "global",
+      "subscribe": "Events.on",
       "via": "OrderRefused"
     },
     "OnOwnershipChanged": {
+      "optionsRequired": true,
       "phase": "after",
+      "selector": "targetOrType",
+      "subscribe": "Events.on",
       "via": "HouseTransferred"
     },
     "OnProductionComplete": {
+      "optionsRequired": false,
       "phase": "after",
+      "selector": "global",
+      "subscribe": "Events.on",
       "via": "ProductionComplete"
     },
     "OnProjectileUpdate": {
       "id": 1036,
-      "phase": "decision"
+      "optionsRequired": true,
+      "phase": "decision",
+      "selector": "projectile",
+      "subscribe": "Events.on"
     },
     "OnPromotion": {
+      "optionsRequired": true,
       "phase": "after",
+      "selector": "targetOrType",
+      "subscribe": "Events.on",
       "via": "Promoted"
     },
     "OnResourceChanged": {
-      "phase": "sdk"
+      "optionsRequired": false,
+      "phase": "sdk",
+      "selector": "none",
+      "subscribe": "Events.on"
     },
     "OnRespawn": {
-      "phase": "sdk"
+      "optionsRequired": false,
+      "phase": "sdk",
+      "selector": "none",
+      "subscribe": "Events.on"
     },
     "OnScoreChanged": {
-      "phase": "sdk"
+      "optionsRequired": false,
+      "phase": "sdk",
+      "selector": "none",
+      "subscribe": "Events.on"
     },
     "OnSuperWeapon": {
+      "optionsRequired": false,
       "phase": "after",
+      "selector": "global",
+      "subscribe": "Events.on",
       "via": "SuperWeaponLaunched"
     },
     "OnTagChanged": {
-      "phase": "sdk"
+      "optionsRequired": false,
+      "phase": "sdk",
+      "selector": "none",
+      "subscribe": "Events.on"
     },
     "OnTargetChanged": {
+      "optionsRequired": true,
       "phase": "after",
+      "selector": "targetOrType",
+      "subscribe": "Events.on",
       "via": "TargetChanged"
     },
     "OnTimelineFinished": {
-      "phase": "sdk"
+      "optionsRequired": false,
+      "phase": "sdk",
+      "selector": "none",
+      "subscribe": "Events.on"
     },
     "OnTimelineKey": {
-      "phase": "sdk"
+      "optionsRequired": false,
+      "phase": "sdk",
+      "selector": "none",
+      "subscribe": "Events.on"
     },
     "ProductionAllowed": {
       "id": 1031,
-      "phase": "decision"
+      "optionsRequired": true,
+      "phase": "decision",
+      "selector": "productionType",
+      "subscribe": "Events.on"
     },
     "vera.AttackedBy": {
       "id": 1002,
-      "phase": "subscription"
+      "optionsRequired": true,
+      "phase": "subscription",
+      "selector": "targetOrType",
+      "subscribe": "vera.on"
     },
     "vera.Birth": {
       "id": 1011,
-      "phase": "subscription"
+      "optionsRequired": true,
+      "phase": "subscription",
+      "selector": "targetOrType",
+      "subscribe": "vera.on"
     },
     "vera.Cloaked": {
       "id": 1054,
-      "phase": "subscription"
+      "optionsRequired": true,
+      "phase": "subscription",
+      "selector": "targetOrType",
+      "subscribe": "vera.on"
     },
     "vera.Commanded": {
       "id": 1016,
-      "phase": "subscription"
+      "optionsRequired": true,
+      "phase": "subscription",
+      "selector": "targetOrType",
+      "subscribe": "vera.on"
     },
     "vera.Crushed": {
       "id": 1017,
-      "phase": "subscription"
+      "optionsRequired": true,
+      "phase": "subscription",
+      "selector": "targetOrType",
+      "subscribe": "vera.on"
     },
     "vera.Decloaked": {
       "id": 1055,
-      "phase": "subscription"
+      "optionsRequired": true,
+      "phase": "subscription",
+      "selector": "targetOrType",
+      "subscribe": "vera.on"
     },
     "vera.Deployed": {
       "id": 1051,
-      "phase": "subscription"
+      "optionsRequired": true,
+      "phase": "subscription",
+      "selector": "targetOrType",
+      "subscribe": "vera.on"
     },
     "vera.Detonated": {
       "id": 1010,
-      "phase": "subscription"
+      "optionsRequired": true,
+      "phase": "subscription",
+      "selector": "targetOrType",
+      "subscribe": "vera.on"
     },
     "vera.ExperienceGained": {
       "id": 1053,
-      "phase": "subscription"
+      "optionsRequired": true,
+      "phase": "subscription",
+      "selector": "targetOrType",
+      "subscribe": "vera.on"
     },
     "vera.FatalDamage": {
       "id": 1003,
-      "phase": "subscription"
+      "optionsRequired": true,
+      "phase": "subscription",
+      "selector": "targetOrType",
+      "subscribe": "vera.on"
     },
     "vera.Fire": {
       "id": 1005,
-      "phase": "subscription"
+      "optionsRequired": true,
+      "phase": "subscription",
+      "selector": "targetOrType",
+      "subscribe": "vera.on"
     },
     "vera.HouseTransferred": {
       "id": 1019,
-      "phase": "subscription"
+      "optionsRequired": true,
+      "phase": "subscription",
+      "selector": "targetOrType",
+      "subscribe": "vera.on"
     },
     "vera.Killed": {
       "id": 1004,
-      "phase": "subscription"
+      "optionsRequired": true,
+      "phase": "subscription",
+      "selector": "targetOrType",
+      "subscribe": "vera.on"
     },
     "vera.ModifierExpire": {
       "id": 1021,
-      "phase": "subscription"
+      "optionsRequired": true,
+      "phase": "subscription",
+      "selector": "targetOrType",
+      "subscribe": "vera.on"
     },
     "vera.ModifierStacks": {
       "id": 1022,
-      "phase": "subscription"
+      "optionsRequired": true,
+      "phase": "subscription",
+      "selector": "targetOrType",
+      "subscribe": "vera.on"
     },
     "vera.ModifierStart": {
       "id": 1020,
-      "phase": "subscription"
+      "optionsRequired": true,
+      "phase": "subscription",
+      "selector": "targetOrType",
+      "subscribe": "vera.on"
     },
     "vera.OrderRefused": {
       "id": 1043,
-      "phase": "subscription"
+      "optionsRequired": false,
+      "phase": "subscription",
+      "selector": "global",
+      "subscribe": "vera.on"
     },
     "vera.PassengerAdded": {
       "id": 1014,
-      "phase": "subscription"
+      "optionsRequired": true,
+      "phase": "subscription",
+      "selector": "targetOrType",
+      "subscribe": "vera.on"
     },
     "vera.PassengerRemoved": {
       "id": 1015,
-      "phase": "subscription"
+      "optionsRequired": true,
+      "phase": "subscription",
+      "selector": "targetOrType",
+      "subscribe": "vera.on"
     },
     "vera.ProductionComplete": {
       "id": 1066,
-      "phase": "subscription"
+      "optionsRequired": false,
+      "phase": "subscription",
+      "selector": "global",
+      "subscribe": "vera.on"
     },
     "vera.Promoted": {
       "id": 1052,
-      "phase": "subscription"
+      "optionsRequired": true,
+      "phase": "subscription",
+      "selector": "targetOrType",
+      "subscribe": "vera.on"
     },
     "vera.SuperWeaponLaunched": {
       "id": 1024,
-      "phase": "subscription"
+      "optionsRequired": false,
+      "phase": "subscription",
+      "selector": "global",
+      "subscribe": "vera.on"
     },
     "vera.TakeDamage": {
       "id": 1000,
-      "phase": "subscription"
+      "optionsRequired": true,
+      "phase": "subscription",
+      "selector": "targetOrType",
+      "subscribe": "vera.on"
     },
     "vera.TargetChanged": {
       "id": 1008,
-      "phase": "subscription"
+      "optionsRequired": true,
+      "phase": "subscription",
+      "selector": "targetOrType",
+      "subscribe": "vera.on"
     },
     "vera.Timer": {
       "id": 1023,
-      "phase": "subscription"
+      "optionsRequired": true,
+      "phase": "subscription",
+      "selector": "timer",
+      "subscribe": "vera.on"
     },
     "vera.TransportEntered": {
       "id": 1012,
-      "phase": "subscription"
+      "optionsRequired": true,
+      "phase": "subscription",
+      "selector": "targetOrType",
+      "subscribe": "vera.on"
     },
     "vera.TransportExited": {
       "id": 1013,
-      "phase": "subscription"
+      "optionsRequired": true,
+      "phase": "subscription",
+      "selector": "targetOrType",
+      "subscribe": "vera.on"
     }
+  },
+  "nameKinds": {
+    "ActionKind": 21,
+    "Anim": 4,
+    "Country": 11,
+    "ModuleEvent": 24,
+    "Notify": 16,
+    "ParticleSystem": 6,
+    "Projectile": 3,
+    "Property": 19,
+    "String": 18,
+    "SuperWeapon": 7,
+    "TeamType": 12,
+    "TechnoType": 0,
+    "Variable": 15,
+    "VoxelAnim": 5,
+    "Warhead": 2,
+    "Weapon": 1
   },
   "scopes": {
     "cells": 2,

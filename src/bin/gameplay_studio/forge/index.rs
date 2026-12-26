@@ -40,7 +40,7 @@ fn reference(v: &Value, k: &str) -> Option<&'static str> {
             | "cooldown" | "charges" | "capacity" | "recharge" => "abilities",
             "hasTag" | "tag" | "untag" => "tags",
             "play" => "timelines",
-            "attribute" => "attributes",
+            "attribute" | "attributeBase" => "attributes",
             "resource" => "resources",
             "component" => "components",
             "effect" | "dispel" => "effects",
@@ -132,7 +132,33 @@ impl Graph {
                 }
                 let from = format!("{id}/@{role}");
                 match role.as_str() {
+                    "manifest" => {
+                        let manifest =
+                            Manifest::parse(&image.text(file)?).map_err(anyhow::Error::msg)?;
+                        ensure!(
+                            manifest.id == *id,
+                            "manifest id changed while reading {file}"
+                        );
+                        let mut requirements = BTreeMap::new();
+                        for (required, version) in manifest.dependencies {
+                            g.link(
+                                format!("{required}/@manifest"),
+                                &from,
+                                &format!("/dependencies/{required}"),
+                            );
+                            requirements.insert(required, version.to_string());
+                        }
+                        for name in manifest.runtime.keys() {
+                            g.link(format!("{id}/@{name}"), &from, &format!("/runtime/{name}"));
+                        }
+                        g.definitions.insert(from,json!({"sha256":sha256_hex(&image.files[file]),
+                            "version":manifest.version.to_string(),"dependencies":requirements,
+                            "conflicts":manifest.conflicts,"runtime":manifest.runtime,"settings":manifest.settings,
+                            "budget":manifest.budget,"critical":manifest.critical}));
+                    }
                     "data" => {
+                        g.definitions
+                            .insert(from, json!(sha256_hex(&image.files[file])));
                         let data = image.json(id, role)?;
                         for (group, values) in data.as_object().context("data must be an object")? {
                             let group_key = format!("{id}/{group}");
@@ -180,6 +206,7 @@ impl Graph {
             if path.starts_with("Scenarios/") {
                 let data: Value = serde_json::from_str(&normalized(v)?)?;
                 let owner = field(&data, "plugin")?;
+                g.link(format!("{owner}/@manifest"), path, "/plugin");
                 g.refs(owner, path, &data, "");
                 g.definitions.insert(path.clone(), json!(sha256_hex(v)));
                 if let Some(map) = data["map"]

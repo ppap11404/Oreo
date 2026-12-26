@@ -537,6 +537,10 @@ impl Room {
         Ok(())
     }
     pub fn run(&mut self, n: u32, orders: &[Value]) -> Result<Vec<Value>> {
+        ensure!(
+            self.failed.is_none(),
+            "simulation failed, restore a checkpoint or start over"
+        );
         if self.ended {
             ensure!(
                 orders.is_empty(),
@@ -613,18 +617,33 @@ impl Room {
                 "warhead":names.resolve(q.payload().warhead),"damage":q.payload().base_damage,
                 "weapon":q.payload().installed_weapon().map(|i|names.resolve(i))}));
         }
-        let houses=sim.houses().order().iter().enumerate().filter_map(|(index,id)|{
-            let h=sim.houses().get(id)?;
-            Some(json!({"index":index,"owner":names.resolve(*id),"human":h.is_human(),"defeated":h.is_defeated(),"money":h.economy().credits()}))
-        }).collect::<Vec<_>>();
+        let view = sim.ext_modules().gameplay_view();
+        let published = |scope| {
+            let mut entries = view.into_iter().flat_map(|v| v.fields(scope));
+            let fields = entries.by_ref().take(1024).collect::<BTreeMap<_, _>>();
+            (view.map(|_| fields), entries.next().is_some())
+        };
+        let houses = sim
+            .houses()
+            .order()
+            .iter()
+            .enumerate()
+            .filter_map(|(index, id)| {
+                let h = sim.houses().get(id)?;
+                let reference = vera20k_core::sim::ext_modules::house_ref(index);
+                let (fields, truncated) = published(reference);
+                Some(
+                    json!({"index":index,"ref":reference,"owner":names.resolve(*id),
+                "human":h.is_human(),"defeated":h.is_defeated(),"money":h.economy().credits(),
+                "view":fields,"viewTruncated":truncated}),
+                )
+            })
+            .collect::<Vec<_>>();
         let scope = entity as i64;
-        let fields = sim
-            .ext_modules()
-            .gameplay_view()
-            .map(|view| view.fields(scope).take(1024).collect::<BTreeMap<_, _>>());
+        let (fields, truncated) = published(scope);
         Ok(
             json!({"entities":rows,"after":next,"houses":houses,"projectiles":shots,
-            "projectileCount":sim.projectiles().len(),"scope":scope,"view":fields}),
+            "projectileCount":sim.projectiles().len(),"scope":scope,"view":fields,"viewTruncated":truncated}),
         )
     }
 
@@ -644,6 +663,10 @@ impl Room {
             "timing":{"simulationUs":self.elapsed_us,"peakFrameUs":self.peak_us},"lastReceipts":self.receipt})
     }
     fn mark(&mut self, key: &str) -> Result<Value> {
+        ensure!(
+            self.failed.is_none(),
+            "cannot checkpoint a failed simulation"
+        );
         content::name(key)?;
         ensure!(
             !self.marks.contains_key(key) && self.marks.len() < CHECKPOINTS,
@@ -908,6 +931,7 @@ pub(super) fn describe() -> Value {
         "notes":["ended stops on the first uncommitted terminal frame. advanced counts committed ticks.", "command uses presentation packet encoding; optional target OR cell, optional int32 arg",
             "firstReceipts lists issue-frame outcomes in zero-based input order. observed=false means no receiver outcome. For a command packet, applied does not prove the plugin accepted the ability. Check its events and state.",
             "read actor IDs from sim.query, never from array indexes",
+              "sim.query view contains global or selected actor fields. Each houses[] row includes its ref and published view (including any SDK scores). Each view is limited to 1024 keys. Check viewTruncated.",
             "scenario actions use the ordinary Studio trial probe and do not simulate clicks",
             "sim.test returns ok=false for missing samples, checks or actions. Use trial.run for actual pixels."]})
 }

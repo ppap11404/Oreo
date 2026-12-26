@@ -172,7 +172,18 @@ def controls_proof(call):
     winner, = [u for u in final["entities"] if u["type"] == "APOC" and u["alive"]]
     require(winner["id"] == player3 and winner["owner"] == "Pilot" and winner["health"] == 611,
             "Unexpected winner or final health")
-    return {"score": [3, 2], "kills": [k[0] for k in kills], "rejected": len(rejected),
+    def published(snapshot, key):
+        players = {h["owner"]: h for h in snapshot["houses"]}
+        return [players[p]["view"]["lab.aegis:" + key] for p in ("Pilot", "Computer1")]
+
+    opening, intermediate, scores = [published(q, "score") for q in (start, first_kill, final)]
+    require(opening == [0, 0] and intermediate == [1, 0] and scores == [3, 2],
+            f"Unexpected mode scores: {opening}, {intermediate}, {scores}")
+    require(published(final, "teamScore") == scores and published(final, "enemyScore") == scores[::-1],
+            "Published team or opponent scores disagree")
+    results = published(final, "result")
+    require(results == [1, -1], f"Unexpected house results: {results}")
+    return {"score": scores, "result": results, "kills": [k[0] for k in kills], "rejected": len(rejected),
             "remainingHealth": winner["health"]}
 
 
@@ -190,7 +201,10 @@ def derived_cases(call):
     return len(checks)
 
 
-def compare(scenarios, graphical):
+def compare(suite, graphical):
+    scenarios = suite["scenarios"]
+    require(graphical.get("projectRevision") == suite["revision"] and graphical.get("draft") is False,
+            "Expected a non-draft graphics report from this exact project revision")
     require(graphical["ok"] and len(graphical["cases"]) == len(scenarios),
             "Provide a passing graphical --suite report for this sample")
     rendered = {case["name"]: case for case in graphical["cases"]}
@@ -199,7 +213,8 @@ def compare(scenarios, graphical):
     for key, raw in scenarios.items():
         view = rendered[key]
         authored = load(EXAMPLE / "Scenarios" / key)
-        require(view["ok"] and view["preview"]["hud_loaded"], f"{key} failed or HUD missing")
+        require(view["ok"] and view.get("draft") is False and view["preview"]["hud_loaded"],
+                f"{key} is a draft, failed, or HUD missing")
         for field in ("map", "plugin", "seed", "frames"):
             require(view[field] == authored[field], f"{key} graphical {field} changed")
         for field in ("seed", "frames"):
@@ -238,9 +253,10 @@ def main():
         counts = {k: sum(len(s[k]) for s in scenarios.values()) for k in ("actions", "assertions")}
         require(counts == {"actions": 40, "assertions": 140}, "Unexpected scenario coverage")
         output = {"ok": True, "protocol": interface["version"], "acceptance": suite["acceptance"],
+                  "projectRevision": suite["revision"],
                   "passed": suite["passed"], **counts}
         if args.graphics:
-            output["matchedGraphics"] = compare(scenarios, load(args.graphics))
+            output["matchedGraphics"] = compare(suite, load(args.graphics))
         output["reflection"] = projectile_proof(call, load(project / "Scenarios" / REFLECT))
         output["controls"] = controls_proof(call)
         output["derived"] = derived_cases(call)

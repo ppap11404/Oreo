@@ -96,6 +96,7 @@ local function observe(q)
     if metric=="lostHealth" then return initial[q.actor]-(live and vera.get(id,"Health") or 0) end
     if not live then return nil end
     if metric=="attribute" then return Attributes.get(id,key) end
+    if metric=="attributeBase" then return Attributes.base(id,key) end
     if metric=="component" then return (Entity.get(id,key) or {})[q.field] end
     if metric=="effect" then return Effect.count(id,key) end
     if metric=="tag" then return Tags.count(id,key) end

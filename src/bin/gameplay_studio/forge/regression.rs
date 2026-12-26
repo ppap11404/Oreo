@@ -41,12 +41,17 @@ pub(super) fn evaluate(
 fn generate(img: &Image, p: &Value) -> Result<Value> {
     let src = load_case(img, &p["scenario"])?;
     let actions = src["actions"].as_array().context("need cast action")?;
+    // trial.lua indexes actions in file order but dispatches by frame.
+    // A stable sort preserves the order of actions that share a frame.
+    let mut scheduled: Vec<_> = (0..actions.len()).collect();
+    scheduled.sort_by_key(|&index| actions[index]["frame"].as_u64());
     let i = if let Some(k) = p.get("action") {
         usize::try_from(k.as_u64().context("action is a zero-based index")?)?
     } else {
-        actions
+        scheduled
             .iter()
-            .position(|a| a["op"] == "cast" && a["expect"] != false)
+            .copied()
+            .find(|&index| actions[index]["op"] == "cast" && actions[index]["expect"] != false)
             .context("need a successful cast action")?
     };
     let act = actions.get(i).context("invalid action index")?;
@@ -74,7 +79,11 @@ fn generate(img: &Image, p: &Value) -> Result<Value> {
         if let Some(obj) = v.as_object_mut() {
             obj.remove("visual");
         }
-        let mut seq = actions[..i].to_vec();
+        let mut seq: Vec<_> = scheduled
+            .iter()
+            .take_while(|&&index| index != i)
+            .map(|&index| actions[index].clone())
+            .collect();
         seq.extend(prep);
         cast["expect"] = json!(false);
         cast["reason"] = json!(reason);
@@ -153,7 +162,7 @@ fn generate(img: &Image, p: &Value) -> Result<Value> {
                 "attribute",
                 act.clone(),
                 vec![
-                    json!({"frame":tick,"actor":actor,"metric":"attribute","name":key,"value":min}),
+                    json!({"frame":tick,"actor":actor,"metric":"attributeBase","name":key,"value":min}),
                 ],
             )?;
         }

@@ -241,6 +241,7 @@ impl Trial {
                         metric,
                         "event"
                             | "attribute"
+                            | "attributeBase"
                             | "component"
                             | "effect"
                             | "tag"
@@ -460,7 +461,7 @@ impl Workspace {
             "actors":"owner human or enemy, type and optional index to bind. With at:[x,y] supply one type or archetype to spawn.",
             "actions":{"cast":"name, optional target or cell, optional reason with expect:false","grant":"name","cancel":"name","revoke":"name","effect":"name, optional target","dispel":"name","tag":"name, optional duration","untag":"name","attribute":"name, value","component":"name, field, value","ai":"name","stopAI":"","heal":"value","damage":"target, name (warhead), value","move":"cell","attack":"target","teleport":"cell"},
             "castRejections":REASONS,
-            "metrics":{"simple":["alive","health","lostHealth","money","x","y"],"named":["attribute","effect","tag","resource","granted","casting","cooldown","charges","capacity","recharge"],"component":"name and field","event":"OnAbilityCast, OnAbilityPulse, OnAbilityRejected, OnAbilityEnd, OnEffectApplied or OnEffectRemoved followed by .ID","global":{"ai":["active","steps","lag","late","peakLag","total"],"entities":["entities","rows","words"],"timers":["user","internal","timelines","limit","available","peak","rejected","lag","late","peakLag"]}},
+            "metrics":{"simple":["alive","health","lostHealth","money","x","y"],"named":["attribute","attributeBase","effect","tag","resource","granted","casting","cooldown","charges","capacity","recharge"],"component":"name and field","event":"OnAbilityCast, OnAbilityPulse, OnAbilityRejected, OnAbilityEnd, OnEffectApplied or OnEffectRemoved followed by .ID","global":{"ai":["active","steps","lag","late","peakLag","total"],"entities":["entities","rows","words"],"timers":["user","internal","timelines","limit","available","peak","rejected","lag","late","peakLag"]}},
             "example":{"version":1,"plugin":"lab.arc","map":"sample/breakwater.map","frames":30,"captures":[25],"actors":{"pilot":{"owner":"human","type":"APOC"},"lead":{"owner":"enemy","type":"TRUCKA"}},"actions":[{"frame":20,"actor":"pilot","op":"cast","name":"Arc","target":"lead"},{"frame":21,"actor":"pilot","op":"cast","name":"Arc","target":"lead","expect":false,"reason":"busy"}],"assertions":[{"frame":26,"actor":"lead","metric":"lostHealth","op":"gt","value":0}]},
             "exit":"0 only when all observations, actions, captures and match checks pass. Scenario frames start at 1. Actions precede checks on a frame."
         })
@@ -493,18 +494,18 @@ impl Workspace {
                 continue;
             }
             let png = read_bounded(&source, 16 << 20)?;
-            ensure!(
-                png.starts_with(b"\x89PNG\r\n\x1a\n") && png.len() >= 24,
-                "无效的截图"
-            );
+            let mut capture = forge::visual::presented(&png)?;
             put_file(artifacts.path(), Path::new(&file), &png)?;
             let visual = if plan.visual {
-                forge::visual::collect(tmp.path(), artifacts.path(), frame)?
+                forge::visual::collect(tmp.path(), artifacts.path(), frame, &capture)?
             } else {
                 Value::Null
             };
-            let u32_at = |k: usize| u32::from_be_bytes(png[k..k + 4].try_into().unwrap());
-            pictures.push(json!({"frame":frame,"captured":true,"visual":visual,"width":u32_at(16),"height":u32_at(20),"file":pretty(&artifacts.path().join(file))}));
+            capture["frame"] = json!(frame);
+            capture["captured"] = json!(true);
+            capture["visual"] = visual;
+            capture["file"] = json!(pretty(&artifacts.path().join(file)));
+            pictures.push(capture);
         }
         if let Some(probe) = report["probe"].as_object_mut() {
             probe.remove("samples");

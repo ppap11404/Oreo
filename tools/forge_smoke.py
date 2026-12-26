@@ -119,6 +119,12 @@ class Smoke(unittest.TestCase):
         txn = self.call("project.apply",args)["transaction"]
         new = self.call("project.index")
         self.assertIn("lab.other/abilities/Fix",new["objects"])
+        arc = self.call("project.index", {"target": "lab.arc/@manifest"})
+        self.assertIn({"object": "lab.other/@manifest", "paths": ["/dependencies/lab.arc"]},
+                      arc["usedBy"])
+        other = self.call("project.index", {"target": "lab.other/@manifest"})
+        self.assertEqual(other["value"]["dependencies"], {"lab.arc": "^1.0"})
+        self.assertIn("Scenarios/arc.json", arc["impact"]["scenarios"])
         (self.mod / "shot.wav").write_bytes(b"edited by somebody else")
         undo = {"undo":txn["undo"],"base":txn["revision"]}
         self.call("project.undo",undo,failed=True)
@@ -160,6 +166,43 @@ class Smoke(unittest.TestCase):
         invoke(gate,"project.undo",dict(undo=receipt["undo"],base=receipt["revision"]),failed=True)
         self.assertEqual(tree(self.mod), changed)
         self.assertFalse(invoke(gate,"project.history")["journals"][0]["matches"])
+
+    def test_undo_restores_exact_broken_script_after_repair(self):
+        path = self.mod / "Plugins/Capacitor/logic.lua"
+        good = path.read_text(encoding="utf-8")
+        path.write_bytes(b"-- repair this script\r\nfunction broken(\r\n")
+        broken = tree(self.mod)
+        base = self.call("project.index")["revision"]
+        change = dict(op="source", plugin="lab.arc", role="simulation", text=good)
+        args = dict(base=base, edits=[change])
+        planned = self.call("project.plan", args)
+        result = self.call("project.apply", dict(args, candidate=planned["candidate"]))
+        receipt = result["transaction"]
+        self.assertEqual(tree(self.mod), self.initial)
+        undo = dict(undo=receipt["undo"], base=receipt["revision"])
+        result = self.call("project.undo", undo)
+        self.assertEqual(result["revision"], base)
+        self.assertFalse(result["valid"])
+        self.assertTrue(result["diagnostic"])
+        self.assertEqual(tree(self.mod), broken)
+        self.assertEqual(self.call("project.index")["revision"], base)
+
+    def test_derived_tests_follow_time_and_original_order_within_a_tick(self):
+        scenario = json.loads((self.mod / "Scenarios/arc.json").read_bytes())
+        cast, after, late = scenario["actions"]
+        earlier = dict(op="attribute", actor="pilot", frame=10, name="charge", value=90)
+        same = dict(earlier, frame=20, value=80)
+        scenario["actions"] = [late, same, cast, dict(same, value=10), earlier, after]
+        auto = self.call("test.generate", dict(scenario=scenario))
+        explicit = self.call("test.generate", dict(scenario=scenario, action=2))
+        self.assertEqual(auto, explicit)
+        self.assertEqual(explicit["sourceAction"], 2)
+        self.assertTrue(auto["cases"])
+        for derived in auto["cases"]:
+            self.assertEqual(derived["frames"], 20)
+            self.assertEqual(derived["actions"][:2], [earlier, same])
+            self.assertNotIn(dict(same, value=10), derived["actions"])
+            self.assertTrue(all(a["frame"] <= 20 for a in derived["actions"]))
 
     def test_cannot_write_unresolvable_scenarios(self):
         sample = json.loads((self.mod/"Scenarios/arc.json").read_bytes())

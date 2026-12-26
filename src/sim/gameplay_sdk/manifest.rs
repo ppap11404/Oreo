@@ -51,7 +51,15 @@ fn string(name: &str, item: &Item) -> Result<String, String> {
 impl Manifest {
     pub fn read(path: &Path) -> Result<Self, String> {
         let text = read_text(path, "plugin.toml", 16384)?;
-        let doc = Document::parse(text.as_str()).map_err(|e| e.to_string())?;
+        Self::parse(&text)
+    }
+
+    /// Parse the same normalized input from a frozen editor snapshot.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        if text.len() > 16384 || text.contains('\0') {
+            return Err("invalid plugin.toml".into());
+        }
+        let doc = Document::parse(text).map_err(|e| e.to_string())?;
         let root = doc.as_table();
         check_keys(root, &["plugin", "dependencies", "runtime", "settings"])?;
         let table = |k: &str| {

@@ -58,8 +58,9 @@ fn capture(root: &Path, id: &str, k: u8) -> Result<()> {
         write(temp.path(), layer, &bytes)?;
     }
     write(temp.path(), "meta", &serde_json::to_vec(&meta)?)?;
-    let visual = collect(temp.path(), &dir, 3)?;
-    let report = json!({"captures":[{"frame":3,"captured":true,"visual":visual}]});
+    let screen = presented(&final_png)?;
+    let visual = collect(temp.path(), &dir, 3, &screen)?;
+    let report = json!({"captures":[{"frame":3,"captured":true,"visual":visual,"width":6,"height":4,"sha256":screen["sha256"]}]});
     put_file(
         &dir,
         Path::new("report.json"),
@@ -150,5 +151,39 @@ fn visual_diff_and_rejection_of_invalid_files() -> Result<()> {
     assert!(inspect(root, &basic).is_err());
     assert!(checked_size(u32::MAX, 1).is_err());
     assert!(checked_size(4096, 4096).is_err());
+    Ok(())
+}
+
+#[test]
+fn report_requires_the_declared_capture_and_exact_screen() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    capture(root, "Trial-a", 0)?;
+    capture(root, "Trial-b", 4)?;
+    let folder = root.join("Trial-a");
+    let query = json!({"trial":"Trial-a","frame":3,"layer":"final"});
+    let other = json!({"trial":"Trial-a","frame":3,"other":"Trial-b"});
+    let path = folder.join("report.json");
+    let mut report: Value = serde_json::from_slice(&fs::read(&path)?)?;
+    let meta = folder.join(path_name(3, "meta"));
+    let original = fs::read(&meta)?;
+    fs::remove_file(&meta)?;
+    assert!(inspect(root, &query).is_err());
+    assert!(compare(root, &other).is_err());
+    fs::write(&meta, &original)?;
+    report["captures"][0]["visual"]["manifestSha256"] = Value::Null;
+    fs::write(&path, serde_json::to_vec(&report)?)?;
+    assert!(inspect(root, &query).is_err());
+    report["captures"][0]["visual"] = Value::Null;
+    fs::write(&path, serde_json::to_vec(&report)?)?;
+    assert!(inspect(root, &query).is_err());
+    fs::remove_file(&meta)?;
+    inspect(root, &query)?;
+    compare(root, &other)?;
+    // A different, perfectly decodable PNG of the same size must be rejected.
+    let name = path_name(3, "final");
+    fs::copy(root.join("Trial-b").join(&name), folder.join(&name))?;
+    assert!(inspect(root, &query).is_err());
+    assert!(compare(root, &other).is_err());
     Ok(())
 }

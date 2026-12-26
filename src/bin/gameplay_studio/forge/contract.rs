@@ -2,6 +2,7 @@
 use super::*;
 use vera20k_core::sim::{ext_modules as host, gameplay_sdk as sdk};
 use vera20k_wasm_ext as abi;
+mod calls;
 const BINDINGS: &str = include_str!("bindings.json");
 const CATALOG: &str = include_str!("../../../../studio/src/catalog.json");
 
@@ -45,13 +46,13 @@ fn native(db: &mut Value) {
         "budgets":"integer operation counts, not milliseconds"});
 }
 fn sdk_metadata(db: &mut Value) {
-    db["events"]["OnProjectileUpdate"]["return"] = json!({"when":"e.canReflect","value":"reflect","limit":"once per projectile","fields":["source","target","canReflect","reflected"]});
+    db["events"]["OnProjectileUpdate"]["return"] = json!({"when":"e.canReflect","value":"reflect","limit":"once per projectile","fields":["subject","projectile","source","target","canReflect","reflected"]});
     for (name, args) in db["signatures"].as_object_mut().unwrap() {
         let (ns, member) = name.split_once('.').unwrap();
         let phase = match (ns, member) {
             ("UI", _) => "presentation",
             ("Commands", "register")
-            | ("Entity" | "Attributes" | "Resources", "define")
+            | ("Entity", "define")
             | ("AI", "register")
             | ("Plugin", "provide") => "initialization",
             _ => "simulation",
@@ -100,6 +101,7 @@ fn sdk_metadata(db: &mut Value) {
                 | "lookup"
                 | "var_get"
                 | "model_frame"
+                | "model_layers"
         );
         let lazy = matches!(
             name.as_str(),
@@ -119,41 +121,18 @@ fn sdk_metadata(db: &mut Value) {
         } else {
             "mutable"
         };
-        let typed = args
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|v| {
-                let k = v.as_str().unwrap().trim_end_matches('?');
-                let ty =
-                    match k {
-                        "fn" => "function",
-                        "opts" | "opt" | "options" | "fields" | "values" | "data" | "context"
-                        | "def" | "cost" => "table",
-                        "name" | "property" | "command" | "kind" | "field" | "action"
-                        | "operation" => "string",
-                        "viewer" | "owner" => "houseRef",
-                        "ref" if ns=="Attributes"=>"entityRef|houseRef|0",
-                        "actor" | "ref" | "unit" => "entityRef",
-                        "refs" => "refs[]",
-                        "frames" | "delay" | "duration" | "interval" => "frames",
-                        "cell" | "home" => "cellRef",
-                        "radius" | "limit" | "low" | "high" | "dx" | "dy" | "x" | "y"
-                        | "period" => "integer",
-                        _ => "value",
-                    };
-                json!({"name":k,"type":ty,"optional":v.as_str().is_some_and(|s|s.ends_with('?')) || (name=="UI.send"&&k=="arg")})
-            })
-            .collect::<Vec<_>>();
+        let typed = calls::parameters(name, args.as_array().unwrap());
         *args = json!({"params":typed,"signature":args,"phase":phase,"access":access,
-            "deterministic":ns!="UI","requires":(ns=="Mode").then_some("data.mode"),"mayInitializeState":lazy});
+            "deterministic":ns!="UI","requires":(ns=="Mode").then_some("data.mode"),"mayInitializeState":lazy,
+            "returns":calls::returns(name)});
     }
+    calls::details(db);
     db["lifecycle"] = json!({"initialize":["plugin top level","on_load()","on_start(tick)"],
         "nativeEvents":"Register engine events in on_start or later, after native refs and types exist",
         "frames":"on_frame(tick) after startup","finish":"Mode.finish calls on_stop(winner) in reverse order"});
     db["restrictions"] = json!({
         "decision":"return a decision synchronously. Do not write engine state in a read-only callback.",
-        "after":"subscribe by object or type unless the event is global",
+        "after":"use events[name].selector to choose a target, type, area or global subscription",
         "abilities":["non-self targets require range","chain requires unit and radius","line requires width and non-self","circle requires radius","single cannot target a cell","cone requires angle and non-self","passives require self and event, no command","channel requires period < duration, max 1024 pulses","recharge required for multiple charges","effects.length * limit <= 64","required and blocked tags must be disjoint"],
         "timers":"separate user/rule budgets, min(2048,4096/pluginSlots) each. Timer.after may return nil,quota",
         "queries":"keep radius and limit finite. Entity refs are not indices. Read in batches, do not persist handles across matches."
@@ -243,5 +222,113 @@ mod tests {
         );
         assert_eq!(db["ability"]["charges"]["max"], 32);
         assert_eq!(db["components"]["Transform"], json!(["Cell", "Facing"]));
+    }
+
+    #[test]
+    fn every_advertised_call_has_a_consistent_result_and_parameter_list() {
+        let db = schema().unwrap();
+        for (method, call) in db["signatures"].as_object().unwrap() {
+            let params = call["params"].as_array().unwrap();
+            let signature = call["signature"].as_array().unwrap();
+            assert_eq!(params.len(), signature.len(), "{method}");
+            assert_ne!(call["returns"], json!(["unknown"]), "{method}");
+            for (arg, raw) in params.iter().zip(signature) {
+                assert_eq!(
+                    arg["name"],
+                    raw.as_str().unwrap().trim_end_matches('?'),
+                    "{method}"
+                );
+                assert!(
+                    arg["optional"].is_boolean() && arg["type"].is_string(),
+                    "{method}"
+                );
+                if raw.as_str().unwrap().ends_with('?') {
+                    assert_eq!(arg["optional"], true, "{method}");
+                }
+            }
+        }
+        for (name, event) in db["events"].as_object().unwrap() {
+            let selector = event["selector"].as_str().unwrap();
+            assert!(db["eventSelectors"].get(selector).is_some(), "{name}");
+            assert_eq!(
+                event["optionsRequired"],
+                !matches!(selector, "global" | "none"),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn optional_and_conditional_arguments_follow_lua_examples() {
+        let db = schema().unwrap();
+        let signatures = &db["signatures"];
+        for name in ["Ability.cast", "Ability.canCast", "Targets.select"] {
+            let target = &signatures[name]["params"][2];
+            assert_eq!(target["optional"], true);
+            assert_eq!(target["byTarget"]["self"], "omit");
+            assert_eq!(target["byTarget"]["cell"], "cellRef");
+            assert_eq!(
+                target["requiredWhen"]["ability.target"],
+                json!(["unit", "cell"])
+            );
+        }
+        for (method, index) in [
+            ("Events.on", 2usize),
+            ("Mode.join", 1),
+            ("Mode.hero", 2),
+            ("Mode.finish", 0),
+            ("Entity.add", 2),
+            ("Tags.add", 2),
+            ("Tags.add", 3),
+            ("AI.start", 2),
+            ("Attributes.modify", 5),
+            ("Plugin.trace", 1),
+            ("Entity.query", 1),
+            ("View.set", 2),
+        ] {
+            assert_eq!(
+                signatures[method]["params"][index]["optional"], true,
+                "{method}"
+            );
+        }
+        assert_eq!(signatures["Entity.set"]["params"][2]["optional"], false);
+        assert_eq!(signatures["Entity.query"]["params"][2]["default"], 64);
+        assert_eq!(
+            signatures["Commands.register"]["params"][1]["nilPlaceholder"],
+            true
+        );
+        assert_eq!(
+            signatures["Effect.apply"]["params"][1]["nilPlaceholder"],
+            true
+        );
+        assert_eq!(
+            signatures["Commands.register"]["params"][2]["optional"],
+            false
+        );
+        assert_eq!(signatures["vera.get"]["params"][0]["type"], "engineRef");
+        let refs = &signatures["vera.get_many"]["params"][0];
+        assert_eq!(refs["maxItems"], 256);
+        assert_eq!(refs["see"], "callingConvention.engineRef");
+        assert!(
+            db["callingConvention"]["engineRef"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("projectileRef"))
+        );
+        assert_eq!(
+            signatures["vera.get"]["returns"],
+            json!(["integer|nil", "status"])
+        );
+        assert_eq!(
+            signatures["vera.model_frame"]["params"][0]["type"],
+            "entityRef|entityRef[]"
+        );
+        assert_eq!(db["events"]["OnProjectileUpdate"]["selector"], "projectile");
+        assert_eq!(db["events"]["BeforeDefeat"]["selector"], "global");
+        assert_eq!(db["events"]["OnProductionComplete"]["selector"], "global");
+        assert_eq!(db["events"]["OnAbilityCast"]["selector"], "none");
+        assert_eq!(db["events"]["vera.Timer"]["selector"], "timer");
+        assert_eq!(db["events"]["AfterDamage"]["selector"], "targetOrType");
+        assert_eq!(db["events"]["OnEnterArea"]["selector"], "area");
     }
 }

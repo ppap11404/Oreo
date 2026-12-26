@@ -212,14 +212,20 @@ pub(super) fn undo(ws: &Workspace, p: &Value) -> Result<Value> {
         ensure!(original.files == b.files, "invalid restored inventory");
         b.roles = original.roles;
     }
-    b.check(ws)?;
+    // Undo restores the verified before-images, including the script
+    // or INI error that the transaction fixed. Report diagnostics separately:
+    // a restored version need not be a valid release candidate.
+    let diagnostic = b.check(ws).err().map(|e| format!("{e:#}"));
     paths.sort_by_key(|k| !k.ends_with("/plugin.toml"));
+    snapshot(ws, field(p, "base")?)?;
     write_set(ws, &a, &b, &paths).with_context(|| format!("undo {key}"))?;
     if let Err(err) = snapshot(ws, field(&j, "base")?) {
         rollback(ws, &b, &a, &paths).with_context(|| format!("undo failed, see journal {key}"))?;
         return Err(err);
     }
-    Ok(json!({"revision":j["base"],"restored":paths}))
+    Ok(
+        json!({"revision":j["base"],"restored":paths,"valid":diagnostic.is_none(),"diagnostic":diagnostic}),
+    )
 }
 
 pub(super) fn inventory(ws: &Workspace, p: &Value) -> Result<Value> {

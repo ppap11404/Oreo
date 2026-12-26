@@ -91,6 +91,23 @@ def demonstrate(studio, data, project):
         require(not verify["ok"] and not verify["saved"], "Counterexample did not reproduce")
         require(hashes(project) == original, "Probe changed the original")
 
+        # Ability costs are charged against the unmodified base. The displayed
+        # attribute can stay positive after a modifier even at base zero.
+        modifier = dict(op="create", target="lab.arc/effects/ChargeBonus",
+                        value=dict(kind="modifier", operation="flat", attribute="charge",
+                                   value=10, duration=45))
+        inflated = plan(call, base, [modifier])
+        affected = call("project.index", {"target": "Scenarios/arc.json"})["scenario"]
+        affected["actions"].append(dict(op="effect", actor="pilot", name="ChargeBonus", frame=19))
+        generated = call("project.probe", dict(inflated, method="test.generate",
+                                                params=dict(scenario=affected)))["result"]
+        insufficient, = [s for s in generated["cases"] if s["title"] == "insufficient attribute"]
+        insufficient["assertions"].append(dict(frame=20, actor="pilot", metric="attribute",
+                                                name="charge", value=10))
+        observed = call("project.probe", dict(inflated, method="sim.test",
+                                               params=dict(scenario=insufficient)))["result"]
+        require(observed["ok"], "Base charge and effective charge were conflated")
+
         # A new plugin, a generated map and the acceptance case form one edit.
         spec = call("map.describe")["examples"]["range"]
         sample = call("map.generate", dict(spec=spec))
@@ -104,6 +121,10 @@ def demonstrate(studio, data, project):
                  dict(op="plugin", id="lab.range", folder="Range", dependencies={"lab.arc": "^1.0"}),
                  dict(op="scenario", name="training", scenario=case)]
         proposal = plan(call, base, edits)
+        dependencies = call("project.probe", dict(proposal, method="project.index",
+                                                   params={"target": "lab.arc/@manifest"}))["result"]
+        require("Scenarios/training.json" in dependencies["impact"]["scenarios"],
+                "Missing transitive plugin dependency in preview")
         checked = call("project.verify", dict(base=base, edits=edits))
         require(checked["ok"] and checked["tests"]["passed"] == 5, "Candidate failed")
         require(checked["candidate"] == proposal["candidate"], "Preview drifted")
@@ -126,6 +147,28 @@ def demonstrate(studio, data, project):
                 "Bad published content")
         call("project.undo", dict(base=receipt["revision"], undo=receipt["undo"]))
         require(hashes(project) == original, "Rollback changed the source")
+
+        # A runtime error cannot create a new checkpoint or queue more orders.
+        # Keep the healthy checkpoint and the unedited project available.
+        plugin = next(p for p in call("project.inspect")["plugins"] if p["id"] == "lab.arc")
+        fault = plugin["sources"]["simulation"] + (
+            "\nlocal ticks=0\nfunction on_frame(n)\n"
+            "  ticks=ticks+1 if ticks==4 then error('intentional failure') end\nend\n")
+        corrupt = plan(call, base, [dict(op="source", plugin="lab.arc", role="simulation", text=fault)])
+        call("project.probe", dict(corrupt, method="sim.open",
+                                   params=dict(map="sample/breakwater.map", seed=77)))
+        healthy = call("sim.step", dict(frames=2))
+        call("sim.checkpoint", dict(name="healthy"))
+        call("sim.step", dict(frames=4), reject=True)
+        stopped = call("sim.status")
+        require(stopped["error"] and stopped["frame"] == 4, "Fault did not stop the world")
+        call("sim.checkpoint", dict(name="bad"), reject=True)
+        call("sim.step", dict(frames=1), reject=True)
+        call("sim.record", reject=True)
+        require(call("sim.status") == stopped, "Faulted world was modified")
+        require(call("sim.restore", dict(name="healthy"))["hash"] == healthy["hash"],
+                "Could not restore the healthy world")
+        require(hashes(project) == original, "Faulted proposal changed the source")
 
         # Persist only validated public inputs. Validate from a new process.
         call("sim.open", dict(map="sample/breakwater.map", seed=77, base=base))

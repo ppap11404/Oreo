@@ -92,8 +92,40 @@ def inventory():
         if "vera." + name not in sdk:
             sdk["vera." + name] = variables(native[name])
 
+    global_events = set(table(api, "global"))
     for name, value in table(api, "events").items():
         events["vera." + name] = {"phase": "subscription", "id": int(value)}
+
+    # The same registration API accepts unfiltered SDK events, area watches,
+    # typed native callbacks and global events. Derive the latter from the
+    # actual subscription switch instead of maintaining a second list.
+    for key, item in events.items():
+        phase = item["phase"]
+        item["subscribe"] = "vera.on" if phase == "subscription" else "Events.on"
+        if phase == "sdk":
+            selector = "none"
+        elif phase == "decision":
+            selector = {
+                "BeforeDefeat": "global", "OnProjectileUpdate": "projectile",
+                "BeforeProduction": "productionType", "ProductionAllowed": "productionType",
+            }.get(key, "decisionTarget")
+        elif item.get("requires") == "area":
+            selector = "area"
+        else:
+            native_name = item.get("via", key.removeprefix("vera."))
+            if "vera." + native_name not in events:
+                raise ValueError("unknown native subscription " + native_name)
+            selector = "timer" if native_name == "Timer" else (
+                "global" if native_name in global_events else "targetOrType")
+        item["selector"] = selector
+        item["optionsRequired"] = selector not in ("global", "none")
+
+    # The name kinds understood by lookup differ from the find scopes.
+    kinds = read(LUA / "simulation.h").split("static int kind_of(", 1)[1]
+    kinds = kinds.split("names[] = {", 1)[1].split("};", 1)[0]
+    name_kinds = {k.strip('"'): i for i, k in enumerate(variables(kinds)) if k != "NULL"}
+    if name_kinds.get("Property") != 19 or name_kinds.get("ActionKind") != 21:
+        raise ValueError("Lua lookup kinds changed")
     projections = re.search(r"local projections = \{(.*?)\n}", lua["entities"], re.S)[1]
     components = {k: re.findall(r'"(\w+)"', fields)
                   for k, fields in re.findall(r"(\w+)=\{([^}]+)}", projections)}
@@ -138,7 +170,7 @@ def inventory():
                  "Commands.register", "Targets.select", "UI.send", "Entity.get", "Plugin.data"]:
         if name not in sdk:
             raise ValueError("missing export " + name)
-    return dict(signatures=sdk, events=events, components=components, ability=ability,
+    return dict(signatures=sdk, events=events, components=components, ability=ability, nameKinds=name_kinds,
                 scopes={k: int(v) for k, v in table(api, "scopes").items()})
 
 

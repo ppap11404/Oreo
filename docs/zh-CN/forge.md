@@ -33,7 +33,7 @@ Forge 是独立工坊里的一组本地开发接口。一个进程绑定一个�
 1. 调用 `system.describe` 获取当前方法、参数和受支持的临时工程操作。用 `engine.describe` 获取分区列表，按 `section` 和 `key` 逐项读取。查询一次具体定义通常比一次性加载 `all` 更省上下文。
 2. 用 `project.index` 保存强版本号 `revision`，再查询目标、依赖和用例。调用 `edit.describe` 取得结构化操作。先做 `project.plan`，检查 `files`、`impact`、`candidate` 和联机影响。
 3. 用 `project.verify` 在隔离工程跑全部场景。失败后用 `project.probe` 在同一候选版本上读对象、缩减、步进或渲染。自动化不要通过改弱断言让测试通过。
-4. 用 `project.apply` 提交同一批 `edits`，同时传入 `base`、`candidate` 和 `verify:true`。保留响应里的 `transaction.undo` 与 `transaction.revision`。回滚只接受对应版本，不覆盖其他进程的新修改。
+4. 用 `project.apply` 提交同一批 `edits`，同时传入 `base`、`candidate` 和 `verify:true`。保留响应里的 `transaction.undo` 与 `transaction.revision`。回滚只接受对应版本，不覆盖其他进程的新修改。若回滚的是一次修复，`project.undo` 会逐字节还原修复前的内容。`valid=false` 和 `diagnostic` 表明原版本仍有错误，不能直接打包。
 5. 用 `test.parity` 对照图形实测，用 `pack.build` 生成发布内容，再用 `pack.verify` 和 `pack.play` 验证。联机规则有变化时，两端都需要拿到相同的引擎和玩法内容。用[本机双端验证工具](../../tools/lua_sync/README.md)单独检查同步。
 
 ### 进程接口
@@ -58,11 +58,11 @@ OreoStudio.exe --describe --json
 
 ### 1. 查询接口与运行限制
 
-`engine.describe` 提供引擎动作、属性、事件、Lua 签名、可用阶段、权限、预算、组件、技能和示例。`section=project` 提供当前项目的定义。`read-or-initialize` 表示首次读取可能建立对象状态或安排计时器。动态回调、目标关系和实际行动结果仍要在模拟中验证。新增 Lua API 后在仓库运行 `python -m tools.forge_schema`，用 `--check` 验证同步。
+`engine.describe` 提供引擎动作、属性、事件、Lua 签名、可用阶段、权限、预算、组件、技能和示例。`section=project` 提供当前项目的定义。`signatures` 的 `params` 按位置排列。`optional` 表示可以省略。遇到 `nilPlaceholder` 需为中间参数保留位置。`requiredWhen` 描述指定模式下的条件，`returns` 给出返回顺序。使用 `eventSelectors`、`queryOptions` 和 `commandOptions` 核对订阅、查询与指令选项。`read-or-initialize` 表示首次读取可能建立对象状态或安排计时器。动态回调、目标关系和实际行动结果仍要在模拟中验证。新增 Lua API 后在仓库运行 `python -m tools.forge_schema`，用 `--check` 验证同步。
 
 ### 2. 查询依赖、规划、写入和撤销
 
-`project.index` 列出受管文件、SHA-256、结构化对象和引用边。给 `target` 传 `lab.arc/abilities/Arc` 可查定义、`uses`、`usedBy` 及影响到的用例。传 `Scenarios/arc.json` 取得原始场景对象，传 `mod.ini` 读取文本。`project.inspect` 读取完整插件源。它的短版本号供旧工坊草稿使用，事务以 `project.index.revision` 为准。地图、素材和验收文件都会影响强版本号。
+`project.index` 列出受管文件、SHA-256、结构化对象和引用边。给 `target` 传 `lab.arc/abilities/Arc` 可查定义、`uses`、`usedBy` 及影响到的用例。查询 `lab.arc/@manifest` 能读取版本约束，并沿插件依赖查到其他插件的场景。传 `Scenarios/arc.json` 取得原始场景对象，传 `mod.ini` 读取文本。`project.inspect` 读取完整插件源。它的短版本号供旧工坊草稿使用，事务以 `project.index.revision` 为准。地图、素材和验收文件都会影响强版本号。
 
 每次最多 160 条操作。`set` 修改已有值，`create` 创建新键，`append` 追加数组，`remove` 删除已有字段。`source` 写入插件 Lua 角色，`plugin` 创建插件，`ini` 更新限定的 INI，`asset` 和 `map` 增加或替换资源，替换时给出旧文件的 `expected` 摘要。`scenario` 只能新增用例。字段路径按 `/` 分段，数组从零开始。动态 Lua 依赖可能无法静态定位，影响清单只用于导航。
 
@@ -92,11 +92,11 @@ else:
 
 ### 3. 用真实模拟定位问题
 
-`sim.open` 接受地图 ID 与可选种子，或 `scenario`。场景可以是工程内的文件名（含 `.json`），也可以是完整的场景对象。`sim.test` 跑完一个场景，不替换当前世界。两者都接受可选的项目强版本号 `base`。对象 ID 从 `sim.query` 的 `entities[].id` 读取。`after` 可分页，`entity` 查询特定单位和该作用域发布的字段。
+`sim.open` 接受地图 ID 与可选种子，或 `scenario`。场景可以是工程内的文件名（含 `.json`），也可以是完整的场景对象。`sim.test` 跑完一个场景，不替换当前世界。两者都接受可选的项目强版本号 `base`。对象 ID 从 `sim.query` 的 `entities[].id` 读取。`after` 可分页，`entity` 查询特定单位和该作用域发布的字段。`houses[].ref` 是阵营句柄，`houses[].view` 提供该阵营向界面发布的值，可直接验证积分、重生和胜负。每个作用域最多返回 1024 个字段，`viewTruncated` 表示是否截断。
 
 `sim.step` 只在第一帧送入 `orders`，支持移动、攻击、警戒、停止、攻击移动以及经过玩法面板编码的命令。`firstReceipts` 给出发令帧的处理结果。`observed=false` 表明没有看到接收端结果。面板消息送达后还要查询消耗、冷却或事件来判断技能是否成功。自然胜负会提前结束本次步进，读取 `advanced`、`ended` 和 `score`。
 
-`sim.events` 返回最近的已观察事件。`limited` 表示本次查询只返回末尾一段，`evicted` 表示因 4096 条显示缓存上限移出但已经计入摘要的记录。`omitted` 表示读取前已有丢失，这种轨迹不能用于建立基线。`trace:false` 主动关闭记录，使用时只能核对状态。`sim.checkpoint` 最多保留 8 个分支点，`sim.restore` 在新模拟里按输入重跑并核对，完成后替换当前世界。运行耗时和实际帧数有关。
+`sim.events` 返回最近的已观察事件。`limited` 表示本次查询只返回末尾一段，`evicted` 表示因 4096 条显示缓存上限移出但已经计入摘要的记录。`omitted` 表示读取前已有丢失，这种轨迹不能用于建立基线。`trace:false` 主动关闭记录，使用时只能核对状态。脚本出错时仍可读取现场并恢复此前正常的检查点，不能继续下令、创建检查点或导出重放。`sim.checkpoint` 最多保留 8 个分支点，`sim.restore` 在新模拟里按输入重跑并核对，完成后替换当前世界。运行耗时和实际帧数有关。
 
 若要交给另一个进程，保存 `sim.record` 的结果，再用 `sim.replay` 传入 `{"record": ...}`。记录包括启动参数、命令、版本和预期摘要。可能包含草稿源码，按源码管理。接收端需要相同项目和匹配的游戏数据。模拟器按原输入重跑，拒绝地图、项目或结果不匹配的记录，保留原世界。它不会加载存档、执行系统命令或读取记录指定的外部程序。
 
@@ -104,7 +104,7 @@ else:
 
 | 方法 | 用途 |
 |---|---|
-| `test.generate` | 从一次成功施法派生重复输入、撤销授权、目标异常、标签限制和资源不足等适用反例。`action` 是从零开始的操作索引。返回的每个场景用 `sim.test` 执行 |
+| `test.generate` | 从一次成功施法派生重复输入、撤销授权、目标异常、标签限制和资源不足等适用反例。`action` 是从零开始的原数组索引。省略时选择最早的预期成功施法，先按帧号排序，同帧保留原顺序。返回的每个场景用 `sim.test` 执行 |
 | `test.suite` | 在真实模拟中逐个运行 `Scenarios/*.json`，汇总动作、断言、事件摘要、地图和状态哈希 |
 | `test.accept` | 给定当前 `base`，仅为通过且轨迹完整的场景组建立只读基线，返回 `baseline` |
 | `test.compare` | 核对同一套验收定义。`firstObservedDifference` 是首个不同的显式观察，最终状态或事件摘要也能独立报告差异。测试集合变动需另建基线 |
@@ -113,7 +113,7 @@ else:
 | `test.parity` | 同一案例分别运行无头模拟和静音图形客户端，逐项比较动作及断言，包括拒绝原因 |
 | `trial.run` 和 `trial.suite` | 图形运行，输出 `trial`、截图和报告路径。图形批测固定完整工程快照 |
 
-`test.generate` 和 `test.minimize` 的范围是可描述的施法边界与可观察失败，不推断每个自定义脚本的设计意图。发生脚本异常、未收到观测或渲染层缺失时应先查对应诊断。没有定义场景的项目不能直接使用全量验收。
+`test.generate` 和 `test.minimize` 的范围是可描述的施法边界与可观察失败，不推断每个自定义脚本的设计意图。属性消耗用 `attributeBase` 核对基础值，`attribute` 是应用增益后的显示值。发生脚本异常、未收到观测或渲染层缺失时应先查对应诊断。没有定义场景的项目不能直接使用全量验收。
 
 ### 5. 增量打包并在引擎中运行
 
@@ -141,8 +141,11 @@ python -m tools.forge_schema --check
 python -m tools.forge_smoke D:/Oreo/OreoStudio.exe
 python -m tools.forge_examples.workflow --studio D:/Oreo/OreoStudio.exe --data D:/LocalGame
 python -m tools.forge_examples.aegis --studio D:/Oreo/OreoStudio.exe --data D:/LocalGame
+python -m tools.forge_examples.lighting --studio D:/Oreo/OreoStudio.exe --data D:/LocalGame
 ```
 
 [完整工作流示例](../../tools/forge_examples/workflow.py) 在临时副本中完成错误复现、生成地图和插件、验收、增量编译、撤销和跨进程重放。[棱镜重坦示例](../../tools/forge_examples/aegis.py) 校验反射、护盾、过载、得分、重生和终局，可额外传 `--graphics` 与工坊生成的 `suite.json` 对照。
+
+[昼夜对照](../../tools/forge_examples/lighting.py) 需要将未修改的 `AegisLab` 置于配套程序旁的 `Mods`。它对照第 30 帧的战场画面、物体和深度，同时在无头与图形环境核对同样的玩法结果。只将报告和截图写入 `StudioOutput`。
 
 更多场景字段与脚本例子见[玩法 SDK](gameplay-sdk.md)、[引擎玩法工具](engine-kit.md)和[工坊自动化](gameplay-studio-ai.md)。
