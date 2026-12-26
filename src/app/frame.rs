@@ -1590,7 +1590,9 @@ impl App {
                 || hidden_run.is_some()
                 || state.external_launch.trial.needs_single_step(),
         );
-        let verdict = (pass == FramePass::Probe && trial_tick.is_none()).then(|| {
+        let trial_draw = trial_tick.is_some()
+            || (runtime_pass.main_tick_admitted && state.external_launch.trial.needs_single_step());
+        let verdict = (pass == FramePass::Probe && !trial_draw).then(|| {
             let phase = motion_clock.map(|span| span.fraction(picture_clock.at));
             let repeat_fits = motion_clock.is_some_and(|span| {
                 span.repeat_fits(

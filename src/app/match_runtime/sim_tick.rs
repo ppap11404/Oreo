@@ -1794,8 +1794,13 @@ fn advance_in_game_runtime_mode(
                 network_fps,
             ),
         };
+        // A borrowed tick can finish in the event loop, which can then
+        // admit another one before a picture. Keep a Studio frame with
+        // its draw until the last requested readback has completed.
         let inline = frame_ticks_inline(
-            frame_stepping || matches!(mode, RuntimeAdvanceMode::ExactOneStep),
+            frame_stepping
+                || state.external_launch.trial.needs_single_step()
+                || matches!(mode, RuntimeAdvanceMode::ExactOneStep),
             super::sim_host::sim_thread_always(),
             hashes_state,
             another_pass_follows,
