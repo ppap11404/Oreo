@@ -22,3 +22,8 @@ zip = { version = "=9.8.1", default-features = false, features = ["deflate-flate
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 slint = { version = "=1.19.1", default-features = false, features = ["std", "backend-winit", "renderer-software", "software-renderer-systemfonts", "software-renderer-path", "compat-1-2"] }
 getrandom = "=0.3.4"
+
+# Slint uses system fonts. Resolve Fontconfig at runtime on Unix desktops
+# so a build host needs neither the development package nor fontconfig.pc.
+[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
+fontique = { version = "0.12", default-features = false, features = ["fontconfig-dlopen"] }
