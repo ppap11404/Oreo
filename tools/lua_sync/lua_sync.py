@@ -51,6 +51,8 @@ def rows(path):
 
 def difference(a, b):
     for left, right in zip(a["slots"], b["slots"], strict=True):
+        if left.get("gameplay") != right.get("gameplay"):
+            return left["slot"], "gameplay", left.get("gameplay"), right.get("gameplay")
         for field in FIELDS:
             x, y = left[field], right[field]
             if x == y:
@@ -105,6 +107,15 @@ def compare_rows(left, right):
         for slot in a["slots"]:
             if slot["disabled"]:
                 return dict(summary, status="stopped", frame=frame, module=slot["slot"])
+            details = slot.get("gameplay", {})
+            if not isinstance(details, dict) or not all(isinstance(v, int) and v >= 0 for v in details.values()):
+                raise ValueError(f"invalid gameplay counters at {frame}")
+            suspended = {key: value for key, value in details.items() if key.endswith(":disabled")}
+            if suspended:
+                return dict(summary, status="stopped", frame=frame, module=slot["slot"],
+                            plugins=suspended)
+            if slot["slot"] == "Mod" and details:
+                summary["gameplay"] = details
             summary["events"] += slot["calls"]["events"]
             summary["draws"] += slot["calls"]["draws"]
             # Embedded map scripts have their own event queue and RNG.
@@ -135,7 +146,7 @@ def prepare(w, i, ports, args):
         if i and args.mismatch:
             data = lab / "game.json"
             parsed = json.loads(data.read_text(encoding="utf8"))
-            parsed["resources"]["power"]["income"] += 1
+            parsed["abilities"]["Warmup"]["cost"]["attributes"]["charge"] += 1
             data.write_text(json.dumps(parsed), encoding="utf8")
         if i and args.ui_difference:
             with (lab / "ui.lua").open("a", encoding="utf8") as f:
@@ -290,12 +301,18 @@ def duel(args):
     if args.gameplay:
         summary["sdk"] = {
             "ui_difference": args.ui_difference,
+            "components_and_casts": [
+                "SDK_ENGINE_KIT_OK" in (w / "logs" / "ra2.log").read_text(
+                    encoding="utf8", errors="replace") for w in dirs
+            ],
             "timelines_completed": [
                 "SDK_NETWORK_TIMELINES_OK" in (w / "logs" / "ra2.log").read_text(
                     encoding="utf8", errors="replace") for w in dirs
             ],
         }
-        if summary["status"] == "equal" and not all(summary["sdk"]["timelines_completed"]):
+        if summary["status"] == "equal" and (not all(
+            summary["sdk"]["timelines_completed"] + summary["sdk"]["components_and_casts"]
+        ) or not summary.get("gameplay", {}).get("sdk.networklab:ai.total", 0)):
             summary["status"] = "incomplete"
         if args.hud_clicks:
             summary["inputs"] = hud_probe.summarize(

@@ -77,6 +77,18 @@ class Comparison(unittest.TestCase):
         self.assertEqual(compare_rows(iter([[], a]), iter([[], a]))["status"], "stopped")
         self.assertEqual(compare_rows(iter([[], row()]), iter([[]]))["status"], "incomplete")
 
+    def test_stopped_gameplay_plugin_and_mismatched_scheduler_are_failures(self):
+        a = row()
+        a["slots"][0]["gameplay"] = {"test:disabled": 2}
+        report = compare_rows(iter([[], a]), iter([[], a]))
+        self.assertEqual((report["status"], report["plugins"]), ("stopped", {"test:disabled": 2}))
+        a["slots"][0]["gameplay"] = {"test:ai.total": 10}
+        b = copy.deepcopy(a)
+        b["slots"][0]["gameplay"]["test:ai.total"] += 1
+        self.assertEqual(difference(a, b)[:2], ("Mod", "gameplay"))
+        report = compare_rows(iter([[], a]), iter([[], a]))
+        self.assertEqual(report["gameplay"]["test:ai.total"], 10)
+
     def test_missing_frame_invalid_even_when_both_sides_match(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "sync.jsonl"

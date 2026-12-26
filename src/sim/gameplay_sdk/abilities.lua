@@ -30,6 +30,12 @@ local function abilities(p,env,data)
         s.next=frame+interval
         s.timer=schedule(p,interval,nil,function()
             s.next,s.timer=0,nil
+            -- The bounded stale-object sweep may be several frames away.
+            -- A missing actor must not trigger a gameplay recharge hook.
+            if not env.Entity.alive(s.ref) then
+                p.forget_abilities(s.ref)
+                return
+            end
             s.charges=s.charges+1
             refill(s)
             update(s)
@@ -65,6 +71,15 @@ local function abilities(p,env,data)
             c.cell=cell
         end
         c.pulse=c.pulse+1
+        -- Snapshot every visual link before applying damage. Even a
+        -- lethal first hit should not erase the source of the second arc.
+        if d.linkCue then
+            local from=c.actor
+            for _,ref in ipairs(selected) do
+                if from~=ref then p.cue(d.linkCue,from,ref,vera.get(ref,"Cell"),c.owner) end
+                if d.shape=="chain" then from=ref end
+            end
+        end
         local factor=10000
         for _,ref in ipairs(selected) do
             if not env.Entity.alive(c.actor) then break end
@@ -78,11 +93,10 @@ local function abilities(p,env,data)
         notify(p,"OnAbilityPulse",event(c,nil,selected))
         if d.mode~="channel" then return finish(s,c,"complete") end
         local untilEnd=c.untilFrame-frame
-        if untilEnd<=d.period then
-            c.timer=schedule(p,untilEnd,nil,function() batch(p,finish,s,c,"complete") end)
-        else
-            c.timer=schedule(p,d.period,nil,function() batch(p,pulse,s,c) end)
-        end
+        -- Recheck ownership/life on the closing edge as well. The exclusive
+        -- time check above guarantees no extra pulse on the last frame.
+        local delay=untilEnd<=d.period and untilEnd or d.period
+        c.timer=schedule(p,delay,nil,function() batch(p,pulse,s,c) end)
     end
     local function affordable(ref,owner,cost)
         if not cost then return true end

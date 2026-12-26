@@ -9,13 +9,17 @@ local function behavior(p,env,data)
     local config=data.aiScheduler or {}
     local quota,steps=config.maxAgents or 4096,config.steps or 32
     local info={active=0,steps=0,lag=0,late=0,peakLag=0,total=0}
-    function api.stats()
+    local function stats()
         local r=shallow(info)
         r.active=total
         local oldest=p.records(13)[2]
         r.lag=oldest>=0 and oldest<frame and frame-oldest or 0
         return r
     end
+    api.stats=stats
+    -- Never execute a callback retrieved from a user-writable API table
+    -- during the framework's unguarded end-of-frame measurement pass.
+    p.ai_room=function(id) return agents[id]~=nil or total<quota end
     for name,def in sorted_pairs(data.behaviors or {}) do
         local nodes={}
         for i,original in ipairs(def.nodes) do
@@ -35,7 +39,7 @@ local function behavior(p,env,data)
         if not a or not b then return 0x7fffffff end
         return vera.distance(a,b) or 0x7fffffff
     end
-    local function acquire(b,radius)
+    local function acquire(b,radius,tag)
         local at=vera.get(b.actor,"Cell")
         if not at then return false end
         local opt={viewpoint=b.actor,cell=at,radius=radius*256,limit=128,
@@ -52,7 +56,7 @@ local function behavior(p,env,data)
                 if status~=0 then break end
                 for i,target in ipairs(candidates) do
                     local u,v=vera.cell_xy(cells[i][1])
-                    if u then
+                    if u and (not tag or env.Tags.has(target,tag)) then
                         local d=(x-u)*(x-u)+(y-v)*(y-v)
                         if d<distance or d==distance and (not best or target<best) then best,distance=target,d end
                     end
@@ -115,7 +119,17 @@ local function behavior(p,env,data)
         elseif kind=="healthBelow" then
             local hp,max=vera.get(b.actor,"Health"),vera.get(b.actor,"Strength")
             return truth(hp and max and hp*100<max*node.percent)
-        elseif kind=="findEnemy" then return truth(acquire(b,node.radius))
+        elseif kind=="findEnemy" then return truth(acquire(b,node.radius,node.tag))
+        elseif kind=="hasTag" then return truth(env.Tags.has(b.actor,node.name))
+        elseif kind=="canCast" or kind=="cast" then
+            local def=data.abilities[node.name]
+            local target
+            if def.target=="unit" then target=b.target
+            elseif def.target=="cell" then
+                target=valid(b.target) and vera.get(b.target,"Cell") or b.goal
+            end
+            if kind=="cast" then return truth(env.Ability.cast(b.actor,node.name,target)) end
+            return truth(env.Ability.canCast(b.actor,node.name,target))
         elseif kind=="hasTarget" then return truth(valid(b.target))
         elseif kind=="inRange" then
             return truth(valid(b.target) and range(vera.get(b.actor,"Cell"),vera.get(b.target,"Cell"))<=node.radius*256)
@@ -231,7 +245,7 @@ local function behavior(p,env,data)
     end
     p.measure_ai=function()
         if total~=0 or info.total~=0 then
-            local r=api.stats()
+            local r=stats()
             for _,key in ipairs({"active","steps","late","total","lag","peakLag"}) do
                 publish(-1,p.id..":ai."..key,r[key])
             end

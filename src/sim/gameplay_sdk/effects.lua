@@ -5,8 +5,17 @@ local function effect_sdk(p,env,data)
     local definitions=data.effects or {}
     local E,slots,handles,serial,warheads={},{},{},0,{}
     env.Effect=E
+    local skipped=0
     local function cue(name,source,target,at,owner)
         if not name then return end
+        -- Automatic cues are cosmetic. Saturation must not interrupt a
+        -- paid cast, its remaining targets or the plugin that owns it.
+        if not p.timeline_room() then
+            skipped=skipped+1
+            publish(-1,p.id..":skippedCues",skipped)
+            if skipped==1 or skipped%128==0 then mark(p,"cue.busy."..name,skipped) end
+            return
+        end
         local ctx={cell=at,owner=owner}
         if env.Entity.alive(source) then ctx.actor=source end
         if env.Entity.alive(target) then ctx.target=target end

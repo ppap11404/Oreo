@@ -262,6 +262,7 @@ local function entity_sdk(p,env,data)
         if not E.alive(ref) then return false,"dead" end
         if a.type and vera.get(ref,"Type")~=vera.type_ref(a.type) then return false,"type" end
         if applied[ref] then return false,"exists" end
+        if a.behavior and not p.ai_room(ref) then return false,"quota" end
         for k in sorted_pairs(a.components or {}) do if E.has(ref,k) then return false,"conflict" end end
         marker=marker or next_id()
         request(1,ref,marker,0,{1})
@@ -278,6 +279,7 @@ local function entity_sdk(p,env,data)
     function E.archetype(ref) if E.alive(ref) then return applied[ref] end end
     function E.spawn(name,owner,cell,mission)
         local a=assert(prefabs[name],"unknown archetype")
+        if a.behavior and not p.ai_room() then return nil,3 end
         local ref,rc=spawn_object(owner,assert(a.type,"spawn requires type"),cell,mission)
         if not ref or rc~=0 then return nil,rc end
         if applied[ref]~=name then assert(E.apply(ref,name)) end

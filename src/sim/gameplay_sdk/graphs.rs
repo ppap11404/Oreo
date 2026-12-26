@@ -73,13 +73,13 @@ pub(super) fn validate(p: &Plugin) -> Result<(), String> {
             if !key(name) {
                 return Err("bad behavior name".into());
             }
-            tree(t, &timelines).map_err(|e| format!("behavior {name}: {e}"))?;
+            tree(t, &timelines, p).map_err(|e| format!("behavior {name}: {e}"))?;
         }
     }
     Ok(())
 }
 
-fn tree(t: &Value, timelines: &BTreeSet<&str>) -> Result<(), String> {
+fn tree(t: &Value, timelines: &BTreeSet<&str>, p: &Plugin) -> Result<(), String> {
     let tree = obj(t)?;
     fields(tree, "root interval nodes")?;
     let root = text(tree, "root")?;
@@ -124,7 +124,26 @@ fn tree(t: &Value, timelines: &BTreeSet<&str>) -> Result<(), String> {
             }
             "findEnemy" | "inRange" => {
                 int(m, "radius", 1, 128)?;
-                "radius"
+                if kind == "findEnemy" && m.contains_key("tag") {
+                    text(m, "tag")?;
+                    "radius tag"
+                } else {
+                    "radius"
+                }
+            }
+            "cast" | "canCast" => {
+                let name = text(m, "name")?;
+                let ability = &p.data["abilities"][name];
+                if !ability.is_object() || ability["mode"] == "passive" {
+                    return Err(format!(
+                        "{id} requires an active or channel ability, got {name}"
+                    ));
+                }
+                "name"
+            }
+            "hasTag" => {
+                text(m, "name")?;
+                "name"
             }
             "move" | "attackMove" => {
                 if let Some(v) = m.get("point") {
@@ -194,6 +213,12 @@ fn timeline(v: &Value) -> Result<(), String> {
             "anim" | "particle" | "voxel" => {
                 text(m, "asset")?;
                 "asset"
+            }
+            "bolt" => {
+                if anchor == "actor" {
+                    return Err("bolt expects a target or cell anchor".into());
+                }
+                ""
             }
             "light" => {
                 if !matches!(text(m, "size")?, "small" | "medium" | "large") {

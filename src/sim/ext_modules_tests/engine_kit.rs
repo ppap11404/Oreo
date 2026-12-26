@@ -225,9 +225,21 @@ Events.on("OnCommandRejected",function(e) View.set("rejected",1) end)
         return;
     };
     s.tick();
-    let player = s.sim().session().current_house().unwrap();
     let actor = field(&s, "arena:actor").unwrap();
+    let player = s.sim().entities().get(actor as u64).unwrap().owner();
+    let foreign = s
+        .sim()
+        .entities()
+        .iter_sorted()
+        .find(|(_, unit)| {
+            unit.owner() != player && !unit.lifecycle.in_limbo() && unit.health.current() > 0
+        })
+        .expect("a live object belonging to another owner")
+        .0;
     let msg = |a| packet(1, "gain", a, 0, 0, 0).unwrap();
+    super::sdk_send(&mut s, player, &msg(foreign as i64));
+    assert_eq!(field(&s, "arena:points"), None);
+    assert_eq!(field(&s, "arena:rejected"), Some(1));
     super::sdk_send(&mut s, player, &msg(0));
     assert_eq!(field(&s, "arena:points"), None);
     assert_eq!(field(&s, "arena:rejected"), Some(1));
@@ -638,4 +650,166 @@ end"#,
     assert_eq!(view.get(-1, "c:disabled"), None);
     assert!(view.get(0, "c:alive").unwrap() > 6);
     assert_eq!(view.get(0, "c:timer"), Some(1));
+}
+
+#[test]
+fn gameplay_kit_ai_nodes_use_normal_cast_admission_and_visuals_are_non_damaging() {
+    let Some(mut scene) = sdk_mode_scene(
+        r#"{
+      "components":{"Stats":{"casts":0}},
+      "attributes":{"power":{"max":40,"initial":40}},
+      "abilities":{"Focus":{"cooldown":40,"cost":{"attributes":{"power":15}},"effects":["Mark"]}},
+      "effects":{"Mark":{"kind":"tag","tags":["Focused"],"duration":25}},
+      "behaviors":{"UseSkill":{"root":"go","interval":2,"nodes":[
+        {"id":"go","kind":"sequence","children":["tag","ok","use"]},
+        {"id":"tag","kind":"hasTag","name":"Caster"},
+        {"id":"ok","kind":"canCast","name":"Focus"},
+        {"id":"use","kind":"cast","name":"Focus"}
+      ]}},
+      "timelines":{"Contact":{"duration":3,"keys":[
+        {"at":0,"kind":"bolt","anchor":"target"},
+        {"at":1,"kind":"light","anchor":"cell","size":"small"},
+        {"at":2,"kind":"light","anchor":"target","size":"large"}
+      ]}}
+    }"#,
+        r#"
+local keys,ref,target,before=0
+Events.on("OnTimelineKey",function(e)
+    assert(e.status==0,e.kind.." failed "..e.status)
+    keys=keys+1
+end)
+Events.on("OnAbilityPulse",function(e)
+    local stats=Entity.get(e.subject,"Stats")
+    assert(Entity.set(e.subject,"Stats",{casts=stats.casts+1}))
+end)
+function on_start()
+    local ids=vera.find{where={{"Health",">",100}},limit=48}
+    ref=assert(ids[1])
+    for _,v in ipairs(ids) do if vera.get(v,"Cell")~=vera.get(ref,"Cell") then target=v break end end
+    before=assert(vera.get(assert(target),"Health"))
+    assert(vera.supports("ActionKind","GameplayBolt") and vera.supports("ActionKind","GameplayLight"))
+    assert(Timeline.play("Contact",{actor=ref,target=target,cell=vera.get(target,"Cell")}))
+    local _,rc=vera.bolt(ref,ref)
+    assert(rc~=0)
+    assert(Entity.add(ref,"Stats"))
+    assert(Tags.add(ref,"Caster") and Ability.grant(ref,"Focus"))
+    assert(AI.start(ref,"UseSkill"))
+    Timer.after(10,function()
+        assert(keys==3 and vera.get(target,"Health")==before)
+        assert(Tags.has(ref,"Focused") and Attributes.get(ref,"power")==25)
+        assert(Entity.get(ref,"Stats").casts==1 and AI.stats().total>=3)
+        View.set("tested",keys)
+    end)
+end"#,
+    ) else {
+        return;
+    };
+    for _ in 0..15 {
+        scene.tick();
+    }
+    assert_eq!(field(&scene, "arena:tested"), Some(3));
+}
+
+#[test]
+fn gameplay_kit_saturated_cues_preserve_gameplay_and_later_recover() {
+    let Some(mut scene) = sdk_mode_scene(
+        r#"{
+          "attributes":{"charge":{"initial":0}},
+          "effects":{"gain":{"kind":"attribute","attribute":"charge","value":1,"cue":"Spark"}},
+          "abilities":{"Pulse":{"effects":["gain"],"cooldown":2}},
+          "timelines":{"Spark":{"duration":12,"keys":[{"kind":"event","at":0,"name":"pulse"}]}}
+        }"#,
+        r#"
+local keys=0
+Events.on("OnTimelineKey",function() keys=keys+1 end)
+function on_start()
+    local id=assert(vera.find{where={{"Health",">",0}},limit=1}[1])
+    for i=1,128 do assert(Timeline.play("Spark",{actor=id})) end
+    assert(Ability.grant(id,"Pulse") and Ability.cast(id,"Pulse"))
+    assert(keys==128 and Attributes.get(id,"charge")==1)
+    Timer.after(16,function()
+        assert(Ability.cast(id,"Pulse") and Attributes.get(id,"charge")==2)
+        View.set("keys",keys)
+    end)
+end"#,
+    ) else {
+        return;
+    };
+    for _ in 0..21 {
+        scene.tick();
+    }
+    assert_eq!(field(&scene, "arena:keys"), Some(129));
+    assert_eq!(
+        scene
+            .sim()
+            .ext_modules()
+            .gameplay_view()
+            .unwrap()
+            .get(-1, "arena:skippedCues"),
+        Some(1)
+    );
+}
+
+#[test]
+fn gameplay_kit_removed_unit_does_not_receive_queued_recharge() {
+    let Some(mut scene) = sdk_mode_scene(
+        r#"{
+            "attributes":{"charge":{"initial":0}},
+            "effects":{"gain":{"kind":"attribute","attribute":"charge","value":1}},
+            "abilities":{"Pulse":{"effects":["gain"],"cooldown":2}}
+        }"#,
+        r#"
+local count=0
+Events.on("OnChargeRestored",function() count=count+1 end)
+function on_start()
+    local id=assert(vera.find{where={{"Health",">",0}},limit=1}[1])
+    Timer.after(2,function()
+        assert(Ability.grant(id,"Pulse") and Ability.cast(id,"Pulse"))
+        local _,rc=vera.action("Remove",id)
+        assert(rc==0)
+    end)
+    Timer.after(8,function()
+        assert(not Entity.alive(id) and not Ability.state(id,"Pulse"))
+        View.set("restored",count)
+    end)
+end"#,
+    ) else {
+        return;
+    };
+    for _ in 0..12 {
+        scene.tick();
+    }
+    assert_eq!(field(&scene, "arena:restored"), Some(0));
+}
+
+#[test]
+fn gameplay_kit_agent_quota_refuses_composition_before_applying_any_columns() {
+    let Some(mut scene) = sdk_mode_scene(
+        r#"{
+            "aiScheduler":{"maxAgents":1},
+            "behaviors":{"idle":{"interval":1,"root":"w","nodes":[{"id":"w","kind":"wait","frames":2}]}},
+            "archetypes":{"Watcher":{"behavior":"idle","tags":["Awake"]}}
+        }"#,
+        r#"
+function on_start()
+    local ids=vera.find{where={{"Health",">",0}},limit=2}
+    assert(Entity.apply(ids[1],"Watcher"))
+    local ok,why=Entity.apply(ids[2],"Watcher")
+    assert(not ok and why=="quota" and not Tags.has(ids[2],"Awake") and not Entity.archetype(ids[2]))
+    assert(AI.stop(ids[1]) and Entity.apply(ids[2],"Watcher"))
+    local original=AI.stats
+    AI.stats=function() error("a private measurement invoked user code") end
+    Timer.after(13,function()
+        local s=original()
+        assert(s.active==1 and s.total>0)
+        View.set("alive",1)
+    end)
+end"#,
+    ) else {
+        return;
+    };
+    for _ in 0..16 {
+        scene.tick();
+    }
+    assert_eq!(field(&scene, "arena:alive"), Some(1));
 }

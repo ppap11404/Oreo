@@ -7,6 +7,8 @@ local function timelines(p,env,data)
     local definitions,playing,next_id,count={},{},0,0
     local api={}
     env.Timeline=api
+    local limit=128
+    p.timeline_room=function() return count<limit and #heap<timer_limit end
     for name,source in sorted_pairs(data.timelines or {}) do
         local keys={}
         for i,k in ipairs(source.keys) do keys[i]={key=k,index=i} end
@@ -24,7 +26,8 @@ local function timelines(p,env,data)
         if kind=="anim" then unused,status=vera.spawn_anim(cell,k.asset,c.owner)
         elseif kind=="particle" then unused,status=vera.particles(cell,k.asset)
         elseif kind=="voxel" then unused,status=vera.voxel_anim(cell,k.asset)
-        elseif kind=="light" then unused,status=vera.light(cell,k.size)
+        elseif kind=="light" then unused,status=vera.light(unit or cell,k.size)
+        elseif kind=="bolt" then unused,status=vera.bolt(c.actor,unit or cell)
         else
             if not unit or not live_unit(unit) then return 3 end
             local viewer=c.viewer or c.owner or 0
@@ -82,7 +85,7 @@ local function timelines(p,env,data)
     end
     function api.play(name,context)
         assert(definitions[name],"unknown timeline "..tostring(name))
-        assert(count<128,"timeline quota")
+        assert(count<limit,"timeline quota")
         local c=copy(context or {})
         if c.actor then
             if not live_unit(c.actor) then return nil end

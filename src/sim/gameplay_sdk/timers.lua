@@ -1,6 +1,7 @@
 -- Indexed min-heap. Detached timers hold no closures, cancelled timers are
 -- removed immediately. Ties use creation order, including across plugins.
 local heap, serial = {}, 0
+local timer_limit=2048
 local function sooner(a,b)
     return a.due<b.due or a.due==b.due and a.id<b.id
 end
@@ -33,7 +34,7 @@ local function detach(t)
 end
 local function schedule(p,delay,interval,fn)
     assert(integer(delay,1,0x7fffffff) and type(fn)=="function","invalid frame timer")
-    assert(#heap<2048,"timer quota")
+    assert(#heap<timer_limit,"timer quota")
     serial=serial+1
     local t={p=p,id=serial,due=frame+delay,interval=interval,fn=fn}
     p.timers[t.id]=t

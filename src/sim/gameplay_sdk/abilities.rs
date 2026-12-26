@@ -171,7 +171,7 @@ fn cost(p: &Plugin, v: &Value) -> Check {
 fn ability(p: &Plugin, v: &Value, commands: &mut BTreeSet<String>) -> Check {
     fields(
         v,
-        "mode event command target relation shape range radius width angle limit falloff required blocked targetRequired targetBlocked effects cost cooldown charges recharge castTime duration period cue endCue",
+        "mode event command target relation shape range radius width angle limit falloff required blocked targetRequired targetBlocked effects cost cooldown charges recharge castTime duration period cue linkCue endCue",
     )?;
     let mode = one(v, "mode", "active passive channel", "active")?;
     let target = one(v, "target", "self unit cell", "self")?;
@@ -272,6 +272,7 @@ fn ability(p: &Plugin, v: &Value, commands: &mut BTreeSet<String>) -> Check {
         cost(p, c)?;
     }
     timeline(p, v, "cue")?;
+    timeline(p, v, "linkCue")?;
     timeline(p, v, "endCue")
 }
 pub(super) fn validate(p: &Plugin) -> Check {

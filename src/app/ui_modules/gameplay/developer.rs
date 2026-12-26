@@ -268,7 +268,7 @@ impl Inspector {
                     format!("最近一帧模拟消耗  {:?} ops", modules.last_frame_ops()),
                     INK,
                 ));
-                rows.push(("每 10 帧统计一次    回调按指令数限额".into(), DIM));
+                rows.push(("每 10 帧统计一次    按模拟帧累计操作数".into(), DIM));
                 if let Some(v) = modules.gameplay_view() {
                     for hud in huds {
                         let n = |key: &str| v.get(-1, &format!("{}:{key}", hud.id)).unwrap_or(0);
@@ -297,9 +297,16 @@ impl Inspector {
                             INK,
                         ));
                         rows.push((
-                            format!("  单次峰值 {peak} / {limit}"),
-                            if peak > limit * 8 / 10 { AMBER } else { INK },
+                            format!("  单次峰值 {peak}   每帧预算 {limit}"),
+                            if n("ops") > limit * 8 / 10 {
+                                AMBER
+                            } else {
+                                INK
+                            },
                         ));
+                        if n("skippedCues") > 0 {
+                            rows.push((format!("  已跳过 {} 次附加特效", n("skippedCues")), AMBER));
+                        }
                         if n("ai.total") > 0 || n("ai.active") > 0 {
                             rows.push((
                                 format!(

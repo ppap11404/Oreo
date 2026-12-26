@@ -68,6 +68,7 @@ fn multiplayer_build_identity() {
         "wasm-ext/build.rs",
         "wasm-ext/src/native_lua.rs",
         "wasm-ext/src/native_lua/components.rs",
+        "wasm-ext/src/action_kinds.rs",
         "wasm-ext/src/host.rs",
         "wasm-ext/src/module.rs",
         "wasm-ext/lua/api.lua",

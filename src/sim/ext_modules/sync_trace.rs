@@ -149,7 +149,17 @@ impl Recorder {
                 }
                 pages.push(page_digest(&self.page));
             }
+            // An optional plugin can fail without stopping the whole module.
+            // Capture the bounded, deterministic counters, never local error text.
+            #[cfg(not(target_arch = "wasm32"))]
+            let gameplay: std::collections::BTreeMap<_, _> = slot.module.gameplay_view()
+                .into_iter().flat_map(|view| view.fields(-1))
+                .filter(|(k,_)| k.ends_with(":disabled") || k.ends_with(":ai.total"))
+                .collect();
+            #[cfg(target_arch = "wasm32")]
+            let gameplay = serde_json::json!({});
             slots.push(serde_json::json!({
+                "gameplay":gameplay,
                 "slot":slot.source, "calls":self.calls[index(slot.source)],
                 "rng":[u32::from(rng.disabled),rng.index_a as u32,rng.index_b as u32,words],
                 "started":slot.started, "disabled":slot.disabled.is_some(),

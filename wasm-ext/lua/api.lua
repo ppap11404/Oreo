@@ -147,10 +147,14 @@ function v.voxel_anim(point,name)
     return effect("VoxelAnim",name,"PlayVoxelAnimAt",point,0)
 end
 function v.light(point,size)
-    local names={small="LightFlashSmall",medium="LightFlashMedium",large="LightFlashLarge"}
-    local action=names[size or "small"]
-    if not action then return nil,3 end
-    return v.action(action,point)
+    local sizes={small=1,medium=2,large=3}
+    local scale=sizes[size or "small"]
+    if not point or not scale then return nil,3 end
+    return v.action("GameplayLight",point,{value=scale})
+end
+function v.bolt(from,to)
+    if not from or not to then return nil,3 end
+    return v.action("GameplayBolt",to,{other=from})
 end
 function v.reduce_ore(point)
     return v.action("ReduceOre",point)
