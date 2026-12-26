@@ -12,6 +12,13 @@ local function abilities(p,env,data)
         local name,ref,d=s.name,s.ref,s.def
         local available=s.lock
         if s.charges==0 and s.next>available then available=s.next end
+        if d.command then
+            -- A charge can recharge more slowly than the normal lockout.
+            -- Publish the active duration per actor for the actual HUD bar.
+            local duration=d.cooldown or 0
+            if s.charges==0 and s.next>s.lock then duration=d.recharge or duration end
+            publish(ref,p.id..":duration."..d.command,duration)
+        end
         publish(ref,p.id..":charges."..name,s.charges)
         publish(ref,p.id..":cooldown."..(d.command or name),available>frame and available or nil)
         publish(ref,p.id..":casting."..name,s.active and s.active.id or nil)
@@ -50,6 +57,7 @@ local function abilities(p,env,data)
             return finish(s,c,"owner")
         end
         if not env.Tags.matches(c.actor,d.required,d.blocked) then return finish(s,c,"tags") end
+        if d.mode=="channel" and frame>=c.untilFrame then return finish(s,c,"complete") end
         if not selected then
             local cell
             selected,cell=p.targets(c.actor,d,c.target)
@@ -176,6 +184,7 @@ local function abilities(p,env,data)
         local bag=units[ref]
         bag[name]=nil
         if not next(bag) then units[ref]=nil p.untrack_abilities(ref) end
+        if s.def.command then publish(ref,p.id..":duration."..s.def.command,nil) end
         publish(ref,p.id..":charges."..name,nil)
         publish(ref,p.id..":cooldown."..(s.def.command or name),nil)
         publish(ref,p.id..":casting."..name,nil)

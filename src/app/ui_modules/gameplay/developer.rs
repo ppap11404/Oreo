@@ -268,27 +268,60 @@ impl Inspector {
                     format!("最近一帧模拟消耗  {:?} ops", modules.last_frame_ops()),
                     INK,
                 ));
-                rows.push(("每 10 帧采样    每次回调单独限额".into(), DIM));
+                rows.push(("每 10 帧统计一次    回调按指令数限额".into(), DIM));
                 if let Some(v) = modules.gameplay_view() {
                     for hud in huds {
                         let n = |key: &str| v.get(-1, &format!("{}:{key}", hud.id)).unwrap_or(0);
                         let limit = n("budget").max(1);
                         let peak = n("peak");
                         rows.push((hud.id.clone(), MINT));
+                        let failure = match n("disabled") {
+                            1 => Some("运行错误"),
+                            2 => Some("回调超出预算"),
+                            3 => Some("依赖已停用"),
+                            _ => None,
+                        };
+                        if let Some(reason) = failure {
+                            rows.push((
+                                format!("  第 {} 帧已停用 · {reason}", n("failedAt")),
+                                AMBER,
+                            ));
+                        }
                         rows.push((
                             format!(
-                                "  调用 {}   合计 {}   峰值 {peak} / {limit}",
+                                "  调用 {}   帧均 {}   单帧最高 {}",
                                 n("calls"),
-                                n("ops")
+                                n("ops"),
+                                n("maxFrame")
                             ),
+                            INK,
+                        ));
+                        rows.push((
+                            format!("  单次峰值 {peak} / {limit}"),
                             if peak > limit * 8 / 10 { AMBER } else { INK },
                         ));
+                        if n("ai.total") > 0 || n("ai.active") > 0 {
+                            rows.push((
+                                format!(
+                                    "  AI {} 单位   本帧 {}   最长等待 {} 帧",
+                                    n("ai.active"),
+                                    n("ai.steps"),
+                                    n("ai.peakLag")
+                                ),
+                                INK,
+                            ));
+                        }
                     }
                 }
             }
             _ => {
                 rows.push(("本局最近 64 条事件    新 → 旧".into(), MINT));
                 if let Some(values) = modules.gameplay_view() {
+                    rows.extend(
+                        values
+                            .faults()
+                            .map(|(slot, s)| (format!("#{slot}  {s}"), AMBER)),
+                    );
                     rows.extend(values.trace().rev().map(|s| (s.to_owned(), INK)));
                 }
             }

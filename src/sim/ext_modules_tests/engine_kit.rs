@@ -47,6 +47,15 @@ function on_start()
     local rows,_,rc=Entity.scan({limit=2,where={{"Health",">",0}}},{"Health","Cell"})
     assert(rc==0 and #rows==2 and rows[1].ref==actor and rows[1].Health==hp.Health)
     assert(Entity.remove(actor,"Scout") and not Entity.has(actor,"Scout"))
+    assert(not Entity.setColumn(refs,"Battery","charge",{2,3}))
+    assert(Entity.get(actor,"Battery").charge==6)
+    assert(Entity.add(refs[2],"Battery"))
+    assert(not Entity.setColumn(refs,"Battery","charge",{7,13}))
+    assert(not Entity.setColumn({actor,actor},"Battery","charge",{1,2}))
+    assert(Entity.get(actor,"Battery").charge==6)
+    assert(Entity.setColumn(refs,"Battery","charge",{6,10}))
+    assert(Entity.get(refs[2],"Battery").charge==10)
+    assert(Entity.remove(refs[2],"Battery"))
     assert(Tags.add(actor,"Heavy","ice",2))
     assert(Tags.add(actor,"Heavy","ice",5) and Tags.count(actor,"Heavy")==2)
     assert(Tags.add(actor,"Silence","ice",3))
@@ -483,4 +492,150 @@ end"#,
     let view = scene.sim().ext_modules().gameplay_view().unwrap();
     assert_eq!(view.get(-1, "arena:ai.active"), Some(145));
     assert!(view.get(-1, "arena:ai.total").unwrap() >= 145);
+}
+
+#[test]
+fn gameplay_kit_nested_mandatory_error_escapes_optional_guard() {
+    let Some(mut scene) = gameplay_sdk_scenario(&[
+        (
+            "Plugins/Required/plugin.toml",
+            "[plugin]\nid=\"required\"\ncritical=true\nversion=\"1.0.0\"\napi=\"1.0\"\n[runtime]\nsimulation=\"logic.lua\"",
+        ),
+        (
+            "Plugins/Required/logic.lua",
+            "Plugin.provide('test',function() error('mandatory export broke') end)",
+        ),
+        (
+            "Plugins/Optional/plugin.toml",
+            "[plugin]\nid=\"optional\"\nversion=\"1.0.0\"\napi=\"1.0\"\n[dependencies]\nrequired=\"1.0\"\n[runtime]\nsimulation=\"logic.lua\"",
+        ),
+        (
+            "Plugins/Optional/logic.lua",
+            "local r=Plugin.require('required')\nfunction on_frame(n) r.test(n) end",
+        ),
+    ]) else {
+        return;
+    };
+    for _ in 0..3 {
+        scene.tick();
+    }
+    let status = scene.sim().ext_modules().status();
+    assert!(
+        status[0]
+            .1
+            .as_ref()
+            .is_some_and(|s| s.contains("required mandatory gameplay failed")),
+        "{status:?}"
+    );
+}
+
+#[test]
+fn gameplay_kit_read_only_decision_fault_disposes_only_its_owner() {
+    use super::super::decide_tests::{health, hit};
+    let Some(mut scene) = gameplay_sdk_scenario(&[
+        (
+            "Plugins/Fault/plugin.toml",
+            "[plugin]\nid=\"fault\"\nversion=\"1.0.0\"\napi=\"1.0\"\n[runtime]\nsimulation=\"logic.lua\"",
+        ),
+        (
+            "Plugins/Fault/logic.lua",
+            r#"
+Commands.register("stale",{},function(e) return true end)
+function on_start()
+    local unit=assert(vera.find{where={{"Health",">",100}}}[1])
+    View.set("victim",unit)
+    View.set("before",1,unit)
+    Events.on("BeforeDamage",function()
+        vera.action("AddAmmo",unit,{value=1})
+        return 0
+    end,{target=unit})
+end"#,
+        ),
+        (
+            "Plugins/Other/plugin.toml",
+            "[plugin]\nid=\"other\"\nversion=\"1.0.0\"\napi=\"1.0\"\n[runtime]\nsimulation=\"logic.lua\"",
+        ),
+        (
+            "Plugins/Other/logic.lua",
+            "function on_frame(n) View.set('alive',n) end",
+        ),
+    ]) else {
+        return;
+    };
+    scene.tick();
+    let victim = field(&scene, "fault:victim").unwrap();
+    let before = health(&scene, victim as u64);
+    hit(&mut scene, victim as u64, 10);
+    assert_eq!(health(&scene, victim as u64), before - 10);
+    for _ in 0..6 {
+        scene.tick();
+    }
+    assert_healthy(&scene);
+    let view = scene.sim().ext_modules().gameplay_view().unwrap();
+    assert_eq!(view.get(-1, "fault:disabled"), Some(1));
+    assert_eq!(view.get(0, "fault:victim"), None);
+    assert_eq!(view.get(victim, "fault:before"), None);
+    assert_eq!(view.get(-1, "fault:cmd.stale"), None);
+    assert!(view.faults().any(|(_, v)| v.contains("read-only decision")));
+    assert!(view.get(0, "other:alive").unwrap() > 4);
+}
+
+#[test]
+fn gameplay_kit_frame_budget_spans_timers_and_leaves_capacity_for_peers() {
+    let Some(mut scene) = gameplay_sdk_scenario(&[
+        (
+            "Plugins/A/plugin.toml",
+            "[plugin]\nid=\"a\"\nversion=\"1.0.0\"\napi=\"1.0\"\nbudget=500000\n[runtime]\nsimulation=\"logic.lua\"",
+        ),
+        (
+            "Plugins/A/logic.lua",
+            "function on_frame(n) if n==1 then while true do end end end",
+        ),
+        (
+            "Plugins/B/plugin.toml",
+            "[plugin]\nid=\"b\"\nversion=\"1.0.0\"\napi=\"1.0\"\nbudget=9000\n[runtime]\nsimulation=\"logic.lua\"",
+        ),
+        (
+            "Plugins/B/logic.lua",
+            r#"
+function on_start()
+    for i=1,48 do
+        Timer.after(3,function()
+            local sum=0
+            for n=1,230 do sum=sum+n end
+            assert(sum==26565)
+        end)
+    end
+end"#,
+        ),
+        (
+            "Plugins/C/plugin.toml",
+            "[plugin]\nid=\"c\"\nversion=\"1.0.0\"\napi=\"1.0\"\n[runtime]\nsimulation=\"logic.lua\"",
+        ),
+        (
+            "Plugins/C/logic.lua",
+            r#"
+function on_start()
+    Timer.after(3,function() View.set("timer",1) end)
+end
+function on_frame(n)
+    local sum=0
+    for k=1,12500 do sum=sum+k end
+    assert(sum==78131250)
+    View.set("alive",n)
+end"#,
+        ),
+    ]) else {
+        return;
+    };
+    for _ in 0..9 {
+        scene.tick();
+    }
+    assert_healthy(&scene);
+    let view = scene.sim().ext_modules().gameplay_view().unwrap();
+    assert_eq!(view.get(-1, "a:disabled"), Some(2));
+    assert_eq!(view.get(-1, "b:disabled"), Some(2));
+    assert_eq!(view.get(-1, "c:disabled"), None);
+    assert!(view.get(0, "c:alive").unwrap() > 6);
+    assert_eq!(view.get(0, "c:timer"), Some(1));
 }

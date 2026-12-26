@@ -276,6 +276,7 @@ fn ability(p: &Plugin, v: &Value, commands: &mut BTreeSet<String>) -> Check {
 }
 pub(super) fn validate(p: &Plugin) -> Check {
     let mut commands = BTreeSet::new();
+    let mut cooldowns = BTreeSet::new();
     for group in ["effects", "abilities"] {
         let Some(data) = p.data.get(group) else {
             continue;
@@ -293,6 +294,9 @@ pub(super) fn validate(p: &Plugin) -> Check {
             let check = if group == "effects" {
                 effect(p, v)
             } else {
+                if !cooldowns.insert(v.get("command").and_then(Value::as_str).unwrap_or(name)) {
+                    return Err(format!("abilities.{name}: duplicate cooldown binding"));
+                }
                 ability(p, v, &mut commands)
             };
             check.map_err(|e| format!("{group}.{name}: {e}"))?;

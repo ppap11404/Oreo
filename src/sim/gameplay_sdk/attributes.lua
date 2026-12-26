@@ -35,6 +35,8 @@ local function attributes(p,env,data)
         row.handle=handle
         handles[handle]=row
     end
+    p.has_bindings=function() return next(pending)~=nil end
+    p.has_attributes=function() return #objects>0 end
     p.flush_bindings=function()
         local work=pending
         pending={}
@@ -129,7 +131,8 @@ local function attributes(p,env,data)
         return true
     end
     function A.remove(ref,name,source)
-        local row=instance(ref,name)
+        local row=rows[ref] and rows[ref][name]
+        if not row then return false end
         if not remove(row,source) then return false end
         refresh(row,"remove")
         return true
@@ -158,6 +161,7 @@ local function attributes(p,env,data)
             flat=row.flat,percent=row.percent,final=row.final,sources=copy(row.mods)}
     end
     function A.clear(ref)
+        assert(not in_decision,"clear attributes outside a decision")
         local set=rows[ref]
         if not set then return end
         for name,row in sorted_pairs(set) do
@@ -190,8 +194,8 @@ end
 extensions[#extensions+1]={install=attributes,tick=function(tick)
     for _,p in ipairs(plugins) do
         if not p.disabled then
-            p.flush_bindings()
-            if tick%15==0 then p.sweep() end
+            if p.has_bindings() then call(p,p.flush_bindings) end
+            if tick%15==0 and p.has_attributes() then call(p,p.sweep) end
         end
     end
 end}

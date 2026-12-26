@@ -66,7 +66,9 @@ pub struct GameplayView {
     values: BTreeMap<i64, BTreeMap<String, i64>>,
     count: usize,
     trace: VecDeque<String>,
-    faults: BTreeMap<i64, String>,
+    // Append-only in order of failure. There is at most one entry per
+    // retired plugin. Neither count nor text is available to Lua.
+    faults: Vec<(i64, String)>,
 }
 impl GameplayView {
     pub fn get(&self, scope: i64, key: &str) -> Option<i64> {
@@ -81,17 +83,43 @@ impl GameplayView {
     }
     /// Local-only explanations, never consumed by the simulation or its hash.
     pub fn faults(&self) -> impl Iterator<Item = (i64, &str)> {
-        self.faults.iter().map(|(&slot, s)| (slot, s.as_str()))
+        self.faults.iter().map(|(slot, s)| (*slot, s.as_str()))
+    }
+    pub fn fault_count(&self) -> usize {
+        self.faults.len()
     }
     pub fn trace(&self) -> impl DoubleEndedIterator<Item = &str> {
         self.trace.iter().map(String::as_str)
     }
     fn put(&mut self, scope: i64, k: &str, value: Option<i64>) -> i32 {
         if let Some(n) = value {
+            // Retiring a namespace drops its published state, including
+            // command routes, without walking every world object in Lua.
+            // Keep the budget and diagnostic counters for the developer HUD.
+            if scope == -1
+                && let Some(id) = k.strip_suffix(":disabled")
+            {
+                let prefix = format!("{id}:");
+                self.values.retain(|&scope, fields| {
+                    let before = fields.len();
+                    fields.retain(|name, _| {
+                        let Some(suffix) = name.strip_prefix(&prefix) else {
+                            return true;
+                        };
+                        scope == -1
+                            && !suffix.starts_with("cmd.")
+                            && !suffix.starts_with("duration.")
+                    });
+                    self.count -= before - fields.len();
+                    !fields.is_empty()
+                });
+            }
             if let Some(old) = self.values.get_mut(&scope).and_then(|map| map.get_mut(k)) {
                 *old = n;
             } else {
-                if self.count >= 32768 {
+                // Keep diagnostic slots even if a gameplay script floods
+                // its own published values just before suspension.
+                if self.count >= if scope < 0 { 32768 } else { 31744 } {
                     return 3;
                 }
                 self.values
@@ -238,14 +266,17 @@ impl Bridge<'_> {
         if op == 22 {
             // The native callback guard is the only writer. Do not let
             // platform-dependent error messages change any observable reply.
-            if (1..=33).contains(&a[0]) && (0..=384).contains(&a[1]) {
+            if (1..=33).contains(&a[0])
+                && (0..=384).contains(&a[1])
+                && !self.view.faults.iter().any(|(slot, _)| *slot == a[0])
+            {
                 let text = String::from_utf8_lossy(&memory[256..256 + a[1] as usize]);
-                self.view.faults.insert(
+                self.view.faults.push((
                     a[0],
                     text.chars()
                         .map(|c| if c.is_control() { ' ' } else { c })
                         .collect(),
-                );
+                ));
             }
             return Some(0);
         }

@@ -50,6 +50,11 @@ static void count_ops(lua_State *L, lua_Debug *ar) {
 static int invoke(lua_State *L, int op, const int64_t *a) {
     VM *v = owner(L);
     if (!v->host) return luaL_error(L, "inactive Lua context");
+    /* Mirror the host's read-only decision contract. A script error in a
+     * protected decision must not take the other plugins down with it.
+     * The Rust host independently checks all entry points as before. */
+    if (v->entry==5 && v->floor && ((op>=7 && op<=9) || (op>=12 && op<=17)))
+        return luaL_error(L,"simulation write inside read-only decision");
     int64_t rc = v->call(v->host, op, a, v->scratch, &v->left);
     if (rc == INT64_MIN) { v->fatal=1; return luaL_error(L, "simulation call failed"); }
     if (v->floor && v->left<=v->floor) return luaL_error(L,"plugin host operation limit");
@@ -215,6 +220,7 @@ static void initialize(lua_State *L,VM *v) {
     const char signature[]="-- Oreo.Gameplay/1.0\n";
     if (v->length>=sizeof(signature)-1 && !memcmp(v->source,signature,sizeof(signature)-1)) {
         lua_pushcfunction(L,plugin_guard); lua_setglobal(L,"_sdk_guard");
+        lua_pushcfunction(L,plugin_fail); lua_setglobal(L,"_sdk_fail");
         lua_pushcfunction(L,plugin_records); lua_setglobal(L,"_sdk_records");
         lua_pushcfunction(L,plugin_chunk); lua_setglobal(L,"_sdk_chunk");
         lua_pushcfunction(L,plugin_remaining); lua_setglobal(L,"_sdk_remaining");

@@ -71,3 +71,21 @@ fn gameplay_component_native_schedule_bounded_sorted_and_reschedulable() {
     assert_eq!(db.request([13, 1, 0, 0, 0], &[]), Ok(vec![0, -1]));
     assert_eq!(db.request([12, 2, 14, 0, 1], &[]), Ok(vec![7, 7]));
 }
+
+#[test]
+fn gameplay_component_batch_commit_has_no_partial_writes() {
+    let mut db = Components::default();
+    for id in [11, 22] {
+        db.request([1, 1, id, 8, 0], &[90, 3]).unwrap();
+    }
+    let apply = [14, 1, 0, 8, 2];
+    assert_eq!(db.request(apply, &[11, 10, 33, 20]), Ok(vec![0]));
+    assert_eq!(db.request(apply, &[11, 10, 11, 30]), Err(BAD_REQUEST));
+    assert_eq!(db.request([2, 1, 11, 8, 0], &[]), Ok(vec![90, 3]));
+    assert_eq!(db.request(apply, &[22, 12, 11, -9]), Ok(vec![1]));
+    assert_eq!(
+        db.request([8, 1, 0, 8, 2], &[11, 22]),
+        Ok(vec![1, -9, 1, 12])
+    );
+    assert_eq!(db.request([7, 1, 0, 0, 0], &[]), Ok(vec![2, 2, 4]));
+}

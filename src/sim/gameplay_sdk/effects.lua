@@ -22,7 +22,7 @@ local function effect_sdk(p,env,data)
         local rows=byName[name]
         for i,r in ipairs(rows) do if r==record then table.remove(rows,i) break end end
         if #rows==0 then byName[name]=nil end
-        if not next(byName) then slots[ref]=nil end
+        if not next(byName) then slots[ref]=nil p.track_effects(ref,false) end
         local d=definitions[name]
         if d.kind=="modifier" then env.Attributes.remove(ref,d.attribute,record.token) end
         for _,tag in ipairs(d.tags or {}) do env.Tags.remove(ref,tag,record.token) end
@@ -55,12 +55,12 @@ local function effect_sdk(p,env,data)
         local ref=record.ref
         if not env.Entity.alive(ref) then forget(record,"dead") return end
         local d=definitions[record.name]
-        if d.period and frame==record.nextTick then
+        if d.period and frame>=record.nextTick and frame<=record.due then
             for _,child in ipairs(d.effects) do
                 if not env.Entity.alive(ref) then break end
                 apply(child,record.source,ref,record.factor)
             end
-            record.nextTick=record.nextTick+d.period
+            record.nextTick=record.nextTick+((frame-record.nextTick)//d.period+1)*d.period
         end
         if frame>=record.due then forget(record,"expire") return end
         local nextFrame=record.due
@@ -77,6 +77,7 @@ local function effect_sdk(p,env,data)
         serial=serial+1
         local r={id=serial,token="sdk.fx."..serial,name=name,ref=target,source=source,
             due=frame+d.duration,nextTick=frame+(d.period or d.duration),factor=factor}
+        if not slots[target] then p.track_effects(target,true) end
         local byName=slots[target] or {}
         local rows=byName[name] or {}
         rows[#rows+1]=r
@@ -144,6 +145,4 @@ local function effect_sdk(p,env,data)
         end
     end
 end
-extensions[#extensions+1]={install=effect_sdk,start=function()
-    for _,p in ipairs(plugins) do p.resolve_effects() end
-end}
+extensions[#extensions+1]={install=effect_sdk}

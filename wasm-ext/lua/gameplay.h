@@ -37,6 +37,15 @@ static int plugin_records(lua_State *L) {
 }
 
 
+/* A mandatory rule may fail inside an optional consumer. The failure must
+ * propagate through every enclosing guard, including cross-plugin events. */
+static int plugin_fail(lua_State *L) {
+    const char *id=luaL_checkstring(L,1);
+    lua_Integer reason=luaL_checkinteger(L,2);
+    owner(L)->fatal=1;
+    return luaL_error(L,"%s mandatory gameplay failed (%I)",id,reason);
+}
+
 /* Protect only a gameplay callback. The caller cannot opt into catching
  * VM faults or host traps. Never longjmp through a Rust frame. Errors in a
  * nested call must propagate if its caller's allowance was also exhausted. */
@@ -47,7 +56,7 @@ static int plugin_guard(lua_State *L) {
     luaL_checktype(L,3,LUA_TFUNCTION);
     uint64_t parent=v->floor;
     /* Keep enough fuel for the dispatcher to isolate a failed plugin. */
-    uint64_t reserve=parent>8192 ? parent : 8192;
+    uint64_t reserve=parent ? parent+1024 : 8192;
     if (allowance<=0 || v->left<=reserve+100) {
         lua_pushinteger(L,2);
         lua_pushnil(L);

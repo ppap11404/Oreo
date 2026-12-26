@@ -217,6 +217,9 @@ local function behavior(p,env,data)
         local cap=remaining()-(config.operations or 125000)
         if floor>cap then cap=floor end
         while info.steps<steps and remaining()>cap and not ending and not p.disabled do
+            -- Leave the next actor queued when this plugin is near its
+            -- limit. This preserves due-time order on congested frames.
+            if p.meterFrame==tick and p.spent>=p.budget*3//4 then break end
             local due=p.records(12,tick,0,1)
             if #due==0 then break end
             info.steps,info.total=info.steps+1,info.total+1

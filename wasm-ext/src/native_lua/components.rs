@@ -53,6 +53,7 @@ impl Components {
     // 1 replace row, 2 read, 3 remove, 4 membership, 5 intersection,
     // 6 clear entity, 7 counts, 8 project one field in a batch, 9 clear slot.
     // 10 schedule or replace, 11 cancel, 12 pop due, 13 peek earliest.
+    // 14 write one field on existing rows, validating the entire batch first.
     // The caller precharges bounded work including empty query pages.
     fn request(
         &mut self,
@@ -208,6 +209,28 @@ impl Components {
                 ns.actors.len() as i64,
                 ns.due.first().map_or(-1, |x| x.0),
             ]),
+            14 if kind(ty)
+                && (1..=MAX_FIELDS as i64).contains(&arg)
+                && !input.is_empty()
+                && input.len() <= MAX_PAGE as usize
+                && input.len() % 2 == 0 =>
+            {
+                let field = arg as usize - 1;
+                let mut unique = BTreeSet::new();
+                for pair in input.chunks_exact(2) {
+                    if !reference(pair[0]) || !unique.insert(pair[0]) {
+                        return Err(BAD_REQUEST);
+                    }
+                    if get(pair[0]).is_none_or(|row| field >= row.len()) {
+                        return Ok(vec![0]);
+                    }
+                }
+                for pair in input.chunks_exact(2) {
+                    let row = ns.entities.get_mut(&pair[0]).unwrap().get_mut(&ty).unwrap();
+                    row[field] = pair[1];
+                }
+                Ok(vec![1])
+            }
             _ => Err(BAD_REQUEST),
         }
     }

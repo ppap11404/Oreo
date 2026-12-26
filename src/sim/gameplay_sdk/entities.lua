@@ -112,6 +112,15 @@ local function entity_sdk(p,env,data)
         changed(ref,name,"remove")
         return true
     end
+    local function live_rows(refs)
+        if #refs==0 then return {} end
+        local rows,rc=vera.get_many(refs,{"Health"})
+        local alive={}
+        for i,ref in ipairs(refs) do
+            if rc==0 then alive[i]=rows[i][1]>0 else alive[i]=live_unit(ref) end
+        end
+        return alive
+    end
     -- Sorted, cursor-based intersection of custom columns and #tags.
     function E.query(names,after,limit)
         local ids={}
@@ -124,19 +133,44 @@ local function entity_sdk(p,env,data)
         end
         local page=request(5,after,0,limit or 64,ids)
         local result={}
-        for i=2,#page do
-            if live_unit(page[i]) then result[#result+1]=page[i] end
+        local cursor=table.remove(page,1)
+        local alive=live_rows(page)
+        for i,id in ipairs(page) do
+            if alive[i] then result[#result+1]=id end
         end
-        return result,page[1]
+        return result,cursor
     end
     function E.column(refs,name,field)
         local d=of(name)
         local words=request(8,0,d.id,assert(d.offset[field],"unknown field"),refs)
         local result={}
-        for i,ref in ipairs(refs) do
-            result[i]=words[i*2-1]==1 and live_unit(ref) and words[i*2] or false
+        local alive=live_rows(refs)
+        for i=1,#refs do
+            result[i]=words[i*2-1]==1 and alive[i] and words[i*2] or false
         end
         return result
+    end
+    function E.setColumn(refs,name,field,values)
+        local d=of(name)
+        local spec=assert(d.fields[field],"unknown field")
+        assert(#refs>0 and #refs<=128 and #refs==#values,"expected 1..128 matching rows")
+        local words,seen={},{}
+        for i,ref in ipairs(refs) do
+            object(ref)
+            if seen[ref] then return false,"duplicate" end
+            if not integer(values[i],spec.min,spec.max) then return false,"bounds" end
+            seen[ref]=true
+            words[2*i-1],words[2*i]=ref,values[i]|0
+        end
+        local alive=live_rows(refs)
+        for i=1,#refs do if not alive[i] then return false,"dead" end end
+        if request(14,0,d.id,d.offset[field],words)[1]==0 then return false,"missing" end
+        if p.listeners.OnComponentChanged then
+            batch(p,function()
+                for i=1,#words,2 do changed(words[i],name,"set") end
+            end)
+        end
+        return true
     end
     function E.stats()
         local v=request(7)
@@ -211,6 +245,11 @@ local function entity_sdk(p,env,data)
     local prefabs=data.archetypes or {}
     local applied={}
     local marker,abilityMarker
+    local fxMarker
+    p.track_effects=function(ref,active)
+        fxMarker=fxMarker or next_id()
+        if active then request(1,ref,fxMarker,0,{1}) else request(3,ref,fxMarker) end
+    end
     p.track_abilities=function(ref)
         abilityMarker=abilityMarker or next_id()
         request(1,ref,abilityMarker,0,{1})
@@ -218,7 +257,7 @@ local function entity_sdk(p,env,data)
     p.untrack_abilities=function(ref)
         if abilityMarker then request(3,ref,abilityMarker) end
     end
-    function E.apply(ref,name)
+    local function compose(ref,name)
         local a=assert(prefabs[name],"unknown archetype")
         if not E.alive(ref) then return false,"dead" end
         if a.type and vera.get(ref,"Type")~=vera.type_ref(a.type) then return false,"type" end
@@ -235,6 +274,7 @@ local function entity_sdk(p,env,data)
         notify(p,"OnArchetype",{name=name,subject=ref,frame=frame})
         return true
     end
+    function E.apply(ref,name) return batch(p,compose,ref,name) end
     function E.archetype(ref) if E.alive(ref) then return applied[ref] end end
     function E.spawn(name,owner,cell,mission)
         local a=assert(prefabs[name],"unknown archetype")
@@ -281,10 +321,16 @@ local function entity_sdk(p,env,data)
 end
 extensions[#extensions+1]={
     install=entity_sdk,
-    start=function() for _,p in ipairs(plugins) do p.start_prefabs() end end,
+    start=function()
+        for _,p in ipairs(plugins) do
+            -- An automatic archetype can cast as soon as it is attached.
+            call(p,p.resolve_effects)
+            call(p,p.start_prefabs)
+        end
+    end,
     tick=function(tick)
         for _,p in ipairs(plugins) do
-            if not p.disabled and tick%4==p.index%4 then p.collect_objects() end
+            if not p.disabled and tick%4==p.index%4 then call(p,p.collect_objects) end
         end
     end
 }

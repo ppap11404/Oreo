@@ -111,6 +111,9 @@ fn gameplay_sdk_excludes_only_offline_studio_and_test_helpers() {
         "src/bin/gameplay_studio/offline.ini",
         "src/app/ui_modules/gameplay/tests.rs",
         "src/sim/gameplay_sdk/tests.rs",
+        "src/sim/ext_modules_tests/engine_kit.rs",
+        "wasm-ext/src/native_lua/components_tests.rs",
+        "src/bin/gameplay_studio/trial.lua",
     ] {
         assert!(!is_game_source(Path::new(name)), "{name}");
     }
@@ -119,6 +122,9 @@ fn gameplay_sdk_excludes_only_offline_studio_and_test_helpers() {
         "src/sim/gameplay_sdk/runtime.lua",
         "src/sim/gameplay_sdk/behavior.lua",
         "src/sim/gameplay_sdk/graphs.rs",
+        "src/sim/gameplay_sdk/abilities.lua",
+        "wasm-ext/src/native_lua/components.rs",
+        "wasm-ext/lua/gameplay.h",
         "src/app/ui_modules/gameplay.rs",
         "src/bin/gameplay_studio_helper.rs",
     ] {

@@ -3226,7 +3226,9 @@ impl Simulation {
         let rules_ini = self.ext_modules.rules_ini.take();
         let source = slot.source;
         #[cfg(not(target_arch = "wasm32"))]
-        let gameplay = slot.module.gameplay_view().is_some();
+        let fault_count = slot.module.gameplay_view().map(|v| v.fault_count());
+        #[cfg(not(target_arch = "wasm32"))]
+        let gameplay = fault_count.is_some();
         #[cfg(target_arch = "wasm32")]
         let gameplay = false;
         let mut host = Host {
@@ -3241,6 +3243,17 @@ impl Simulation {
             rules_ini: rules_ini.as_ref(),
         };
         let result = f(&mut slot.module, &mut host);
+        // A plugin fault can be isolated without stopping its module. Log
+        // local Lua diagnostics before a failed mandatory module is dropped.
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(previous) = fault_count
+            && let Some(view) = slot.module.gameplay_view()
+            && previous != view.fault_count()
+        {
+            for (index, message) in view.faults().skip(previous) {
+                log::error!(target: "gameplay", "Gameplay plugin {index} failed: {message}");
+            }
+        }
         // Nested calls put their slots back before returning, and no call
         // removes a slot for good, so `index` is where this one was.
         let at = index.min(self.ext_modules.slots.len());

@@ -8,11 +8,7 @@ local function place(i,t)
     heap[i]=t
     t.i=i
 end
-local function fix(i,t)
-    while i>1 and sooner(t,heap[i//2]) do
-        place(i,heap[i//2])
-        i=i//2
-    end
+local function sink(i,t)
     while i*2<=#heap do
         local child=i*2
         if child<#heap and sooner(heap[child+1],heap[child]) then child=child+1 end
@@ -21,6 +17,13 @@ local function fix(i,t)
         i=child
     end
     place(i,t)
+end
+local function fix(i,t)
+    while i>1 and sooner(t,heap[i//2]) do
+        place(i,heap[i//2])
+        i=i//2
+    end
+    sink(i,t)
 end
 local function detach(t)
     local i=t.i
@@ -48,7 +51,17 @@ extensions[#extensions+1]={
     install=function(p,env)
         p.timers={}
         p.drop_timers=function()
-            for _,id in ipairs(ordered(p.timers)) do cancel(p,id) end
+            if not next(p.timers) then return end
+            -- Linear, in-place heap rebuild. A burst of thousands of timers
+            -- should not require a sort and a separate reheap for each one.
+            local n=0
+            for i=1,#heap do
+                local item=heap[i]
+                if item.p~=p then n=n+1 place(n,item) end
+            end
+            for i=#heap,n+1,-1 do heap[i]=nil end
+            for i=n//2,1,-1 do sink(i,heap[i]) end
+            p.timers={}
         end
         env.Timer={
             after=function(delay,fn) return schedule(p,delay,nil,fn) end,
@@ -65,6 +78,7 @@ extensions[#extensions+1]={
             local t=heap[1]
             detach(t)
             local again=call(t.p,t.fn,t.id,tick)
+            if t.p.disabled then t.p.drop_timers() end
             if not t.p.disabled and t.interval and again~=false and t.p.timers[t.id] then
                 t.due=tick+t.interval
                 fix(#heap+1,t)

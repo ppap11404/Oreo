@@ -62,13 +62,13 @@ end
 -- The C guard preempts even a loop that never returns to Lua. Bootstrap
 -- and host failures still fail the match. At runtime, retire the offending
 -- plugin and its declared consumers. A custom victory rule is mandatory.
-local guard,records,retire = _sdk_guard,_sdk_records
-_sdk_guard,_sdk_records=nil,nil
+local guard,records,fail,retire = _sdk_guard,_sdk_records,_sdk_fail
+_sdk_guard,_sdk_records,_sdk_fail=nil,nil,nil
 local running,nested=false,{}
 local function disable(p,reason)
     if p.disabled then return end
     p.disabled,p.batch=reason,nil
-    if p.data.mode or p.critical then error(p.id.." mandatory gameplay failed ("..reason..")") end
+    if p.data.mode or p.critical then fail(p.id,reason) end
     retire(p,reason)
     for _,consumer in ipairs(plugins) do
         if consumer.requires[p.id] then disable(consumer,3) end
@@ -88,7 +88,16 @@ local function call(p,fn,...)
     local code,result
     if running then
         local budget=p.budget
-        if not started then budget=budget*8 end
+        if not started then
+            budget=budget*8
+        else
+            -- Per-frame, not per invocation: a burst of small timers or
+            -- notifications must not bypass the declared operation limit.
+            if p.meterFrame~=frame then p.meterFrame,p.spent=frame,0 end
+            budget=budget-p.spent
+        end
+        -- Leave other plugins a share even if one declares the VM maximum.
+        if #plugins>1 and budget>before*2//3 then budget=before*2//3 end
         code,result=guard(p.index,budget,fn,...)
     else
         result=fn(...)
@@ -101,6 +110,7 @@ local function call(p,fn,...)
     local exclusive=used-nested[prior+1]
     if parent then nested[prior]=nested[prior]+used end
     p.used=p.used+exclusive
+    if running and started then p.spent=p.spent+exclusive end
     if used>p.peak then p.peak=used end
     if code and code~=0 then disable(p,code) end
     if running and parent and parent.disabled then error("dependent plugin suspended") end
