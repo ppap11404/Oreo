@@ -253,11 +253,12 @@ pub(super) fn build_world_instances(
     let terrain_buffer =
         std::mem::take(&mut match_state.match_presentation.cached_terrain_instances);
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    let mark_water = renderer
-        .reshade
-        .as_ref()
-        .is_some_and(|effects| effects.water().is_some() || effects.snow_visible() || effects.custom_uses_water()
-            || (visual.is_some() && !effects.custom_uses_elevation()));
+    let mark_water = renderer.reshade.as_ref().is_some_and(|effects| {
+        effects.water().is_some()
+            || effects.snow_visible()
+            || effects.custom_uses_water()
+            || (visual.is_some() && !effects.custom_uses_elevation())
+    });
     #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     let mark_water = false;
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]

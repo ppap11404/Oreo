@@ -85,7 +85,8 @@ fn run() -> anyhow::Result<Option<serde_json::Value>> {
                     )),
                     "--serve" => project::forge::Entry::Stdio,
                     _ => project::forge::Entry::listener(
-                        &args.next()
+                        &args
+                            .next()
                             .context("missing port, 0 for auto")?
                             .to_string_lossy(),
                     )?,

@@ -492,7 +492,10 @@ pub(super) fn dispatch_draw_passes(
             "uiScale":[ui,ui], "tactical":tactical,
             "worldCamera":camera.camera_pos, "zoom":camera.zoom
         });
-        probe.hud = match_state.ui_modules.as_ref().map_or(serde_json::Value::Null, |ui| ui.visual_hud());
+        probe.hud = match_state
+            .ui_modules
+            .as_ref()
+            .map_or(serde_json::Value::Null, |ui| ui.visual_hud());
     }
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     let water = renderer.reshade.as_mut().and_then(|effects| {
@@ -1023,10 +1026,23 @@ pub(super) fn dispatch_draw_passes(
     {
         let device = renderer.gpu.device();
         probe.scene(device, encoder, "base", view.texture());
-        probe.words(device, encoder, "depth", "Depth32Float native Z", world_depth.texture());
+        probe.words(
+            device,
+            encoder,
+            "depth",
+            "Depth32Float native Z",
+            world_depth.texture(),
+        );
         super::visual_owners::capture(
-            probe, renderer, &match_state.sim_runtime, &match_state.match_presentation,
-            &pose_cache, encoder, &world_depth, tactical, data.object_layers,
+            probe,
+            renderer,
+            &match_state.sim_runtime,
+            &match_state.match_presentation,
+            &pose_cache,
+            encoder,
+            &world_depth,
+            tactical,
+            data.object_layers,
         );
     }
 
@@ -1171,7 +1187,8 @@ pub(super) fn dispatch_draw_passes(
             );
             if let Some(probe) = visual.as_deref_mut()
                 && probe.valid(view.texture())
-                && viewport[2] > 0 && viewport[3] > 0
+                && viewport[2] > 0
+                && viewport[3] > 0
             {
                 use crate::render::visual_probe::{building_receivers, project_normals};
                 let device = renderer.gpu.device();
@@ -1185,26 +1202,58 @@ pub(super) fn dispatch_draw_passes(
                 if effects.needs_model_surfaces(emitting) {
                     probe.sample(device, encoder, "surface", effects.visual_normals());
                 } else {
-                    let tex = project_normals(device, encoder, batch, &world_depth, viewport, &surfaces);
-                    probe.words(device, encoder, "surface", "diagnostic surface replay", &tex);
+                    let tex =
+                        project_normals(device, encoder, batch, &world_depth, viewport, &surfaces);
+                    probe.words(
+                        device,
+                        encoder,
+                        "surface",
+                        "diagnostic surface replay",
+                        &tex,
+                    );
                 }
                 if probe.receivers {
                     let tex = building_receivers(
-                        device, encoder, batch, effects.live(), view.texture().size(), viewport,
+                        device,
+                        encoder,
+                        batch,
+                        effects.live(),
+                        view.texture().size(),
+                        viewport,
                     );
-                    probe.words(device, encoder, "receiver", "lighting atlas projection", &tex);
+                    probe.words(
+                        device,
+                        encoder,
+                        "receiver",
+                        "lighting atlas projection",
+                        &tex,
+                    );
                 }
-                if water.is_some() && let Some(mask) = effects.water_mask_mut().visual_mask() {
+                if water.is_some()
+                    && let Some(mask) = effects.water_mask_mut().visual_mask()
+                {
                     probe.sample(device, encoder, "water", mask);
                 } else if !effects.custom_uses_elevation()
                     && let Some(atlas) = match_state.match_presentation.tile_atlas.as_ref()
                     && let Some(tiles) = pool.get("terrain")
                     && let Some(material) = crate::render::visual_probe::water(
-                        &renderer.gpu, encoder, view.texture().size(), viewport, batch,
-                        atlas, tiles, effects.tuning().water_threshold,
+                        &renderer.gpu,
+                        encoder,
+                        view.texture().size(),
+                        viewport,
+                        batch,
+                        atlas,
+                        tiles,
+                        effects.tuning().water_threshold,
                     )
                 {
-                    probe.words(device, encoder, "water", "diagnostic terrain replay", &material);
+                    probe.words(
+                        device,
+                        encoder,
+                        "water",
+                        "diagnostic terrain replay",
+                        &material,
+                    );
                 }
                 if let Some(fields) = effects.visual_fields(emitting) {
                     for (name, src) in ["emission", "glow", "spill"].into_iter().zip(&fields) {
@@ -1212,7 +1261,12 @@ pub(super) fn dispatch_draw_passes(
                     }
                     if spatial > 0 {
                         let response = crate::render::visual_probe::beam_response(
-                            device, encoder, batch, effects.live(), &fields[3], viewport,
+                            device,
+                            encoder,
+                            batch,
+                            effects.live(),
+                            &fields[3],
+                            viewport,
                         );
                         probe.words(device, encoder, "beam", "GPU 3D beam response", &response);
                     }

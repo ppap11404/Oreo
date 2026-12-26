@@ -20,7 +20,11 @@ impl Emitter {
         for e in inputs {
             let category = if e.page.is_some() {
                 usize::from(e.quad.params[2] != 0.)
-            } else if e.beam.as_ref().is_some_and(|b| b.radius > 0. && b.intensity > 0.) {
+            } else if e
+                .beam
+                .as_ref()
+                .is_some_and(|b| b.radius > 0. && b.intensity > 0.)
+            {
                 2
             } else {
                 3

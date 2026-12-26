@@ -499,7 +499,9 @@ impl QgrEffects {
         let targets = self.bloom.as_ref()?.targets.borrow();
         let fields = targets.as_ref()?;
         Some([
-            fields.raw.clone(), fields.extracted.clone(), fields.spill.clone(),
+            fields.raw.clone(),
+            fields.extracted.clone(),
+            fields.spill.clone(),
             fields.beams.create_view(&Default::default()),
         ])
     }

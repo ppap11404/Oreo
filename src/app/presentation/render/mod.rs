@@ -41,13 +41,13 @@ pub(crate) use draw_passes::draw_software_cursor;
 #[cfg(test)]
 pub(crate) use draw_passes::{draw_bridge_shadows, draw_pooled_cell_bodies};
 pub(crate) mod draw_plan_lowering;
-mod visual_owners;
 mod merge_passes;
 pub(crate) mod minimap_transaction;
 mod object_stages;
 #[cfg(all(test, tests_app_presentation_render))]
 mod object_stages_gpu_tests;
 pub(crate) mod terrain_picture;
+mod visual_owners;
 
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;

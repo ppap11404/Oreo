@@ -2,7 +2,6 @@
 //! read path from the probe, its file system or GPU. Only the staged gameplay
 //! harness publishes measurements; missing frames never count as success.
 mod visual;
-pub(crate) use visual::Visual;
 use anyhow::{Context, Result, ensure};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -10,6 +9,7 @@ use std::{
     io::{Seek, Write},
     path::PathBuf,
 };
+pub(crate) use visual::Visual;
 
 #[derive(Default)]
 pub(super) struct Recorder(Option<Run>);
@@ -57,7 +57,10 @@ impl Recorder {
             Some(v) => v.as_bool().context("visual must be boolean")?,
             None => false,
         };
-        ensure!(!visual || (1..=4).contains(&captures.len()), "expected 1..4 visual frames");
+        ensure!(
+            !visual || (1..=4).contains(&captures.len()),
+            "expected 1..4 visual frames"
+        );
         self.0 = Some(Run {
             visual,
             pending: None,
@@ -79,9 +82,22 @@ impl Recorder {
         self.0.as_mut()?.pending.as_deref_mut()
     }
 
-    pub(super) fn finish_visual(&mut self, tick:u32, device:&wgpu::Device, submission:wgpu::SubmissionIndex)->Result<()>{
-        if let Some(run)=self.0.as_mut() && let Some(probe)=run.pending.take() {
-            probe.finish(&run.dir,tick,device,submission,&mut run.visual_remaining)?;
+    pub(super) fn finish_visual(
+        &mut self,
+        tick: u32,
+        device: &wgpu::Device,
+        submission: wgpu::SubmissionIndex,
+    ) -> Result<()> {
+        if let Some(run) = self.0.as_mut()
+            && let Some(probe) = run.pending.take()
+        {
+            probe.finish(
+                &run.dir,
+                tick,
+                device,
+                submission,
+                &mut run.visual_remaining,
+            )?;
         }
         Ok(())
     }

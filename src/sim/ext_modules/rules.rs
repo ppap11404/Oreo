@@ -214,16 +214,22 @@ impl PreparedExtModules {
         }
         let source = assets.read_mod_file_bounded("rules.lua", lua::MAX_MOD_BYTES)
             .map_err(|error| format!("the mod's rules.lua: {error}"))?;
-        #[cfg(not(target_arch="wasm32"))]
-        if let Some(root)=assets.mod_dir() {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(root) = assets.mod_dir() {
             use crate::sim::gameplay_sdk::compiled;
-            if root.join(compiled::GAME).try_exists().map_err(|e|e.to_string())? {
-                if source.is_some(){ return Err("compiled gameplay cannot load a second rules.lua".into()) }
-                let game=compiled::read_game(root)?;
+            if root
+                .join(compiled::GAME)
+                .try_exists()
+                .map_err(|e| e.to_string())?
+            {
+                if source.is_some() {
+                    return Err("compiled gameplay cannot load a second rules.lua".into());
+                }
+                let game = compiled::read_game(root)?;
                 log::info!(target:"gameplay","Gameplay SDK {} load order: {}", crate::sim::gameplay_sdk::API,
                     game.plugins.iter().map(|(name,version)|format!("{name}@{version}")).collect::<Vec<_>>().join(", "));
                 log::info!(target:"gameplay", "Oreo compiled gameplay loaded");
-                return Ok(Some(game.bytes.into()))
+                return Ok(Some(game.bytes.into()));
             }
         }
         let project = match assets.mod_dir() {

@@ -117,7 +117,16 @@ impl PendingTextureReadback {
         if !texture.usage().contains(wgpu::TextureUsages::COPY_SRC) || texture.sample_count() != 1 {
             return Err(FrameReadbackError::UnsupportedFormat(texture.format()));
         }
-        Self::encode_rect(device, encoder, texture, [0,0], [texture.width(),texture.height()], stride, false, false)
+        Self::encode_rect(
+            device,
+            encoder,
+            texture,
+            [0, 0],
+            [texture.width(), texture.height()],
+            stride,
+            false,
+            false,
+        )
     }
 
     fn encode_rect(

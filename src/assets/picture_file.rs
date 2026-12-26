@@ -13,7 +13,10 @@ pub fn decode_dds(bytes: &[u8], max_pixels: u64) -> anyhow::Result<([u32; 2], Ve
     let picture = super::dds_picture::DdsPicture::new(bytes)?;
     let size = picture.size();
     let pixels = u64::from(size[0]) * u64::from(size[1]);
-    anyhow::ensure!((1..=max_pixels).contains(&pixels), "DDS exceeds pixel budget");
+    anyhow::ensure!(
+        (1..=max_pixels).contains(&pixels),
+        "DDS exceeds pixel budget"
+    );
     Ok((size, picture.rgba()?))
 }
 
