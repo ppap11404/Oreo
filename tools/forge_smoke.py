@@ -84,19 +84,25 @@ class Smoke(unittest.TestCase):
         shutil.copyfile(Path(__file__).with_name("forge.ps1"), launcher)
         shutil.copyfile(STUDIO, home / "OreoStudio.exe")
 
+        timed_out = []
+
         def control(action):
             cmd = ["powershell.exe", "-NoProfile", "-NonInteractive", "-File",
                    str(launcher), action, "-Project", "Range"]
-            with subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                  stderr=subprocess.PIPE, creationflags=FLAGS) as proc:
-                try:
-                    out, err = proc.communicate(timeout=25)
-                except subprocess.TimeoutExpired:
-                    if proc.poll() is None:
-                        proc.kill()
-                    raise
-                self.assertFalse(b'"token"' in out + err)
-                self.assertEqual(proc.returncode, 0, action)
+            proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, creationflags=FLAGS)
+            try:
+                out, err = proc.communicate(timeout=25)
+            except subprocess.TimeoutExpired:
+                # A descendant can keep the reader threads busy even after
+                # PowerShell exits. Stop Studio before closing those streams.
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=5)
+                timed_out.append(proc)
+                raise
+            self.assertFalse(b'"token"' in out + err)
+            self.assertEqual(proc.returncode, 0, action)
             obj = json.loads(out)
             return obj.get("result", obj)
 
@@ -110,6 +116,8 @@ class Smoke(unittest.TestCase):
             self.assertEqual(control("status"), a)
         finally:
             stopped = control("stop")
+            for proc in timed_out:
+                proc.communicate(timeout=5)
         self.assertTrue(stopped.get("stopping", False))
         self.assertEqual(control("status"), {"running": False})
         self.assertFalse((home / "StudioOutput/Sessions/Range.local").exists())
