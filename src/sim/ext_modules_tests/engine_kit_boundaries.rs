@@ -450,3 +450,58 @@ end"#,
     assert_eq!(view.get(-1, "arena:disabled"), Some(2));
     assert_eq!(view.get(-1, "arena:failedAt"), Some(1));
 }
+
+#[test]
+fn gameplay_kit_boundary_bootstrap_tracks_modifiers_before_on_start() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::sim::ext_modules::PreparedExtModules;
+    use crate::sim::gameplay_sdk::Project;
+
+    // Campaigns have houses when the module is installed. Stage an existing
+    // roster here, without depending on one particular campaign's map.
+    let Some(mut scene) = super::super::scenario() else {
+        return;
+    };
+    let root = tempfile::tempdir().unwrap();
+    let peer = root.path().join("Plugins/Peer");
+    std::fs::create_dir_all(&peer).unwrap();
+    std::fs::write(peer.join("plugin.toml"), PEER).unwrap();
+    std::fs::write(
+        peer.join("run.lua"),
+        r#"
+local house=assert(vera.find{scope="houses"}[1])
+local h=assert(vera.modify(house,"BuildTimeMultiplier","multiply",131072,-1))
+local args={id=assert(vera.try_lookup("Property","BuildTimeMultiplier")),arg=1,value=131072,value2=-1}
+function on_load()
+    assert(vera.unmodify(h)==0)
+    local mod=assert(vera.action("Modify",house,args))
+    local count,rows=vera.apply_many({house,house},"Modify",args)
+    assert(count==2 and vera.unmodify(mod)==0)
+    assert(vera.unmodify(rows[1].value)==0)
+    h=rows[2].value
+end
+function on_start()
+    assert(vera.unmodify(h)==0)
+    View.set("cleaned",1)
+end"#,
+    )
+    .unwrap();
+    let bytes = Project::read(root.path())
+        .unwrap()
+        .bundle(None)
+        .unwrap()
+        .unwrap();
+    let ini = IniFile::empty();
+    let modules = PreparedExtModules::load(&ini, Some(&bytes), &ini, 0, 0).unwrap();
+    scene
+        .runtime
+        .simulation
+        .install_scenario_ext_modules(&scene.runtime.resources.rules, modules, ini)
+        .expect("bootstrap can revoke its own modifiers");
+    assert_eq!(scene.sim().ext_modules().modifiers().iter().count(), 1);
+    for _ in 0..3 {
+        scene.tick();
+    }
+    assert_eq!(field(&scene, "peer:cleaned"), Some(1));
+    assert!(scene.sim().ext_modules().modifiers().is_empty());
+}

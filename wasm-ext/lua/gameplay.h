@@ -55,6 +55,28 @@ static uint64_t plugin_floor(uint64_t left,uint64_t allowance,unsigned depth) {
     return left<=reserve || allowance>=left-reserve ? reserve : left-allowance;
 }
 
+/* Exchange the acquisition table on the call stack with the current
+ * owner. Recursive exports restore their caller's table on return. */
+static void plugin_swap_owner(lua_State *L,int index) {
+    VM *v=owner(L);
+    lua_rawgetp(L,LUA_REGISTRYINDEX,v);
+    lua_pushvalue(L,index);
+    lua_rawsetp(L,LUA_REGISTRYINDEX,v);
+    lua_replace(L,index);
+}
+
+/* A campaign may already have houses during top-level code and on_load.
+ * Track handles there as well. Keep the normal initialization budget and
+ * let errors propagate to the outer VM call, aborting the launch. */
+static int plugin_bootstrap(lua_State *L) {
+    luaL_checktype(L,1,LUA_TTABLE);
+    luaL_checktype(L,2,LUA_TFUNCTION);
+    plugin_swap_owner(L,1);
+    lua_call(L,lua_gettop(L)-2,1);
+    plugin_swap_owner(L,1);
+    return 1;
+}
+
 /* Protect only a gameplay callback. The caller cannot opt into catching
  * VM faults or host traps. Never longjmp through a Rust frame. */
 static int plugin_guard(lua_State *L) {
@@ -88,10 +110,7 @@ static int plugin_guard(lua_State *L) {
     /* The registry holds the current plugin's private acquisition table.
      * Save its parent on this call's stack across nested plugin callbacks.
      * Restore even when a hook or a host call aborts the callback. */
-    lua_rawgetp(L,LUA_REGISTRYINDEX,v);
-    lua_pushvalue(L,3);
-    lua_rawsetp(L,LUA_REGISTRYINDEX,v);
-    lua_replace(L,3);
+    plugin_swap_owner(L,3);
     v->slices[depth].slot=slot;
     v->floor=plugin_floor(v->left,quota,depth);
     v->depth=depth+1;
@@ -100,8 +119,7 @@ static int plugin_guard(lua_State *L) {
     if (outer) outer->remaining=spent ? 0 : v->left-v->floor;
     v->depth=depth;
     v->floor=depth ? plugin_floor(v->left,v->slices[depth-1].remaining,depth-1) : 0;
-    lua_pushvalue(L,3);
-    lua_rawsetp(L,LUA_REGISTRYINDEX,v);
+    plugin_swap_owner(L,3);
     if (status!=LUA_OK && (v->fatal || status!=LUA_ERRRUN ||
             (depth && v->left<=v->floor))) return lua_error(L);
     if (status==LUA_OK && !spent) {

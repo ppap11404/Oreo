@@ -69,18 +69,21 @@ static int invoke(lua_State *L, int op, const int64_t *a) {
     /* Modify and the generic Modify action (also used by apply_many)
      * create identical handles. Neither path may escape owner cleanup. */
     int resource=(op==13 && a[0]==ACTION_MODIFY) ? 8 : op;
-    if (v->floor && !rc && (resource==8 || resource==14 || resource==15)) {
-        int64_t handle;
-        lua_rawgetp(L,LUA_REGISTRYINDEX,v);
-        if (op==15) {
-            /* A failed trigger_bind undoes its own allocation. */
-            handle=a[0];
-            lua_pushnil(L);
-        } else {
-            memcpy(&handle,v->scratch,sizeof(handle));
-            lua_pushinteger(L,resource);
+    if (!rc && (resource==8 || resource==14 || resource==15)) {
+        /* The owner is independent of the runtime fuel floor. Standalone
+         * scripts and the trusted dispatcher have no private table. */
+        if (lua_rawgetp(L,LUA_REGISTRYINDEX,v)==LUA_TTABLE) {
+            int64_t handle;
+            if (op==15) {
+                /* A failed trigger_bind undoes its own allocation. */
+                handle=a[0];
+                lua_pushnil(L);
+            } else {
+                memcpy(&handle,v->scratch,sizeof(handle));
+                lua_pushinteger(L,resource);
+            }
+            lua_rawseti(L,-2,handle);
         }
-        lua_rawseti(L,-2,handle);
         lua_pop(L,1);
     }
     if (v->floor && v->left<=v->floor) return luaL_error(L,"plugin host operation limit");
@@ -245,6 +248,7 @@ static void initialize(lua_State *L,VM *v) {
     lua_setfield(L,LUA_REGISTRYINDEX,"oreo_areas");
     const char signature[]="-- Oreo.Gameplay/1.0\n";
     if (v->length>=sizeof(signature)-1 && !memcmp(v->source,signature,sizeof(signature)-1)) {
+        lua_pushcfunction(L,plugin_bootstrap); lua_setglobal(L,"_sdk_bootstrap");
         lua_pushcfunction(L,plugin_guard); lua_setglobal(L,"_sdk_guard");
         lua_pushcfunction(L,plugin_fail); lua_setglobal(L,"_sdk_fail");
         lua_pushcfunction(L,plugin_records); lua_setglobal(L,"_sdk_records");

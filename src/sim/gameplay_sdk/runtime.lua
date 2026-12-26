@@ -63,7 +63,8 @@ end
 -- and host failures still fail the match. At runtime, retire the offending
 -- plugin and its declared consumers. A custom victory rule is mandatory.
 local guard,records,fail,retire = _sdk_guard,_sdk_records,_sdk_fail
-_sdk_guard,_sdk_records,_sdk_fail=nil,nil,nil
+local bootstrap=_sdk_bootstrap
+_sdk_guard,_sdk_records,_sdk_fail,_sdk_bootstrap=nil,nil,nil,nil
 local running,nested=false,{}
 local function disable(p,reason)
     if p.disabled then return end
@@ -100,7 +101,7 @@ local function call(p,fn,...)
         if #plugins>1 and budget>before*2//3 then budget=before*2//3 end
         code,result=guard(p.index,budget,p.owned,fn,...)
     else
-        result=fn(...)
+        result=bootstrap(p.owned,fn,...)
     end
     local used=before-remaining()
     current,depth=parent,prior
