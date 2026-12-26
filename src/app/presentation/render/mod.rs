@@ -926,7 +926,13 @@ pub(crate) fn render_game(
     // Tactical6D4669 LaserDraw550240 precedes6D466E EBolt, then6D4673
     // trails, even when this composite ran no Logic. Their shared process
     // Main requests happen here once; GPU uploads only read resolved colors.
-    let mut main = crate::app::state::process_main_draws(state.random.main());
+    // An isolated, seeded Studio capture has an independent copy for
+    // tactical effects, so the order of audio callbacks cannot bend a bolt.
+    let mut main = state
+        .external_launch
+        .trial
+        .tactical_draws()
+        .unwrap_or_else(|| crate::app::state::process_main_draws(state.random.main()));
     let sim = state
         .match_state
         .sim_runtime

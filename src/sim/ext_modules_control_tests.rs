@@ -396,6 +396,7 @@ fn image_override_takes_a_type_of_the_objects_category() {
     let mut rng = crate::sim::rng::SimRng::new(0);
     let mut effects = FrameEffects::empty();
     let mut host = super::Host {
+        spatial: Default::default(),
         sim: &mut runtime.simulation,
         rules,
         overlay_registry: None,

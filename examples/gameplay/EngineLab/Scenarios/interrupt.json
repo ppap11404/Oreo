@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "title": "干扰中断与恢复",
+  "plugin": "lab.arc",
+  "map": "sample/breakwater.map",
+  "seed": 20261226,
+  "frames": 75,
+  "captures": [
+    20
+  ],
+  "actors": {
+    "pilot": {
+      "owner": "human",
+      "type": "APOC"
+    }
+  },
+  "actions": [
+    {"frame":9,"actor":"pilot","op":"cast","name":"Repair"},
+    {"frame":21,"actor":"pilot","op":"tag","name":"Jammed","duration":15},
+    {"frame":25,"actor":"pilot","op":"cast","name":"Repair","expect":false,"reason":"busy"},
+    {"frame":40,"actor":"pilot","op":"cast","name":"Boost"}
+  ],
+  "assertions": [
+    {"frame":10,"actor":"pilot","metric":"casting","name":"Repair","op":"eq","value":1},
+    {"frame":20,"actor":"pilot","metric":"event","name":"OnAbilityPulse.Repair","op":"eq","value":2},
+    {"frame":30,"actor":"pilot","metric":"event","name":"OnAbilityPulse.Repair","op":"eq","value":2},
+    {"frame":30,"actor":"pilot","metric":"event","name":"OnAbilityEnd.Repair","op":"eq","value":1},
+    {"frame":30,"actor":"pilot","metric":"casting","name":"Repair","op":"eq","value":0},
+    {"frame":30,"actor":"pilot","metric":"tag","name":"Jammed","op":"eq","value":1},
+    {"frame":37,"actor":"pilot","metric":"tag","name":"Jammed","op":"eq","value":0},
+    {"frame":41,"actor":"pilot","metric":"component","name":"Capacitor","field":"casts","op":"eq","value":2},
+    {"frame":60,"actor":"pilot","metric":"event","name":"OnAbilityPulse.Repair","op":"eq","value":2}
+  ]
+}

@@ -1485,9 +1485,10 @@ impl App {
             capture.owns_simulation_steps(&state.frontend.screen, &state.match_state.sim_runtime)
         });
         // A capture that checks every committed frame needs one per render.
-        let catch_up_allowed = !shell_capture
-            .as_deref()
-            .is_some_and(|capture| capture.observes_every_frame());
+        let catch_up_allowed = !state.external_launch.trial.needs_single_step()
+            && !shell_capture
+                .as_deref()
+                .is_some_and(|capture| capture.observes_every_frame());
         let runtime_pass = Self::service_match_runtime(
             state,
             run,
@@ -1498,6 +1499,11 @@ impl App {
         if runtime_pass.quit_requested {
             return Ok(FrameRenderOutcome::Unavailable);
         }
+        let trial_frame = state.external_launch.progress().frames;
+        let trial_tick = state
+            .external_launch
+            .trial
+            .observe(state.match_state.sim_runtime.runtime(), trial_frame)?;
         // The verdict's beat, the card over the stopped battlefield before the
         // teardown starts, is drawn by the ordinary game frame. The native
         // gates below stop drawing once the router has taken the result, so
@@ -1570,7 +1576,7 @@ impl App {
             &state.renderer,
             &mut state.match_state,
             &state.process_assets,
-            shell_capture.is_some() || hidden_run.is_some(),
+            shell_capture.is_some() || hidden_run.is_some() || trial_tick.is_some(),
         );
         // A changed picture is drawn in this same pass, so each drawn frame
         // still follows exactly one match service. The picture is judged by
@@ -1579,9 +1585,14 @@ impl App {
         let (motion_frame, motion_clock) = unit_draw_clock(
             &state.platform,
             &state.match_state,
-            focus_frozen || shell_capture.is_some() || hidden_run.is_some(),
+            focus_frozen
+                || shell_capture.is_some()
+                || hidden_run.is_some()
+                || state.external_launch.trial.needs_single_step(),
         );
-        let verdict = (pass == FramePass::Probe).then(|| {
+        let trial_draw = trial_tick.is_some()
+            || (runtime_pass.main_tick_admitted && state.external_launch.trial.needs_single_step());
+        let verdict = (pass == FramePass::Probe && !trial_draw).then(|| {
             let phase = motion_clock.map(|span| span.fraction(picture_clock.at));
             let repeat_fits = motion_clock.is_some_and(|span| {
                 span.repeat_fits(
@@ -2860,8 +2871,11 @@ impl App {
         }
         let replay_capture_current_frame = game_render_output.is_some()
             && state.match_state.match_diagnostics.playback_capture_ready();
-        let capture_current_frame =
-            shell_capture_current_frame || hidden_run_current_frame || replay_capture_current_frame;
+        let trial_capture = trial_tick.filter(|_| game_render_output.is_some());
+        let capture_current_frame = trial_capture.is_some()
+            || shell_capture_current_frame
+            || hidden_run_current_frame
+            || replay_capture_current_frame;
         let pending_capture = if capture_current_frame {
             Some(
                 crate::render::frame_readback::PendingTextureReadback::encode(
@@ -2948,7 +2962,7 @@ impl App {
             })
             .transpose()?;
         let capture_timeout = if capture_current_frame {
-            Some(if replay_capture_current_frame {
+            Some(if trial_capture.is_some() || replay_capture_current_frame {
                 crate::render::screenshot::READBACK_TIMEOUT
             } else if shell_capture_current_frame {
                 shell_capture
@@ -3205,7 +3219,15 @@ impl App {
                 capture_timeout.expect("capture timeout exists with pending readback"),
             )?;
             let surface_format = state.renderer.gpu.config().format;
-            let capture_terminal = if replay_capture_current_frame {
+            let capture_terminal = if let Some(tick) = trial_capture {
+                state.external_launch.trial.complete(
+                    tick,
+                    state.renderer.gpu.config().width,
+                    state.renderer.gpu.config().height,
+                    &pixels,
+                )?;
+                false
+            } else if replay_capture_current_frame {
                 let runtime = state
                     .match_state
                     .sim_runtime

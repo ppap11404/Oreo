@@ -147,10 +147,14 @@ function v.voxel_anim(point,name)
     return effect("VoxelAnim",name,"PlayVoxelAnimAt",point,0)
 end
 function v.light(point,size)
-    local names={small="LightFlashSmall",medium="LightFlashMedium",large="LightFlashLarge"}
-    local action=names[size or "small"]
-    if not action then return nil,3 end
-    return v.action(action,point)
+    local sizes={small=1,medium=2,large=3}
+    local scale=sizes[size or "small"]
+    if not point or not scale then return nil,3 end
+    return v.action("GameplayLight",point,{value=scale})
+end
+function v.bolt(from,to)
+    if not from or not to then return nil,3 end
+    return v.action("GameplayBolt",to,{other=from})
 end
 function v.reduce_ore(point)
     return v.action("ReduceOre",point)
@@ -209,7 +213,7 @@ end
 
 -- Sample a bounded region. Never infer exits from an incomplete page.
 local watches,nextWatch = {},0
-function v.watch_area(options,fn,interval,frames)
+function v.watch_area(options,fn,interval,frames,sample_query,acquiring)
     if not options.cell or options.after or options.limit or options.scope and options.scope~="objects"
         or (not options.radius and not options.width) or type(fn)~="function"
         or (interval or 1)<1 or (frames or 1)<1 or #watches>=16 then return nil,3 end
@@ -217,7 +221,8 @@ function v.watch_area(options,fn,interval,frames)
     for k,val in pairs(options) do o[k]=val end
     nextWatch=nextWatch+1
     local now=v.frame()
-    watches[#watches+1]={id=-nextWatch,options=o,fn=fn,at=now,interval=interval or 1,
+    if acquiring then acquiring[-nextWatch]=true end
+    watches[#watches+1]={id=-nextWatch,options=o,fn=fn,query=sample_query or v.find,at=now,interval=interval or 1,
         finish=frames and now+frames,refs={},seen={}}
     return -nextWatch,0
 end
@@ -231,7 +236,7 @@ local function sample(now)
         end
         if not w.cancel and now>=w.at then
             w.at=now+w.interval
-            local refs,more,rc=v.find(w.options)
+            local refs,more,rc=w.query(w.options,now)
             if rc~=0 or more~=0 then
                 w.fn{name="AreaIncomplete",trigger=w.id,status=rc~=0 and rc or 3,frame=now}
             else

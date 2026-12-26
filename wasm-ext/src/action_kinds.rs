@@ -75,6 +75,8 @@ pub const ATOMIC_ACTIONS: &[&str] = &[
     // RFC 0001 0.2.0: removes kept attached animations (1046)
     "DetachAnim",
     "VioletWalls",
+    // Typed visual-only cues, using object references or map cells.
+    "GameplayLight", "GameplayBolt",
 ];
 
 /// An action kind's ID by name, ASCII case-insensitive.

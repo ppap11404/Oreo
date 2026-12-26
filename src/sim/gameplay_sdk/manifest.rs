@@ -16,6 +16,7 @@ pub struct Manifest {
     pub runtime: BTreeMap<String, String>,
     pub enabled: bool,
     pub budget: i64,
+    pub critical: bool,
 }
 
 fn check_keys(table: &Table, allowed: &[&str]) -> Result<(), String> {
@@ -61,7 +62,15 @@ impl Manifest {
         let meta = table("plugin")?.ok_or("missing [plugin]")?;
         check_keys(
             meta,
-            &["id", "version", "api", "conflicts", "enabled", "budget"],
+            &[
+                "id",
+                "version",
+                "api",
+                "conflicts",
+                "enabled",
+                "budget",
+                "critical",
+            ],
         )?;
         let field = |k: &str| string(k, meta.get(k).ok_or_else(|| format!("missing plugin.{k}"))?);
         let id = ident(&field("id")?)?;
@@ -79,6 +88,11 @@ impl Manifest {
             .map(|i| i.as_bool().ok_or("enabled must be boolean"))
             .transpose()?
             .unwrap_or(true);
+        let critical = meta
+            .get("critical")
+            .map(|i| i.as_bool().ok_or("critical must be boolean"))
+            .transpose()?
+            .unwrap_or(false);
         let budget = meta
             .get("budget")
             .map(|i| {
@@ -155,6 +169,7 @@ impl Manifest {
             runtime,
             enabled,
             budget,
+            critical,
         })
     }
 }

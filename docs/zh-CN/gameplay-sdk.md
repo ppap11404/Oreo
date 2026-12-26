@@ -1,12 +1,14 @@
 # Oreo 玩法 SDK 1.0
 
+组件、原型、技能、批量调度和场景回归见 [Oreo 引擎开发手册](engine-kit.md)。可从电弧试验场开始，按 F5 试玩，或按 F7 测试当前草稿。
+
 这份手册适用于 Oreo 桌面版和独立工坊。示例为防守关卡「防波堤」。玩法代码、数据和界面都放在模组目录里。更换行为树、效果时序、计分规则、界面或技能逻辑都不需要重编译 Oreo。
 
 ## 十分钟走通一遍
 
 1. 在测试包中双击 `Start-Game.cmd`。本机已设置独立的游戏数据路径。换机器时，把 `config.toml` 中的 `ra2_dir` 改成自己的《尤里的复仇》游戏数据目录，Windows 路径使用正斜杠。请关闭其他正常运行的 Oreo 实例。
 2. 在十字路口选中天启。点「过载」补满护盾，并在 135 个模拟帧内把炮击威力从 280 提到 420。点「炮击」后点地面，右键取消瞄准。可在敌人接近路口时瞄准其前进方向。中继站受损后可以点「抢修」。击破 12 辆敌车获胜，失去中继站判负。天启被摧毁后会在家附近重建，记得重新选中。
-3. 双击 `Start-Editor.cmd`，在浏览器里选择 `breakwater.relay`。工坊和项目都在本机。保留命令窗口，退出时使用工坊的退出按钮。
+3. 双击 `OreoStudio.exe` 或 `Start-Editor.cmd`。在原生窗口左上方选择项目，点击「当前插件」下的名称选择 `breakwater.relay`。鼠标停留在工具、节点或字段名上可查看用途。
 4. 在「时间轴」里选 `salvo`，把 `impact` 事件从第 10 帧拖到第 16 帧，按空格看顺序。示意画面用来判断落点与时序，真正的动画、伤害、视野和遮挡请在游戏内核对。
 5. 按 `Ctrl+Enter` 校验，按 `Ctrl+S` 保存。若已经释放过炮击，先退出对局，再在工坊点试玩。逻辑热更会检查已发生的历史，改变过去结果时会保留原规则并提示重新开局。
 6. 在「界面」拖动左下技能面板中的按钮，保存后在单机里按 `F12`、`F6`。无需重开就能看到新布局。面板背景和按钮是独立图层。单机 `F12`、`F8` 暂停后，用 `F10` 看逐帧效果。
@@ -29,8 +31,8 @@ OreoStudio.exe --mod Mods/MyMode --export
 - 双击 `OreoStudio.exe` 打开编辑器。点击「试玩」或按 F5 后搜索并选择地图，点击地图行直接进入独立单机对局。试玩局使用临时目录和静音设置，无需准备联机启动文件。普通遭遇战地图需有 0、1 号出生点。
 - [AI 自动化操作手册](gameplay-studio-ai.md) 提供命令、JSON 草稿格式和可运行的 Python 示例。`--run` 在保存和导出前先校验并试玩草稿。
 - `--sdk-check` 不需要进入地图。检查清单、依赖、脚本语法、控制项、图结构、数据取值、同名快捷键、部分 INI 和声明的松散资源。不会替你调用每个模拟回调，也不会验证游戏库里的每一个动画名或证明一局游戏可以通关。
-- 工坊监听本机临时端口，网页没有任意目录或可执行文件选择权。含临时密钥的链接仅供自己使用。保存和导出会校验，外部修改造成冲突时先复制尚未保存的源码，再从磁盘重新读取。备份和导出文件在 `StudioOutput`。退出前保存，长时间未访问时本机服务会结束。
-- 编译请遵循仓库构建说明。独立开发版可使用 `python -m tools.cargo_run -- build --profile fast -p vera20k --no-default-features --bin vera20k --bin oreo-studio`。将产物分别命名为 `Oreo.exe` 和 `OreoStudio.exe`。工坊网页已经内嵌，不需要 Node 服务。
+- 工坊默认直接运行 Slint 桌面界面，不使用浏览器或网络端口。`--no-open`、`--web` 保留原有本地网页调试用途。不要分享调试链接。保存和导出会校验，出现版本冲突时请先复制未保存的源码，再从磁盘重新读取。备份和 ZIP 在 `StudioOutput`。
+- 从仓库根目录执行 `python -m tools.cargo_run -- build --locked --profile fast -p oreo-studio`，将 `oreo-studio.exe` 重命名为 `OreoStudio.exe`。需要单独构建配套引擎时，执行 `python -m tools.cargo_run -- build --locked --profile fast -p vera20k --no-default-features --bin vera20k`。把引擎命名为 `Oreo.exe`。工坊的 Slint 界面、线框图标和组件说明已编入程序。
 
 ## 一、项目结构与插件依赖
 
@@ -107,7 +109,7 @@ end)
 
 ### 事件
 
-`Events.on(name, fn, options)` 返回可交给 `Events.off(handle)` 的订阅号。取消订阅会释放回调。在当前通知中取消后续处理器会跳过它，新加的处理器从下一次通知起生效，包括嵌套发送。对引擎事件尽量用 `{target=单位引用}`、`{type="MTNK"}` 或适当的弹体类型筛选，按目标销毁时机解绑。普通通知在事实发生后送达，决策在引擎应用结果之前调用。
+`Events.on(name, fn, options)` 返回可交给 `Events.off(handle)` 的订阅号。取消订阅会释放回调。在只读决策中取消决策监听会立即停止后续分发，原生句柄在下一次可写帧释放。在当前通知中取消后续处理器会跳过它，新加的处理器从下一次通知起生效，包括嵌套发送。对引擎事件尽量用 `{target=单位引用}`、`{type="MTNK"}` 或适当的弹体类型筛选，按目标销毁时机解绑。普通通知在事实发生后送达，决策在引擎应用结果之前调用。
 
 | 类别 | 事件 | 用法 |
 | --- | --- | --- |
@@ -115,7 +117,7 @@ end)
 | 命令与生产 | `BeforeOrder`、`BeforeProduction`、`ProductionAllowed`、`BeforeDefeat` | 规则拦截。`BeforeDefeat` 由模式结算也会订阅，避免多个插件互相覆盖 |
 | 弹体 | `OnProjectileUpdate` | 观察回调，可按 `projectile` 过滤，标量返回值不改变飞行轨迹 |
 | 模拟通知 | `AfterDamage`、`OnKill`、`AfterFire`、`OnBirth`、`OnOrder`、`OnOrderRefused`、`OnProductionComplete`、`OnOwnershipChanged`、`OnDetonate`、`OnTargetChanged`、`OnPromotion`、`OnDeploy`、`OnSuperWeapon` | 按对应底层事件读取 `subject`、`frame` 等字段 |
-| 区域 | `OnEnterArea`、`OnLeaveArea` | 传入 `area`，可选 `interval` 和 `frames`，复用 `vera.watch_area` 的查询定义 |
+| 区域 | `OnEnterArea`、`OnLeaveArea` | 传入 `area`，可选 `interval` 和 `frames`，复用 `vera.watch_area` 的查询定义。注册时复制筛选条件，采样消耗所属插件的执行预算 |
 | SDK 通知 | `OnAttributeChanged`、`OnResourceChanged`、`OnScoreChanged`、`OnCommandRejected`、`OnRespawn`、`OnMatchEnd`、`OnBehaviorStep`、`OnTimelineKey`、`OnTimelineFinished` | 通常只通知所属插件。结束事件会发给所有插件。决策期间的 SDK 通知延后处理 |
 
 `Events.emit("shieldDown", {actor=id})` 发布自定义消息。`Events.listen("pilot.plating", "shieldDown", function(e) ... end)` 只允许监听自身或声明过的直接依赖。跨插件传递的是副本。
@@ -146,14 +148,14 @@ end, {target=actor})
 - `Attributes.define(name, def)` 可以在 Lua 里声明。`unit` 传单位引用，`house` 传所属方引用，`global` 传 0。第一次读取创建实例。`get(ref,name)` 读结果，`base` 读基础值，`set` 和 `add` 改基础值，`inspect` 返回来源明细。
 - `Attributes.modify(ref,name,source,kind,value,duration)` 给每个来源保留一条修正，再次设置同名来源会替换。`duration` 可省略，存在时为正的有效帧数。`remove(ref,name,source)` 移除指定来源，`clear(ref)` 清理该引用在此插件的所有属性。
 - 结算先加 `flat`，再乘以 `(10000 + percent) / 10000` 并向下取整，然后加 `final`，最后限制在最小值和最大值之间。百分比用基点，`5000` 表示增加 50%。自动恢复只改变基础值，达到边界后停止安排计时器。属性本身不会凭名字修改原有武器，需要在伤害或施法逻辑中使用它。
-- `Timer.after(delay, fn)` 和 `Timer.every(period, fn)` 返回编号。回调接收编号和当前帧，周期回调返回 `false` 即停止。`Timer.remaining(id)` 查看剩余帧数，`Timer.cancel(id)` 只能取消本插件的计时器。同帧任务按安排顺序执行，计时器使用有索引的最小堆。整个模拟模块共用 2048 个排队名额，也包括冷却、AI、属性恢复和时间轴。
+- `Timer.after(delay, fn)` 和 `Timer.every(period, fn)` 成功时返回编号。回调接收编号和实际执行帧，周期回调返回 `false` 即停止。`Timer.remaining(id)` 查看剩余帧数，`Timer.cancel(id)` 只能取消本插件的脚本任务。每个插件的脚本任务、规则任务和时间轴分别排队。通常按到期帧和创建顺序执行，过载时为规则任务和其他插件预留预算，余下任务延后。脚本队列已满时返回 `nil,"quota"`。用 `Timer.stats()` 查看本插件的独立名额、占用和迟到情况，详见[调度和计时器](engine-kit.md)。行为树使用单独的 Rust 调度队列。
 - `State.set(key, value)`、`State.get(key, default)`、`State.snapshot()`、`State.restore(table)` 管理本插件的普通数据。它们不负责客户端界面本地状态。新存档会带本局模拟源码和运行所需记录。读档从这些记录恢复，测试覆盖了新档后续帧，未测试旧版本存档。
 
 ## 三、界面与同步命令
 
-工坊的「界面」页使用 1096 × 720 设计坐标。点击「多尺寸」可切换窗口尺寸，输入自定义侧栏宽度和底栏高度，查看战场里的实际控件矩形。标准侧栏占 168 像素，底栏占 32 像素。1280 × 720 下战场为 1112 × 688，控件缩放为 95.5%。1024 × 768 下战场为 856 × 736，控件缩放为 78.1%。引擎使用宽高比例中的较小值，按千分位截断，最低 78%，最高 150%。项目坐标和存盘内容不随预览改变。
+工坊的「界面」页使用 1096 × 720 设计坐标。点击画布上方的展开箭头可切换窗口尺寸，输入自定义侧栏宽度和底栏高度，查看战场里的实际控件矩形。标准侧栏占 168 像素，底栏占 32 像素。1280 × 720 下战场为 1112 × 688，控件缩放为 95.5%。1024 × 768 下战场为 856 × 736，控件缩放为 78.1%。引擎使用宽高比例中的较小值，按千分位截断，最低 78%，最高 150%。点击眼睛图标返回编辑。线框视图用于核对布局，实际贴图、颜色和动态绑定请在试玩中确认。
 
-「单位在场」与「等待重生」提供两组示例值。右侧将越界控件排在前面，点击控件名返回对应图层。预览只读当前插件的布局，无法预演任意 Lua 逻辑或还原真实游戏字体、地图、动态图片和单位位置。未识别的条件仍会保留控件，便于排版。最后在游戏里确认。
+右侧将越界控件排在前面。悬停查看坐标和尺寸，点击控件名返回设计视图调整对应图层。预览使用当前插件的线框布局，忽略动态显示条件。Lua 逻辑、等待重生等运行状态、字体、图片和单位位置请在游戏里确认。
 
 `ui.json` 是有序数组，后面的图层靠前。`ui.lua` 在独立的界面解释器中运行。模拟脚本用 `View.set("wave", wave)` 或 `View.set("energy", amount, house)` 发布整数，传 `nil` 删除。真实状态的修改统一进入模拟端。
 
@@ -236,7 +238,7 @@ end)
 | `F6` | 重新创建界面，模拟不变。会重置界面脚本的本地临时状态 |
 | `F5` | 读取候选模拟代码与界面。在隔离状态中核对已执行的历史，成功后整体替换。指令尚在瞄准、插件顺序变化、历史不再一致或校验失败时保留旧版本 |
 
-改动依赖、模式初始化、地图或早已执行的伤害判定时，重新开局最可靠。调试快捷键不用于联网对局和回放。性能页显示的界面耗时属于本机，逻辑预算以操作数计，两者不能直接换算。单次回调的 `budget` 默认 250000，可设置 1000 到 500000。整个模块另有限额。尽量用定时器、按对象订阅和有限半径查询，避免让每个对象逐帧扫描整张地图。
+改动依赖、模式初始化、地图或早已执行的伤害判定时，重新开局最可靠。调试快捷键不用于联网对局和回放。性能页显示的界面耗时属于本机，逻辑预算以操作数计，两者不能直接换算。模拟帧内同一插件多个回调共享 `budget`，默认 250000，可设置 1000 到 500000。启动回调可使用较大额度。整个模块另有限额。详见[调度与故障处理](engine-kit.md)。尽量用定时器、按对象订阅和有限半径查询，避免让每个对象逐帧扫描整张地图。
 
 ### 联机约定
 
@@ -249,7 +251,7 @@ end)
 
 ### 行为树
 
-工坊的「行为树」页从左侧添加节点，拖动输出端连接子节点。数字表示执行顺序，在右栏调整先后。选择连线编号可以断开，按 `F` 适应画布。移动节点只改 `studio.json`，调整分支顺序才改游戏逻辑。
+工坊的「行为树」页从左侧添加节点，点击父节点下方的加号再点击子节点完成连接。右栏列出执行顺序，选中子节点后可调整先后或断开上级。按 `F` 适应画布。移动节点只改 `studio.json`，调整分支顺序才会改动执行逻辑。
 
 ```json
 {
@@ -283,17 +285,18 @@ end
 | --- | --- |
 | `selector`、`sequence` | 选择第一个成功或仍在执行的分支。顺序节点从未完成的步骤继续。分支顺序由 `children` 决定 |
 | `not`、`cooldown`、`wait` | 单子节点取反，成功后阻止重复执行，或等待指定帧数。等待在下一个求值点完成 |
-| `healthBelow`、`findEnemy`、`hasTarget`、`inRange` | 看生命百分比，搜索可见敌人，检查目标存活，判断距离。搜索最多检查 64 个候选，以到格子的距离选近，同距取较小引用。电脑搜索使用执行者的视野并检查隐身等规则 |
+| `healthBelow`、`findEnemy`、`hasTarget`、`inRange` | 看生命百分比，搜索可见敌人，检查目标存活，判断距离。搜索最多读 4 页，每页至多 128 个候选，仍未读完时放弃本次获取。按格子距离选近，同距取较小引用。`findEnemy` 还可设置 `tag`。电脑搜索使用执行者的视野并检查隐身等规则 |
+| `hasTag`、`canCast`、`cast` | `name` 为施法者标签或技能名。检查标签、判断能否释放、通过统一技能接口释放。行为树可使用主动或持续技能 |
 | `move`、`attackMove`、`attack`、`guard`、`hunt` | 下达移动、攻击移动、攻击当前目标、警戒和主动索敌任务。移动点可选 `home`、`goal`、`target`。下令成功只说明任务已接受 |
 | `play`、`condition`、`action` | 播放指定时间轴，或按 `name` 调用已注册 Lua 条件或动作 |
 
 `AI.start(actor, tree, seed)` 为该插件内的一个单位启动一棵树。`AI.board(actor)` 返回该单位的黑板，含 `actor`、`owner`、`home`、`goal`、`target` 和自定义字段。`AI.stop(actor)` 停止调度。单位死亡或转手会停止。用 `AI.register(name, function(board, frame) ... end)` 在顶层或 `on_load` 注册扩展节点，返回布尔值或 `AI.success`、`AI.failure`、`AI.running`。`OnBehaviorStep` 提供 `subject`、`tree`、`node`、`status`、`target`、`frame`。行为树按单位分摊第一次求值时间，之后按 `interval` 求值。
 
-每个插件最多 32 棵树，128 个活跃执行者。每棵树最多 128 个节点、深度 24 层。保存前必须连接好所有节点，不允许环、重复子节点或孤立分支。每个选择或顺序节点最多 24 个子节点。`interval` 默认 15 帧。
+每个插件最多 32 棵树，最多 4096 个活跃执行者。可用 `aiScheduler` 限制并发量、每帧求值单位数和操作量。每棵树最多 128 个节点、深度 24 层。保存前必须连接好所有节点，不允许环、重复子节点或孤立分支。每个选择或顺序节点最多 24 个子节点。`interval` 默认 15 帧。
 
 ### 时间轴
 
-在「时间轴」中选择轨道，拖动播放头定位，添加或移动菱形关键帧。空格播放，预览按 15 帧每秒进行。数据里的 `at` 和 `duration` 使用模拟帧。同帧按原始 `keys` 数组顺序执行。播放时只为接下来的一组关键帧或结束点安排计时。
+在「时间轴」中切换定义，点击或拖动轨道空白处定位，拖动关键帧块调整时间。空格控制播放，按约每秒 15 帧预览。`at` 和 `duration` 使用模拟帧，同一帧按 `keys` 数组顺序执行。
 
 ```json
 {
@@ -312,13 +315,15 @@ end
 ```
 
 - `Timeline.play(name, context)` 返回实例号。`context` 可含 `actor`、`target`、`cell`、`owner`、`viewer` 和伤害等自定义值。`cell` 锚定固定地点，`actor` 或 `target` 在触发关键帧时重新取单位位置。`Timeline.elapsed(id)` 返回已过帧数，`Timeline.stop(id)` 取消后续关键帧并释放已记录的变换。已经产生的伤害和动画不会回滚。
-- `anim`、`particle`、`voxel` 使用游戏资源标识 `asset`。`light` 的 `size` 可选 `small/medium/large`。`scale`、`rotate`、`alpha` 使用单位锚点、`frames`、`from` 和 `to`。`afterimage` 使用单位锚点、`frames` 和 `from`。变换时段不能超过整条时间轴。
+- `anim`、`particle`、`voxel` 使用游戏资源标识 `asset`。`light` 的 `size` 可选 `small/medium/large`。`bolt` 从 `actor` 向给定目标绘制电流，必须提供两个不重合的端点。二者都不会附加伤害。`scale`、`rotate`、`alpha` 使用单位锚点、`frames`、`from` 和 `to`。`afterimage` 使用单位锚点、`frames` 和 `from`。变换时段不能超过整条时间轴。
 - `event` 是命名触发点。`OnTimelineKey` 接收 `timeline/id/index/at/frame/kind/name/value/subject/cell/context/status`。状态 0 表示接口成功。示例在 `impact` 查询落点附近敌人并调用伤害接口，爆炸画面和判定时刻可以分开调整。自然结束时有 `OnTimelineFinished`。
 - 每个插件最多 64 条定义和 128 个同时播放的实例。每条最多 36000 帧、256 个关键帧，每帧最多 32 个关键帧。
 
 ### 编辑与发布
 
-「模式」修改胜利方式、视野、控制、资源和属性。「源码」直接修改声明的 Lua 和 JSON。清单在工坊里只读，调整依赖或新增入口请在磁盘编辑后重新打开。`Ctrl+D` 复制当前控件，方向键微调，`Ctrl+Z` 撤销、`Ctrl+Y` 重做。项目各插件一起保存。试玩和导出前也会保存。
+「规则」修改胜利方式、视野、控制、资源和属性。「源码」直接修改声明的 Lua 和 JSON。清单在工坊里只读，调整依赖或新增入口请在磁盘编辑后重新打开。`Ctrl+D` 复制当前控件，方向键微调，`Ctrl+Z` 撤销、`Ctrl+Y` 重做。项目各插件一起保存。点击试玩和导出时如有更改，工坊会先询问是否保存。
+
+「地图」页显示游戏地图、项目地图和示例地图。搜索后选中一项，点击「试玩这张地图」。地图工作区目前为后续的地形与物件编辑预留。
 
 导出包括已声明的运行时入口、相关 INI、根目录 `rules.lua`、`Maps` 下的地图、布局中列出的图像以及 `game.json` 的 `files` 列表。用 Lua 动态创建的控件、声音、贴图等依赖请显式写到 `files` 中，例如 `"files":["icon.png","custom.vxl","custom.hva"]`。资源使用模组根目录下的松散文件名。其他任意目录、工程备份、节点坐标、存档和程序文件不会作为模组导出。对自定义资源，校验通过后仍应实际解压并开局。
 

@@ -14,6 +14,8 @@ use vera20k_core::sim::gameplay_sdk::{Manifest, check::validate_directory};
 
 #[path = "preview.rs"]
 mod preview;
+#[path = "scenario.rs"]
+mod scenario;
 
 const LIMIT: usize = 256 * 1024;
 const AUTHORING: &str = "studio.json";
@@ -51,6 +53,7 @@ pub struct Workspace {
     name: String,
     game: Option<PathBuf>,
     child: Option<preview::Preview>,
+    trial: Option<std::thread::JoinHandle<Result<Value>>>,
 }
 
 fn pretty(p: &Path) -> String {
@@ -84,7 +87,7 @@ fn plain(p: &Path) -> Result<fs::Metadata> {
     );
     Ok(m)
 }
-fn safe_component(v: &str) -> bool {
+pub(super) fn safe_component(v: &str) -> bool {
     !v.is_empty()
         && v.len() <= 155
         && !v.starts_with('.')
@@ -303,6 +306,7 @@ impl Workspace {
             name,
             game,
             child: None,
+            trial: None,
         })
     }
 
@@ -577,7 +581,24 @@ impl Workspace {
         Ok(archive)
     }
     pub fn dispatch(&mut self, path: &str, body: &[u8]) -> Result<Value> {
+        if path == "/api/scenarios" {
+            return self.list_scenarios();
+        }
+        if path == "/api/run-scenario" {
+            return self.start_scenario(body);
+        }
         if path == "/api/status" {
+            if let Some(job) = &self.trial {
+                if !job.is_finished() {
+                    return Ok(json!({"running":true}));
+                }
+                return self
+                    .trial
+                    .take()
+                    .unwrap()
+                    .join()
+                    .map_err(|_| anyhow!("场景测试线程终止"))?;
+            }
             return self.status();
         }
         if path == "/api/maps" {

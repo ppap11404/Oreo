@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "title": "自动索敌与释放条件",
+  "plugin": "lab.arc",
+  "map": "sample/breakwater.map",
+  "seed": 20261227,
+  "frames": 85,
+  "actors": {
+    "pilot":{"type":"APOC","owner":"human"},
+    "lead":{"type":"TRUCKA","owner":"enemy","index":1}
+  },
+  "actions": [
+    {"frame":8,"actor":"pilot","op":"ai","name":"AutoArc"},
+    {"frame":24,"actor":"pilot","op":"stopAI"},
+    {"frame":25,"actor":"pilot","op":"cast","name":"Arc","target":"lead","expect":false,"reason":"cooldown"},
+    {"frame":33,"actor":"pilot","op":"cast","name":"Arc","target":"lead"},
+    {"frame":60,"actor":"pilot","op":"cast","name":"Arc","target":"lead","expect":false,"reason":"charges"},
+    {"frame":75,"actor":"pilot","op":"tag","name":"Jammed","duration":4},
+    {"frame":76,"actor":"pilot","op":"cast","name":"Arc","target":"lead","expect":false,"reason":"tags"}
+  ],
+  "assertions": [
+    {"frame":7,"metric":"ai","name":"active","value":0},
+    {"frame":9,"metric":"ai","name":"active","value":1},
+    {"frame":21,"metric":"ai","name":"total","op":"ge","value":3},
+    {"frame":21,"actor":"pilot","metric":"component","name":"Capacitor","field":"casts","value":1},
+    {"frame":21,"actor":"pilot","metric":"component","name":"Capacitor","field":"contacts","value":3},
+    {"frame":21,"actor":"lead","metric":"event","name":"OnEffectApplied.Ions","value":1},
+    {"frame":25,"metric":"ai","name":"active","value":0},
+    {"frame":26,"actor":"pilot","metric":"charges","name":"Arc","value":1},
+    {"frame":34,"actor":"pilot","metric":"charges","name":"Arc","value":0},
+    {"frame":38,"actor":"pilot","metric":"resource","name":"cells","value":4},
+    {"frame":39,"actor":"lead","metric":"component","name":"Dummy","field":"hits","value":2},
+    {"frame":39,"actor":"lead","metric":"effect","name":"Ions","value":1},
+    {"frame":60,"actor":"pilot","metric":"cooldown","name":"Arc","value":0},
+    {"frame":60,"actor":"pilot","metric":"recharge","name":"Arc","op":"gt","value":0},
+    {"frame":74,"actor":"pilot","metric":"charges","name":"Arc","value":1},
+    {"frame":80,"actor":"pilot","metric":"tag","name":"Jammed","value":0},
+    {"frame":81,"actor":"pilot","metric":"component","name":"Capacitor","field":"casts","value":2},
+    {"frame":81,"actor":"pilot","metric":"event","name":"OnAbilityRejected.Arc","value":3}
+  ],
+  "captures": [18,39]
+}

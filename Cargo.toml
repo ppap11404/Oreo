@@ -13,7 +13,7 @@ publish = false
 # asset tools and the game binary). The core manifest sits in `src/`, so rustc
 # still names every source file `src/...`.
 [workspace]
-members = ["src", "gui", "services/relay-protocol", "services/relay", "android/lib_main", "android/lib_mappic", "wasm-ext"]
+members = ["src", "gui", "studio", "services/relay-protocol", "services/relay", "android/lib_main", "android/lib_mappic", "wasm-ext"]
 # Plain `cargo build`/`cargo test --lib` cover both crates.
 default-members = [".", "src"]
 
@@ -26,11 +26,6 @@ path = "src/main.rs"
 [[bin]]
 name = "asset"
 path = "src/bin/asset.rs"
-
-# Local visual authoring tool. Self-contained loopback UI, no web build.
-[[bin]]
-name = "oreo-studio"
-path = "src/bin/gameplay_studio/main.rs"
 
 [[bin]]
 name = "vxl-viewer"

@@ -2,6 +2,7 @@
 //! boundary. Save files carry deterministic inputs, never native pointers.
 //! Restore plays the Lua callbacks against recorded replies, with NO SimHost.
 //! No order, mutation, notification or random draw can run twice.
+mod components;
 mod ui;
 use crate::{
     Export, Fault, ModuleState, SimHost,
@@ -65,6 +66,9 @@ pub struct GameplayView {
     values: BTreeMap<i64, BTreeMap<String, i64>>,
     count: usize,
     trace: VecDeque<String>,
+    // Append-only in order of failure. There is at most one entry per
+    // retired plugin. Neither count nor text is available to Lua.
+    faults: Vec<(i64, String)>,
 }
 impl GameplayView {
     pub fn get(&self, scope: i64, key: &str) -> Option<i64> {
@@ -77,15 +81,45 @@ impl GameplayView {
             .flatten()
             .map(|(k, v)| (k.as_str(), *v))
     }
+    /// Local-only explanations, never consumed by the simulation or its hash.
+    pub fn faults(&self) -> impl Iterator<Item = (i64, &str)> {
+        self.faults.iter().map(|(slot, s)| (*slot, s.as_str()))
+    }
+    pub fn fault_count(&self) -> usize {
+        self.faults.len()
+    }
     pub fn trace(&self) -> impl DoubleEndedIterator<Item = &str> {
         self.trace.iter().map(String::as_str)
     }
     fn put(&mut self, scope: i64, k: &str, value: Option<i64>) -> i32 {
         if let Some(n) = value {
+            // Retiring a namespace drops its published state, including
+            // command routes, without walking every world object in Lua.
+            // Keep the budget and diagnostic counters for the developer HUD.
+            if scope == -1
+                && let Some(id) = k.strip_suffix(":disabled")
+            {
+                let prefix = format!("{id}:");
+                self.values.retain(|&scope, fields| {
+                    let before = fields.len();
+                    fields.retain(|name, _| {
+                        let Some(suffix) = name.strip_prefix(&prefix) else {
+                            return true;
+                        };
+                        scope == -1
+                            && !suffix.starts_with("cmd.")
+                            && !suffix.starts_with("duration.")
+                    });
+                    self.count -= before - fields.len();
+                    !fields.is_empty()
+                });
+            }
             if let Some(old) = self.values.get_mut(&scope).and_then(|map| map.get_mut(k)) {
                 *old = n;
             } else {
-                if self.count >= 32768 {
+                // Keep diagnostic slots even if a gameplay script floods
+                // its own published values just before suspension.
+                if self.count >= if scope < 0 { 32768 } else { 31744 } {
                     return 3;
                 }
                 self.values
@@ -108,6 +142,7 @@ impl GameplayView {
 
 pub(crate) struct Lua {
     pub view: GameplayView,
+    components: components::Components,
     pub answer: Option<i64>,
     vm: NonNull<c_void>,
     sections: Arc<Sections>,
@@ -134,6 +169,7 @@ struct Bridge<'a> {
     replay: Option<&'a [u8]>,
     trace: u64,
     view: &'a mut GameplayView,
+    components: &'a mut components::Components,
 }
 struct Scratch<'a> {
     ctx: &'a mut Ctx,
@@ -227,6 +263,23 @@ impl Bridge<'_> {
         memory: &mut [u8],
         left: &mut u64,
     ) -> Option<i32> {
+        if op == 22 {
+            // The native callback guard is the only writer. Do not let
+            // platform-dependent error messages change any observable reply.
+            if (1..=33).contains(&a[0])
+                && (0..=384).contains(&a[1])
+                && !self.view.faults.iter().any(|(slot, _)| *slot == a[0])
+            {
+                let text = String::from_utf8_lossy(&memory[256..256 + a[1] as usize]);
+                self.view.faults.push((
+                    a[0],
+                    text.chars()
+                        .map(|c| if c.is_control() { ' ' } else { c })
+                        .collect(),
+                ));
+            }
+            return Some(0);
+        }
         self.trace = hash(self.trace, &[op as u8]);
         for value in a {
             self.trace = hash(self.trace, &value.to_le_bytes());
@@ -239,6 +292,7 @@ impl Bridge<'_> {
             10 | 14 => a[1],
             17 => a[3],
             18 => 8 * a[1],
+            21 => 8 * a[5],
             _ => 0,
         };
         if op == 13 {
@@ -255,6 +309,16 @@ impl Bridge<'_> {
         self.trace = hash(self.trace, memory.get(256..256usize.checked_add(n)?)?);
         // Derived outputs have no host replies. Run the same bounded
         // operation when restoring, even with no game context attached.
+        if op == 21 {
+            let status = self.components.dispatch(a, memory, left)?;
+            self.trace = hash(self.trace, &status.to_le_bytes());
+            if status == 0 {
+                let words = u32::from_le_bytes(memory[..4].try_into().ok()?) as usize;
+                self.trace = hash(self.trace, &memory[..4]);
+                self.trace = hash(self.trace, memory.get(4096..4096 + 8 * words)?);
+            }
+            return Some(status);
+        }
         if matches!(op, 19 | 20) {
             *left = left.checked_sub(crate::HOST_CALL_COST + n as u64)?;
             let data = memory.get(256..256 + n)?;
@@ -354,6 +418,7 @@ impl Lua {
         Ok(Self {
             vm,
             view: GameplayView::default(),
+            components: components::Components::default(),
             answer: None,
             sections,
             blocks: Vec::new(),
@@ -397,6 +462,7 @@ impl Lua {
             replay,
             trace: self.digest,
             view: &mut self.view,
+            components: &mut self.components,
         };
         let mut answer = [0i64; 2];
         // SAFETY: all slices remain live for this protected synchronous call.

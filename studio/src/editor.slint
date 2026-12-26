@@ -1,0 +1,317 @@
+import { ScrollView, TextEdit, Palette } from "std-widgets.slint";
+import { Item, Tile, Link, Field, Label, Mono, Rule, Guide, Hot, Btn, Entry } from "controls.slint";
+export {Item,Tile,Link,Field}
+import { Icon } from "icons.slint";
+import { Board } from "board.slint";
+
+component Properties inherits Rectangle {
+    in property<[Field]> fields;
+    callback apply();
+    callback update(string,string);
+    callback select(string);
+    height: fields.length * 65px;
+    for f[i] in fields: Rectangle {
+        width:parent.width;height:65px;y:i * 65px;
+        Label {x:0px;y:0px;width:parent.width - 25px; text:f.title; height:23px; color:#bbb;font-size:13px;}
+        Icon {x:parent.width - 16px;y:5px;glyph:"info";width:13px; ink:#838383;}
+        Hot {y:0px;title:f.title;tip:f.tip;height:24px;mouse-cursor:help;}
+        if f.choice: Btn {y:25px;width:parent.width;left:true;title:f.val; tip:f.tip; outline:true; click => {root.select(f.key);}}
+        if f.choice: Icon { x:parent.width - 24px; y:34px;glyph:"down";width:15px; }
+        if !f.choice: Entry { y:25px; width:parent.width; title:f.title;tip:f.tip;value:f.val;placeholder:"输入后按 Enter";
+            submit(v) => {root.update(f.key,v);root.apply();}
+            edited(v) => { root.update(f.key,v); }
+        }
+    }
+}
+
+export component Editor inherits Window {
+    title: (dirty ? "●  " : "") + project + "   /   OREO 玩法工坊";
+    preferred-width:1410px; preferred-height:874px; min-width:1080px; min-height:680px;
+    background:#090909;default-font-family:"Microsoft YaHei UI";default-font-size:14px;
+    init => { Palette.color-scheme=dark; }
+    in property<string> project;
+    in property<string> plugin;
+    in property<string> doc;
+    in property<string> caption;
+    in property<string> detail;
+    in property<string> description;
+    in property<string> sub;
+    in property<string> note;
+    in property<string> feedback;
+    in property<string> problem;
+    in property<string> wire;
+    in property<bool> dirty;
+    in property<bool> playing;
+    in property<bool> running;
+    in property<bool> preview;
+    in property<bool> read-only;
+    in property<bool> can-undo;
+    in property<bool> can-redo;
+    in property<int> tab;
+    in property<int> duration;
+    in property<int> frame;
+    in property<float> span-x;
+    in property<float> span-y;
+    in property<float> zoom:1;
+    in property<[Item]> tabs;
+    in property<[Item]> items;
+    in property<[Item]> tools;
+    in property<[Item]> actions;
+    in property<[Item]> details;
+    in property<[Field]> fields;
+    in property<[Tile]> tiles;
+    in property<[Link]> links;
+    in-out property<string> source;
+    in-out property<string> query;
+    in property<string> dialog;
+    in property<string> dialog-title;
+    in property<bool> trial-list;
+    in property<string> prompt;
+    in property<string> confirm;
+    in property<string> alert;
+    in property<[Item]> options;
+    in-out property<string> answer;
+    callback act(string,string);
+    callback drop-card(int,float,float);
+    callback set-field(string,string);
+    callback change-source(string);
+    callback seek(int);
+    callback tick();
+    callback commit-field();
+    property<length> left-size:self.width < 1220px ? 200px : 230px;
+    property<length> right-size:self.width < 1220px ? 251px : 288px;
+    property<length> content-x:76px + left-size;
+    property<length> content-w:self.width - content-x - right-size;
+    public function reset-pan(){ surface.pan-x=0px; surface.pan-y=0px; }
+    public function focus-input() { modal-input.activate(); }
+    public function focus-workspace() { keys.focus(); }
+    public function action(k:string,v:string) {
+        Guide.body="";
+        if root.dialog=="" { keys.focus(); }
+        if k=="fit" || k=="tab" || k=="arrange" {root.reset-pan();}
+        root.act(k,v);
+    }
+    Timer { interval:66ms; running:root.playing; triggered=>{root.tick();} }
+    forward-focus: keys;
+    keys := FocusScope {
+        width:parent.width; height:parent.height;
+        key-pressed(e) => {
+            if e.text==Key.Escape {root.action("cancel","");return accept;}
+            if root.dialog!="" {return reject;}
+            if e.text==" " && root.tab==1 {root.action("toggle","");return accept;}
+            if e.modifiers.control && e.text==Key.Return {root.action("check","");return accept;}
+            if e.text==Key.F7 {root.action("scenarios","");return accept;}
+            if e.text==Key.F5 {root.action("play","");return accept;}
+            if e.text=="f" && !e.modifiers.control && root.tab<3 {root.action("fit","");return accept;}
+            if root.tab==2 && !root.preview {
+                if e.text==Key.LeftArrow {root.action("nudge","left");return accept;}
+                if e.text==Key.RightArrow {root.action("nudge","right");return accept;}
+                if e.text==Key.UpArrow {root.action("nudge","up");return accept;}
+                if e.text==Key.DownArrow {root.action("nudge","down");return accept;}
+            }
+            if e.text==Key.F1 {root.action("help","");return accept;}
+            if e.modifiers.control {
+                if e.text=="s" {root.action("save","");return accept;}
+                if e.text=="z" {root.action("undo","");return accept;}
+                if e.text=="y" {root.action("redo","");return accept;}
+                if e.text=="d" {root.action("copy","");return accept;}
+                if e.text=="f" {search.activate();return accept;}
+            }
+            if e.text==Key.Delete && root.tab<3 {root.action("delete","");return accept;}
+            reject
+        }
+        top := Rectangle { y:0px;
+            height:66px;width:parent.width;background:#070707;
+            Image { x:20px;y:15px;width:36px;height:36px;source:@image-url("oreo.svg"); }
+            Label { x:70px; y:11px; height:28px; text:"OREO"; font-weight:900; letter-spacing:2px; font-size:20px; }
+            Mono { x:71px; y:36px; height:17px; text:"STUDIO";letter-spacing:3px;font-size:11px;color:#ccc; }
+            Rectangle {x:163px; y:18px;height:30px;width:1px;background:#383838;}
+            Btn { x:180px;y:15px;height:36px; width:163px;left:true;title:root.project;glyph:"folder";tip:"打开同目录的其他玩法项目，或在 Mods 中新建项目。切换前请先保存草稿。";click=>{root.action("projects","");}}
+            Icon { x:328px;y:25px;width:16px;glyph:"down";ink:#bbb;}
+            if root.width>1140px: Label {x:365px;height:parent.height; width:115px;text:root.dirty ? "●   未保存" : "✓   已保存";color:root.dirty ? white : #aaa;font-size:13px;}
+            row := Rectangle {x:parent.width - 539px; width:519px; height:36px; y:15px;
+                Btn {x:0px;glyph:"undo";muted:!root.can-undo; tip:"撤销上一次修改。Ctrl + Z";click=>{root.action("undo","");}}
+                Btn {x:37px;glyph:"redo";muted:!root.can-redo;tip:"恢复刚撤销的修改。Ctrl + Y";click=>{root.action("redo","");}}
+                Rectangle {x:79px; y:5px; width:1px;height:24px;background:#353535;}
+                Btn {x:93px; width:84px; glyph:"check";title:"校验";tip:"在临时目录检查所有插件、脚本、行为树和界面定义。不会修改项目文件。";click=>{root.action("check","");}}
+                Btn {x:183px; width:93px;glyph:"save";title:"保存";outline:true;tip:"先校验并备份改动的文件，再保存当前项目中的全部插件。Ctrl + S";click=>{root.action("save","");}}
+                Btn {x:285px;width:93px;glyph:"export";title:"导出";outline:true;tip:"打包已保存的玩法、声明的素材和项目地图。排除编辑器排版、日志和备份。";click=>{root.action("export","");}}
+                Btn {x:393px;width:126px;glyph:"play";title:root.running ? "试玩中" : "试玩   F5";strong:true;tip:"选择地图后直接进入单机对局。使用独立的静音配置，不会覆盖联网房间文件。";click=>{root.action("play","");}}
+            }
+            Rule {y:65px;}
+        }
+        rail := Rectangle { x:0px;
+            y:top.height; width:76px;height:parent.height - self.y - 34px;background:#090909;
+            for n[i] in root.tabs: Rectangle {
+                x:7px; y:13px + i * 73px; width:62px;height:63px;border-radius:6px;
+                background:n.active ? #f7f7f7 : hit.has-hover ? #202020 : transparent;
+                Icon {x:20px; y:9px; width:22px; glyph:n.glyph;ink:n.active ? black : white;}
+                Label {height:23px; y:33px; width:parent.width; text:n.title; font-size:12px; color:n.active ? #070707 : #ddd; font-weight:n.active ? 800 : 500;horizontal-alignment:center;}
+                hit:= Hot {title:n.title; tip:n.tip; clicked=>{root.action("tab",n.key);}}
+            }
+            Btn { x:17px; y:parent.height - 55px; width:42px; height:40px; size:21px; glyph:"help"; tip:"工坊操作指南、常用快捷键和 AI 自动化入口。F1"; click=>{root.action("help","");}}
+            Rectangle {width:1px;height:parent.height;x:75px;background:#393939;}
+        }
+        library := Rectangle {
+            x:76px; y:top.height; width:root.left-size; height:rail.height;background:#101010;
+            Label {x:17px; y:11px; height:25px; text:"当前插件";font-size:12px;color:#aaa;}
+            Btn {x:13px;y:41px;width:parent.width - 26px; title:root.plugin;left:true;outline:true; glyph:"cube";tip:"插件是玩法的独立单元。切换时会保留当前项目各个插件的未保存修改。"; click=>{root.action("plugins","");}}
+            Icon {x:parent.width - 38px; y:51px; glyph:"down"; width:14px;}
+            Rule {y:91px;}
+            Label { x:16px;y:101px; height:36px; text:root.caption; font-size:16px;font-weight:700; }
+            Mono { x:parent.width - 60px;width:42px;y:101px;height:36px;horizontal-alignment:right;text:root.items.length; }
+            search := Entry {x:13px;y:143px;width:parent.width - 26px; find:true; placeholder:"搜索" + root.caption; tip:"按名称或标识筛选当前列表。Ctrl + F";value <=> root.query; edited(t)=>{root.act("filter",t);}}
+            list := ScrollView {
+                x:7px;y:187px; width:parent.width - 12px;height:parent.height - self.y - 10px; horizontal-scrollbar-policy:always-off;
+                VerticalLayout {spacing:2px;
+                    for it in root.items: Rectangle {
+                        height:it.key=="" ? 33px : it.sub!="" ? 48px : 36px;
+                        border-radius:4px; background:it.active ? #303030 : area.has-hover && it.key!="" ? #242424 : transparent;
+                        if it.glyph!="": Icon { x:11px; y:(parent.height - self.height)/2; glyph:it.glyph; ink:#ddd; width:17px; }
+                        Label {y:0px;x:it.glyph=="" ? 10px : 40px; width:parent.width - self.x - 17px; height:it.sub=="" ? parent.height : 28px;
+                            text:it.title;color:it.key=="" ? #999 : #f2f2f2; font-size:it.key=="" ? 12px : 14px; font-weight:it.active ? 700 : 500;}
+                        if it.sub!="": Mono {x:40px;y:25px;width:parent.width - 48px;height:18px;text:it.sub;font-size:11px;}
+                        if area.has-hover && root.tab<3 && it.key!="": Icon {x:parent.width - 22px;y:(parent.height - self.height)/2;glyph:"plus";width:14px;}
+                        area:=Hot {title:it.title;tip:it.tip; enabled:it.key!="";clicked=>{root.action("item",it.key);}}
+                    }
+                }
+            }
+            if root.items.length==0: Label { y:207px;x:16px; text:"没有匹配项";color:#aaa; }
+            Rectangle { width:1px; height:parent.height;x:parent.width - 1px;background:#343434; }
+        }
+        main := Rectangle {
+            x:root.content-x;y:top.height;width:root.content-w;height:rail.height;
+            Rectangle {y:0px;height:57px;width:parent.width;background:#101010;
+                Btn {x:12px;y:10px;height:36px; width:min(241px,parent.width - toolsbar.width - 36px);
+                    glyph:root.tab==0 ? "tree" : root.tab==1 ? "timeline" : root.tab==2 ? "ui" : root.tab==3 ? "mode" : root.tab==4 ? "file" : "map";
+                    title:root.doc;left:true;tip: root.tab<2 ? "切换、复制或删除当前定义。树与时间轴的标识供脚本引用。" : "打开当前插件的源文件列表。"; click=>{root.action("doc","");} }
+                toolsbar := Rectangle {width:root.tools.length * 37px; height:36px;x:parent.width - self.width - 12px;y:10px;
+                    for t[i] in root.tools: Btn {x:i*37px;glyph:t.glyph;tip:t.tip;active:t.active;click=>{root.action(t.key,"");}}
+                }
+                Rule {y:parent.height - 1px;}
+            }
+            surface := Board {
+                y:57px;height:parent.height - self.y;width:parent.width;visible:root.tab<=2;
+                tab:root.tab;tiles:root.tiles;links:root.links;span-x:root.span-x;span-y:root.span-y;zoom:root.zoom;
+                frame:root.frame;duration:root.duration;preview:root.preview;wire:root.wire;error:root.problem;
+                action(k,v)=>{root.action(k,v);}drop(id,x,y)=>{root.drop-card(id,x,y);}seek(v)=>{root.seek(v);}
+            }
+            if root.tab<=2: Rectangle {
+                x:15px;y:parent.height - 56px;height:39px; width:190px; border-radius:6px;border-width:1px;border-color:#484848;background:#101010;
+                Btn {x:3px;y:2px;glyph:"minus";tip:"缩小画布。也可以使用鼠标滚轮。";click=>{root.action("out","");}}
+                Mono {x:38px;width:59px;height:parent.height;text:round(surface.scale*100)+"%";horizontal-alignment:center;color:white;}
+                Btn {x:97px;y:2px;glyph:"plus";tip:"放大画布查看细节。";click=>{root.action("in","");}}
+                Rectangle {x:137px;y:8px;width:1px;height:23px;background:#444;}
+                Btn {x:146px;y:2px;glyph:"fit";tip:"重置缩放和平移，让所有内容回到可视区域。";click=>{root.action("fit","");}}
+            }
+            if root.tab<=2: Mono {x:212px; y:parent.height - 55px; height:38px; width:parent.width - 231px; text:root.note; horizontal-alignment:right;}
+            if root.tab==3: ScrollView {
+                x:28px;y:80px;width:parent.width - 50px;height:parent.height - self.y - 12px; horizontal-scrollbar-policy:always-off;
+                VerticalLayout { spacing:7px; padding-right:12px;
+                    Label {text:root.detail; font-size:23px;font-weight:700;height:42px;}
+                    Label {text:root.description; color:#bbb;wrap:word-wrap;height:55px; }
+                    if root.problem!="": Label {text:root.problem; color:white;wrap:word-wrap;height:70px;}
+                    Properties {apply=>{root.action("commit","");}fields:root.fields;update(k,v)=>{root.set-field(k,v);}select(k)=>{root.action("option",k);}}
+                    Rectangle {height:20px;}
+                }
+            }
+            if root.tab==4: Rectangle {
+                y:57px;height:parent.height - self.y;width:parent.width;background:#0d0d0d;
+                TextEdit {x:10px; y:11px;width:parent.width - 20px;height:parent.height - 22px;
+                    text <=> root.source; font-family:"Consolas";font-size:15px;read-only:root.read-only;wrap:no-wrap;
+                    edited(v)=>{root.change-source(v);}
+                }
+            }
+            if root.tab==5: Rectangle {
+                y:57px;height:parent.height - self.y;width:parent.width;clip:true;background:#090909;
+                Image {source:@image-url("dots.svg");horizontal-tiling:repeat;vertical-tiling:repeat;image-fit:preserve;}
+                terrain:=Rectangle {y:(parent.height - 300px)/2;width:parent.width;height:300px;
+                    Image {y:0px;source:@image-url("terrain.svg");width:231px; height:138px;x:(parent.width - self.width)/2; }
+                    Label {y:150px;x:13px;width:parent.width - 26px;height:35px; horizontal-alignment:center;font-size:21px;font-weight:700;text:root.detail;}
+                    Label {y:194px;width:parent.width;height:30px;horizontal-alignment:center;color:#b3b3b3;text:"手动体验地图，或按指定场景检查玩法";font-size:13px;}
+                    Btn {x:parent.width/2 - 157px;y:242px;width:154px;height:40px;strong:true;glyph:"play";title:"试玩这张地图";tip:"直接启动所选地图。请只使用可信来源的地图。";click=>{root.action("map-play","");}}
+                    Btn {x:parent.width/2 + 7px;y:242px;width:150px;height:40px;outline:true;glyph:"check";title:"场景测试  F7";tip:"选择项目 Scenarios 内的定义。使用当前草稿在后台单机静音运行，包括断言与指定帧截图。不会写入项目。";click=>{root.action("scenarios","");}}
+                }
+            }
+        }
+        inspector := Rectangle {
+            x:root.width - root.right-size; y:top.height; height:rail.height;width:root.right-size; background:#101010;
+            Rectangle {x:0px;height:parent.height; width:1px;background:#343434;}
+            Icon {x:19px;y:19px;glyph:"mode";width:18px;}
+            Label { x:48px; y:0px; height:56px;text:root.tab==3 ? "编辑操作" : root.tab==4 ? "文件信息" : root.tab==5 ? "地图信息" : "属性检查器";font-weight:700;font-size:15px;}
+            Rule {y:56px;}
+            props := ScrollView {x:17px; y:70px; width:parent.width - 24px;height:parent.height - self.y - 14px;horizontal-scrollbar-policy:always-off;
+                VerticalLayout {spacing:6px;padding-right:12px;
+                    Label {text:root.detail; height:34px; font-size:19px;font-weight:700;}
+                    Mono {text:root.sub; height:19px;font-size:12px; }
+                    Label {text:root.description; font-size:13px;color:#bbb;wrap:word-wrap;height:max(51px,self.preferred-height + 18px);}
+                    Rule {}
+                    if root.tab<3 && !root.preview: Properties {apply=>{root.action("commit","");}fields:root.fields;update(k,v)=>{root.set-field(k,v);}select(k)=>{root.action("option",k);}}
+                    for t in root.actions: Btn {width:root.right-size - 48px;title:t.title;glyph:t.glyph;tip:t.tip;active:t.active;left:true;outline:true;click=>{root.action(t.key,"");}}
+                    if root.details.length>0: Label {text:root.tab==0 ? "执行顺序" : root.tab==2 ? (root.preview ? "控件边界检查" : "图层顺序") : "相关项目";height:45px;font-weight:700;}
+                    for t in root.details: Btn { width:root.right-size - 48px; title:t.title;glyph:t.glyph;tip:t.tip;active:t.active;left:true;click=>{root.action("detail",t.key);}}
+                    Rectangle {height:5px;}
+                }
+            }
+        }
+        bottom:=Rectangle {
+            y:parent.height - 34px; width:parent.width; height:34px; background:#111;
+            Rule {y:0px;}
+            Icon {x:17px;y:10px; width:14px;glyph:root.dirty ? "file" : "check";ink:white;}
+            Label {x:40px; height:parent.height; width:parent.width - 360px; text:root.feedback; font-size:12px;color:#ddd;}
+            Mono {x:parent.width - 308px; width:288px; text:"F1  帮助       Ctrl + S  保存       F5  试玩";horizontal-alignment:right;height:parent.height;font-size:12px;color:#aaa;}
+        }
+        shade:=Rectangle {
+            visible:root.dialog!="";background:#000b; width:parent.width;height:parent.height;
+            TouchArea { clicked=>{root.action("cancel","");} }
+            panel:=Rectangle {
+                x:(parent.width - self.width)/2; y:(parent.height - self.height)/2; width:min(625px,parent.width - 80px);
+                height:min(parent.height - 96px,root.dialog=="list" ? 570px : root.dialog=="text" ? 285px : 426px);
+                background:#121212; border-radius:10px;border-width:1px;border-color:#aaa;
+                Label {x:26px; y:20px; height:34px; width:parent.width - 95px; text:root.dialog-title; font-weight:700;font-size:20px;}
+                Btn {x:parent.width - 53px; y:19px; glyph:"x";tip:"关闭窗口并返回编辑器。Esc";click=>{root.action("cancel","");}}
+                modal-input:= Entry {x:26px;y:root.dialog=="list" ? 73px : 125px;width:parent.width - 52px;height:38px;
+                    visible:root.dialog=="list" || root.dialog=="text";value <=> root.answer;find:root.dialog=="list";tip:root.dialog=="list" ? "输入名称或目录的一部分可缩小列表范围。点击匹配的行以选用。" : root.prompt;placeholder:root.dialog=="list" ? "按名称或文件夹筛选" : "输入名称";
+                    edited(t)=>{if root.dialog=="list" {root.act("search",t);}}submit(t)=>{root.action("confirm",t);}
+                }
+                if root.dialog=="list": ScrollView {x:20px;y:128px;width:parent.width - 40px;height:parent.height - 212px;horizontal-scrollbar-policy:always-off;
+                    VerticalLayout {spacing:4px;
+                        for o in root.options: Rectangle { height:46px; border-radius:4px;background:choice-area.has-hover ? #fff : o.active ? #303030 : #191919;
+                            Icon {x:14px;y:14px;glyph:o.glyph;ink:choice-area.has-hover ? black : white;}
+                            Label { x:46px; height:parent.height; width:root.trial-list ? parent.width - 237px : parent.width - 164px;text:o.title;color:choice-area.has-hover ? black : white;}
+                            Label { x:parent.width - self.width - 16px; width:root.trial-list ? 164px : 94px;height:parent.height;text:o.sub; color:choice-area.has-hover ? #333 : #aaa; horizontal-alignment:right; font-size:12px;}
+                            choice-area:=Hot {title:o.title;tip:o.tip;clicked=>{root.action("pick",o.key);}}
+                        }
+                        if root.options.length==0: Label {text:"没有匹配的选项";height:50px;horizontal-alignment:center;color:#aaa;}
+                    }
+                }
+                if root.dialog!="list": TextEdit {x:26px;y:67px; width:parent.width - 52px; height:root.dialog=="text" ? 51px : parent.height - 160px; text:root.prompt;read-only:true;wrap:word-wrap;font-size:14px;}
+                Label {x:26px;y:parent.height - 78px;height:65px; width:parent.width - 194px; wrap:word-wrap;font-size:12px;color:#ccc; text:root.alert;}
+                Btn {x:parent.width - 154px;y:parent.height - 60px;width:128px;height:37px;strong:true;title:root.confirm;tip:root.dialog=="list" ? (root.confirm=="新建项目" ? "在 Mods 目录中为新玩法创建独立文件夹。" : "使用列表中第一个匹配的选项。也可以直接点击指定行。") : root.dialog-title;click=>{root.action("confirm",root.answer);}}
+            }
+        }
+    }
+    out property<bool> show-tip;
+    property<string> hover-body:Guide.body;
+    changed hover-body => { root.show-tip=false; if root.hover-body!="" {delay.restart();} }
+    delay:=Timer { interval:420ms;running:Guide.body!="" && !root.show-tip;triggered=>{root.show-tip=Guide.body!="";} }
+    if root.show-tip && Guide.body!="": Rectangle {
+        width:min(444px,root.content-w - 24px);height:96px; x:root.content-x + (root.content-w - self.width)/2;
+        y:Guide.lower ? 139px : root.height - self.height - 57px;
+        background:#f6f6f6;border-radius:6px;
+        Label { x:17px;y:8px;width:parent.width - 33px;height:27px;font-weight:700;color:black;text:Guide.heading=="" ? "操作说明" : Guide.heading; }
+        Label { x:17px;y:35px;width:parent.width - 33px;height:52px;wrap:word-wrap;text:Guide.body;color:#222;font-size:13px;}
+    }
+}
+
+export component StartupError inherits Window {
+    title:"OREO 玩法工坊";
+    preferred-width:544px;preferred-height:285px; min-width:400px;min-height:255px;
+    background:#101010;default-font-family:"Microsoft YaHei UI";
+    in property<string> message;
+    callback dismiss();
+    init => { Palette.color-scheme=dark; }
+    Label { x:26px;y:18px;height:36px;font-size:20px;font-weight:700;text:"无法打开玩法项目"; }
+    TextEdit { x:26px;y:66px;width:parent.width - 52px;height:parent.height - 146px;read-only:true;wrap:word-wrap;font-size:14px;text:root.message; }
+    Btn { x:parent.width - 136px;y:parent.height - 58px;width:110px;height:34px;strong:true;title:"关闭";click=>{root.dismiss();} }
+}

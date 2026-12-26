@@ -3,6 +3,7 @@
 local decide, publish, trace, release = _sdk_decide, _sdk_publish, _sdk_trace, _sdk_off
 _sdk_decide, _sdk_publish, _sdk_trace, _sdk_off = nil, nil, nil, nil
 local decisions, deferred, in_decision = {}, {}, false
+local releasing={}
 local decision_ids={
     BeforeDamage=1000, BeforeDeath=1003, BeforeProduction=1032, BeforeDefeat=1033,
     BeforeOrder=1034, OnProjectileUpdate=1036, BeforeFire=1044, BeforeRetaliate=1045,
@@ -17,8 +18,14 @@ local engine_ids={
 local locals={OnAttributeChanged=true,OnResourceChanged=true,OnMatchEnd=true,
     OnScoreChanged=true,OnCommandRejected=true}
 local function notify(p,name,value)
+    if p.disabled then return end
     local handlers=p.listeners[name]
     if not handlers then return end
+    if p.batch then
+        assert(#p.batch<1024,"too many events in one transaction")
+        p.batch[#p.batch+1]={name,value}
+        return
+    end
     if in_decision then
         assert(#deferred<1024,"deferred event limit")
         deferred[#deferred+1]={p,name,copy(value)}
@@ -31,6 +38,17 @@ local function notify(p,name,value)
         if h.fn then call(p,h.fn,copy(value)) end
         h=h.after
     end
+end
+-- A listener must never see a half-debited ledger or a partial stack.
+-- The caller owns simulation validation before this notification barrier.
+local function batch(p,fn,...)
+    if p.batch then return fn(...) end
+    local queue={}
+    p.batch=queue
+    local value,reason=fn(...)
+    p.batch=nil
+    for _,item in ipairs(queue) do notify(p,item[1],item[2]) end
+    return value,reason
 end
 local function listen(p,name,fn)
     local handlers=p.listeners[name] or {}
@@ -55,17 +73,19 @@ local function subscribe(p,name,fn,opt)
     local host_name=engine_ids[name]
     if host_name then
         local handle,rc=vera.on(host_name,function(e)
+            if p.disabled then return end
             frame=e.frame
             e.name=name
             mark(p,name,e.subject)
             call(p,fn,e)
         end,opt)
         assert(handle,p.id.." "..name.." needs target or type, status "..rc)
-        return function() vera.off(handle) end
+        return function() vera.off(handle) end,handle
     end
     if name=="OnEnterArea" or name=="OnLeaveArea" then
         local kind=name=="OnEnterArea" and "AreaEnter" or "AreaLeave"
-        local handle,rc=vera.watch_area(assert(opt.area,"expected area"),function(e)
+        local handle,rc=watch(p,assert(opt.area,"expected area"),function(e)
+            if p.disabled then return end
             if e.name==kind then
                 frame=e.frame
                 e.name=name
@@ -76,7 +96,7 @@ local function subscribe(p,name,fn,opt)
             end
         end,opt.interval or 1,opt.frames)
         assert(handle,p.id.." "..name.." status "..rc)
-        return function() vera.off(handle) end
+        return function() vera.off(handle) end,handle
     end
     local kind=decision_ids[name]
     assert(kind,"unknown event "..tostring(name))
@@ -92,13 +112,17 @@ local function subscribe(p,name,fn,opt)
     assert(handle,p.id.." "..name.." status "..rc)
     decisions[handle]={p=p,fn=fn,name=name}
     return function()
-        if decisions[handle] then decisions[handle]=nil release(handle) end
-    end
+        if not decisions[handle] then return end
+        -- A decision is read-only. Stop dispatch immediately, but retain a
+        -- durable reference until a writable frame can free its native slot.
+        if in_decision then releasing[handle]=true else release(handle) end
+        decisions[handle]=nil
+    end,handle
 end
 
 function on_decide(e,native,previous)
     local h=decisions[e.trigger]
-    if not h then return end
+    if not h or h.p.disabled then return end
     frame=e.frame
     e.name,e.native,e.previous=h.name,native,previous
     in_decision=true
@@ -108,10 +132,42 @@ function on_decide(e,native,previous)
     -- engine's structured result area, never an unvalidated scalar.
     if h.name=="OnProjectileUpdate" or answer==nil then return end
     if type(answer)=="boolean" then return answer and 1 or 0 end
-    assert(integer(answer,-0x80000000,0x7fffffff),"expected integer decision")
+    if not integer(answer,-0x80000000,0x7fffffff) then disable(h.p,1) return end
     return answer
 end
 
+-- Passive hooks can fault inside a read-only decision. Defer disposal of
+-- the underlying engine handles until an ordinary frame callback.
+retire=function(p,why)
+    publish(-1,p.id..":disabled",why)
+    publish(-1,p.id..":failedAt",frame)
+    mark(p,"suspended",why)
+    p.cleanup=true
+    p.records(9)
+end
+local function dispose(p)
+    p.cleanup=nil
+    for _,id in ipairs(ordered(p.unsub)) do p.unsub[id]() p.unsub[id]=nil end
+    for _,h in ipairs(ordered(p.raw)) do vera.off(h) end
+    for _,name in ipairs(ordered(p.commands)) do publish(-1,p.id..":cmd."..name,nil) end
+    p.raw,p.listeners,p.commands={},{},{}
+    p.unbind_all()
+    -- Revoke raw modifiers and any subscriptions interrupted during
+    -- handoff from the host to their regular SDK owners.
+    -- Removal is idempotent if the interrupt landed at the final handoff.
+    for _,h in ipairs(ordered(p.owned)) do
+        if p.owned[h]==modifier_handle then
+            vera.unmodify(h)
+        elseif h<0 then
+            vera.off(h)
+        else
+            if vera.off(h)==1 then release(h) end
+            decisions[h]=nil
+        end
+        p.owned[h]=nil
+    end
+    p.drop_timers()
+end
 extensions[#extensions+1]={
     install=function(p,env)
         p.listeners,p.unsub,p.next_listener={},{},0
@@ -122,7 +178,9 @@ extensions[#extensions+1]={
             assert(type(fn)=="function","expected event function")
             p.next_listener=p.next_listener+1
             local id=p.next_listener
-            p.unsub[id]=subscribe(p,name,fn,opt or {})
+            local undo,h=subscribe(p,name,fn,opt or {})
+            p.unsub[id]=undo
+            if h then p.owned[h]=nil end
             return id
         end
         function E.off(id)
@@ -166,6 +224,10 @@ extensions[#extensions+1]={
         publish(-1,p.id..":budget",p.budget)
     end,
     tick=function()
+        if next(releasing) then
+            for _,h in ipairs(ordered(releasing)) do release(h) releasing[h]=nil end
+        end
+        for _,p in ipairs(plugins) do if p.cleanup then dispose(p) end end
         local queue=deferred
         deferred={}
         for _,item in ipairs(queue) do
@@ -175,12 +237,18 @@ extensions[#extensions+1]={
     end,
     finish=function(tick)
         for _,p in ipairs(plugins) do
-            if tick%10==0 or tick<=2 then
-                publish(-1,p.id..":ops",p.used)
+            if p.used>p.high then p.high=p.used end
+            p.total=p.total+p.used
+            p.samples=p.samples+1
+            if tick%10==0 or tick<=2 or p.cleanup then
+                publish(-1,p.id..":ops",p.total//p.samples)
+                publish(-1,p.id..":maxFrame",p.high)
                 publish(-1,p.id..":peak",p.peak)
                 publish(-1,p.id..":calls",p.calls)
+                if p.measure_ai and not p.disabled then p.measure_ai() end
+                p.total,p.samples,p.calls=0,0,0
             end
-            p.used,p.calls=0,0
+            p.used=0
         end
     end
 }

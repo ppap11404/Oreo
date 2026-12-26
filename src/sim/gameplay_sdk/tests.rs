@@ -1,7 +1,7 @@
 use super::*;
 use std::path::PathBuf;
 
-fn plugin(root: &Path, folder: &str, id: &str, extra: &str) -> PathBuf {
+pub(super) fn plugin(root: &Path, folder: &str, id: &str, extra: &str) -> PathBuf {
     let path = root.join("Plugins").join(folder);
     fs::create_dir_all(&path).unwrap();
     fs::write(
@@ -232,6 +232,14 @@ fn gameplay_sdk_checks_topology_and_animation_before_start() {
         Project::read(root)
     };
     for (bad, needle) in [
+        (
+            r#"{"behaviors":{"test":{"root":"a","nodes":[{"id":"a","kind":"cast","name":"Missing"}]}}}"#,
+            "requires an active",
+        ),
+        (
+            r#"{"timelines":{"test":{"duration":20,"keys":[{"kind":"bolt","at":1,"anchor":"actor"}]}}}"#,
+            "bolt expects",
+        ),
         (
             r#"{"behaviors":{"test":{"root":"a","nodes":[{"id":"a","kind":"sequence","children":["a"]}]}}}"#,
             "cycle",

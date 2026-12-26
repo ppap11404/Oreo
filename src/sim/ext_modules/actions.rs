@@ -193,8 +193,14 @@ pub const SET_FACING: i32 = 1045;
 pub const DETACH_ANIM: i32 = 1046;
 pub const RAISE_EVENT: i32 = vera20k_wasm_ext::triggers::ACTION_RAISE_EVENT;
 
+mod gameplay_visuals;
+
 const VIOLET_WALLS: i32 = 1047;
-const ATOMIC: [i32; 36] = [
+const GAMEPLAY_LIGHT: i32 = 1048;
+const GAMEPLAY_BOLT: i32 = 1049;
+const ATOMIC: [i32; 38] = [
+    GAMEPLAY_LIGHT,
+    GAMEPLAY_BOLT,
     VIOLET_WALLS,
     FIRE_WEAPON,
     LAUNCH_SUPER_WEAPON,
@@ -622,6 +628,7 @@ impl Run<'_, '_, '_, '_> {
         let mut rng = SimRng::new(0);
         let mut orders = Vec::new();
         f(&mut Host {
+            spatial: Default::default(),
             sim: &mut *self.sim,
             rules: self.ctx.rules,
             overlay_registry: self.ctx.overlay_registry,
@@ -776,6 +783,8 @@ impl Run<'_, '_, '_, '_> {
             }
             ADD_EXPERIENCE => self.add_experience(target),
             VIOLET_WALLS => self.violet_walls(target),
+            GAMEPLAY_LIGHT => self.gameplay_light(target),
+            GAMEPLAY_BOLT => self.gameplay_bolt(target),
             SPAWN_ANIM => self.spawn_anim(target),
             DETONATE_WEAPON => self.detonate_weapon(target),
             TELEPORT => self.teleport(target),

@@ -58,27 +58,118 @@ local function copy(value)
     end
     return visit(value,0)
 end
-local function call(p,fn,...)
-    if fn==nil then return end
-    depth=depth+1
-    assert(depth<=16,"plugin call nesting limit")
-    local parent=current
-    current=p
-    local before=remaining()
-    local result=fn(...)
-    local used=before-remaining()
-    p.calls=p.calls+1
-    p.used=p.used+used
-    if used>p.peak then p.peak=used end
-    if started and used>p.budget then
-        error(p.id.." exceeded callback budget "..p.budget)
+
+-- The C guard preempts even a loop that never returns to Lua. Bootstrap
+-- and host failures still fail the match. At runtime, retire the offending
+-- plugin and its declared consumers. A custom victory rule is mandatory.
+local guard,records,fail,retire = _sdk_guard,_sdk_records,_sdk_fail
+local bootstrap=_sdk_bootstrap
+_sdk_guard,_sdk_records,_sdk_fail,_sdk_bootstrap=nil,nil,nil,nil
+local running,nested=false,{}
+local function disable(p,reason)
+    if p.disabled then return end
+    p.disabled,p.batch=reason,nil
+    if p.data.mode or p.critical then fail(p.id,reason) end
+    retire(p,reason)
+    for _,consumer in ipairs(plugins) do
+        if consumer.requires[p.id] then disable(consumer,3) end
     end
-    current=parent
-    depth=depth-1
-    return result
 end
+local function call(p,fn,...)
+    if fn==nil or p.disabled then return end
+    local parent,prior=current,depth
+    if prior>=16 or type(fn)~="function" then
+        if not running then error("invalid gameplay call or excessive nesting") end
+        disable(p,1)
+        return
+    end
+    current,depth=p,prior+1
+    nested[depth]=0
+    local before=remaining()
+    local code,result
+    if running then
+        local budget=p.budget
+        if not started then
+            budget=budget*8
+        else
+            -- Per-frame, not per invocation: a burst of small timers or
+            -- notifications must not bypass the declared operation limit.
+            if p.meterFrame~=frame then p.meterFrame,p.spent=frame,0 end
+            budget=budget-p.spent
+        end
+        -- Leave other plugins a share even if one declares the VM maximum.
+        if #plugins>1 and budget>before*2//3 then budget=before*2//3 end
+        code,result=guard(p.index,budget,p.owned,fn,...)
+    else
+        result=bootstrap(p.owned,fn,...)
+    end
+    local used=before-remaining()
+    current,depth=parent,prior
+    p.calls=p.calls+1
+    -- An inner callback's work is already in its caller's elapsed count.
+    -- Attribute it to the inner plugin only, including exported functions.
+    local exclusive=used-nested[prior+1]
+    if parent then nested[prior]=nested[prior]+used end
+    p.used=p.used+exclusive
+    if running and started then p.spent=p.spent+exclusive end
+    if used>p.peak then p.peak=used end
+    if code and code~=0 then disable(p,code) end
+    if running and parent and parent.disabled then error("dependent plugin suspended") end
+    if not p.disabled then return result end
+end
+-- Validate the complete filter in the same guard as the owning plugin.
+-- A delayed sample must not borrow a mutable table from its author.
+local function sample_area(q) return {vera.find(q)} end
+local function watch(p,options,fn,interval,frames)
+    if not integer(interval or 1,1,0x7fffffff) or
+        not integer(frames or 1,1,0x7fffffff) then return nil,3 end
+    local function query(q,tick)
+        frame=tick
+        local result=call(p,sample_area,q)
+        if not result then return {},0,3 end
+        return result[1],result[2],result[3]
+    end
+    return vera.watch_area(copy(options),fn,interval,frames,query,p.owned)
+end
+-- Matches the resource kind written by native invoke for both Modify
+-- imports. Attribute rows take their handles out of this public set.
+local modifier_handle=8
 local function api(p)
     local v=shallow(vera)
+    -- Low-level subscriptions must pass through the same callback boundary.
+    -- A handle belonging to a different plugin is never released here.
+    p.raw,p.owned={},{}
+    local function guarded(fn)
+        assert(type(fn)=="function","callback expected")
+        return function(e)
+            if p.disabled then return end
+            frame=e.frame
+            return call(p,fn,e)
+        end
+    end
+    local function retain(h,rc)
+        if h then
+            p.raw[h]=true
+            p.owned[h]=nil
+        end
+        return h,rc
+    end
+    v.on=function(name,fn,opt) return retain(vera.on(name,guarded(fn),opt)) end
+    v.watch_area=function(options,fn,interval,frames)
+        return retain(watch(p,options,guarded(fn),interval,frames))
+    end
+    v.off=function(h)
+        if not p.raw[h] then return 1 end
+        local rc=vera.off(h)
+        if rc==0 or rc==1 then p.raw[h]=nil end
+        return rc
+    end
+    v.unmodify=function(h)
+        if p.owned[h]~=modifier_handle then return 1 end
+        local rc=vera.unmodify(h)
+        if rc==0 or rc==1 then p.owned[h]=nil end
+        return rc
+    end
     v.log=function(s) vera.log("["..p.id.."] "..tostring(s)) end
     local plugin={id=p.id,api="1.0",version=p.version,settings=copy(p.settings)}
     function plugin.data(name)
@@ -124,6 +215,7 @@ end
 local function register(spec,source)
     local p=spec
     p.used,p.calls,p.peak,p.exports,p.requires=0,0,0,{},{}
+    p.high,p.total,p.samples=0,0,0
     p.index=#plugins+1
     plugins[p.index]=p
     by_id[p.id]=p
@@ -145,6 +237,7 @@ local function ready()
 end
 function on_start(tick)
     frame=tick
+    running=true
     for _,extension in ipairs(extensions) do
         if extension.start then extension.start() end
     end

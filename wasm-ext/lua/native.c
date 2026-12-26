@@ -11,12 +11,19 @@
 #include "api.inc"
 
 typedef int64_t (*HostCall)(void *, int, const int64_t *, unsigned char *, uint64_t *);
+/* Match the trusted runtime's callback depth limit. A suspended caller
+ * retains its own allowance while another plugin is running. */
+enum { MAX_PLUGIN_DEPTH=16, ACTION_MODIFY=1022 };
+typedef struct { lua_Integer slot; uint64_t remaining; } PluginSlice;
 typedef struct {
     lua_State *state;
+    PluginSlice slices[MAX_PLUGIN_DEPTH];
+    unsigned depth;
     size_t used;
     HostCall call;
     void *host;
-    uint64_t left;
+    uint64_t left, floor;
+    int fatal;
     const char *source;
     size_t length;
     const void *events;
@@ -39,8 +46,9 @@ static void *allocate(void *ctx, void *ptr, size_t old, size_t size) {
 static void count_ops(lua_State *L, lua_Debug *ar) {
     (void)ar;
     VM *v = owner(L);
-    if (v->left < 100) { v->left = 0; luaL_error(L, "Lua instruction budget exhausted"); }
+    if (v->left < 100) { v->left = 0; v->fatal=1; luaL_error(L, "Lua instruction budget exhausted"); }
     v->left -= 100;
+    if (v->floor && v->left<=v->floor) luaL_error(L,"plugin instruction limit");
 }
 
 /* Never longjmp across the Rust call frame. The host returns a sentinel
@@ -48,8 +56,37 @@ static void count_ops(lua_State *L, lua_Debug *ar) {
 static int invoke(lua_State *L, int op, const int64_t *a) {
     VM *v = owner(L);
     if (!v->host) return luaL_error(L, "inactive Lua context");
+    /* Mirror the host's read-only decision contract. A script error in a
+     * protected decision must not take the other plugins down with it.
+     * The Rust host independently checks all entry points as before. */
+    if (v->entry==5 && v->floor && ((op>=7 && op<=9) || (op>=12 && op<=17)))
+        return luaL_error(L,"simulation write inside read-only decision");
     int64_t rc = v->call(v->host, op, a, v->scratch, &v->left);
-    if (rc == INT64_MIN) return luaL_error(L, "simulation call failed");
+    if (rc == INT64_MIN) { v->fatal=1; return luaL_error(L, "simulation call failed"); }
+    /* A modifier or trigger already exists when the host returns. Record
+     * ownership before a budget check, trigger_bind or Lua count hook can
+     * interrupt the handoff to its regular SDK owner. No user code runs here. */
+    /* Modify and the generic Modify action (also used by apply_many)
+     * create identical handles. Neither path may escape owner cleanup. */
+    int resource=(op==13 && a[0]==ACTION_MODIFY) ? 8 : op;
+    if (!rc && (resource==8 || resource==14 || resource==15)) {
+        /* The owner is independent of the runtime fuel floor. Standalone
+         * scripts and the trusted dispatcher have no private table. */
+        if (lua_rawgetp(L,LUA_REGISTRYINDEX,v)==LUA_TTABLE) {
+            int64_t handle;
+            if (op==15) {
+                /* A failed trigger_bind undoes its own allocation. */
+                handle=a[0];
+                lua_pushnil(L);
+            } else {
+                memcpy(&handle,v->scratch,sizeof(handle));
+                lua_pushinteger(L,resource);
+            }
+            lua_rawseti(L,-2,handle);
+        }
+        lua_pop(L,1);
+    }
+    if (v->floor && v->left<=v->floor) return luaL_error(L,"plugin host operation limit");
     return (int)rc;
 }
 #define CALL(op,...) invoke(L,op,(const int64_t[8]){__VA_ARGS__})
@@ -142,6 +179,7 @@ static int submit(lua_State *L,int kind,int64_t target,const ActionParams *param
 #define game_action(k,t,p,size,o) submit(L,k,t,p,o)
 #define OREO_NATIVE_LUA
 #include "bindings.h"
+#include "gameplay.h"
 
 /* Only the trusted bundle initializer receives these functions. User chunks
  * are text only, in private environments, without load/loadfile/debug. */
@@ -210,6 +248,10 @@ static void initialize(lua_State *L,VM *v) {
     lua_setfield(L,LUA_REGISTRYINDEX,"oreo_areas");
     const char signature[]="-- Oreo.Gameplay/1.0\n";
     if (v->length>=sizeof(signature)-1 && !memcmp(v->source,signature,sizeof(signature)-1)) {
+        lua_pushcfunction(L,plugin_bootstrap); lua_setglobal(L,"_sdk_bootstrap");
+        lua_pushcfunction(L,plugin_guard); lua_setglobal(L,"_sdk_guard");
+        lua_pushcfunction(L,plugin_fail); lua_setglobal(L,"_sdk_fail");
+        lua_pushcfunction(L,plugin_records); lua_setglobal(L,"_sdk_records");
         lua_pushcfunction(L,plugin_chunk); lua_setglobal(L,"_sdk_chunk");
         lua_pushcfunction(L,plugin_remaining); lua_setglobal(L,"_sdk_remaining");
         lua_pushcfunction(L,plugin_decide); lua_setglobal(L,"_sdk_decide");
@@ -293,7 +335,7 @@ int oreo_lua_check(const char *source,size_t length,char *error) {
 int oreo_lua_run(VM *v,void *host,int entry,uint64_t *left,const char *src,size_t len,
                  const void *events,int count,char *error,int64_t *answer) {
     lua_State *L=v->state;
-    v->host=host; v->answer=answer; v->entry=entry; v->left=*left;
+    v->host=host; v->answer=answer; v->entry=entry; v->left=*left; v->floor=0; v->depth=0; v->fatal=0;
     v->source=src; v->length=len; v->events=events; v->count=count;
     lua_sethook(L,count_ops,LUA_MASKCOUNT,100);
     lua_pushcfunction(L,run);

@@ -2,7 +2,18 @@
   "resources": {
     "power": {"initial": 25, "max": 150, "income": 3, "period": 17}
   },
+  "components": {"LabCounter":{"shots":0}},
+  "archetypes": {"Pilot":{"components":{"LabCounter":{}},"tags":["Harness"],"abilities":["Warmup","Input"]}},
+  "effects": {
+    "Temporary":{"kind":"tag","tags":["Charging"],"duration":10},
+    "Ping":{"kind":"attribute","attribute":"charge","value":1}
+  },
+  "abilities": {
+    "Warmup":{"charges":2,"recharge":16,"cooldown":5,"castTime":3,"required":["Harness"],"cost":{"attributes":{"charge":10}},"effects":["Temporary"]},
+    "Input":{"cost":{"resources":{"power":2}},"effects":["Ping"]}
+  },
   "attributes": {
+    "charge":{"initial":40,"max":100},
     "stance": {"scope": "unit", "max": 120, "initial": 72, "regen": 1, "period": 9}
   },
   "behaviors": {

@@ -87,6 +87,7 @@ pub mod client_reads;
 mod control;
 mod decide;
 mod events;
+mod gameplay_spatial;
 mod held;
 mod ini_names;
 mod ini_start;
@@ -137,8 +138,8 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::rng::SimRng;
 use crate::sim::world::{FrameEffects, Simulation};
 
-mod triggers;
 mod sync_trace;
+mod triggers;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::held::maintain_ext_module_anims;
@@ -1103,6 +1104,7 @@ const fn category_value(category: EntityCategory) -> i64 {
 /// The host a module sees during one call: the simulation, whose slot list
 /// lacks the calling module's slot for the call, and that module's own state.
 struct Host<'a, 'f> {
+    spatial: gameplay_spatial::Spatial,
     sim: &'a mut Simulation,
     rules: &'a RuleSet,
     /// For the owners a write or action reaches (ChangeOwner, ...).
@@ -1414,7 +1416,10 @@ impl SimHost for Host<'_, '_> {
 
     fn random(&mut self, lo: i32, hi: i32) -> i32 {
         let value = self.rng.next_range_i32_inclusive(lo, hi);
-        self.sim.ext_modules.sync_trace.random(self.source, lo, hi, value);
+        self.sim
+            .ext_modules
+            .sync_trace
+            .random(self.source, lo, hi, value);
         value
     }
 
@@ -1485,6 +1490,7 @@ impl SimHost for Host<'_, '_> {
     }
 
     fn set(&mut self, reference: i64, prop: i32, value: i64) -> Result<Status, Invalid> {
+        self.spatial.invalidate();
         if let Some((_, status)) = self.trigger_property(reference, prop, Some(value)) {
             return Ok(status);
         }
@@ -1685,6 +1691,11 @@ impl SimHost for Host<'_, '_> {
     }
 
     fn find(&mut self, query: &Query, cap: usize) -> Result<(FindPage, Status), Invalid> {
+        if let Some((ids, work)) = self.spatial.select(&self.sim.substrate.entities, query) {
+            let (mut page, rc) = self.reader().find_objects(query, cap, Some(&ids))?;
+            page.skipped += work;
+            return Ok((page, rc));
+        }
         self.reader().find(query, cap)
     }
 
@@ -1713,6 +1724,12 @@ impl SimHost for Host<'_, '_> {
         params: &ActionParams,
         text: &str,
     ) -> Result<(i64, Status), Invalid> {
+        // Plain movement/target orders do not advance locomotion here.
+        // Deploy, passenger changes, spawning, teleports and damage can
+        // change membership or positions within the very same callback.
+        if kind != actions::SET_MISSION || !matches!(params.arg, 1 | 2 | 5 | 15 | 29) {
+            self.spatial.invalidate();
+        }
         let context = ActionContext {
             rules: self.rules,
             overlay_registry: self.overlay_registry,
@@ -2008,7 +2025,7 @@ impl Reader<'_> {
     /// `find`, by scope (appendix 8.2).
     pub(crate) fn find(&self, query: &Query, cap: usize) -> Result<(FindPage, Status), Invalid> {
         match query.scope {
-            SCOPE_OBJECTS => self.find_objects(query, cap),
+            SCOPE_OBJECTS => self.find_objects(query, cap, None),
             SCOPE_HOUSES => self.find_houses(query, cap),
             SCOPE_CELLS => self.find_cells(query, cap),
             SCOPE_TYPES => self.find_types(query, cap),
@@ -2264,7 +2281,12 @@ impl Reader<'_> {
     /// `find` over objects, in creation (stable ID) order. An owner's come
     /// from the store's owner and category index; with a type, only from the
     /// categories that have a type of that name.
-    fn find_objects(&self, query: &Query, cap: usize) -> Result<(FindPage, Status), Invalid> {
+    fn find_objects(
+        &self,
+        query: &Query,
+        cap: usize,
+        spatial: Option<&[u64]>,
+    ) -> Result<(FindPage, Status), Invalid> {
         let wanted = match decode_ref(query.type_ref)? {
             None => None,
             Some(reference) => {
@@ -2323,8 +2345,13 @@ impl Reader<'_> {
         }
         let mut owned = merge_ascending(owned).filter_map(|id| Some((id, store.get(id)?)));
         let mut all = store.iter_sorted_from(after);
+        let mut nearby = spatial
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|&id| Some((id, store.get(id)?)));
         let candidates: &mut dyn Iterator<Item = (u64, &GameEntity)> = match owner {
             Some(_) => &mut owned,
+            None if spatial.is_some() => &mut nearby,
             None => &mut all,
         };
         let mut page = FindPage::default();
@@ -2845,15 +2872,17 @@ pub(crate) fn restore_ext_modules(
         let limits = saved.source.limits().with_seats(saved.memory_seats);
         #[cfg(not(target_arch = "wasm32"))]
         let restored = match saved.source {
-            ModuleSource::Mod if saved.bytes.starts_with(vera20k_wasm_ext::NATIVE_LUA_TAG) =>
-                SimModule::load_lua(&saved.bytes, Some(&saved.state)),
-            ModuleSource::Mod if !cfg!(test) => return Err("A mod must use native rules.lua".into()),
+            ModuleSource::Mod if saved.bytes.starts_with(vera20k_wasm_ext::NATIVE_LUA_TAG) => {
+                SimModule::load_lua(&saved.bytes, Some(&saved.state))
+            }
+            ModuleSource::Mod if !cfg!(test) => {
+                return Err("A mod must use native rules.lua".into());
+            }
             _ => SimModule::restore(&saved.bytes, limits, &saved.state),
         };
         #[cfg(target_arch = "wasm32")]
         let restored = SimModule::restore(&saved.bytes, limits, &saved.state);
-        let module = restored
-            .map_err(|e| format!("{:?} module: {e}", saved.source))?;
+        let module = restored.map_err(|e| format!("{:?} module: {e}", saved.source))?;
         ext_modules.slots.push(Slot {
             source: saved.source,
             module,
@@ -3196,7 +3225,14 @@ impl Simulation {
         let mut slot = self.ext_modules.slots.remove(index);
         let rules_ini = self.ext_modules.rules_ini.take();
         let source = slot.source;
+        #[cfg(not(target_arch = "wasm32"))]
+        let fault_count = slot.module.gameplay_view().map(|v| v.fault_count());
+        #[cfg(not(target_arch = "wasm32"))]
+        let gameplay = fault_count.is_some();
+        #[cfg(target_arch = "wasm32")]
+        let gameplay = false;
         let mut host = Host {
+            spatial: gameplay_spatial::Spatial::new(gameplay),
             sim: self,
             rules,
             overlay_registry,
@@ -3207,6 +3243,17 @@ impl Simulation {
             rules_ini: rules_ini.as_ref(),
         };
         let result = f(&mut slot.module, &mut host);
+        // A plugin fault can be isolated without stopping its module. Log
+        // local Lua diagnostics before a failed mandatory module is dropped.
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(previous) = fault_count
+            && let Some(view) = slot.module.gameplay_view()
+            && previous != view.fault_count()
+        {
+            for (index, message) in view.faults().skip(previous) {
+                log::error!(target: "gameplay", "Gameplay plugin {index} failed: {message}");
+            }
+        }
         // Nested calls put their slots back before returning, and no call
         // removes a slot for good, so `index` is where this one was.
         let at = index.min(self.ext_modules.slots.len());

@@ -186,6 +186,7 @@ impl SpawnActionTimers {
 /// external launch or an online lobby match played.
 #[derive(Default)]
 pub(crate) struct ExternalLaunch {
+    pub(super) trial: super::studio_trial::Recorder,
     /// External offline launch: returning from the session closes the
     /// process for its client.
     external: bool,

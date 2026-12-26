@@ -10,6 +10,46 @@ end
 local function attributes(p,env,data)
     local defs,rows,objects,index={},{},{},{}
     local A={}
+    -- Attribute rows own exactly one modifier each. A decision is read-only
+    -- towards the engine, so flush changes from decisions in the next tick.
+    local pending,handles={},{}
+    local function unbind(row)
+        if row.handle then
+            vera.unmodify(row.handle)
+            handles[row.handle],row.handle=nil,nil
+        end
+    end
+    local function bind(row)
+        if not row.property then return end
+        if in_decision or frame==0 and not started then
+            pending[row.ref]=pending[row.ref] or {}
+            pending[row.ref][row.name]=row
+            return
+        end
+        unbind(row)
+        local extra=row.property=="WeaponRangeExtra"
+        if row.value==(extra and 0 or 10000) or (vera.get(row.ref,"Health") or 0)<=0 then return end
+        local value=extra and row.value or row.value*65536//10000
+        local handle,rc=vera.modify(row.ref,row.property,extra and "add" or "multiply",value,-1)
+        if rc~=0 or not handle then error("attribute binding refused: "..row.name.." status "..rc) end
+        row.handle=handle
+        handles[handle]=row
+        p.owned[handle]=nil
+    end
+    p.has_bindings=function() return next(pending)~=nil end
+    p.has_attributes=function() return #objects>0 end
+    p.flush_bindings=function()
+        local work=pending
+        pending={}
+        for ref,entries in sorted_pairs(work) do
+            for k,row in sorted_pairs(entries) do
+                if rows[ref] and rows[ref][k]==row then bind(row) end
+            end
+        end
+    end
+    p.unbind_all=function()
+        for _,handle in ipairs(ordered(handles)) do unbind(handles[handle]) end
+    end
     env.Attributes=A
     function A.define(name,def)
         assert(key(name) and not defs[name] and type(def)=="table","invalid attribute "..tostring(name))
@@ -41,6 +81,7 @@ local function attributes(p,env,data)
         row.value=value
         recover(row)
         if old==value then return value end
+        bind(row)
         publish(row.ref,p.id..":attr."..row.name,value)
         if old~=nil then
             notify(p,"OnAttributeChanged",{name=row.name,subject=row.ref,previous=old,value=value,reason=reason,frame=frame})
@@ -62,7 +103,7 @@ local function attributes(p,env,data)
             end
         end
         if not set[name] then
-            set[name]={def=def,ref=ref,name=name,mods={},base=def.initial,flat=0,percent=0,final=0,count=0}
+            set[name]={def=def,ref=ref,name=name,property=(data.statBindings or {})[name],mods={},base=def.initial,flat=0,percent=0,final=0,count=0}
             publish(ref,p.id..":max."..name,def.max)
             refresh(set[name],"init")
         end
@@ -91,7 +132,8 @@ local function attributes(p,env,data)
         return true
     end
     function A.remove(ref,name,source)
-        local row=instance(ref,name)
+        local row=rows[ref] and rows[ref][name]
+        if not row then return false end
         if not remove(row,source) then return false end
         refresh(row,"remove")
         return true
@@ -120,9 +162,11 @@ local function attributes(p,env,data)
             flat=row.flat,percent=row.percent,final=row.final,sources=copy(row.mods)}
     end
     function A.clear(ref)
+        assert(not in_decision,"clear attributes outside a decision")
         local set=rows[ref]
         if not set then return end
         for name,row in sorted_pairs(set) do
+            unbind(row)
             if row.timer then cancel(p,row.timer) end
             for _,source in ipairs(ordered(row.mods)) do remove(row,source) end
             publish(ref,p.id..":max."..name,nil)
@@ -149,5 +193,10 @@ local function attributes(p,env,data)
     end
 end
 extensions[#extensions+1]={install=attributes,tick=function(tick)
-    if tick%15==0 then for _,p in ipairs(plugins) do p.sweep() end end
+    for _,p in ipairs(plugins) do
+        if not p.disabled then
+            if p.has_bindings() then call(p,p.flush_bindings) end
+            if tick%15==0 and p.has_attributes() then call(p,p.sweep) end
+        end
+    end
 end}

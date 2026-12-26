@@ -1,8 +1,10 @@
 //! Desktop gameplay packages. The match receives a canonical, self-contained
 //! Lua source bundle. No file I/O, clock, UI or directory lookup during play.
 //! Replays and saves use exactly those bytes, even if the mod changes.
+mod abilities;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod check;
+mod components;
 mod graphs;
 mod manifest;
 pub(crate) mod mode;
@@ -32,6 +34,14 @@ const FRAMEWORK: &str = concat!(
     include_str!("timeline.lua"),
     "\n",
     include_str!("behavior.lua"),
+    "\n",
+    include_str!("entities.lua"),
+    "\n",
+    include_str!("targets.lua"),
+    "\n",
+    include_str!("effects.lua"),
+    "\n",
+    include_str!("abilities.lua"),
     "\n",
 );
 
@@ -96,6 +106,7 @@ pub struct Plugin {
     pub presentation: Option<String>,
     dependencies: Vec<String>,
     budget: i64,
+    critical: bool,
 }
 
 #[derive(Debug, Default)]
@@ -206,11 +217,14 @@ impl Project {
                 presentation,
                 dependencies: m.dependencies.into_keys().collect(),
                 budget: m.budget,
+                critical: m.critical,
             });
         }
         mode::validate(&project.plugins)?;
         for p in &project.plugins {
             graphs::validate(p).map_err(|e| format!("{}: {e}", p.id))?;
+            components::validate(p).map_err(|e| format!("{}: {e}", p.id))?;
+            abilities::validate(p).map_err(|e| format!("{}: {e}", p.id))?;
         }
         Ok(project)
     }
@@ -227,12 +241,16 @@ impl Project {
         {
             let mut source = String::from_utf8(vera20k_wasm_ext::GAMEPLAY_HEADER.to_vec()).unwrap();
             source.push_str(&mode::validate(&self.plugins)?.line());
+            // Reserve before any top-level plugin code can queue work. The
+            // distribution is independent of load order and runtime failures.
+            let slots = self.plugins.len() + usize::from(legacy.is_some());
+            writeln!(source, "local sdk_plugin_slots={slots}").unwrap();
             source.push_str(&FRAMEWORK.replace("\r\n", "\n"));
             source.push('\n');
             for p in &self.plugins {
                 let spec = serde_json::json!({
                     "id":p.id, "version":p.version, "settings":p.settings, "data":p.data,
-                    "dependencies":p.dependencies, "budget":p.budget
+                    "dependencies":p.dependencies, "budget":p.budget, "critical":p.critical
                 });
                 source.push_str("register(");
                 lua_value(&spec, &mut source);
@@ -338,5 +356,7 @@ pub fn lua_value(v: &Value, out: &mut String) {
     }
 }
 
+#[cfg(all(test, tests_sim_c_g, not(target_arch = "wasm32")))]
+mod kit_tests;
 #[cfg(all(test, tests_sim_c_g, not(target_arch = "wasm32")))]
 mod tests;

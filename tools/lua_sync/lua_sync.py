@@ -51,6 +51,8 @@ def rows(path):
 
 def difference(a, b):
     for left, right in zip(a["slots"], b["slots"], strict=True):
+        if left.get("gameplay") != right.get("gameplay"):
+            return left["slot"], "gameplay", left.get("gameplay"), right.get("gameplay")
         for field in FIELDS:
             x, y = left[field], right[field]
             if x == y:
@@ -105,6 +107,15 @@ def compare_rows(left, right):
         for slot in a["slots"]:
             if slot["disabled"]:
                 return dict(summary, status="stopped", frame=frame, module=slot["slot"])
+            details = slot.get("gameplay", {})
+            if not isinstance(details, dict) or not all(isinstance(v, int) and v >= 0 for v in details.values()):
+                raise ValueError(f"invalid gameplay counters at {frame}")
+            suspended = {key: value for key, value in details.items() if key.endswith(":disabled")}
+            if suspended:
+                return dict(summary, status="stopped", frame=frame, module=slot["slot"],
+                            plugins=suspended)
+            if slot["slot"] == "Mod" and details:
+                summary["gameplay"] = details
             summary["events"] += slot["calls"]["events"]
             summary["draws"] += slot["calls"]["draws"]
             # Embedded map scripts have their own event queue and RNG.
@@ -135,7 +146,7 @@ def prepare(w, i, ports, args):
         if i and args.mismatch:
             data = lab / "game.json"
             parsed = json.loads(data.read_text(encoding="utf8"))
-            parsed["resources"]["power"]["income"] += 1
+            parsed["abilities"]["Warmup"]["cost"]["attributes"]["charge"] += 1
             data.write_text(json.dumps(parsed), encoding="utf8")
         if i and args.ui_difference:
             with (lab / "ui.lua").open("a", encoding="utf8") as f:
@@ -218,7 +229,28 @@ InGameMusic=no
 RULE_MISMATCH = ("different rules files", "游戏规则文件不同")
 
 
+def rejection_report(results, exits, started):
+    valid = [
+        r.get("result") == "failed" and r.get("frames") == 0
+        and r.get("mode") == "direct" and r.get("source_index") == index
+        and r.get("exit_code") == 1 and code == 1
+        and any(msg in (r.get("reason") or "") for msg in RULE_MISMATCH)
+        for index, (r, code) in enumerate(zip(results, exits))
+    ]
+    ok = len(results) == len(exits) == 2 and all(valid) and not started
+    return dict(status="rejected" if ok else "unexpected", results=results,
+                rejected=valid, exit_codes=exits, trace_started=started)
+
+
+def launch_order(guest_first, gap_ms):
+    if not 0 <= gap_ms <= 5000:
+        raise ValueError("--start-gap-ms must be between 0 and 5000")
+    return (1, 0) if guest_first else (0, 1)
+
+
 def duel(args):
+    order = launch_order(args.guest_first, args.start_gap_ms)
+    timing = {"order": list(order), "start_gap_ms": args.start_gap_ms}
     if args.hud_clicks:
         import ctypes
         ctypes.windll.user32.SetProcessDPIAware()
@@ -239,7 +271,10 @@ def duel(args):
             prepare(w, i, ports, args)
     procs = []
     try:
-        for i, w in enumerate(dirs):
+        for pos, i in enumerate(order):
+            if pos and args.start_gap_ms:
+                time.sleep(args.start_gap_ms / 1000)
+            w = dirs[i]
             env = dict(os.environ, OREO_LUA_SYNC_PROBE="1", OREO_LUA_SYNC_LOG=str(w / "sync.jsonl"),
                        VERA20K_SPAWN_LEAVE_AT_FRAME=str(args.frames),
                        VERA20K_SPAWN_HIDDEN_WINDOW="1", VERA20K_GRAPHICS_API="vulkan",
@@ -249,6 +284,8 @@ def duel(args):
                     [str(args.exe.resolve()), "--mod", "SyncProbe", "-SPAWN", "-WIN"],
                     cwd=w, env=env, stdout=f, stderr=subprocess.STDOUT,
                     creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0)))
+        if args.guest_first:
+            procs.reverse()  # All observations and HUD messages use roster order.
         deadline = time.monotonic()+args.timeout
         waiting_for_hud = args.hud_clicks
         while any(p.poll() is None for p in procs):
@@ -258,18 +295,6 @@ def duel(args):
                         encoding="utf8", errors="replace") for log in logs):
                     hud_probe.send(procs)
                     waiting_for_hud = False
-            if args.mismatch:
-                for w, proc in zip(dirs, procs):
-                    path = w / "spawn_result.json"
-                    if proc.poll() is None or not path.exists():
-                        continue
-                    result = json.loads(path.read_text(encoding="utf-8-sig"))
-                    if (result.get("result") == "failed" and result.get("frames") == 0
-                            and any(msg in (result.get("reason") or "") for msg in RULE_MISMATCH)
-                            and not any((d / "sync.jsonl").exists() for d in dirs)):
-                        report = dict(status="rejected", side=w.name, result=result)
-                        (root / "report.json").write_text(json.dumps(report,indent=2),encoding="utf8")
-                        return report
             if time.monotonic() >= deadline:
                 raise ValueError(f"match timeout, inspect {root}")
             time.sleep(0.2)
@@ -280,22 +305,30 @@ def duel(args):
             p.wait()
     results = [json.loads((w / "spawn_result.json").read_text(encoding="utf-8-sig")) for w in dirs]
     if args.mismatch:
-        rejected = any(r.get("result") == "failed" and r.get("frames") == 0
-                       and any(msg in (r.get("reason") or "") for msg in RULE_MISMATCH) for r in results)
-        status = "rejected" if rejected and not any((w/"sync.jsonl").exists() for w in dirs) else "unexpected"
-        report = dict(status=status, results=results)
+        # Do not kill one client as soon as its peer rejects the setup.
+        # A disconnect, timeout or malformed result is not a rules mismatch.
+        report = rejection_report(results, [p.returncode for p in procs],
+                                  any((w / "sync.jsonl").exists() for w in dirs))
+        report["seed"] = args.seed
+        report["startup"] = timing
         (root / "report.json").write_text(json.dumps(report,indent=2),encoding="utf8")
         return report
     summary = compare(*(w / "sync.jsonl" for w in dirs))
     if args.gameplay:
         summary["sdk"] = {
             "ui_difference": args.ui_difference,
+            "components_and_casts": [
+                "SDK_ENGINE_KIT_OK" in (w / "logs" / "ra2.log").read_text(
+                    encoding="utf8", errors="replace") for w in dirs
+            ],
             "timelines_completed": [
                 "SDK_NETWORK_TIMELINES_OK" in (w / "logs" / "ra2.log").read_text(
                     encoding="utf8", errors="replace") for w in dirs
             ],
         }
-        if summary["status"] == "equal" and not all(summary["sdk"]["timelines_completed"]):
+        if summary["status"] == "equal" and (not all(
+            summary["sdk"]["timelines_completed"] + summary["sdk"]["components_and_casts"]
+        ) or not summary.get("gameplay", {}).get("sdk.networklab:ai.total", 0)):
             summary["status"] = "incomplete"
         if args.hud_clicks:
             summary["inputs"] = hud_probe.summarize(
@@ -304,6 +337,7 @@ def duel(args):
                 summary["status"] = "input-failure"
     summary["results"] = results
     summary["seed"] = args.seed
+    summary["startup"] = timing
     if summary["status"] == "equal" and (
         any(p.returncode for p in procs)
         or any(r["exit_code"] != 0 or r["mode"]!="direct" or r["source_index"]!=i
@@ -330,6 +364,8 @@ def main():
     run.add_argument("--timeout", type=int, default=240)
     run.add_argument("--seed", type=int, default=77)
     run.add_argument("--mismatch", action="store_true")
+    run.add_argument("--guest-first", action="store_true", help="Start the guest before the host")
+    run.add_argument("--start-gap-ms", type=int, default=0, help="Delay second launch by 0..5000 ms")
     run.add_argument("--gameplay", action="store_true", help="Run the SDK network lab alongside rules.lua")
     run.add_argument("--ui-difference", action="store_true", help="Give the guest a different local HUD")
     run.add_argument("--hud-clicks", action="store_true", help="Windows: click both test HUDs and check all six commands")

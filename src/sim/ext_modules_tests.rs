@@ -10,6 +10,10 @@ use crate::sim::world::encode_scatter_record;
 use crate::sim::world::encode_stop_record;
 use crate::sim::world::terrain_cell_level;
 
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "ext_modules_tests/engine_kit.rs"]
+mod engine_kit;
+
 const MAP: &str = "XMP03T4.MAP";
 const SEED: u32 = 0x1269;
 

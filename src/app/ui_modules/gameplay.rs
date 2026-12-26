@@ -531,6 +531,9 @@ impl Gameplay {
         self.routes.clear();
         for (i, hud) in self.huds.iter().enumerate() {
             let id = &hud.id;
+            if values.get(-1, &format!("{id}:disabled")).is_some() {
+                continue;
+            }
             for (name, route) in routes(id, values.fields(-1)) {
                 self.routes.insert((i, name.to_owned()), route);
             }
@@ -556,9 +559,8 @@ impl Gameplay {
                         schema.is_none() || scope == 0 || remaining > 0 || view.viewer.spectator;
                     if w.kind == Kind::Cooldown {
                         v = remaining;
-                        max = values
-                            .get(-1, &format!("{id}:duration.{}", w.command))
-                            .unwrap_or(1);
+                        let key = format!("{id}:duration.{}", w.command);
+                        max = values.get(scope, &key).or_else(|| values.get(-1, &key)).unwrap_or(1).max(1);
                     }
                 }
                 let accent = color(&w.color, if w.kind == Kind::Label { INK } else { MINT });

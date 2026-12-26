@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "title": "持续修复与自然结束",
+  "plugin": "lab.arc",
+  "map": "sample/breakwater.map",
+  "seed": 20261226,
+  "frames": 68,
+  "captures": [
+    10,
+    40
+  ],
+  "actors": {
+    "pilot": {
+      "owner": "human",
+      "type": "APOC"
+    }
+  },
+  "actions": [
+    {"frame":9,"actor":"pilot","op":"cast","name":"Repair"}
+  ],
+  "assertions": [
+    {"frame":9,"actor":"pilot","metric":"event","name":"OnAbilityPulse.Repair","value":1},
+    {"frame":18,"actor":"pilot","metric":"event","name":"OnAbilityPulse.Repair","value":1},
+    {"frame":19,"actor":"pilot","metric":"event","name":"OnAbilityPulse.Repair","value":2},
+    {"frame":28,"actor":"pilot","metric":"event","name":"OnAbilityPulse.Repair","value":2},
+    {"frame":29,"actor":"pilot","metric":"event","name":"OnAbilityPulse.Repair","value":3},
+    {"frame":38,"actor":"pilot","metric":"event","name":"OnAbilityPulse.Repair","value":3},
+    {"frame":39,"actor":"pilot","metric":"event","name":"OnAbilityPulse.Repair","value":4},
+    {"frame":48,"actor":"pilot","metric":"casting","name":"Repair","value":1},
+    {"frame":48,"actor":"pilot","metric":"event","name":"OnAbilityEnd.Repair","value":0},
+    {"frame":49,"actor":"pilot","metric":"event","name":"OnAbilityPulse.Repair","value":4},
+    {"frame":49,"actor":"pilot","metric":"casting","name":"Repair","value":0},
+    {"frame":49,"actor":"pilot","metric":"event","name":"OnAbilityEnd.Repair","value":1},
+    {"frame":64,"actor":"pilot","metric":"event","name":"OnAbilityPulse.Repair","value":4}
+  ]
+}

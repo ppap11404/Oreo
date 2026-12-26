@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "title": "512 辆车的调度覆盖率与积压",
+  "plugin": "scale",
+  "map": "sample/breakwater.map",
+  "frames": 170,
+  "actors": {
+    "pilot": {
+      "type": "APOC",
+      "owner": "human"
+    }
+  },
+  "captures": [
+    155
+  ],
+  "assertions": [
+    {
+      "frame": 110,
+      "metric": "ai",
+      "name": "active",
+      "value": 512
+    },
+    {
+      "frame": 110,
+      "metric": "entities",
+      "name": "entities",
+      "value": 512
+    },
+    {
+      "frame": 150,
+      "metric": "ai",
+      "name": "steps",
+      "op": "le",
+      "value": 64
+    },
+    {
+      "frame": 170,
+      "metric": "ai",
+      "name": "total",
+      "op": "ge",
+      "value": 1800
+    },
+    {
+      "frame": 170,
+      "metric": "ai",
+      "name": "peakLag",
+      "op": "le",
+      "value": 32
+    },
+    {
+      "frame": 170,
+      "actor": "pilot",
+      "metric": "attribute",
+      "name": "fleet",
+      "value": 512
+    }
+  ],
+  "actions": [
+    {
+      "frame": 1,
+      "actor": "pilot",
+      "op": "attribute",
+      "name": "fleet",
+      "value": 512
+    }
+  ]
+}

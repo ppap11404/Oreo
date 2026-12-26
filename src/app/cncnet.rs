@@ -548,6 +548,27 @@ impl App {
             }
         }
         state.external_launch.begin(progress);
+        #[cfg(not(target_arch = "wasm32"))]
+        if matches!(&request.game, SpawnGame::Skirmish(_))
+            && Self::spawn_hidden_window_requested()
+            && std::env::var_os("OREO_STUDIO_PREVIEW").is_some_and(|v| v == "1")
+            && std::env::var_os("OREO_STUDIO_PROBE").is_some_and(|v| v == "1")
+        {
+            // Admission belongs to the process entry layer. The recorder
+            // only consumes an already verified private output directory.
+            let dir = std::env::current_dir()?.canonicalize()?;
+            crate::entry::studio_session::validate(
+                &dir,
+                &std::env::current_exe()?.canonicalize()?,
+            )?;
+            state
+                .external_launch
+                .trial
+                .begin(dir, request.seed.context("Studio trial needs a seed")?)?;
+            if state.external_launch.trial.needs_single_step() {
+                state.diag.use_map_presentation_clock()?;
+            }
+        }
         state.settings.choose_game_speed(request.game_speed);
         Self::destroy_current_shell_dialog(&mut state.frontend, &mut state.dialogs);
         state.frontend.shell_first_paint_slide = None;

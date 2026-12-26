@@ -71,6 +71,7 @@ pub(crate) mod quit_guard;
 pub(crate) mod display_target;
 mod external_launch;
 mod frame;
+mod studio_trial;
 pub mod frontend;
 mod game_data_check;
 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]

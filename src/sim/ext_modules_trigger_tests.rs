@@ -310,6 +310,7 @@ fn trigger_creation_refuses_a_full_module_until_a_trigger_is_removed() {
     let mut effects = FrameEffects::empty();
     let mut orders = Vec::new();
     let mut host = Host {
+        spatial: Default::default(),
         sim: &mut runtime.simulation,
         rules: &runtime.resources.rules,
         overlay_registry: None,

@@ -1,5 +1,6 @@
 //! The desktop editor runs without a cloud account or a running game.
-//! The browser cannot supply a project path, program path or launch arguments.
+//! The standard desktop entry uses Slint directly, with no listener or browser.
+#![cfg_attr(windows, windows_subsystem = "windows")]
 #![allow(unused_crate_dependencies)]
 #[cfg(not(target_arch = "wasm32"))]
 mod project;
@@ -24,6 +25,11 @@ fn main() -> std::process::ExitCode {
                 );
             } else {
                 eprintln!("{e:#}");
+                if std::env::args_os().len() == 1 {
+                    let _ = oreo_studio::show_startup_error(&format!(
+                        "{e:#}\n\n请检查游戏目录下的 Mods 项目及其读写权限。"
+                    ));
+                }
             }
             return std::process::ExitCode::FAILURE;
         }
@@ -46,6 +52,7 @@ fn run() -> anyhow::Result<Option<serde_json::Value>> {
     let mut json_mode = false;
     let mut action = None;
     let mut input = None;
+    let mut scenario = None;
     let mut map = None;
     let mut frames = 180u32;
     while let Some(arg) = args.next() {
@@ -59,6 +66,15 @@ fn run() -> anyhow::Result<Option<serde_json::Value>> {
             Some("--no-open") => auto = false,
             Some("--demo") => demo = true,
             Some("--json") => json_mode = true,
+            Some("--scenario") => {
+                ensure!(
+                    action.replace("--scenario".to_owned()).is_none(),
+                    "Choose one operation"
+                );
+                scenario = Some(PathBuf::from(
+                    args.next().context("missing scenario JSON file or -")?,
+                ));
+            }
             Some("--draft") => {
                 input = Some(PathBuf::from(
                     args.next().context("missing --draft file or -")?,
@@ -73,7 +89,7 @@ fn run() -> anyhow::Result<Option<serde_json::Value>> {
             }
             Some(
                 op @ ("--inspect" | "--check" | "--apply" | "--maps" | "--play" | "--run"
-                | "--export" | "--describe"),
+                | "--suite" | "--export" | "--describe"),
             ) => {
                 ensure!(
                     action.replace(op.to_owned()).is_none(),
@@ -91,7 +107,7 @@ fn run() -> anyhow::Result<Option<serde_json::Value>> {
             Some("--help" | "-h") => {
                 println!(
                     "OreoStudio [--mod Mods/Name] [--new] [--game Oreo.exe] [--no-open]\n\
-                    Automation: --json [--describe | --inspect | --check [--draft FILE] | --apply --draft FILE | --maps | --play ID [--frames 180] | --run ID --draft FILE | --export]\n\
+                    Automation: --json [--describe | --inspect | --check [--draft FILE] | --apply --draft FILE | --maps | --play ID [--frames 180] | --run ID --draft FILE | --scenario FILE [--draft FILE] | --suite [--draft FILE] | --export]\n\
                     FILE can be - for stdin. --play runs a muted, hidden test. GUI Play asks for a map."
                 );
                 return Ok(None);
@@ -102,12 +118,17 @@ fn run() -> anyhow::Result<Option<serde_json::Value>> {
     let action = action.as_deref().or(json_mode.then_some("--inspect"));
     if action == Some("--describe") {
         return Ok(Some(
-            json!({"ok":true,"api":1,"workflow":"--run ID --draft - --frames 180 validates and tests before saving and exporting","steps":["--new --json","--inspect","--check --draft -","--apply --draft -","--maps","--play ID --frames 180","--export"],"draft":{"revision":"from --inspect","edits":[{"folder":"Main","role":"presentation","text":"-- full UTF-8 source\n"}]},"limits":{"bytes":16777216,"frames":[1,3600]},"roles":"Use keys from plugins[].sources. Re-read after each save.","launch":"--play accepts a returned map ID. Use trusted maps only."}),
+            json!({"ok":true,"api":1,"workflow":"--run ID --draft - --frames 180 validates and tests before saving and exporting","steps":["--new --json","--inspect","--check --draft -","--apply --draft -","--maps","--play ID --frames 180","--scenario FILE --json","--suite --json","--export"],"draft":{"revision":"from --inspect","edits":[{"folder":"Main","role":"presentation","text":"-- full UTF-8 source\n"}]},"limits":{"bytes":16777216,"frames":[1,3600]},"roles":"Use keys from plugins[].sources. Re-read after each save.","launch":"--play accepts a returned map ID. Use trusted maps only.",
+            "scenario":project::Workspace::trial_format()}),
         ));
     }
     ensure!(
-        input.is_none() || matches!(action, Some("--apply" | "--check" | "--run")),
-        "--draft requires --check, --apply or --run"
+        input.is_none()
+            || matches!(
+                action,
+                Some("--apply" | "--check" | "--run" | "--scenario" | "--suite")
+            ),
+        "--draft requires --check, --apply, --scenario, --suite or --run"
     );
     ensure!(
         !matches!(action, Some("--apply" | "--run")) || input.is_some(),
@@ -124,6 +145,8 @@ fn run() -> anyhow::Result<Option<serde_json::Value>> {
         let sample = mods.join("Breakwater");
         if sample.join("Plugins").is_dir() {
             sample
+        } else if !mods.join("MyMode").exists() && mods.join("EngineLab/Plugins").is_dir() {
+            mods.join("EngineLab")
         } else {
             mods.join("MyMode")
         }
@@ -145,10 +168,73 @@ fn run() -> anyhow::Result<Option<serde_json::Value>> {
     }
     let mut workspace = project::Workspace::open(&root, launch.as_deref(), demo)?;
     let Some(op) = action else {
-        server::serve(workspace, auto, web)?;
+        if !auto || web.is_some() {
+            // Explicit compatibility path for automation against the previous UI.
+            server::serve(workspace, auto, web)?;
+        } else {
+            let parent = root
+                .canonicalize()?
+                .parent()
+                .context("项目没有父目录")?
+                .to_owned();
+            oreo_studio::open(move |op, body| {
+                if op == "projects" {
+                    let mut projects = vec![];
+                    for item in std::fs::read_dir(&parent)?.take(4096) {
+                        let dir = item?;
+                        if dir.file_type()?.is_dir() && dir.path().join("Plugins").is_dir() {
+                            projects.push(dir.file_name().to_string_lossy().into_owned());
+                        }
+                    }
+                    projects.sort();
+                    return Ok(json!(projects));
+                }
+                if matches!(op, "switch" | "new") {
+                    let name = body.as_str().context("请输入项目名称")?;
+                    ensure!(
+                        project::safe_component(name),
+                        "项目名不能包含路径或特殊符号"
+                    );
+                    let path = parent.join(name);
+                    if op == "new" {
+                        project::create_project(&path)?;
+                    }
+                    let mut next = project::Workspace::open(&path, launch.as_deref(), false)?;
+                    let response = next.dispatch("/api/open", b"{}")?;
+                    workspace = next;
+                    return Ok(response);
+                }
+                workspace.dispatch(&format!("/api/{op}"), &serde_json::to_vec(&body)?)
+            })?;
+        }
         return Ok(None);
     };
+    fn input_bytes(path: PathBuf, limit: u64) -> anyhow::Result<Vec<u8>> {
+        let reader: Box<dyn Read> = if path.as_os_str() == "-" {
+            Box::new(std::io::stdin())
+        } else {
+            Box::new(std::fs::File::open(path)?)
+        };
+        let mut data = Vec::new();
+        reader.take(limit + 1).read_to_end(&mut data)?;
+        ensure!(data.len() as u64 <= limit, "Input too large");
+        Ok(data)
+    }
     let mut result = match op {
+        "--suite" => {
+            let draft = input.map(|v| input_bytes(v, 16 << 20)).transpose()?;
+            workspace.run_suite(draft.as_deref())?
+        }
+        "--scenario" => {
+            let path = scenario.context("missing trial file")?;
+            ensure!(
+                path.as_os_str() != "-" || input.as_ref().is_none_or(|v| v.as_os_str() != "-"),
+                "stdin can be used only once"
+            );
+            let plan = input_bytes(path, 128 << 10)?;
+            let draft = input.map(|v| input_bytes(v, 16 << 20)).transpose()?;
+            workspace.run_scenario(&plan, draft.as_deref())?
+        }
         "--inspect" => workspace.dispatch("/api/open", b"{}")?,
         "--maps" => workspace.dispatch("/api/maps", b"{}")?,
         "--play" => workspace.play_test(&map.context("missing map ID")?, frames)?,
@@ -162,15 +248,7 @@ fn run() -> anyhow::Result<Option<serde_json::Value>> {
         }
         "--apply" | "--check" | "--run" => {
             let body = if let Some(file) = input {
-                let reader: Box<dyn Read> = if file.as_os_str() == "-" {
-                    Box::new(std::io::stdin())
-                } else {
-                    Box::new(std::fs::File::open(file)?)
-                };
-                let mut data = Vec::new();
-                reader.take((16 << 20) + 1).read_to_end(&mut data)?;
-                ensure!(data.len() <= 16 << 20, "Draft exceeds 16 MiB");
-                data
+                input_bytes(file, 16 << 20)?
             } else {
                 let current = workspace.dispatch("/api/open", b"{}")?;
                 serde_json::to_vec(&json!({"revision":current["revision"],"edits":[]}))?

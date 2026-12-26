@@ -19,7 +19,10 @@ local casts={}
 Commands.register("ping",{min=11,max=22,cooldown=3},function(e)
     assert(e.arg==11 or e.arg==22)
     local before=Resources.get(e.sender,"power")
-    assert(Resources.pay(e.sender,{power=2}))
+    local ref=assert(actors[e.sender])
+    local old=Entity.get(ref,"LabCounter").shots
+    assert(Ability.cast(ref,"Input"))
+    assert(Entity.get(ref,"LabCounter").shots==old+1)
     local after=Resources.get(e.sender,"power")
     casts[e.sender]=(casts[e.sender] or 0)+1
     Plugin.log("HUD_OK "..e.sender.." "..e.arg.." "..e.frame.." "..casts[e.sender].." "..before.." "..after)

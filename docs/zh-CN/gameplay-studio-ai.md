@@ -7,8 +7,9 @@
 1. 用 `OreoStudio.exe --describe --json` 读取接口约定。新项目使用 `OreoStudio.exe --mod Mods/MyMode --new --json`，已有项目使用 `--inspect --json`。输出中包含版本号 `revision`、各插件标识、运行入口和完整文本。
 2. 根据用户需求编辑 `plugins[].sources`。只提交需要修改的角色，`text` 必须包含该文件的完整 UTF-8 文本。模拟逻辑用 `simulation`，界面脚本用 `presentation`，玩法数据和控件用 `data`、`layout`，节点排版用 `editor`。以实际返回的键为准。新增插件、修改清单、引入贴图或制作新地图时先在磁盘完成，再重新读取项目。
 3. 用 `--check --draft draft.json` 预检，修正错误后用 `--maps` 获取可信地图 ID。`project/` 来自模组地图目录，`game/` 来自游戏地图目录，`sample/` 是工坊内置测试图。自制遭遇战地图可放入 `Mods/MyMode/Maps`，需有 0、1 号出生点。地图可能携带脚本，只使用可信来源。
-4. 用 `--run 地图ID --draft draft.json --frames 180 --json` 校验草稿并启动后台静音试玩。游戏在临时目录里使用草稿副本。工坊检查退出状态、实际帧数、SDK 插件与 HUD 加载记录、运行中模块中止和脚本报错，成功后备份原文件、写入修改、导出 ZIP。`ok` 为假或进程退出码非零时先读错误原因，不要直接覆盖磁盘版本。若在保存后导出失败，重新读取再单独导出。多人同时编辑时，版本冲突必须重新读取并合并。
-5. 核对 `preview.report`、`preview.plugins_loaded`、`preview.script_errors`、`backup` 和 `archive`。试玩只覆盖指定地图实际执行过的帧，技能点击、胜负条件、视觉效果和多人同步仍需针对性验证。
+4. 若项目包含 `Scenarios`，使用 `--suite --draft draft.json --json` 进行不保存的真实对局测试。可用 `--scenario 文件名 --draft draft.json --json` 单测。查看 `--describe` 的 `scenario` 部分获取格式，或复制[电弧示例](engine-kit.md)。若要通过标准输入传入场景，使用 `--scenario -` 并另传草稿路径。两个输入不可同时占用标准输入。退出码非零、`ok=false` 或任意缺失观测均需检查。
+5. 用 `--run 地图ID --draft draft.json --frames 180 --json` 校验草稿并启动后台静音试玩。游戏在临时目录里使用草稿副本。工坊检查退出状态、实际帧数、SDK 插件与 HUD 加载记录、运行中模块中止和脚本报错，成功后备份原文件、写入修改、导出 ZIP。`ok` 为假或进程退出码非零时先读错误原因，不要直接覆盖磁盘版本。若在保存后导出失败，重新读取再单独导出。多人同时编辑时，版本冲突必须重新读取并合并。
+6. 核对 `preview.report`、`preview.plugins_loaded`、`preview.script_errors`、`backup` 和 `archive`。试玩只覆盖指定地图实际执行过的帧，技能点击、胜负条件、视觉效果和多人同步仍需针对性验证。
 
 ## 可直接复用的 Python 示例
 
