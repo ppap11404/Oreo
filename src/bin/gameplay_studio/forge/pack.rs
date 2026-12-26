@@ -539,9 +539,10 @@ pub(super) fn run(s: &mut Service, mode: &str, p: &Value) -> Result<Value> {
         }
         "extract" => {
             let _lock = lock(&s.ws)?;
-            let root = folder(&folder(&home(&s.ws)?, "Runtime")?, id)?;
+            let project = home(&s.ws)?;
+            let root = folder(&folder(&project, "Runtime")?, id)?;
             let mods = folder(&root, "Mods")?;
-            let target = mods.join(content::name(&s.ws.name)?);
+            let target = mods.join(project.file_name().context("missing project key")?);
             materialize(&archive, &target)?;
             Ok(json!({"ok":true,"id":id,"path":pretty(&target),"files":archive.image.files.len()}))
         }

@@ -720,6 +720,27 @@ mod tests {
     }
 
     #[test]
+    fn studio_writes_share_distinct_locks_for_valid_non_archive_names() {
+        let base = tempfile::tempdir().unwrap();
+        let mut leases = Vec::new();
+        let digest = vera20k_core::util::sha256::sha256_hex(b"Demo~1");
+        for name in ["Demo~1", "Demo..old", &digest] {
+            let root = base.path().join("Mods").join(name);
+            create_project(&root).unwrap();
+            let mut ws = Workspace::open(&root, None, false).unwrap();
+            let rev = Document::read(&root).unwrap().revision;
+            let edits = json!([{"folder":"Main","role":"editor","text":"{\"zoom\":2}"}]);
+            let lease = forge::write_lock(&ws).unwrap();
+            assert!(request(&mut ws, "/api/save", &rev, edits.clone()).is_err());
+            assert_eq!(Document::read(&root).unwrap().revision, rev);
+            drop(lease);
+            request(&mut ws, "/api/save", &rev, edits).unwrap();
+            assert_ne!(Document::read(&root).unwrap().revision, rev);
+            leases.push(forge::write_lock(&ws).unwrap());
+        }
+    }
+
+    #[test]
     fn gameplay_studio_stages_locally_when_system_temp_is_unavailable() {
         let base = tempfile::tempdir().unwrap();
         let root = base.path().join("Mods/Main");

@@ -17,8 +17,14 @@ pub(super) fn folder(root: &Path, leaf: &str) -> Result<PathBuf> {
     Ok(p)
 }
 pub(super) fn home(ws: &Workspace) -> Result<PathBuf> {
-    let parent = folder(&ws.output()?, "Forge")?;
-    folder(&parent, &ws.name)
+    let output = ws.output()?;
+    // Studio accepts project names such as Demo~1. Never use those as
+    // archive components or alias a normal project named after the digest.
+    if content::name(&ws.name).is_err() {
+        let parent = folder(&output, "ForgeById")?;
+        return folder(&parent, &sha256_hex(ws.name.as_bytes()));
+    }
+    folder(&folder(&output, "Forge")?, &ws.name)
 }
 pub(in super::super) fn lock(ws: &Workspace) -> Result<File> {
     let path = home(ws)?.join("write.lock");
