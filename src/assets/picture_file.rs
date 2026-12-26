@@ -7,6 +7,16 @@
 
 use std::borrow::Cow;
 
+/// Decode just the top mip of a single-surface DDS. The caller controls the
+/// canvas budget before allocation, in addition to the global picture limit.
+pub fn decode_dds(bytes: &[u8], max_pixels: u64) -> anyhow::Result<([u32; 2], Vec<u8>)> {
+    let picture = super::dds_picture::DdsPicture::new(bytes)?;
+    let size = picture.size();
+    let pixels = u64::from(size[0]) * u64::from(size[1]);
+    anyhow::ensure!((1..=max_pixels).contains(&pixels), "DDS exceeds pixel budget");
+    Ok((size, picture.rgba()?))
+}
+
 /// A picture's canvas, in its own pixels, and its frame count: the APNG's
 /// animation frames (`acTL`) or the animated WebP's (`ANMF`), or 1 for a
 /// plain PNG or a still WebP.

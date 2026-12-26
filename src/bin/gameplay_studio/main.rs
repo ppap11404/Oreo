@@ -13,7 +13,8 @@ fn main() -> std::process::ExitCode {
         Ok(Some(value)) => {
             println!("{value}");
             if value["ok"] == false
-                || value.get("error").is_some() && value.get("jsonrpc").is_some()
+                || (value.get("jsonrpc").is_some()
+                    && (value.get("error").is_some() || value["result"]["ok"] == false))
             {
                 return std::process::ExitCode::FAILURE;
             }
@@ -57,6 +58,7 @@ fn run() -> anyhow::Result<Option<serde_json::Value>> {
     let mut action = None;
     let mut input = None;
     let mut scenario = None;
+    let mut archive = None;
     let mut forge = None;
     let mut data_dir = None;
     let mut map = None;
@@ -82,13 +84,19 @@ fn run() -> anyhow::Result<Option<serde_json::Value>> {
                         args.next().context("missing request file or -")?,
                     )),
                     "--serve" => project::forge::Entry::Stdio,
-                    _ => project::forge::Entry::Loopback(
-                        args.next()
+                    _ => project::forge::Entry::listener(
+                        &args.next()
                             .context("missing port, 0 for auto")?
-                            .to_string_lossy()
-                            .parse()?,
-                    ),
+                            .to_string_lossy(),
+                    )?,
                 });
+            }
+            Some("--unpack") => {
+                ensure!(
+                    action.replace("unpack".to_owned()).is_none(),
+                    "Choose one operation"
+                );
+                archive = Some(PathBuf::from(args.next().context("missing .oreopak")?));
             }
             Some("--data") => {
                 data_dir = Some(PathBuf::from(
@@ -137,7 +145,7 @@ fn run() -> anyhow::Result<Option<serde_json::Value>> {
                 println!(
                     "OreoStudio [--mod Mods/Name] [--new] [--game Oreo.exe] [--no-open]\n\
                     Automation: --json [--describe | --inspect | --check [--draft FILE] | --apply --draft FILE | --maps | --play ID [--frames 180] | --run ID --draft FILE | --scenario FILE [--draft FILE] | --suite [--draft FILE] | --export]\n\
-                    Forge: --rpc FILE | --serve (stdio JSON-RPC) | --listen PORT (localhost). Optional --data PATH.\n\
+                    Forge: --rpc FILE | --serve (stdio JSON-RPC) | --listen PORT (localhost). Optional --data PATH. Import: --unpack PACKAGE --mod NEW_DIRECTORY.\n\
                     FILE can be - for stdin. --play runs a muted, hidden test. GUI Play asks for a map."
                 );
                 return Ok(None);
@@ -146,6 +154,17 @@ fn run() -> anyhow::Result<Option<serde_json::Value>> {
         }
     }
     let action = action.as_deref().or(json_mode.then_some("--inspect"));
+    if let Some(path) = archive {
+        ensure!(
+            input.is_none() && !init && !demo,
+            "unpack only supports --mod and --json"
+        );
+        return Ok(Some(project::forge::unpack(
+            &path,
+            root.as_deref()
+                .context("--unpack requires --mod NEW_DIRECTORY")?,
+        )?));
+    }
     if action == Some("--describe") {
         return Ok(Some(
             json!({"ok":true,"api":1,"workflow":"--run ID --draft - --frames 180 validates and tests before saving and exporting","steps":["--new --json","--inspect","--check --draft -","--apply --draft -","--maps","--play ID --frames 180","--scenario FILE --json","--suite --json","--export"],"draft":{"revision":"from --inspect","edits":[{"folder":"Main","role":"presentation","text":"-- full UTF-8 source\n"}]},"limits":{"bytes":16777216,"frames":[1,3600]},"roles":"Use keys from plugins[].sources. Re-read after each save.","launch":"--play accepts a returned map ID. Use trusted maps only.",

@@ -70,6 +70,7 @@ pub(crate) mod entity_atlas_growth;
 pub(crate) mod foot_depth;
 pub(crate) mod frame_handoff;
 pub mod frame_readback;
+pub(crate) mod visual_probe;
 pub mod gpu;
 pub(crate) mod gpu_timer;
 pub(crate) mod hd_art;

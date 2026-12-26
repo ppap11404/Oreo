@@ -17,6 +17,8 @@ pub(super) struct Trial {
     pub(super) frames: u32,
     #[serde(default)]
     pub(super) captures: Vec<u32>,
+    #[serde(default, skip_serializing)]
+    pub(super) visual: bool,
     actors: BTreeMap<String, Actor>,
     #[serde(default)]
     actions: Vec<Action>,
@@ -134,6 +136,10 @@ impl Trial {
             "最多 32 个对象、256 个动作，需要 1 到 256 项断言"
         );
         let valid = |n| (1..=plan.frames).contains(&n);
+        ensure!(
+            !plan.visual || (1..=4).contains(&plan.captures.len()),
+            "visual requires 1..4 captures"
+        );
         let unique: BTreeSet<_> = plan.captures.iter().copied().collect();
         ensure!(
             unique.len() == plan.captures.len()
@@ -306,7 +312,79 @@ impl Trial {
         Ok(plan)
     }
 
+    // Check static definitions before injecting the observer. A typo in
+    // "OnAbilityCast.X" or "granted X" must not pass a zero assertion.
+    // Read the draft's actual bytes, not Document.plugins' pre-edit view.
+    pub(super) fn validate_names(&self, doc: &Document) -> Result<()> {
+        let plugin = doc
+            .plugins
+            .iter()
+            .find(|p| p["id"] == self.plugin)
+            .context("project has no such enabled plugin")?;
+        let folder = plugin["folder"].as_str().context("missing plugin folder")?;
+        let data = match doc.roles.get(&(folder.into(), "data".into())) {
+            None => Value::Null,
+            Some(path) => serde_json::from_str(&normalized(
+                doc.files
+                    .get(path)
+                    .context("missing gameplay definitions")?,
+            )?)?,
+        };
+        let require = |group: &str, name: &str, path: &str| -> Result<()> {
+            ensure!(
+                data[group].get(name).is_some_and(|v| !v.is_null()),
+                "{path}: undefined {}/{group}/{name}",
+                self.plugin
+            );
+            Ok(())
+        };
+        for (id, a) in &self.actors {
+            if let Some(name) = &a.archetype {
+                require("archetypes", name, &format!("/actors/{id}/archetype"))?;
+            }
+        }
+        for (i, a) in self.actions.iter().enumerate() {
+            let group = match a.op.as_str() {
+                "cast" | "cancel" | "revoke" | "grant" => "abilities",
+                "effect" | "dispel" => "effects",
+                "ai" => "behaviors",
+                _ => continue,
+            };
+            require(
+                group,
+                a.name.as_deref().context("missing name")?,
+                &format!("/actions/{i}/name"),
+            )?;
+        }
+        for (i, q) in self.assertions.iter().enumerate() {
+            let Some(name) = q.name.as_deref() else {
+                continue;
+            };
+            let (group, key) = match q.metric.as_str() {
+                "event" => {
+                    let (event, id) = name.split_once('.').context("event id required")?;
+                    (
+                        if event.starts_with("OnEffect") {
+                            "effects"
+                        } else {
+                            "abilities"
+                        },
+                        id,
+                    )
+                }
+                "granted" | "casting" | "cooldown" | "charges" | "capacity" | "recharge" => {
+                    ("abilities", name)
+                }
+                "effect" => ("effects", name),
+                _ => continue, // Other names may be defined at run time in Lua.
+            };
+            require(group, key, &format!("/assertions/{i}/name"))?;
+        }
+        Ok(())
+    }
+
     pub(super) fn instrument(&self, doc: &mut Document) -> Result<()> {
+        self.validate_names(doc)?;
         let plugin = doc
             .plugins
             .iter()
@@ -376,8 +454,8 @@ impl Workspace {
         json!({
             "version":1,"save":false,
             "syntax":"--scenario FILE [--draft FILE] --json or --suite [--draft FILE] --json",
-            "fields":["version","title","plugin","map","seed","frames","captures","actors","actions","assertions"],
-            "title":"Optional editor caption, 1 to 64 characters","limits":{"frames":3598,"actors":32,"captures":12,"actions":256,"assertions":256,"perFrame":32,"files":64,"bytes":131072},
+            "fields":["version","title","plugin","map","seed","frames","captures","visual","actors","actions","assertions"],
+            "title":"Optional editor caption, 1 to 64 characters","limits":{"frames":3598,"actors":32,"captures":12,"visualCaptures":4,"actions":256,"assertions":256,"perFrame":32,"files":64,"bytes":131072},
             "comparisons":["eq","ne","gt","ge","lt","le"],
             "actors":"owner human or enemy, type and optional index to bind. With at:[x,y] supply one type or archetype to spawn.",
             "actions":{"cast":"name, optional target or cell, optional reason with expect:false","grant":"name","cancel":"name","revoke":"name","effect":"name, optional target","dispel":"name","tag":"name, optional duration","untag":"name","attribute":"name, value","component":"name, field, value","ai":"name","stopAI":"","heal":"value","damage":"target, name (warhead), value","move":"cell","attack":"target","teleport":"cell"},
@@ -420,8 +498,13 @@ impl Workspace {
                 "无效的截图"
             );
             put_file(artifacts.path(), Path::new(&file), &png)?;
+            let visual = if plan.visual {
+                forge::visual::collect(tmp.path(), artifacts.path(), frame)?
+            } else {
+                Value::Null
+            };
             let u32_at = |k: usize| u32::from_be_bytes(png[k..k + 4].try_into().unwrap());
-            pictures.push(json!({"frame":frame,"captured":true,"width":u32_at(16),"height":u32_at(20),"file":pretty(&artifacts.path().join(file))}));
+            pictures.push(json!({"frame":frame,"captured":true,"visual":visual,"width":u32_at(16),"height":u32_at(20),"file":pretty(&artifacts.path().join(file))}));
         }
         if let Some(probe) = report["probe"].as_object_mut() {
             probe.remove("samples");
@@ -429,6 +512,7 @@ impl Workspace {
         let result = json!({"ok":ok,"protocol":1,"title":plan.title,"plugin":plan.plugin,"map":plan.map,"seed":plan.seed,
             "frames":plan.frames,"revision":doc.revision,"draft":draft.is_some(),"saved":false,
             "actions":actions,"assertions":checks,"captures":pictures,"preview":report,
+            "trial":artifacts.path().file_name().and_then(|s|s.to_str()),
             "report":pretty(&artifacts.path().join("report.json"))});
         put_file(
             artifacts.path(),
@@ -605,6 +689,20 @@ impl Workspace {
         Ok(json!({"started":true,"name":req.name}))
     }
     pub fn run_suite(&mut self, draft: Option<&[u8]>) -> Result<Value> {
+        // Run the entire suite on one snapshot. A concurrent change to a map,
+        // asset or assertion cannot silently split one report across versions.
+        let image = forge::content::Image::read(self)?;
+        let id = image.revision();
+        let (_dir, mut staged) = image.isolated(self)?;
+        drop(image);
+        let result = staged.run_frozen_suite(draft, &id)?;
+        ensure!(
+            forge::content::Image::read(self)?.revision() == id,
+            "conflict: project changed during the graphical suite"
+        );
+        Ok(result)
+    }
+    fn run_frozen_suite(&mut self, draft: Option<&[u8]>, id: &str) -> Result<Value> {
         let cases = self.plans()?;
         ensure!(
             !cases.is_empty(),
@@ -640,7 +738,7 @@ impl Workspace {
             .prefix("Suite-")
             .tempdir_in(self.output()?)?;
         let summary = json!({"ok":results.len()==passed,"protocol":1,"passed":passed,"total":results.len(),
-            "saved":false,"revision":revision,"draft":draft.is_some(),"cases":results,
+            "saved":false,"revision":revision,"projectRevision":id,"draft":draft.is_some(),"cases":results,
             "report":pretty(&dir.path().join("suite.json"))});
         put_file(
             dir.path(),

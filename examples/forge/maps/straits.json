@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "name": "Forge - Twin Crossings",
+  "theater": "TEMPERATE",
+  "seed": 1627,
+  "players": 8,
+  "size": [128, 128],
+  "starts": [[55, 135], [88, 91], [113, 74], [184, 91], [217, 135], [184, 179], [159, 196], [88, 179]],
+  "homeOre": true,
+  "terrain": [
+    {"kind": "water", "rect": [124, 84, 25, 103]},
+    {"kind": "plateau", "rect": [75, 115, 18, 18], "ramps": ["E", "W"]},
+    {"kind": "plateau", "rect": [180, 138, 18, 18], "ramps": ["E", "W"]},
+    {"kind": "hill", "rect": [88, 146, 14, 12], "levels": 3},
+    {"kind": "hill", "rect": [171, 113, 14, 12], "levels": 3},
+    {"kind": "green", "rect": [99, 119, 14, 9]},
+    {"kind": "green", "rect": [160, 143, 14, 9]},
+    {"kind": "pave", "rect": [78, 144, 6, 6]},
+    {"kind": "pave", "rect": [189, 121, 6, 6]}
+  ],
+  "roads": [
+    {"from": [102, 111], "to": [170, 111], "bridge": true},
+    {"from": [102, 159], "to": [170, 159], "bridge": true}
+  ],
+  "deposits": [
+    {"at": [111, 135], "radius": 3, "density": 7, "gems": true},
+    {"at": [161, 135], "radius": 3, "density": 7, "gems": true}
+  ],
+  "objects": [
+    {"kind": "building", "type": "CAOILD", "at": [83, 123]},
+    {"kind": "building", "type": "CAOILD", "at": [188, 146]},
+    {"kind": "tree", "type": "TREE06", "at": [103, 123]},
+    {"kind": "tree", "type": "TREE12", "at": [106, 121]},
+    {"kind": "tree", "type": "TREE14", "at": [107, 126]},
+    {"kind": "tree", "type": "TREE06", "at": [169, 147]},
+    {"kind": "tree", "type": "TREE12", "at": [166, 149]},
+    {"kind": "tree", "type": "TREE14", "at": [165, 144]}
+  ],
+  "lighting": {"ambient": 0.88, "red": 0.95, "green": 1.0, "blue": 1.08, "ground": 0.02, "level": 0.02},
+  "triggers": [{"action": "setAmbient", "after": 120, "percent": 95}],
+  "constraints": {
+    "minBaseCells": 215,
+    "minOre": 290,
+    "maxOreSpread": 0,
+    "minRoutes": 2,
+    "paths": [
+      {"from": [102, 111], "to": [170, 111], "maxSteps": 68},
+      {"from": [102, 159], "to": [170, 159], "maxSteps": 68},
+      {"from": [136, 117], "to": [136, 153], "sea": true, "maxSteps": 36},
+      {"from": [70, 123], "to": [81, 123], "maxSteps": 11},
+      {"from": [202, 146], "to": [191, 146], "maxSteps": 11}
+    ]
+  }
+}

@@ -161,6 +161,7 @@ impl Extend<ObjectPieceInstance> for PieceSink<'_> {
 #[derive(Default)]
 pub(crate) struct PlannedObjects {
     pub(crate) collect_shatter_poses: bool,
+    pub(crate) collect_visual_owners: bool,
     pub(crate) shatter_poses: Vec<(
         u64,
         crate::app::presentation::instances::model_shatter::Pose,
@@ -560,9 +561,9 @@ pub(crate) struct ObjectLayerPass {
     /// Wheel-zoom health commands removed from both world Extras visits.
     /// Indices still refer to the single `extras_instances` upload.
     pub frame_health: Vec<FrameHealthBar>,
-    /// Aligned with `instances`; retained for executable ordering checks.
-    #[cfg(test)]
+    /// Aligned with `instances` only for Studio captures and ordering checks.
     pub owners: Vec<DrawId>,
+    track_owners: bool,
 }
 
 /// Frame-local draw order of the Display members
@@ -724,6 +725,7 @@ impl NativeDisplayOrder {
 /// sprite depth does not participate. Building pieces remain contiguous in
 /// their slot.
 pub(crate) fn lower_object_instances(plan: PlannedObjects) -> [ObjectLayerPass; 5] {
+    let track_owners = plan.collect_visual_owners;
     let (entries, sprites) = plan.into_parts();
     // Side tables of the frame's Display parents, keyed by parent id. They
     // are only filled and then read by key in plan order, never walked, so
@@ -803,7 +805,10 @@ pub(crate) fn lower_object_instances(plan: PlannedObjects) -> [ObjectLayerPass; 
     }
 
     let plan = TacticalDrawPlan::build(inputs);
-    let mut layers: [ObjectLayerPass; 5] = std::array::from_fn(|_| ObjectLayerPass::default());
+    let mut layers: [ObjectLayerPass; 5] = std::array::from_fn(|_| ObjectLayerPass {
+        track_owners,
+        ..Default::default()
+    });
     // Each layer's static trees, drawn after its walk; one list for every layer.
     let mut static_tree_pieces = Vec::new();
     for layer in plan.object_layers {
@@ -1280,8 +1285,9 @@ fn push_object_piece(
         count: 1,
     };
     pass.instances.push(piece.instance);
-    #[cfg(test)]
-    pass.owners.push(owner);
+    if cfg!(test) || pass.track_owners {
+        pass.owners.push(owner);
+    }
     run
 }
 

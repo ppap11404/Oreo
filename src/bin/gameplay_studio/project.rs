@@ -54,6 +54,9 @@ pub struct Workspace {
     root: PathBuf,
     name: String,
     game: Option<PathBuf>,
+    // A temporary read-only snapshot can outlive neither its source project
+    // nor its caller. Keep reports beside the source so their IDs remain valid.
+    report_root: Option<PathBuf>,
     child: Option<preview::Preview>,
     trial: Option<std::thread::JoinHandle<Result<Value>>>,
 }
@@ -307,6 +310,7 @@ impl Workspace {
             root,
             name,
             game,
+            report_root: None,
             child: None,
             trial: None,
         })
@@ -459,10 +463,11 @@ impl Workspace {
         } else {
             parent
         };
-        let dir = parent.join("StudioOutput");
-        if !dir.try_exists()? {
-            fs::create_dir(&dir)?;
-        }
+        let dir = self
+            .report_root
+            .clone()
+            .unwrap_or_else(|| parent.join("StudioOutput"));
+        fs::create_dir_all(&dir)?;
         ensure!(plain(&dir)?.is_dir(), "输出目录无效");
         Ok(dir)
     }
@@ -475,6 +480,7 @@ impl Workspace {
         if modified.is_empty() {
             return Ok(None);
         }
+        let _lease = forge::write_lock(self)?;
         let backup = self
             .output()?
             .join(format!("{}-backup-{}", self.name, time_id()));

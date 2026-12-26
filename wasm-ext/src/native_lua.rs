@@ -66,6 +66,7 @@ pub struct GameplayView {
     values: BTreeMap<i64, BTreeMap<String, i64>>,
     count: usize,
     trace: VecDeque<String>,
+    trace_writes: u64,
     // Append-only in order of failure. There is at most one entry per
     // retired plugin. Neither count nor text is available to Lua.
     faults: Vec<(i64, String)>,
@@ -88,7 +89,13 @@ impl GameplayView {
     pub fn fault_count(&self) -> usize {
         self.faults.len()
     }
-    pub fn trace(&self) -> impl DoubleEndedIterator<Item = &str> {
+    /// Monotonic sequence for local diagnostic readers. It detects identical
+    /// messages and eviction before a frame observer could see a full burst.
+    /// Like the text ring, it is never visible to simulation code or hashing.
+    pub fn trace_writes(&self) -> u64 {
+        self.trace_writes
+    }
+    pub fn trace(&self) -> impl DoubleEndedIterator<Item = &str> + ExactSizeIterator {
         self.trace.iter().map(String::as_str)
     }
     fn put(&mut self, scope: i64, k: &str, value: Option<i64>) -> i32 {
@@ -326,6 +333,7 @@ impl Bridge<'_> {
                 let key = std::str::from_utf8(data).ok()?;
                 return Some(self.view.put(a[0], key, (a[3] == 0).then_some(a[2])));
             }
+            self.view.trace_writes = self.view.trace_writes.saturating_add(1);
             if self.view.trace.len() >= 64 {
                 self.view.trace.pop_front();
             }

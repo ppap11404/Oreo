@@ -1,6 +1,8 @@
 //! Observer owned by one private, offline Studio match. The simulation has no
 //! read path from the probe, its file system or GPU. Only the staged gameplay
 //! harness publishes measurements; missing frames never count as success.
+mod visual;
+pub(crate) use visual::Visual;
 use anyhow::{Context, Result, ensure};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -20,6 +22,9 @@ struct Run {
     tactical: Option<crate::sim::rng::MainRng>,
     prefix: Option<String>,
     captures: BTreeSet<u32>,
+    visual: bool,
+    pending: Option<Box<Visual>>,
+    visual_remaining: usize,
     end: u32,
     last: Option<u32>,
     failed: usize,
@@ -48,7 +53,15 @@ impl Recorder {
                 "invalid trial capture"
             );
         }
+        let visual = match data.get("visual") {
+            Some(v) => v.as_bool().context("visual must be boolean")?,
+            None => false,
+        };
+        ensure!(!visual || (1..=4).contains(&captures.len()), "expected 1..4 visual frames");
         self.0 = Some(Run {
+            visual,
+            pending: None,
+            visual_remaining: 128 << 20,
             output: File::create_new(dir.join("studio-result.json"))?,
             dir,
             tactical: (!captures.is_empty()).then(|| crate::sim::rng::MainRng::new(seed.into())),
@@ -58,6 +71,18 @@ impl Recorder {
             last: None,
             failed: 0,
         });
+        Ok(())
+    }
+
+    /// Active only during rendering of one requested diagnostic frame.
+    pub(super) fn visual(&mut self) -> Option<&mut Visual> {
+        self.0.as_mut()?.pending.as_deref_mut()
+    }
+
+    pub(super) fn finish_visual(&mut self, tick:u32, device:&wgpu::Device, submission:wgpu::SubmissionIndex)->Result<()>{
+        if let Some(run)=self.0.as_mut() && let Some(probe)=run.pending.take() {
+            probe.finish(&run.dir,tick,device,submission,&mut run.visual_remaining)?;
+        }
         Ok(())
     }
 
@@ -87,6 +112,7 @@ impl Recorder {
         let Some(run) = &mut self.0 else {
             return Ok(None);
         };
+        run.pending = None;
         let Some(view) = runtime.and_then(|rt| rt.simulation.ext_modules().gameplay_view()) else {
             return Ok(None);
         };
@@ -98,6 +124,9 @@ impl Recorder {
                 .unwrap_or(0),
         };
         let wanted = run.captures.contains(&tick).then_some(tick);
+        if run.visual && wanted.is_some() {
+            run.pending = Some(Box::default());
+        }
         let disabled = view
             .fields(-1)
             .filter(|(k, _)| k.ends_with(":disabled"))
@@ -124,7 +153,10 @@ impl Recorder {
         if disabled > run.failed {
             log::error!(target:"gameplay","Gameplay plugin suspended at frame {frame}: {faults:?}");
         }
+        let sim = &runtime.context("missing observed simulation")?.simulation;
+        let rng = sim.rng_views();
         let data = serde_json::json!({"protocol":1,"tick":tick,"engineFrame":frame,"samples":samples,
+            "scenarioCursor":[rng.scenario.index_a,rng.scenario.index_b],"binaryFrame":sim.session().binary_frame(),
             "profile":metrics,"disabled":disabled,"faults":faults,
             "trace":view.trace().rev().take(20).collect::<Vec<_>>()});
         let bytes = serde_json::to_vec(&data)?;

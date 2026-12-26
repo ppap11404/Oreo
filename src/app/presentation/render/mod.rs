@@ -41,6 +41,7 @@ pub(crate) use draw_passes::draw_software_cursor;
 #[cfg(test)]
 pub(crate) use draw_passes::{draw_bridge_shadows, draw_pooled_cell_bodies};
 pub(crate) mod draw_plan_lowering;
+mod visual_owners;
 mod merge_passes;
 pub(crate) mod minimap_transaction;
 mod object_stages;
@@ -572,6 +573,7 @@ pub(crate) fn render_game(
         vsh,
         bracket_palette,
         &cursor_targets,
+        state.external_launch.trial.visual(),
     );
     // The skip table the bodies just built name, before any of this picture's
     // command buffers (`PassSubmission` submits inside the draw passes).
@@ -1213,6 +1215,7 @@ pub(crate) fn render_game(
         &state.settings,
         encoder,
         &composition_view,
+        state.external_launch.trial.visual(),
         &draw_passes::DrawPassData {
             cell_body_draws: &world.cell_body_draws,
             terrain: &world.terrain.normal,

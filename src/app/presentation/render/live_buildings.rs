@@ -11,13 +11,14 @@ pub(super) fn update(
     local_owner: Option<String>,
     planned_objects: &mut PlannedObjects,
     sprites_glow: bool,
-) {
+    observe: bool,
+) -> bool {
     let have_sources = sprites_glow
         || !presentation.lasers.is_empty()
         || !presentation.electric_bolts.is_empty()
         || !presentation.radiation_beams.is_empty();
     if let Some(effects) = renderer.reshade.as_mut().filter(|effects| {
-        effects.live_lighting() || (have_sources && effects.indexed_bloom_enabled())
+        effects.live_lighting() || (have_sources && effects.indexed_bloom_enabled()) || observe
     }) && effects.live_mut().ensure_loaded(&renderer.gpu)
     {
         // The built-in glow only needs receivers. The optional sun filter owns
@@ -146,5 +147,8 @@ pub(super) fn update(
             planned_objects.replace_embedded_shadows(&active);
         }
         effects.live_mut().update(&renderer.gpu, grid, tick);
+        true
+    } else {
+        false
     }
 }

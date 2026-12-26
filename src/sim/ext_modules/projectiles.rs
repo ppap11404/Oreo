@@ -24,7 +24,9 @@
 //!   its head (anim wait), Trailer, target resolution and frame fuse, before
 //!   the candidate step, for a bullet of a bound projectile type that reaches
 //!   that step ([`ProjectileStore::reaches_candidate_step`]). `subject` is the
-//!   bullet, `value` the frames since its entry started.
+//!   bullet, `value` the frames since its entry started. The Lua SDK can
+//!   request a single return to sender on an eligible shot. `other` is
+//!   the live source, `value2` is 1 when eligible or -1 when returning.
 //!
 //! [`ProjectileStore::reaches_candidate_step`]: crate::sim::projectile::ProjectileStore::reaches_candidate_step
 //!
@@ -89,6 +91,10 @@ const PATH_BEZIER: u8 = 0;
 const PATH_PARABOLA: u8 = 1;
 const PATH_SPIRAL: u8 = 2;
 const PATH_WAYPOINTS: u8 = 3;
+// Internal path kind only. The saved, hashed path itself marks a reflected
+// shot, without taking a Data slot or introducing a second projectile ID.
+const PATH_RETURN: u8 = 4;
+const REFLECT: i64 = 0x5246_4c54; // RFLT in the native SDK's on_decide
 
 /// The side table (module docs), by bullet creation serial.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -130,7 +136,8 @@ impl ExtModules {
             .values()
             .filter_map(|entry| entry.path.as_ref())
             .all(|path| {
-                Path::valid_shape(path.kind, path.points.len(), path.param[1])
+                (Path::valid_shape(path.kind, path.points.len(), path.param[1])
+                    || (path.kind == PATH_RETURN && path.points.len() == 1))
                     && (1..=i64::MAX / ONE).contains(&path.length)
                     && (1..=i64::from(MAX_STEP) * ONE).contains(&path.speed)
                     && path.progress >= 0
@@ -273,7 +280,7 @@ impl Path {
         }
         let u = self.progress / self.length;
         let at = match self.kind {
-            PATH_WAYPOINTS => self.along_polyline().map(clamp_i32),
+            PATH_WAYPOINTS | PATH_RETURN => self.along_polyline().map(clamp_i32),
             PATH_BEZIER => {
                 let mut points = [[0; 3]; vera20k_wasm_ext::decide::MAX_PATH_POINTS + 1];
                 points[0] = self.start.map(i64::from);
@@ -578,9 +585,103 @@ pub(crate) fn module_flight_active(
     !ext_modules.projectiles.is_empty() || triggers.module_decides(EVENT_PROJECTILE_FRAME)
 }
 
+/// Read-only world inputs for deciding whether this particular projectile
+/// can return. They are consulted only for a subscribed projectile type.
+pub(crate) struct FlightTargets<'a> {
+    pub entities: &'a EntityStore,
+    pub houses: &'a crate::sim::houses::Houses,
+    pub alliances: &'a crate::sim::house_diplomacy::HouseAlliances,
+    pub terrain: Option<&'a crate::map::resolved_terrain::ResolvedTerrainGrid>,
+}
+
+/// Coordinates and ownership sampled together before asking the read-only
+/// decision chain. A previously fired shell can change allegiance in flight.
+pub(crate) struct Reflection {
+    defender: u64,
+    shooter: u64,
+    owner: crate::sim::intern::InternedId,
+    destination: ProjectileCoord,
+}
+
+impl FlightTargets<'_> {
+    fn reflection(
+        &self,
+        shot: &Projectile,
+        interner: &StringInterner,
+        rules: &RuleSet,
+    ) -> Option<Reflection> {
+        let ProjectileTarget::Entity(defender) = shot.target() else {
+            return None;
+        };
+        let shooter = shot.source_id();
+        let shield = self.entities.get(defender)?;
+        let firing = self.entities.get(shooter)?;
+        if !firing.is_live_on_map()
+            || !shield.is_live_on_map()
+            || shot.payload().base_damage <= 0
+            || shot.nuke_owner().is_some()
+            || shot.ares_nuke_sw().is_some()
+            || matches!(
+                shot.trajectory(),
+                crate::sim::projectile::ProjectileTrajectory::Vertical { .. }
+            )
+            || self
+                .alliances
+                .is_allied(interner, shield.owner(), firing.owner())
+            || self.houses.get(&firing.owner())?.multiplay_passive()
+            || self.houses.get(&shield.owner())?.multiplay_passive()
+        {
+            return None;
+        }
+        let at = crate::sim::movement::ground_pose::object_target_coords(
+            firing,
+            self.terrain,
+            interner.object_type(firing.type_ref(), rules),
+        );
+        Some(Reflection {
+            defender,
+            shooter,
+            owner: shield.owner(),
+            destination: ProjectileCoord::new(at.x, at.y, at.z),
+        })
+    }
+}
+
+impl Reflection {
+    fn turn(self, shots: &mut ProjectileStore, id: u64, entry: &mut ModuleProjectile) {
+        let Some(shot) = shots.get(id) else { return };
+        let start = shot.position();
+        let speed = i64::from(shot.speed_leptons_per_frame()).clamp(1, i64::from(MAX_STEP));
+        let from = [start.x, start.y, start.z];
+        let dest = [self.destination.x, self.destination.y, self.destination.z];
+        let tinted = shot.firer_house().is_some();
+        // Keep the projectile and its hit payload. Redirect through the
+        // normal touch-tracking path, including resetting the proximity
+        // reference, so expiry/collisions/scoring now see the new parties.
+        shots.kratos_redirect(id, ProjectileTarget::Entity(self.shooter), self.destination);
+        shots.set_owner(id, self.defender);
+        if tinted {
+            shots.set_firer_house(id, Some(self.owner));
+        }
+        #[cfg(feature = "phobos")]
+        shots.set_phobos_firer_house(id, Some(self.owner));
+        entry.path = Some(Path {
+            kind: PATH_RETURN,
+            speed: speed * ONE,
+            param: [0, 0],
+            start: from,
+            points: vec![dest],
+            length: distance(from, dest).max(1),
+            progress: 0,
+            frames: 0,
+        });
+    }
+}
+
 /// `ProjectileFrame` for bullet `id`'s flight visit, which reaches its
 /// candidate step (module docs): the request when a decider is bound to its
 /// projectile type, `None` otherwise ([`projectile_motion`]).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn projectile_frame_ask(
     trigger_runtime: &TriggerRuntime,
     ext_modules: &mut ExtModules,
@@ -589,7 +690,8 @@ pub(crate) fn projectile_frame_ask(
     binary_frame: u32,
     rules: &RuleSet,
     id: u64,
-) -> Option<DecideAsk<'static>> {
+    targets: FlightTargets<'_>,
+) -> Option<(DecideAsk<'static>, Option<Reflection>)> {
     let now = binary_frame;
     let projectile = projectiles.get(id)?;
     let projectile_type = projectile_type_index(interner, rules, projectile);
@@ -598,14 +700,32 @@ pub(crate) fn projectile_frame_ask(
     {
         return None;
     }
-    let started = ext_modules.projectiles.entry(id, now).started;
+    let entry = ext_modules.projectiles.entry(id, now);
+    let returning = entry.path.as_ref().is_some_and(|p| p.kind == PATH_RETURN);
+    let reflection = if returning {
+        None
+    } else {
+        targets.reflection(projectile, interner, rules)
+    };
     let event = ModuleEvent {
         projectile: id,
-        value: i64::from(now.wrapping_sub(started)),
+        other: targets
+            .entities
+            .get(projectile.source_id())
+            .map_or(0, |e| e.stable_id()),
+        value: i64::from(now.wrapping_sub(entry.started)),
+        value2: if returning {
+            -1
+        } else {
+            i64::from(reflection.is_some())
+        },
         projectile_type,
         ..ModuleEvent::new(EVENT_PROJECTILE_FRAME, id)
     };
-    Some(DecideAsk::new(event, 0, Some).with_area(Vec::new()))
+    Some((
+        DecideAsk::new(event, 0, Some).with_area(Vec::new()),
+        reflection,
+    ))
 }
 
 /// The module step for bullet `id`'s flight visit, which reaches its
@@ -613,18 +733,27 @@ pub(crate) fn projectile_frame_ask(
 /// its path's next point, else `None` (native flight).
 pub(crate) fn projectile_motion(
     ext_modules: &mut ExtModules,
-    projectiles: &ProjectileStore,
+    projectiles: &mut ProjectileStore,
     binary_frame: u32,
     id: u64,
-    decided: Option<Decided>,
+    decided: Option<(Decided, Option<Reflection>)>,
 ) -> Option<ModuleMotion> {
     let now = binary_frame;
     let position = projectiles.get(id)?.position();
-    if let Some(decided) = decided
-        && decided.answer.is_some()
-        && let Some(step) = ProjectileStep::from_bytes(&decided.area)
+    if let Some((decided, reflection)) = decided
+        && let Some(answer) = decided.answer
     {
-        return Some(apply_projectile_step(ext_modules, id, now, position, &step));
+        // A structured WASM answer always wins over any earlier scalar
+        // request. Numeric replies cannot manufacture a reflection target.
+        if let Some(step) = ProjectileStep::from_bytes(&decided.area) {
+            return Some(apply_projectile_step(ext_modules, id, now, position, &step));
+        }
+        if answer == REFLECT
+            && decided.area.is_empty()
+            && let Some(turn) = reflection
+        {
+            turn.turn(projectiles, id, ext_modules.projectiles.entry(id, now));
+        }
     }
     let path = ext_modules
         .projectiles
@@ -820,6 +949,130 @@ mod tests {
     use super::*;
     use crate::sim::snapshot::{GameSnapshot, SnapshotError};
     use crate::sim::world::Simulation;
+
+    #[test]
+    fn gameplay_kit_return_path_keeps_shell_and_payload_and_changes_credit_once() {
+        use crate::sim::intern::InternedId;
+        use crate::sim::projectile::ProjectilePayload;
+
+        crate::test_fixture::on_game_stack(|| {
+            let mut sim = Simulation::new();
+            let payload = ProjectilePayload::new(90, InternedId::from_index(3), None, false)
+                .with_installed_weapon(Some(InternedId::from_index(5)));
+            let attacker = InternedId::from_index(7);
+            let defender = InternedId::from_index(8);
+            let mut shots = ProjectileStore::default();
+            let id = shots.construct(17, 1001, 0, 40, ProjectileTarget::Entity(50), payload);
+            shots.set_firer_house(id, Some(attacker));
+            let shot = shots.get_mut(id).unwrap();
+            shot.set_speed_leptons_per_frame_for_test(64);
+            shot.set_position_for_test(ProjectileCoord::new(512, 125, 27));
+            shot.set_velocity_for_test(ProjectileVelocity::new(64, 0, 0));
+            let ext = &mut sim.ext_modules;
+            ext.projectiles.set_data(id, 0, 0, 37);
+            ext.projectiles.set_data(id, 0, 1, -97);
+            let initial: Vec<_> = ext.projectiles.state_bytes().collect();
+            let destination = ProjectileCoord::new(256, 125, 27);
+            Reflection {
+                defender: 50,
+                shooter: 40,
+                owner: defender,
+                destination,
+            }
+            .turn(&mut shots, id, ext.projectiles.entry(id, 1));
+            let shot = shots.get(id).unwrap();
+            assert_eq!(shots.len(), 1);
+            assert_eq!(shot.source_id(), 50);
+            assert_eq!(shot.target(), ProjectileTarget::Entity(40));
+            assert_eq!(shot.firer_house(), Some(defender));
+            assert_eq!(shot.payload().base_damage, payload.base_damage);
+            assert_eq!(shot.payload().warhead, payload.warhead);
+            assert_eq!(shot.last_target_position(), destination);
+            assert_eq!(shot.proximity_reference(), destination);
+            assert_eq!(shot.velocity(), ProjectileVelocity::new(-64, 0, 0));
+            assert_eq!(ext.projectiles.data(id, 0), 37);
+            assert_eq!(ext.projectiles.data(id, 1), -97);
+            assert_ne!(ext.projectiles.state_bytes().collect::<Vec<_>>(), initial);
+            assert!(ext.valid_saved_projectile_paths());
+            assert!(!Path::valid_shape(PATH_RETURN, 1, 0));
+            for (frame, x) in [(1, 448), (2, 384), (3, 320), (4, 256)] {
+                let step = projectile_motion(ext, &mut shots, frame, id, None).unwrap();
+                let position = ProjectileCoord::new(x, 125, 27);
+                assert_eq!(step.position, Some(position));
+                assert_eq!(step.detonate, frame == 4);
+                shots.get_mut(id).unwrap().set_position_for_test(position);
+            }
+            ext.projectiles.forget(id);
+            assert!(ext.projectiles.is_empty());
+        });
+    }
+
+    #[test]
+    fn gameplay_kit_return_rechecks_live_combatants_and_current_ownership() {
+        use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
+        use crate::sim::projectile::ProjectilePayload;
+
+        crate::test_fixture::on_game_stack(|| {
+            let rules = RuleSet::from_ini(&clear_ground_ini(
+                "[Countries]\n0=Americans\n1=Russians\n[VehicleTypes]\n0=MTNK\n\
+                 [MTNK]\nStrength=300\nSpeed=4\nMovementZone=Normal\n\
+                 Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n",
+            ))
+            .unwrap();
+            let mut sim = rival_arena(&rules, 0xAE61);
+            crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
+            sim.resolve_type_handles(&rules);
+            let a = sim
+                .spawn_object("MTNK", "Americans", 4, 4, 0, &rules)
+                .unwrap();
+            let b = sim
+                .spawn_object("MTNK", "Russians", 9, 4, 0, &rules)
+                .unwrap();
+            sim.resolve_type_handles(&rules);
+            let home = sim.intern("Americans");
+            let away = sim.intern("Russians");
+            let payload = ProjectilePayload::new(90, sim.intern("AP"), None, false);
+            let mut shots = ProjectileStore::default();
+            let id = shots.construct(17, 1001, 0, a, ProjectileTarget::Entity(b), payload);
+            let eligible = |s: &Simulation, shots: &ProjectileStore| {
+                FlightTargets {
+                    entities: &s.substrate.entities,
+                    houses: &s.houses,
+                    alliances: &s.house_alliances,
+                    terrain: s.map.resolved_terrain.as_ref(),
+                }
+                .reflection(shots.get(id).unwrap(), &s.interner, &rules)
+            };
+            let ready = eligible(&sim, &shots).expect("an enemy shell");
+            assert_eq!((ready.shooter, ready.defender, ready.owner), (a, b, away));
+            let shot = shots.get_mut(id).unwrap();
+            shot.set_target_for_test(ProjectileTarget::None);
+            assert!(eligible(&sim, &shots).is_none());
+            let shot = shots.get_mut(id).unwrap();
+            shot.set_target_for_test(ProjectileTarget::Entity(b));
+            shot.set_source_id_for_test(0);
+            assert!(eligible(&sim, &shots).is_none());
+            let shot = shots.get_mut(id).unwrap();
+            shot.set_source_id_for_test(a);
+            let mut non_damage = payload;
+            non_damage.base_damage = 0;
+            shot.set_payload_for_test(non_damage);
+            assert!(eligible(&sim, &shots).is_none());
+            shots.get_mut(id).unwrap().set_payload_for_test(payload);
+            sim.substrate.entities.change_owner(b, home);
+            assert!(eligible(&sim, &shots).is_none());
+            sim.substrate.entities.change_owner(b, away);
+            sim.substrate.entities.change_owner(a, away);
+            assert!(eligible(&sim, &shots).is_none());
+            sim.substrate.entities.change_owner(a, home);
+            assert!(eligible(&sim, &shots).is_some());
+            sim.entity_mut_for_test(a)
+                .unwrap()
+                .lifecycle
+                .set_object_alive_for_test(false);
+            assert!(eligible(&sim, &shots).is_none());
+        });
+    }
 
     #[test]
     fn a_save_with_a_zero_length_module_path_is_refused_on_load() {

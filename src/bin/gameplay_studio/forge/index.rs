@@ -44,7 +44,7 @@ fn reference(v: &Value, k: &str) -> Option<&'static str> {
             "resource" => "resources",
             "component" => "components",
             "effect" | "dispel" => "effects",
-            "ai" => "behaviors",
+            "ai" if v.get("metric").is_none() => "behaviors",
             _ => return None,
         },
         _ => return None,
@@ -66,6 +66,21 @@ impl Graph {
         match v {
             Value::Object(o) => {
                 for (k, x) in o {
+                    if k == "name"
+                        && v["metric"] == "event"
+                        && let Some((kind, key)) = x.as_str().and_then(|n| n.split_once('.'))
+                    {
+                        let group = if kind.starts_with("OnAbility") || kind == "OnChargeRestored" {
+                            Some("abilities")
+                        } else if kind.starts_with("OnEffect") {
+                            Some("effects")
+                        } else {
+                            None
+                        };
+                        if let Some(group) = group {
+                            self.link(format!("{id}/{group}/{key}"), from, &record(k));
+                        }
+                    }
                     if let Some(group) = reference(v, k) {
                         for n in x
                             .as_str()
@@ -163,7 +178,7 @@ impl Graph {
         }
         for (path, v) in &image.files {
             if path.starts_with("Scenarios/") {
-                let data: Value = serde_json::from_slice(v)?;
+                let data: Value = serde_json::from_str(&normalized(v)?)?;
                 let owner = field(&data, "plugin")?;
                 g.refs(owner, path, &data, "");
                 g.definitions.insert(path.clone(), json!(sha256_hex(v)));

@@ -101,26 +101,39 @@ fn sdk_metadata(db: &mut Value) {
                 | "var_get"
                 | "model_frame"
         );
-        let access = if ns == "UI" {
+        let lazy = matches!(
+            name.as_str(),
+            "Attributes.get"
+                | "Attributes.base"
+                | "Attributes.inspect"
+                | "Resources.get"
+                | "Resources.canPay"
+                | "Ability.canCast"
+        );
+        let access = if lazy {
+            "read-or-initialize"
+        } else if ns == "UI" {
             "local"
-        } else if read {
+        } else if read || name == "Mode.score" {
             "read"
         } else {
             "mutable"
         };
-        let typed =
-            args.as_array()
-                .unwrap()
-                .iter()
-                .map(|v| {
-                    let k = v.as_str().unwrap().trim_end_matches('?');
-                    let ty = match k {
+        let typed = args
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| {
+                let k = v.as_str().unwrap().trim_end_matches('?');
+                let ty =
+                    match k {
                         "fn" => "function",
                         "opts" | "opt" | "options" | "fields" | "values" | "data" | "context"
                         | "def" | "cost" => "table",
                         "name" | "property" | "command" | "kind" | "field" | "action"
                         | "operation" => "string",
                         "viewer" | "owner" => "houseRef",
+                        "ref" if ns=="Attributes"=>"entityRef|houseRef|0",
                         "actor" | "ref" | "unit" => "entityRef",
                         "refs" => "refs[]",
                         "frames" | "delay" | "duration" | "interval" => "frames",
@@ -129,12 +142,15 @@ fn sdk_metadata(db: &mut Value) {
                         | "period" => "integer",
                         _ => "value",
                     };
-                    json!({"name":k,"type":ty})
-                })
-                .collect::<Vec<_>>();
+                json!({"name":k,"type":ty,"optional":v.as_str().is_some_and(|s|s.ends_with('?')) || (name=="UI.send"&&k=="arg")})
+            })
+            .collect::<Vec<_>>();
         *args = json!({"params":typed,"signature":args,"phase":phase,"access":access,
-            "deterministic":ns!="UI"});
+            "deterministic":ns!="UI","requires":(ns=="Mode").then_some("data.mode"),"mayInitializeState":lazy});
     }
+    db["lifecycle"] = json!({"initialize":["plugin top level","on_load()","on_start(tick)"],
+        "nativeEvents":"Register engine events in on_start or later, after native refs and types exist",
+        "frames":"on_frame(tick) after startup","finish":"Mode.finish calls on_stop(winner) in reverse order"});
     db["restrictions"] = json!({
         "decision":"return a decision synchronously. Do not write engine state in a read-only callback.",
         "after":"subscribe by object or type unless the event is global",

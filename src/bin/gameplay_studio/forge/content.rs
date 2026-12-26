@@ -8,7 +8,7 @@ type Blob = Arc<[u8]>;
 pub(super) const TOTAL: usize = 512 << 20;
 pub(super) const SINGLE: usize = 128 << 20;
 #[derive(Clone, Default)]
-pub(super) struct Image {
+pub(in super::super) struct Image {
     pub files: BTreeMap<String, Blob>,
     pub roles: BTreeMap<String, BTreeMap<String, String>>,
 }
@@ -180,6 +180,22 @@ impl Image {
         }
         Ok(())
     }
+    /// Only the verified executable and the original output directory carry
+    /// over. No method can supply a different binary or output path.
+    pub fn isolated(&self, ws: &Workspace) -> Result<(tempfile::TempDir, Workspace)> {
+        let tmp = ws.validation_dir(&std::env::temp_dir())?;
+        let root = tmp.path().join("Mods").join(&ws.name);
+        self.stage(&root)?;
+        let mut staged = Workspace::open(&root, None, false)?;
+        staged.game = ws.game.clone();
+        staged.report_root = Some(ws.output()?);
+        let image = Self::read(&staged)?;
+        ensure!(
+            image.files == self.files && image.roles == self.roles,
+            "incomplete isolated image"
+        );
+        Ok((tmp, staged))
+    }
     pub fn check(&self, ws: &Workspace) -> Result<String> {
         let tmp = ws.validation_dir(&std::env::temp_dir())?;
         let path = tmp.path().join("Candidate");
@@ -191,9 +207,32 @@ impl Image {
             after.files == self.files && after.roles == self.roles,
             "transaction would leave missing, untracked or remapped files. Declare all assets and keep runtime paths"
         );
+        let mut maps = BTreeSet::new();
+        let definitions = Document::read(&candidate.root)?;
         for (f, body) in &self.files {
-            if f.starts_with("Scenarios/") {
-                scenario::Trial::parse(body).with_context(|| format!("scenario {f}"))?;
+            if !f.starts_with("Scenarios/") {
+                continue;
+            }
+            let plan = scenario::Trial::parse(body).with_context(|| format!("scenario {f}"))?;
+            plan.validate_names(&definitions)
+                .with_context(|| format!("scenario {f}"))?;
+            self.role(&plan.plugin, "simulation")
+                .with_context(|| format!("scenario {f}"))?;
+            if maps.insert(plan.map.clone()) {
+                let from = if plan.map.starts_with("game/") {
+                    ws
+                } else {
+                    &candidate
+                };
+                let raw = from
+                    .map_bytes(&plan.map)
+                    .with_context(|| format!("scenario {f}: unavailable map {}", plan.map))?;
+                let loaded = vera20k_core::map::map_file::MapFile::from_bytes(&raw)
+                    .context("bad scenario map")?;
+                ensure!(
+                    loaded.waypoints.contains_key(&0) && loaded.waypoints.contains_key(&1),
+                    "scenario {f} requires waypoints 0 and 1"
+                );
             }
         }
         Ok(result)
@@ -274,7 +313,13 @@ impl Image {
         self.roles.insert(id.to_string(), roles);
         Ok(())
     }
-    pub fn import(&mut self, id: &str, k: &str, bytes: Vec<u8>) -> Result<()> {
+    pub fn import(
+        &mut self,
+        id: &str,
+        k: &str,
+        bytes: Vec<u8>,
+        expected: Option<&str>,
+    ) -> Result<()> {
         name(k)?;
         let ext = k
             .rsplit_once('.')
@@ -301,12 +346,30 @@ impl Image {
             ),
             "unsupported import format"
         );
-        ensure!(
-            !bytes.is_empty() && !self.files.contains_key(k),
-            "empty or duplicate asset"
-        );
+        ensure!(!bytes.is_empty(), "empty asset");
+        if let Some(prior) = self.files.get(k) {
+            let expected =
+                expected.context("conflict: supply the existing asset sha256 to replace it")?;
+            ensure!(
+                sha256_hex(prior) == expected && role_kind(self, k) == "resource",
+                "conflict: asset content changed"
+            );
+            let data = self.json(id, "data")?;
+            ensure!(
+                data["files"]
+                    .as_array()
+                    .is_some_and(|xs| xs.iter().any(|v| v == k)),
+                "plugin does not declare this asset"
+            );
+            return self.put(k.into(), bytes.into());
+        }
+        ensure!(expected.is_none(), "conflict: asset missing");
         self.put(k.into(), bytes.into())?;
         let mut data = self.json(id, "data")?;
+        ensure!(
+            data.is_object(),
+            "data must be an object before asset import"
+        );
         if data.get("files").is_none() {
             data["files"] = json!([]);
         }
@@ -317,6 +380,21 @@ impl Image {
             list.push(json!(k));
         }
         self.write_json(self.role(id, "data")?.to_owned(), &data)
+    }
+    pub fn add_map(&mut self, v: &Value, data: Option<&Path>) -> Result<()> {
+        object(v, "op name spec expected?")?;
+        let k = format!("Maps/{}.map", name(field(v, "name")?)?);
+        if let Some(prior) = self.files.get(&k) {
+            ensure!(
+                field(v, "expected")? == sha256_hex(prior),
+                "conflict: different map on disk"
+            );
+        } else {
+            ensure!(v.get("expected").is_none(), "conflict: map missing");
+        }
+        let (bytes, report) = maps::generate_with_data(&v["spec"], data)?;
+        ensure!(report["ok"] == true, "map constraints failed");
+        self.put(k, bytes.into())
     }
     pub fn edit(&mut self, v: &Value) -> Result<()> {
         let op = field(v, "op")?;
@@ -342,9 +420,16 @@ impl Image {
                 return self.put(key.into(), field(v, "text")?.as_bytes().into());
             }
             "asset" => {
-                object(v, "op plugin name base64")?;
+                object(v, "op plugin name base64 expected?")?;
                 let bytes = STANDARD.decode(field(v, "base64")?)?;
-                return self.import(field(v, "plugin")?, field(v, "name")?, bytes);
+                return self.import(
+                    field(v, "plugin")?,
+                    field(v, "name")?,
+                    bytes,
+                    v.get("expected")
+                        .map(|_| field(v, "expected"))
+                        .transpose()?,
+                );
             }
             "scenario" => {
                 object(v, "op name scenario")?;
@@ -502,7 +587,9 @@ fn lookup<'a>(v: &'a mut Value, part: &str) -> Result<&'a mut Value> {
 
 pub(super) fn published(key: &str) -> bool {
     !key.starts_with("Scenarios/")
-        && !(key.starts_with("Plugins/") && key.ends_with("/studio.json"))
+        && !(key.starts_with("Plugins/")
+            && key.ends_with("/studio.json")
+            && key.split('/').count() == 3)
 }
 pub(super) fn role_kind(image: &Image, path: &str) -> &'static str {
     if path.starts_with("Scenarios/") {

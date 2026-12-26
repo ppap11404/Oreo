@@ -325,6 +325,8 @@ features = [
 winresource = { version = "0.1.34", default-features = false }
 
 [dev-dependencies]
+# Studio project tests share the desktop package codec.
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 # Client tests use core's test fixtures and helpers.
 vera20k-core = { path = "src", features = ["test-support"] }
 # wgpu's own naga, with the GLSL ES writer its WebGL2 backend uses, so the

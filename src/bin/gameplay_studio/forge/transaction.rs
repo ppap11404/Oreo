@@ -20,7 +20,7 @@ pub(super) fn home(ws: &Workspace) -> Result<PathBuf> {
     let parent = folder(&ws.output()?, "Forge")?;
     folder(&parent, &ws.name)
 }
-pub(super) fn lock(ws: &Workspace) -> Result<File> {
+pub(in super::super) fn lock(ws: &Workspace) -> Result<File> {
     let path = home(ws)?.join("write.lock");
     if fs::symlink_metadata(&path).is_ok() {
         ensure!(plain(&path)?.is_file(), "invalid lock");
@@ -74,6 +74,28 @@ fn swap(ws: &Workspace, k: &str, old: Option<&[u8]>, new: Option<&[u8]>) -> Resu
     }
     Ok(())
 }
+// Once rollback begins, never roll forward already recovered files just
+// because another writer changed one destination. Preserve that writer's data.
+fn rollback(ws: &Workspace, from: &Image, to: &Image, files: &[String]) -> Result<()> {
+    let mut conflicts = vec![];
+    for k in files.iter().rev() {
+        if swap(
+            ws,
+            k,
+            from.files.get(k).map(AsRef::as_ref),
+            to.files.get(k).map(AsRef::as_ref),
+        )
+        .is_err()
+        {
+            conflicts.push(k);
+        }
+    }
+    ensure!(
+        conflicts.is_empty(),
+        "conflict: recovery skipped files changed by another writer: {conflicts:?}"
+    );
+    Ok(())
+}
 fn write_set(ws: &Workspace, a: &Image, b: &Image, files: &[String]) -> Result<()> {
     for (i, k) in files.iter().enumerate() {
         if let Err(err) = swap(
@@ -82,22 +104,8 @@ fn write_set(ws: &Workspace, a: &Image, b: &Image, files: &[String]) -> Result<(
             a.files.get(k).map(AsRef::as_ref),
             b.files.get(k).map(AsRef::as_ref),
         ) {
-            let mut unresolved = vec![];
-            for j in files[..i].iter().rev() {
-                if swap(
-                    ws,
-                    j,
-                    b.files.get(j).map(AsRef::as_ref),
-                    a.files.get(j).map(AsRef::as_ref),
-                )
-                .is_err()
-                {
-                    unresolved.push(j);
-                }
-            }
-            if !unresolved.is_empty() {
-                bail!("{err:#}: files changed during recovery: {unresolved:?}")
-            }
+            rollback(ws, b, a, &files[..i])
+                .with_context(|| format!("failed to commit {k}: {err:#}"))?;
             return Err(err);
         }
     }
@@ -149,8 +157,7 @@ pub(super) fn commit(ws: &Workspace, a: &Image, b: &Image) -> Result<Value> {
     snapshot(ws, &base)?;
     write_set(ws, a, b, &paths).with_context(|| format!("transaction {key}"))?;
     if let Err(err) = snapshot(ws, &next) {
-        paths.reverse();
-        write_set(ws, b, a, &paths)
+        rollback(ws, b, a, &paths)
             .with_context(|| format!("concurrent edits, see journal {key}"))?;
         return Err(err);
     }
@@ -207,10 +214,9 @@ pub(super) fn undo(ws: &Workspace, p: &Value) -> Result<Value> {
     }
     b.check(ws)?;
     paths.sort_by_key(|k| !k.ends_with("/plugin.toml"));
-    write_set(ws, &a, &b, &paths)?;
+    write_set(ws, &a, &b, &paths).with_context(|| format!("undo {key}"))?;
     if let Err(err) = snapshot(ws, field(&j, "base")?) {
-        paths.reverse();
-        write_set(ws, &b, &a, &paths)?;
+        rollback(ws, &b, &a, &paths).with_context(|| format!("undo failed, see journal {key}"))?;
         return Err(err);
     }
     Ok(json!({"revision":j["base"],"restored":paths}))
@@ -222,6 +228,16 @@ pub(super) fn inventory(ws: &Workspace, p: &Value) -> Result<Value> {
     let mut view = graph.inspect(p)?;
     view["revision"] = json!(image.revision());
     view["acceptance"] = json!(image.acceptance());
+    if let Some(target) = p["target"].as_str()
+        && let Some(raw) = image.files.get(target)
+    {
+        if target.starts_with("Scenarios/") {
+            view["scenario"] = serde_json::from_str(&normalized(raw)?)?;
+        } else if INIS.contains(&target) {
+            view["text"] = json!(normalized(raw)?);
+        }
+        view["sha256"] = json!(sha256_hex(raw));
+    }
     if p.get("target").is_none() {
         view["files"]=json!(image.files.iter().map(|(path,v)|json!({"path":path,"kind":role_kind(&image,path),"size":v.len(),"sha256":sha256_hex(v)})).collect::<Vec<_>>());
         view["roles"] = json!(image.roles);
@@ -229,42 +245,48 @@ pub(super) fn inventory(ws: &Workspace, p: &Value) -> Result<Value> {
     Ok(view)
 }
 
-pub(super) fn plan(ws: &Workspace, p: &Value, save: bool) -> Result<Value> {
+pub(super) fn proposal(
+    ws: &Workspace,
+    data: Option<&Path>,
+    p: &Value,
+) -> Result<(Image, Image, Value)> {
     let a = snapshot(ws, field(p, "base")?)?;
     let edits = p["edits"].as_array().context("expected edit list")?;
     ensure!((1..=160).contains(&edits.len()), "expected 1..160 edits");
     let mut b = a.clone();
     for (i, v) in edits.iter().enumerate() {
-        b.edit(v).with_context(|| format!("edit {i}"))?;
+        if v["op"] == "map" {
+            let resolved = resolve_terrain(ws, data)?;
+            b.add_map(v, resolved.as_deref())
+                .with_context(|| format!("map edit {i}"))?;
+        } else {
+            b.edit(v).with_context(|| format!("edit {i}"))?;
+        }
     }
     let check = b.check(ws)?;
     let diff = a.diffs(&b);
     ensure!(!diff.is_empty(), "empty transaction");
+    let mut loose = false;
     let mut network = false;
     let files=diff.iter().map(|k|{
         let kind=role_kind(&b,k);
-        if !matches!(kind,"presentation"|"editor"|"test"){network=true;}
+        use vera20k_core::util::mod_package::identity;
+        let key=k.split('/').map(identity::name_key).collect::<Vec<_>>().join("/");
+        let local=matches!(kind,"presentation"|"editor") || (!key.contains('/')&&identity::uncompared(&key))||identity::only_shown(&key);
+        if !local { loose=true; if kind!="test"{network=true;} }
         json!({"path":k,"kind":kind,"before":a.files.get(k).map(|v|sha256_hex(v)), "after":sha256_hex(&b.files[k])})
     }).collect::<Vec<_>>();
-    let mut report = json!({"base":a.revision(),"candidate":b.revision(),"saved":false,"check":check,"files":files,
-        "impact":Graph::new(&a)?.changes(&Graph::new(&b)?),"recheckMultiplayer":network,
+    let report = json!({"base":a.revision(),"candidate":b.revision(),"saved":false,"check":check,"files":files,
+        "impact":Graph::new(&a)?.changes(&Graph::new(&b)?),"recheckMultiplayer":loose||network, "recheckLooseMultiplayer":loose,"recheckPackMultiplayer":network,
         "acceptanceChanged":a.acceptance()!=b.acceptance()});
-    if save {
-        ensure!(
-            field(p, "candidate")? == b.revision(),
-            "conflict: expected candidate hash differs"
-        );
-        report["transaction"] = commit(ws, &a, &b)?;
-        report["saved"] = json!(true);
-    }
-    Ok(report)
+    Ok((a, b, report))
 }
 
 pub(super) fn describe() -> Value {
     json!({"base":"project.index revision covers all managed content including acceptance scenarios",
-        "workflow":["project.index","project.plan {base,edits}","project.apply {base,edits,candidate}","project.undo {base,undo}"],
+        "workflow":["project.index","project.plan {base,edits}","project.verify {base,edits}","project.apply {base,edits,candidate,verify:true}","project.undo {base,undo}"],
         "targets":"plugin.id/group/name. $layout and $data select full roles. path starts with /, array indexes from zero. expected is optional.",
-        "operations":{
+        "operations":{"map":"name (stem),spec,expected? (required sha256 for replacement)",
             "create":"target,path?,value (new keys only)",
             "set":"target,path?,value,expected? (existing keys only)",
             "append":"target,path?,value,expected?",
@@ -274,7 +296,7 @@ pub(super) fn describe() -> Value {
             "plugin":"id,folder,version?,data?,simulation?,presentation?,layout?,budget?,critical?,dependencies?,settings?",
             "source":"plugin,role (simulation or presentation),text",
             "ini":"name,text for mod.ini, rulesmd.ini, artmd.ini, aimd.ini",
-            "asset":"plugin,name,base64 (add and declare a new asset)",
+            "asset":"plugin,name,base64,expected? (declare new, or replace a declared resource by previous sha256)",
             "scenario":"name,scenario (add only, existing acceptance cannot be edited)"},
         "example":{"op":"set","target":"lab.arc/abilities/Arc","path":"/cost/attributes/charge","expected":30,"value":40}})
 }

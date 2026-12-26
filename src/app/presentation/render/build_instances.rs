@@ -244,6 +244,7 @@ pub(super) fn build_world_instances(
     sh: f32,
     bracket_palette: Option<[u16; 2]>,
     cursor: &crate::app::input::cursor::CursorTargets,
+    visual: Option<&mut crate::app::studio_trial::Visual>,
 ) -> WorldInstances {
     let breakup = config.game_config().is_none_or(|c| c.graphics.vxl_breakup);
     let hover = cursor.hover;
@@ -255,13 +256,17 @@ pub(super) fn build_world_instances(
     let mark_water = renderer
         .reshade
         .as_ref()
-        .is_some_and(|effects| effects.water().is_some() || effects.snow_visible() || effects.custom_uses_water());
+        .is_some_and(|effects| effects.water().is_some() || effects.snow_visible() || effects.custom_uses_water()
+            || (visual.is_some() && !effects.custom_uses_elevation()));
     #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     let mark_water = false;
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     let mark_mixed_water = renderer.reshade.as_ref().is_some_and(|effects| {
         effects.snow_visible() || effects.custom_uses_water()
             || effects.water().is_some_and(|water| water.mixed_water())
+            // Carry material flags for the separate Studio pass only when
+            // the displayed frame does not consume a production mask.
+            || (visual.is_some() && effects.water().is_none() && !effects.custom_uses_elevation())
     });
     #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     let mark_mixed_water = false;
@@ -359,6 +364,7 @@ pub(super) fn build_world_instances(
     };
     let mut planned_objects = super::draw_plan_lowering::PlannedObjects::default();
     planned_objects.collect_shatter_poses = breakup;
+    planned_objects.collect_visual_owners = visual.is_some();
     let mut bodies = Vec::new();
     instances::build_overlay_instances(
         config,
@@ -1092,7 +1098,7 @@ pub(super) fn build_world_instances(
         emitters
     };
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    live_buildings::update(
+    let receivers = live_buildings::update(
         renderer,
         &match_state.sim_runtime,
         &match_state.match_presentation,
@@ -1100,7 +1106,12 @@ pub(super) fn build_world_instances(
         crate::app::input::commands::preferred_local_owner_name(match_state),
         &mut planned_objects,
         !qgr_emitters.is_empty(),
+        visual.is_some(),
     );
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    if let Some(probe) = visual {
+        probe.receivers = receivers;
+    }
     if let Some(ui) = match_state.ui_modules.as_mut() {
         ui.captures.draw(&mut planned_objects);
     }

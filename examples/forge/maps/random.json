@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "name": "Forge - Inland",
+  "theater": "TEMPERATE",
+  "seed": 482,
+  "players": 2,
+  "random": {
+    "mapType": 1,
+    "size": 0,
+    "hills": 14,
+    "water": 12,
+    "vegetation": 12,
+    "resources": 2,
+    "fair": false
+  },
+  "constraints": {"minRoutes": 1}
+}

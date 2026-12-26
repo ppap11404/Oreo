@@ -282,6 +282,8 @@ fn studio_lock(mode: &AppLaunchMode) -> Result<Option<std::fs::File>> {
 
 #[cfg(windows)]
 fn sync_probe_lock(mode: &AppLaunchMode) -> anyhow::Result<Option<std::fs::File>> {
+    use crate::sim::gameplay_sdk::compiled;
+
     if !matches!(mode, AppLaunchMode::Spawn(_))
         || std::env::var_os("OREO_LUA_SYNC_PROBE").is_none_or(|v| v != "1")
     {
@@ -289,6 +291,20 @@ fn sync_probe_lock(mode: &AppLaunchMode) -> anyhow::Result<Option<std::fs::File>
     }
     let work = std::env::current_dir()?.canonicalize()?;
     let trace = std::env::var_os("OREO_LUA_SYNC_LOG").map(std::path::PathBuf::from);
+    let probe = work.join("Mods/SyncProbe");
+    let game = probe.join(compiled::GAME);
+    let hud = probe.join(compiled::HUD);
+    // Classify the layout only. The normal mod loader validates both records.
+    let valid_layout = if game.try_exists()? || hud.try_exists()? {
+        game.is_file()
+            && hud.is_file()
+            && !probe.join("rules.lua").try_exists()?
+            && !probe.join("Plugins").try_exists()?
+            && !probe.join("rules.wasm").try_exists()?
+            && !probe.join("ui.wasm").try_exists()?
+    } else {
+        probe.join("rules.lua").is_file()
+    };
     anyhow::ensure!(
         crate::app::App::spawn_hidden_window_requested()
             && std::env::var("VERA20K_SPAWN_LEAVE_AT_FRAME")
@@ -301,7 +317,7 @@ fn sync_probe_lock(mode: &AppLaunchMode) -> anyhow::Result<Option<std::fs::File>
                 .and_then(|p| p.canonicalize().ok())
                 .as_ref()
                 == Some(&work)
-            && work.join("Mods/SyncProbe/rules.lua").is_file()
+            && valid_layout
             && std::fs::read_to_string(work.join("config.toml"))?
                 .lines()
                 .any(|l| l == "settings_dir = \".\""),

@@ -511,12 +511,11 @@ pub fn load_with_mod_module(
     .map_err(|error| error.to_string())
 }
 
-/// Test builds: [`load_session`] with the mod folder `mod_dir` selected, its
+/// Offline tools: [`load_session`] with the mod folder `mod_dir` selected, its
 /// files read as if copied on top of the installation (`docs/en/modding.md`):
 /// its `rulesmd.ini` is the rules root, its `rules.lua` the mod's module
 /// (`on_rules` runs while the rules are processed) and a map file in it is
 /// found by name before the installation's.
-#[cfg(any(test, feature = "test-support"))]
 pub fn load_with_mod_folder(
     retail_dir: &Path,
     map_file_name: &str,
@@ -529,7 +528,6 @@ pub fn load_with_mod_folder(
 
 // Tests of the SDK dispatch path can inject a fixture explicitly. File
 // discovery stays identical to the desktop loader, which accepts only Lua.
-#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn load_mod_fixture(
     retail_dir: &Path,
     map_file_name: &str,

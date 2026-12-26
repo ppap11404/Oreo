@@ -3220,6 +3220,11 @@ impl App {
             )?;
             let surface_format = state.renderer.gpu.config().format;
             let capture_terminal = if let Some(tick) = trial_capture {
+                state.external_launch.trial.finish_visual(
+                    tick,
+                    state.renderer.gpu.device(),
+                    submission.index(),
+                )?;
                 state.external_launch.trial.complete(
                     tick,
                     state.renderer.gpu.config().width,
