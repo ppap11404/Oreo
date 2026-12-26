@@ -1585,7 +1585,10 @@ impl App {
         let (motion_frame, motion_clock) = unit_draw_clock(
             &state.platform,
             &state.match_state,
-            focus_frozen || shell_capture.is_some() || hidden_run.is_some(),
+            focus_frozen
+                || shell_capture.is_some()
+                || hidden_run.is_some()
+                || state.external_launch.trial.needs_single_step(),
         );
         let verdict = (pass == FramePass::Probe && trial_tick.is_none()).then(|| {
             let phase = motion_clock.map(|span| span.fraction(picture_clock.at));

@@ -561,7 +561,13 @@ impl App {
                 &dir,
                 &std::env::current_exe()?.canonicalize()?,
             )?;
-            state.external_launch.trial.begin(dir)?;
+            state
+                .external_launch
+                .trial
+                .begin(dir, request.seed.context("Studio trial needs a seed")?)?;
+            if state.external_launch.trial.needs_single_step() {
+                state.diag.use_map_presentation_clock()?;
+            }
         }
         state.settings.choose_game_speed(request.game_speed);
         Self::destroy_current_shell_dialog(&mut state.frontend, &mut state.dialogs);

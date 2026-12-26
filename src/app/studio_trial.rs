@@ -14,6 +14,10 @@ pub(super) struct Recorder(Option<Run>);
 struct Run {
     dir: PathBuf,
     output: File,
+    // The app's normal Main stream is shared with asynchronous audio and UI.
+    // Give offline picture tests their own tactical stream. This never seeds
+    // the simulation, changes a match request or affects normal Studio play.
+    tactical: Option<crate::sim::rng::MainRng>,
     prefix: Option<String>,
     captures: BTreeSet<u32>,
     end: u32,
@@ -23,7 +27,7 @@ struct Run {
 
 impl Recorder {
     #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn begin(&mut self, dir: PathBuf) -> Result<()> {
+    pub(super) fn begin(&mut self, dir: PathBuf, seed: u32) -> Result<()> {
         let path = dir.join("studio-probe.json");
         ensure!(path.metadata()?.len() <= 4096, "invalid trial file");
         let data: serde_json::Value = serde_json::from_slice(&std::fs::read(&path)?)?;
@@ -47,6 +51,7 @@ impl Recorder {
         self.0 = Some(Run {
             output: File::create_new(dir.join("studio-result.json"))?,
             dir,
+            tactical: (!captures.is_empty()).then(|| crate::sim::rng::MainRng::new(seed.into())),
             prefix,
             captures,
             end: end as u32,
@@ -54,6 +59,10 @@ impl Recorder {
             failed: 0,
         });
         Ok(())
+    }
+
+    pub(super) fn tactical_draws(&self) -> Option<crate::sim::rng::MainRngDraws> {
+        Some(self.0.as_ref()?.tactical.as_ref()?.draws())
     }
 
     pub(super) fn needs_single_step(&self) -> bool {
@@ -157,6 +166,63 @@ impl Recorder {
         )?;
         run.captures.remove(&tick);
         log::info!(target:"gameplay","Studio captured frame {tick} at {width}x{height}");
+        Ok(())
+    }
+}
+
+#[cfg(all(test, tests_app, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    fn probe(captures: &[u32], seed: u32) -> Result<(tempfile::TempDir, Recorder)> {
+        let dir = tempfile::tempdir()?;
+        let text =
+            serde_json::json!({"protocol":1, "frames":9, "plugin":"test", "captures":captures});
+        std::fs::write(dir.path().join("studio-probe.json"), text.to_string())?;
+        let mut record = Recorder::default();
+        record.begin(dir.path().to_owned(), seed)?;
+        Ok((dir, record))
+    }
+
+    #[test]
+    fn gameplay_studio_tactical_stream_is_local_to_picture_tests() -> Result<()> {
+        assert!(Recorder::default().tactical_draws().is_none());
+        let (_plain_dir, plain) = probe(&[], 15)?;
+        assert!(plain.tactical_draws().is_none() && !plain.needs_single_step());
+        let (_a_dir, a) = probe(&[2, 3], 15)?;
+        let (_b_dir, b) = probe(&[2, 3], 15)?;
+        let (_c_dir, c) = probe(&[2, 3], 16)?;
+        let draws = |record: &Recorder| {
+            (0..32)
+                .map(|_| record.tactical_draws().unwrap().next_u32())
+                .collect::<Vec<_>>()
+        };
+        let first = draws(&a);
+        let second = draws(&a);
+        assert_ne!(first, second);
+        assert_eq!(first, draws(&b));
+        assert_eq!(second, draws(&b));
+        assert_ne!(first, draws(&c));
+        Ok(())
+    }
+
+    #[test]
+    fn gameplay_studio_only_completes_requested_gpu_frames_once() -> Result<()> {
+        for bad in [&[0][..], &[10], &[2, 2]] {
+            assert!(probe(bad, 1).is_err());
+        }
+        let (dir, mut rec) = probe(&[2, 3], 7)?;
+        assert!(rec.needs_single_step());
+        assert!(rec.complete(1, 1, 1, &[1, 2, 3, 4]).is_err());
+        assert!(rec.complete(2, 1, 1, &[1, 2, 3]).is_err());
+        rec.complete(2, 1, 1, &[1, 2, 3, 4])?;
+        assert!(rec.complete(2, 1, 1, &[5, 6, 7, 8]).is_err());
+        assert!(rec.needs_single_step());
+        rec.complete(3, 1, 1, &[5, 6, 7, 8])?;
+        assert!(!rec.needs_single_step());
+        for (n, expected) in [(2, [3, 2, 1, 255]), (3, [7, 6, 5, 255])] {
+            let file = dir.path().join(format!("frame-{n:04}.png"));
+            assert_eq!(image::open(file)?.to_rgba8().get_pixel(0, 0).0, expected);
+        }
         Ok(())
     }
 }
