@@ -241,6 +241,10 @@ impl Project {
         {
             let mut source = String::from_utf8(vera20k_wasm_ext::GAMEPLAY_HEADER.to_vec()).unwrap();
             source.push_str(&mode::validate(&self.plugins)?.line());
+            // Reserve before any top-level plugin code can queue work. The
+            // distribution is independent of load order and runtime failures.
+            let slots = self.plugins.len() + usize::from(legacy.is_some());
+            writeln!(source, "local sdk_plugin_slots={slots}").unwrap();
             source.push_str(&FRAMEWORK.replace("\r\n", "\n"));
             source.push('\n');
             for p in &self.plugins {

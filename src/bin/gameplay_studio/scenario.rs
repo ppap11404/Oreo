@@ -223,7 +223,7 @@ impl Trial {
             );
             *work.entry(q.frame).or_default() += 1;
             let metric = q.metric.as_str();
-            let global = matches!(metric, "ai" | "entities");
+            let global = matches!(metric, "ai" | "entities" | "timers");
             let simple = matches!(
                 metric,
                 "alive" | "health" | "lostHealth" | "money" | "x" | "y"
@@ -278,6 +278,11 @@ impl Trial {
                 ensure!(
                     if metric == "ai" {
                         matches!(k, "active" | "steps" | "lag" | "late" | "peakLag" | "total")
+                    } else if metric == "timers" {
+                        matches!(
+                            k,
+                            "user" | "internal" | "limit" | "available" | "peak" | "rejected"
+                        )
                     } else {
                         matches!(k, "entities" | "rows" | "words")
                     },
@@ -368,7 +373,7 @@ impl Workspace {
             "actors":"owner human or enemy, type and optional index to bind. With at:[x,y] supply one type or archetype to spawn.",
             "actions":{"cast":"name, optional target or cell, optional reason with expect:false","grant":"name","cancel":"name","revoke":"name","effect":"name, optional target","dispel":"name","tag":"name, optional duration","untag":"name","attribute":"name, value","component":"name, field, value","ai":"name","stopAI":"","heal":"value","damage":"target, name (warhead), value","move":"cell","attack":"target","teleport":"cell"},
             "castRejections":REASONS,
-            "metrics":{"simple":["alive","health","lostHealth","money","x","y"],"named":["attribute","effect","tag","resource","granted","casting","cooldown","charges","capacity","recharge"],"component":"name and field","event":"OnAbilityCast, OnAbilityPulse, OnAbilityRejected, OnAbilityEnd, OnEffectApplied or OnEffectRemoved followed by .ID","global":{"ai":["active","steps","lag","late","peakLag","total"],"entities":["entities","rows","words"]}},
+            "metrics":{"simple":["alive","health","lostHealth","money","x","y"],"named":["attribute","effect","tag","resource","granted","casting","cooldown","charges","capacity","recharge"],"component":"name and field","event":"OnAbilityCast, OnAbilityPulse, OnAbilityRejected, OnAbilityEnd, OnEffectApplied or OnEffectRemoved followed by .ID","global":{"ai":["active","steps","lag","late","peakLag","total"],"entities":["entities","rows","words"],"timers":["user","internal","limit","available","peak","rejected"]}},
             "example":{"version":1,"plugin":"lab.arc","map":"sample/breakwater.map","frames":30,"captures":[25],"actors":{"pilot":{"owner":"human","type":"APOC"},"lead":{"owner":"enemy","type":"TRUCKA"}},"actions":[{"frame":20,"actor":"pilot","op":"cast","name":"Arc","target":"lead"},{"frame":21,"actor":"pilot","op":"cast","name":"Arc","target":"lead","expect":false,"reason":"busy"}],"assertions":[{"frame":26,"actor":"lead","metric":"lostHealth","op":"gt","value":0}]},
             "exit":"0 only when all observations, actions, captures and match checks pass. Scenario frames start at 1. Actions precede checks on a frame."
         })
@@ -477,6 +482,16 @@ mod tests {
         assert!(t.verdict(&samples).2);
         v["actions"][0]["expect"] = json!(true);
         assert!(parse(v).is_err());
+    }
+    #[test]
+    fn gameplay_studio_trial_checks_global_timer_fields() {
+        let mut plan = trial();
+        for key in ["user", "internal", "limit", "available", "peak", "rejected"] {
+            plan["assertions"] = json!([{"frame":5,"metric":"timers","name":key,"value":1}]);
+            assert!(parse(plan.clone()).is_ok());
+        }
+        plan["assertions"][0]["name"] = json!("unknown");
+        assert!(parse(plan).is_err());
     }
     #[test]
     fn gameplay_studio_trial_rejects_missing_frames_and_empty_results() {

@@ -86,6 +86,7 @@ local function observe(q)
     local id,key,metric=actors[q.actor],q.name,q.metric
     if metric=="ai" then return AI.stats()[key] end
     if metric=="entities" then return Entity.stats()[key] end
+    if metric=="timers" then return Timer.stats()[key] end
     if metric=="event" then return (counters[id] or {})[key] or 0 end
     if metric=="money" then return vera.get(owners[q.actor],"Money") end
     if metric=="resource" then return Resources.get(owners[q.actor],key) end

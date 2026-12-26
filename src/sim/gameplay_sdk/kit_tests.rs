@@ -72,3 +72,15 @@ fn gameplay_kit_preflight_ability_references_and_geometry() {
         assert!(validate(bad).is_err(), "{bad}");
     }
 }
+
+#[test]
+fn gameplay_kit_channel_counts_the_initial_pulse_at_the_limit() {
+    let mut data = serde_json::json!({
+        "effects":{"heal":{"kind":"heal","value":5}},
+        "abilities":{"aid":{"mode":"channel","effects":["heal"],"duration":2048,"period":2}}
+    });
+    validate(&data.to_string()).unwrap();
+    data["abilities"]["aid"]["duration"] = serde_json::json!(2049);
+    let why = validate(&data.to_string()).unwrap_err();
+    assert!(why.contains("too many channel ticks"), "{why}");
+}

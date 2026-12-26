@@ -813,3 +813,83 @@ end"#,
     }
     assert_eq!(field(&scene, "arena:alive"), Some(1));
 }
+
+#[test]
+fn gameplay_kit_full_timer_queue_cannot_starve_peers_or_consume_recharge_slots() {
+    let Some(mut scene) = gameplay_sdk_scenario(&[
+        (
+            "Plugins/A/plugin.toml",
+            "[plugin]\nid=\"a\"\nversion=\"1.0.0\"\napi=\"1.0\"\nbudget=500000\n[runtime]\nsimulation=\"logic.lua\"\ndata=\"game.json\"",
+        ),
+        (
+            "Plugins/A/game.json",
+            r#"{
+            "attributes":{"power":{"min":0,"max":100,"initial":0}},
+            "effects":{"give":{"kind":"attribute","attribute":"power","value":2}},
+            "abilities":{"Load":{"cooldown":6,"effects":["give"]}}
+        }"#,
+        ),
+        (
+            "Plugins/A/logic.lua",
+            r#"
+local unit,last
+local function idle() end
+function on_start()
+    unit=assert(vera.find{where={{"Health",">",0}}}[1])
+    assert(Ability.grant(unit,"Load"))
+    assert(Timer.stats().limit==2048)
+    for i=1,2048 do last=assert(Timer.after(120,idle)) end
+    local id,why=Timer.after(1,idle)
+    assert(id==nil and why=="quota" and Timer.stats().rejected==1)
+    assert(Ability.cast(unit,"Load"))
+    assert(Ability.state(unit,"Load").charges==0 and Timer.stats().internal==1)
+    assert(not Timer.cancel(last+1) and not Timer.remaining(last+1))
+    assert(Timer.cancel(last) and not Timer.cancel(last))
+    assert(Timer.after(1,function()
+        assert(Timer.stats().available==1)
+        assert(Timer.every(1,function(handle)
+            assert(Timer.stats().available==0)
+            assert(not Timer.after(1,idle))
+            assert(Timer.cancel(handle))
+            assert(Timer.stats().available==1)
+            assert(Timer.every(1,function() return false end))
+        end))
+    end))
+end
+function on_frame(n)
+    if n==9 then
+        local stats=Timer.stats()
+        assert(stats.user==2047 and stats.available==1 and stats.internal==0)
+        assert(stats.rejected==2 and stats.peak==2049)
+        View.set("charge",Ability.state(unit,"Load").charges)
+    end
+end"#,
+        ),
+        (
+            "Plugins/B/plugin.toml",
+            "[plugin]\nid=\"b\"\nversion=\"1.0.0\"\napi=\"1.0\"\n[runtime]\nsimulation=\"logic.lua\"",
+        ),
+        (
+            "Plugins/B/logic.lua",
+            r#"
+function on_start()
+    assert(not Timer.cancel(1) and not Timer.remaining(1))
+    local seen=0
+    for i=1,4 do
+        assert(Timer.after(3,function()
+            assert(i==seen+1)
+            seen=i
+            View.set("seen",seen)
+        end))
+    end
+end"#,
+        ),
+    ]) else {
+        return;
+    };
+    for _ in 0..13 {
+        scene.tick();
+    }
+    assert_eq!(field(&scene, "a:charge"), Some(1));
+    assert_eq!(field(&scene, "b:seen"), Some(4));
+}

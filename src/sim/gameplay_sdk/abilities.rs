@@ -240,7 +240,8 @@ fn ability(p: &Plugin, v: &Value, commands: &mut BTreeSet<String>) -> Check {
     if mode == "channel" {
         let duration = number(v, "duration", 2, 36_000, None)?;
         let period = number(v, "period", 1, duration - 1, None)?;
-        if duration / period > 1024 {
+        // The first pulse fires immediately and the end is exclusive.
+        if (duration - 1) / period + 1 > 1024 {
             return Err("too many channel ticks".into());
         }
     }

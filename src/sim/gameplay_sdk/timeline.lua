@@ -8,7 +8,7 @@ local function timelines(p,env,data)
     local api={}
     env.Timeline=api
     local limit=128
-    p.timeline_room=function() return count<limit and #heap<timer_limit end
+    p.timeline_room=function() return count<limit and p.ruleTimers<timer_limit end
     for name,source in sorted_pairs(data.timelines or {}) do
         local keys={}
         for i,k in ipairs(source.keys) do keys[i]={key=k,index=i} end
