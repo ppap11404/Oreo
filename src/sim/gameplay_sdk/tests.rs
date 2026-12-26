@@ -1,7 +1,7 @@
 use super::*;
 use std::path::PathBuf;
 
-fn plugin(root: &Path, folder: &str, id: &str, extra: &str) -> PathBuf {
+pub(super) fn plugin(root: &Path, folder: &str, id: &str, extra: &str) -> PathBuf {
     let path = root.join("Plugins").join(folder);
     fs::create_dir_all(&path).unwrap();
     fs::write(

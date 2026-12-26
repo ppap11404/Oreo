@@ -1,0 +1,229 @@
+//! End-to-end SDK tests use a real game scenario, no mocked property table.
+//! Run with RA2_DIR and VERA20K_REQUIRE_RETAIL_ASSETS=1 so missing data fails.
+use super::{HeadlessScenario, ModuleSource, gameplay_sdk_scenario, sdk_mode_scene};
+
+fn assert_healthy(s: &HeadlessScenario) {
+    assert_eq!(s.sim().ext_modules().status(), [(ModuleSource::Mod, None)]);
+}
+fn field(scene: &HeadlessScenario, key: &str) -> Option<i64> {
+    assert_healthy(scene);
+    scene
+        .sim()
+        .ext_modules()
+        .gameplay_view()
+        .unwrap()
+        .get(0, key)
+}
+
+#[test]
+fn gameplay_kit_composition_queries_tags_and_engine_fields() {
+    let Some(mut s) = sdk_mode_scene(
+        r##"{
+        "components":{"Battery":{"charge":{"min":0,"max":12,"initial":5},"phase":-1},"Scout":{"level":1}},
+        "attributes":{"drive":{"min":100,"max":20000,"initial":10000}},
+        "statBindings":{"drive":"SpeedMultiplier"},
+        "archetypes":{"Tank":{"components":{"Battery":{"charge":8},"Scout":{}},"attributes":{"drive":12500},"tags":["Heavy"]}}
+    }"##,
+        r##"
+local actor
+function on_start()
+    local refs=vera.find{where={{"Health",">",0}},limit=2}
+    actor=assert(refs[1])
+    assert(Entity.apply(actor,"Tank") and not Entity.apply(actor,"Tank"))
+    assert(Entity.archetype(actor)=="Tank" and Entity.get(actor,"Battery").phase==-1)
+    local hp=Entity.get(actor,"Health")
+    assert(hp.Health==vera.get(actor,"Health") and hp.Strength>=hp.Health)
+    assert(Entity.get(actor,"Transform").Cell==vera.get(actor,"Cell"))
+    local localCopy=Entity.get(actor,"Battery")
+    localCopy.charge=4
+    assert(Entity.get(actor,"Battery").charge==8 and Entity.set(actor,"Battery",{charge=6}))
+    local values=Entity.column(refs,"Battery","charge")
+    assert(values[1]==6 and values[2]==false and Entity.get(actor,"Battery").phase==-1)
+    local units,after=Entity.query({"Battery","Scout","#Heavy"})
+    assert(#units==1 and units[1]==actor and after==0)
+    local rows,_,rc=Entity.scan({limit=2,where={{"Health",">",0}}},{"Health","Cell"})
+    assert(rc==0 and #rows==2 and rows[1].ref==actor and rows[1].Health==hp.Health)
+    assert(Entity.remove(actor,"Scout") and not Entity.has(actor,"Scout"))
+    assert(Tags.add(actor,"Heavy","ice",2))
+    assert(Tags.add(actor,"Heavy","ice",5) and Tags.count(actor,"Heavy")==2)
+    assert(Tags.add(actor,"Silence","ice",3))
+    assert(not Tags.matches(actor,{"Heavy"},{"Silence"}))
+    assert(Attributes.get(actor,"drive")==12500)
+    Timer.after(4,function()
+        assert(Tags.matches(actor,{"Heavy"},{"Silence"}) and Tags.count(actor,"Heavy")==2)
+        View.set("mid",1)
+    end)
+    Timer.after(7,function()
+        assert(Tags.count(actor,"Heavy")==1)
+        assert(Tags.remove(actor,"Heavy","archetype") and not Tags.has(actor,"Heavy"))
+        assert(Entity.stats().entities==1)
+        View.set("done",Entity.get(actor,"Battery").charge)
+    end)
+end
+"##,
+    ) else {
+        return;
+    };
+    for _ in 0..11 {
+        s.tick();
+    }
+    assert_eq!(field(&s, "arena:mid"), Some(1));
+    assert_eq!(field(&s, "arena:done"), Some(6));
+}
+
+#[test]
+fn gameplay_kit_private_components_for_same_unit() {
+    let Some(mut s) = gameplay_sdk_scenario(&[
+        (
+            "Plugins/First/plugin.toml",
+            "[plugin]\nid=\"left\"\nversion=\"1.0.0\"\napi=\"1.0\"\n[runtime]\nsimulation=\"logic.lua\"\n",
+        ),
+        (
+            "Plugins/First/logic.lua",
+            r#"
+Entity.define("Stats",{points=6})
+function on_start()
+    local ref=vera.find{where={{"Health",">",0}}}[1]
+    assert(Entity.add(ref,"Stats") and Tags.add(ref,"Locked"))
+    View.set("points",Entity.get(ref,"Stats").points)
+end"#,
+        ),
+        (
+            "Plugins/Second/plugin.toml",
+            "[plugin]\nid=\"right\"\nversion=\"1.0.0\"\napi=\"1.0\"\n[runtime]\nsimulation=\"logic.lua\"\n",
+        ),
+        (
+            "Plugins/Second/logic.lua",
+            r#"
+Entity.define("Stats",{points=90})
+function on_start()
+    local ref=vera.find{where={{"Health",">",0}}}[1]
+    assert(not Entity.has(ref,"Stats") and not Tags.has(ref,"Locked"))
+    assert(Entity.add(ref,"Stats"))
+    View.set("points",Entity.get(ref,"Stats").points)
+end"#,
+        ),
+    ]) else {
+        return;
+    };
+    s.tick();
+    assert_eq!(field(&s, "left:points"), Some(6));
+    assert_eq!(field(&s, "right:points"), Some(90));
+}
+
+#[test]
+fn gameplay_kit_charges_costs_buffs_channels_and_passives() {
+    let Some(mut s) = sdk_mode_scene(
+        r#"{
+ "attributes":{"power":{"initial":40,"max":160},"mana":{"initial":45,"max":45}},
+ "resources":{"energy":{"initial":100,"max":100}},
+ "effects":{
+   "boost":{"kind":"modifier","attribute":"power","operation":"flat","value":10,"duration":8,"policy":"stack","maxStacks":2,"tags":["Haste"]},
+   "gain":{"kind":"attribute","attribute":"power","value":1},
+   "overTime":{"kind":"periodic","duration":6,"period":2,"effects":["gain"]},
+   "silence":{"kind":"tag","duration":15,"tags":["Muted"]},
+   "cleanse":{"kind":"dispel","effect":"silence"},
+   "hit":{"kind":"damage","value":5,"warhead":"HE"}
+ },
+ "abilities":{
+   "Stim":{"required":["Armed"],"blocked":["Muted"],"charges":2,"recharge":5,"cost":{"attributes":{"mana":20},"resources":{"energy":25}},"effects":["boost"]},
+   "Pulse":{"mode":"channel","duration":6,"period":2,"cooldown":20,"effects":["gain"]},
+   "Cast":{"castTime":4,"effects":["silence"]},
+   "React":{"mode":"passive","event":"AfterDamage","cooldown":10,"effects":["gain"]}
+ }
+}"#,
+        r#"
+local ref
+function on_start()
+    ref=assert(vera.find{where={{"Health",">",100}}}[1])
+    local h=vera.get(ref,"Owner")
+    assert(not Ability.cast(ref,"Stim"))
+    for _,name in ipairs({"Stim","Cast","Pulse","React"}) do assert(Ability.grant(ref,name)) end
+    assert(not Ability.cast(ref,"Stim"))
+    Tags.add(ref,"Armed")
+    Effect.apply("silence",ref,ref)
+    assert(not Ability.canCast(ref,"Stim"))
+    Effect.apply("cleanse",ref,ref)
+    assert(Ability.cast(ref,"Stim"))
+    assert(Ability.cast(ref,"Stim"))
+    local ok,why=Ability.cast(ref,"Stim")
+    assert(not ok and why=="charges")
+    assert(Resources.get(h,"energy")==50 and Attributes.get(ref,"mana")==5)
+    assert(Tags.count(ref,"Haste")==2 and Attributes.get(ref,"power")==60)
+    assert(Effect.apply("boost",ref,ref))
+    assert(Tags.count(ref,"Haste")==2 and Attributes.get(ref,"power")==60)
+    assert(Ability.cast(ref,"Cast") and Ability.cancel(ref,"Cast"))
+    assert(not Ability.cast(ref,"React"))
+    assert(Ability.cast(ref,"Pulse") and not Ability.cast(ref,"Pulse"))
+    assert(Effect.apply("overTime",ref,ref))
+    Timer.after(7,function()
+        assert(not Tags.has(ref,"Muted") and not Ability.state(ref,"Pulse").casting)
+        assert(Ability.state(ref,"Stim").charges==1)
+        local paid,reason=Ability.cast(ref,"Stim")
+        assert(not paid and reason=="attribute.mana" and Resources.get(h,"energy")==50)
+        assert(Attributes.get(ref,"power")==66)
+        View.set("mid",1)
+    end)
+    Timer.after(11,function()
+        assert(Ability.state(ref,"Stim").charges==2)
+        assert(not Tags.has(ref,"Haste") and Attributes.get(ref,"power")==46)
+        assert(not Ability.canCast(ref,"Pulse"))
+        assert(Effect.apply("hit",ref,ref))
+    end)
+    Timer.after(17,function()
+        assert(Ability.revoke(ref,"Stim") and not Ability.state(ref,"Stim"))
+        View.set("done",Attributes.get(ref,"power"))
+    end)
+end
+"#,
+    ) else {
+        return;
+    };
+    for _ in 0..21 {
+        s.tick();
+    }
+    assert_eq!(field(&s, "arena:mid"), Some(1));
+    assert_eq!(field(&s, "arena:done"), Some(47));
+}
+
+#[test]
+fn gameplay_kit_command_cost_debited_only_for_accepted_sender() {
+    use crate::sim::gameplay_sdk::presentation::packet;
+    let Some(mut s) = sdk_mode_scene(
+        r#"{
+        "attributes":{"points":{"initial":10}},
+        "effects":{"give":{"kind":"attribute","attribute":"points","value":5}},
+        "abilities":{"gain":{"command":"gain","cooldown":40,"cost":{"money":20},"effects":["give"]}}
+    }"#,
+        r#"
+function on_start()
+    local house=vera.humans()[1]
+    local actor=vera.find{owner=house,where={{"Health",">",0}}}[1]
+    assert(Ability.grant(actor,"gain"))
+    View.set("actor",actor)
+    View.set("initial",vera.get(house,"Money"))
+end
+Events.on("OnAbilityCast",function(e)
+    View.set("money",vera.get(e.owner,"Money"))
+    View.set("points",Attributes.get(e.subject,"points"))
+end)
+Events.on("OnCommandRejected",function(e) View.set("rejected",1) end)
+"#,
+    ) else {
+        return;
+    };
+    s.tick();
+    let player = s.sim().session().current_house().unwrap();
+    let actor = field(&s, "arena:actor").unwrap();
+    let msg = |a| packet(1, "gain", a, 0, 0, 0).unwrap();
+    super::sdk_send(&mut s, player, &msg(0));
+    assert_eq!(field(&s, "arena:points"), None);
+    assert_eq!(field(&s, "arena:rejected"), Some(1));
+    super::sdk_send(&mut s, player, &msg(actor));
+    super::sdk_send(&mut s, player, &msg(actor));
+    assert_eq!(field(&s, "arena:points"), Some(15));
+    assert_eq!(
+        field(&s, "arena:money").unwrap(),
+        field(&s, "arena:initial").unwrap() - 20
+    );
+}

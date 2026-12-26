@@ -1,3 +1,8 @@
+local function spawn_object(owner,type_name,cell,mission)
+    local id=vera.try_lookup("TechnoType",type_name)
+    if not id or not vera.cell_xy(cell) then return nil,3 end
+    return vera.action("CreateObject",cell,{id=id,house=owner,arg=mission or 5})
+end
 -- Modes and ledgers live on simulation frames. The presentation sees
 -- published numbers only and can never authorize spending or victory.
 local mode_owner, mode_rules
@@ -164,11 +169,7 @@ local function mode(p,env,data)
         if options.heroOnly then controlled[owner]=obj publish(owner,"@controlled",obj) end
         if options.followCamera then publish(owner,"@follow",obj) end
     end
-    function M.spawn(owner,type_name,cell,mission)
-        local id=vera.try_lookup("TechnoType",type_name)
-        if not id or not vera.cell_xy(cell) then return nil,3 end
-        return vera.action("CreateObject",cell,{id=id,house=owner,arg=mission or 5})
-    end
+    M.spawn=spawn_object
     function M.hero(owner,unit,home)
         assert(entry(owner).alive and live_unit(unit) and vera.get(unit,"Owner")==owner,"expected a live owned hero")
         local kind=vera.get(unit,"Type")

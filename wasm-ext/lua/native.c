@@ -142,6 +142,7 @@ static int submit(lua_State *L,int kind,int64_t target,const ActionParams *param
 #define game_action(k,t,p,size,o) submit(L,k,t,p,o)
 #define OREO_NATIVE_LUA
 #include "bindings.h"
+#include "gameplay.h"
 
 /* Only the trusted bundle initializer receives these functions. User chunks
  * are text only, in private environments, without load/loadfile/debug. */
@@ -210,6 +211,7 @@ static void initialize(lua_State *L,VM *v) {
     lua_setfield(L,LUA_REGISTRYINDEX,"oreo_areas");
     const char signature[]="-- Oreo.Gameplay/1.0\n";
     if (v->length>=sizeof(signature)-1 && !memcmp(v->source,signature,sizeof(signature)-1)) {
+        lua_pushcfunction(L,plugin_records); lua_setglobal(L,"_sdk_records");
         lua_pushcfunction(L,plugin_chunk); lua_setglobal(L,"_sdk_chunk");
         lua_pushcfunction(L,plugin_remaining); lua_setglobal(L,"_sdk_remaining");
         lua_pushcfunction(L,plugin_decide); lua_setglobal(L,"_sdk_decide");

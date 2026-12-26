@@ -1,0 +1,47 @@
+use super::*;
+
+#[test]
+fn gameplay_component_slot_generation_paging_and_field_projection() {
+    let mut db = Components::default();
+    for i in (1..=290).rev() {
+        assert_eq!(db.request([1, 1, i, 3, 0], &[1, -i]), Ok(vec![1]));
+    }
+    let other = 1 + (1 << 32);
+    db.request([1, 1, other, 9, 0], &[0]).unwrap();
+    db.request([1, 1, other, 3, 0], &[2, -44]).unwrap();
+    db.request([1, 2, 1, 3, 0], &[7]).unwrap();
+    assert_eq!(db.request([5, 1, 0, 0, 12], &[9, 3]), Ok(vec![256]));
+    assert_eq!(db.request([5, 1, 256, 0, 12], &[9, 3]), Ok(vec![0, other]));
+    assert_eq!(db.request([5, 1, 0, 0, 3], &[3]), Ok(vec![3, 1, 2, 3]));
+    assert_eq!(
+        db.request([8, 1, 0, 3, 2], &[7, other, 500, 7]),
+        Ok(vec![1, -7, 1, -44, 0, 0, 1, -7])
+    );
+    assert_eq!(db.request([1, 1, 1, 3, 0], &[25]), Err(BAD_REQUEST));
+    assert_eq!(db.request([6, 1, 1, 0, 0], &[]), Ok(vec![1]));
+    assert_eq!(db.request([2, 1, other, 3, 0], &[]), Ok(vec![2, -44]));
+    assert_eq!(db.request([2, 2, 1, 3, 0], &[]), Ok(vec![7]));
+    assert_eq!(db.request([9, 1, 0, 0, 0], &[]), Ok(vec![]));
+    assert_eq!((db.rows, db.words), (1, 1));
+}
+
+#[test]
+fn gameplay_component_quota_and_no_partial_mutation() {
+    let mut db = Components::default();
+    assert_eq!(db.request([1, 1, 0, 1, 0], &[1]), Err(BAD_REQUEST));
+    assert_eq!(db.request([1, 1, 1 << 47, 1, 0], &[1]), Err(BAD_REQUEST));
+    assert_eq!(db.request([1, 0, 1, 1, 0], &[1]), Err(BAD_REQUEST));
+    assert_eq!(db.request([1, 1, 1, 1, 0], &[1; 17]), Err(BAD_REQUEST));
+    let mut scratch = [0; 8192];
+    assert_eq!(
+        db.dispatch(&[1, 1, 1, 1, 0, 1, 0, 0], &mut scratch, &mut 1),
+        None
+    );
+    assert_eq!(db.rows, 0);
+    db.request([1, 1, 3, 5, 0], &[1]).unwrap();
+    db.rows = MAX_ROWS;
+    assert_eq!(db.request([1, 1, 3, 5, 0], &[9]), Ok(vec![0]));
+    assert_eq!(db.request([1, 1, 3, 4, 0], &[1]), Err(LIMIT));
+    assert_eq!(db.request([2, 1, 3, 5, 0], &[]), Ok(vec![9]));
+    assert_eq!(db.request([7, 1, 0, 0, 0], &[]), Ok(vec![1, 1, 1]));
+}

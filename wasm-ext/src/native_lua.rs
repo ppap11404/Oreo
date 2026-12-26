@@ -2,6 +2,7 @@
 //! boundary. Save files carry deterministic inputs, never native pointers.
 //! Restore plays the Lua callbacks against recorded replies, with NO SimHost.
 //! No order, mutation, notification or random draw can run twice.
+mod components;
 mod ui;
 use crate::{
     Export, Fault, ModuleState, SimHost,
@@ -108,6 +109,7 @@ impl GameplayView {
 
 pub(crate) struct Lua {
     pub view: GameplayView,
+    components: components::Components,
     pub answer: Option<i64>,
     vm: NonNull<c_void>,
     sections: Arc<Sections>,
@@ -134,6 +136,7 @@ struct Bridge<'a> {
     replay: Option<&'a [u8]>,
     trace: u64,
     view: &'a mut GameplayView,
+    components: &'a mut components::Components,
 }
 struct Scratch<'a> {
     ctx: &'a mut Ctx,
@@ -239,6 +242,7 @@ impl Bridge<'_> {
             10 | 14 => a[1],
             17 => a[3],
             18 => 8 * a[1],
+            21 => 8 * a[5],
             _ => 0,
         };
         if op == 13 {
@@ -255,6 +259,16 @@ impl Bridge<'_> {
         self.trace = hash(self.trace, memory.get(256..256usize.checked_add(n)?)?);
         // Derived outputs have no host replies. Run the same bounded
         // operation when restoring, even with no game context attached.
+        if op == 21 {
+            let status = self.components.dispatch(a, memory, left)?;
+            self.trace = hash(self.trace, &status.to_le_bytes());
+            if status == 0 {
+                let words = u32::from_le_bytes(memory[..4].try_into().ok()?) as usize;
+                self.trace = hash(self.trace, &memory[..4]);
+                self.trace = hash(self.trace, memory.get(4096..4096 + 8 * words)?);
+            }
+            return Some(status);
+        }
         if matches!(op, 19 | 20) {
             *left = left.checked_sub(crate::HOST_CALL_COST + n as u64)?;
             let data = memory.get(256..256 + n)?;
@@ -354,6 +368,7 @@ impl Lua {
         Ok(Self {
             vm,
             view: GameplayView::default(),
+            components: components::Components::default(),
             answer: None,
             sections,
             blocks: Vec::new(),
@@ -397,6 +412,7 @@ impl Lua {
             replay,
             trace: self.digest,
             view: &mut self.view,
+            components: &mut self.components,
         };
         let mut answer = [0i64; 2];
         // SAFETY: all slices remain live for this protected synchronous call.

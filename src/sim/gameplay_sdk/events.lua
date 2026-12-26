@@ -19,6 +19,11 @@ local locals={OnAttributeChanged=true,OnResourceChanged=true,OnMatchEnd=true,
 local function notify(p,name,value)
     local handlers=p.listeners[name]
     if not handlers then return end
+    if p.batch then
+        assert(#p.batch<1024,"too many events in one transaction")
+        p.batch[#p.batch+1]={name,value}
+        return
+    end
     if in_decision then
         assert(#deferred<1024,"deferred event limit")
         deferred[#deferred+1]={p,name,copy(value)}
@@ -31,6 +36,17 @@ local function notify(p,name,value)
         if h.fn then call(p,h.fn,copy(value)) end
         h=h.after
     end
+end
+-- A listener must never see a half-debited ledger or a partial stack.
+-- The caller owns simulation validation before this notification barrier.
+local function batch(p,fn,...)
+    if p.batch then return fn(...) end
+    local queue={}
+    p.batch=queue
+    local value,reason=fn(...)
+    p.batch=nil
+    for _,item in ipairs(queue) do notify(p,item[1],item[2]) end
+    return value,reason
 end
 local function listen(p,name,fn)
     local handlers=p.listeners[name] or {}

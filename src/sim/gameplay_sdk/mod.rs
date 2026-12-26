@@ -1,8 +1,10 @@
 //! Desktop gameplay packages. The match receives a canonical, self-contained
 //! Lua source bundle. No file I/O, clock, UI or directory lookup during play.
 //! Replays and saves use exactly those bytes, even if the mod changes.
+mod abilities;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod check;
+mod components;
 mod graphs;
 mod manifest;
 pub(crate) mod mode;
@@ -32,6 +34,14 @@ const FRAMEWORK: &str = concat!(
     include_str!("timeline.lua"),
     "\n",
     include_str!("behavior.lua"),
+    "\n",
+    include_str!("entities.lua"),
+    "\n",
+    include_str!("targets.lua"),
+    "\n",
+    include_str!("effects.lua"),
+    "\n",
+    include_str!("abilities.lua"),
     "\n",
 );
 
@@ -211,6 +221,8 @@ impl Project {
         mode::validate(&project.plugins)?;
         for p in &project.plugins {
             graphs::validate(p).map_err(|e| format!("{}: {e}", p.id))?;
+            components::validate(p).map_err(|e| format!("{}: {e}", p.id))?;
+            abilities::validate(p).map_err(|e| format!("{}: {e}", p.id))?;
         }
         Ok(project)
     }
@@ -338,5 +350,7 @@ pub fn lua_value(v: &Value, out: &mut String) {
     }
 }
 
+#[cfg(all(test, tests_sim_c_g, not(target_arch = "wasm32")))]
+mod kit_tests;
 #[cfg(all(test, tests_sim_c_g, not(target_arch = "wasm32")))]
 mod tests;
