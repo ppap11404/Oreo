@@ -1,0 +1,50 @@
+{
+  "mode": {
+    "id": "scale",
+    "victory": "script",
+    "vision": "revealed",
+    "production": false
+  },
+  "components": {
+    "Probe": {
+      "done": 0,
+      "since": 0
+    }
+  },
+  "archetypes": {
+    "Agent": {
+      "type": "TRUCKA",
+      "components": {
+        "Probe": {}
+      },
+      "tags": [
+        "Managed"
+      ]
+    }
+  },
+  "aiScheduler": {
+    "steps": 64,
+    "operations": 145000,
+    "maxAgents": 2048
+  },
+  "behaviors": {
+    "visit": {
+      "interval": 1,
+      "root": "step",
+      "nodes": [
+        {
+          "id": "step",
+          "kind": "action",
+          "name": "probe"
+        }
+      ]
+    }
+  },
+  "attributes": {
+    "fleet": {
+      "min": 512,
+      "initial": 512,
+      "max": 2048
+    }
+  }
+}

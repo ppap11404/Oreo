@@ -1,0 +1,72 @@
+{
+  "mode": {"id":"arc","victory":"script","vision":"revealed","heroOnly":true,"followCamera":true,"production":false},
+  "components": {
+    "Capacitor": {"casts":{"min":0,"max":100000,"initial":0},"contacts":0},
+    "Dummy": {"hits":0}
+  },
+  "tags": ["Emitter","Conductor","Ionized","Overdrive","Jammed"],
+  "attributes": {
+    "drive":{"min":1000,"initial":10000,"max":20000},
+    "charge":{"min":0,"initial":100,"max":100,"regen":2,"period":15}
+  },
+  "statBindings": {"drive":"SpeedMultiplier"},
+  "resources":{"cells":{"initial":6,"max":6,"income":1,"period":150}},
+  "archetypes":{
+    "Emitter":{
+      "type":"APOC","components":{"Capacitor":{}},"tags":["Emitter"],
+      "attributes":{"charge":100,"drive":10000},"abilities":["Arc","Boost","Repair"]
+    },
+    "Target":{"type":"TRUCKA","components":{"Dummy":{}},"tags":["Conductor"]}
+  },
+  "effects":{
+    "Shock":{"kind":"damage","warhead":"AP","value":42,"cue":"Impact"},
+    "Ions":{"kind":"tag","duration":48,"tags":["Ionized"]},
+    "Throttle":{"kind":"modifier","operation":"percent","value":5000,"attribute":"drive","duration":45,"tags":["Overdrive"]},
+    "Restore":{"kind":"heal","value":12,"cue":"RepairGlow"}
+  },
+  "abilities":{
+    "Arc":{
+      "command":"arc","target":"unit","relation":"enemy","shape":"chain","range":16,"radius":4,
+      "limit":3,"falloff":7000,"required":["Emitter"],"blocked":["Jammed"],"targetRequired":["Conductor"],
+      "charges":2,"recharge":60,"cooldown":20,"castTime":5,
+      "cost":{"attributes":{"charge":30},"resources":{"cells":1}},"cue":"Discharge","linkCue":"ArcLink","effects":["Shock","Ions"]
+    },
+    "Boost":{
+      "command":"boost","cooldown":75,"cost":{"attributes":{"charge":15}},
+      "cue":"Surge","effects":["Throttle"]
+    },
+    "Repair":{
+      "mode":"channel","period":10,"duration":40,"cooldown":80,"command":"repair",
+      "blocked":["Jammed"],"cost":{"attributes":{"charge":20}},"effects":["Restore"]
+    }
+  },
+  "aiScheduler":{"steps":8,"operations":80000,"maxAgents":256},
+  "behaviors":{
+    "AutoArc":{"interval":4,"root":"root","nodes":[
+      {"id":"root","kind":"sequence","children":["emitter","search","ready","discharge"]},
+      {"id":"emitter","kind":"hasTag","name":"Emitter"},
+      {"id":"search","kind":"findEnemy","radius":16,"tag":"Conductor"},
+      {"id":"ready","kind":"canCast","name":"Arc"},
+      {"id":"discharge","kind":"cast","name":"Arc"}
+    ]}
+  },
+  "timelines":{
+    "ArcLink":{"duration":8,"keys":[
+      {"at":0,"kind":"bolt","anchor":"target"}
+    ]},
+    "Discharge":{"duration":10,"keys":[
+      {"at":0,"kind":"light","size":"small","anchor":"actor"},
+      {"at":1,"kind":"scale","anchor":"actor","from":110,"to":100,"frames":8}
+    ]},
+    "Impact":{"duration":22,"keys":[
+      {"at":0,"kind":"anim","asset":"EXPLOSML","anchor":"target"},
+      {"at":1,"kind":"light","size":"small","anchor":"target"}
+    ]},
+    "Surge":{"duration":40,"keys":[
+      {"at":0,"kind":"afterimage","anchor":"actor","from":45,"frames":36}
+    ]},
+    "RepairGlow":{"duration":10,"keys":[
+      {"at":0,"kind":"light","size":"small","anchor":"actor"}
+    ]}
+  }
+}

@@ -1,5 +1,7 @@
 # Oreo 玩法 SDK 1.0
 
+组件、原型、技能、批量调度和场景回归见 [Oreo 引擎开发手册](engine-kit.md)。可从电弧试验场开始，按 F5 试玩，或按 F7 测试当前草稿。
+
 这份手册适用于 Oreo 桌面版和独立工坊。示例为防守关卡「防波堤」。玩法代码、数据和界面都放在模组目录里。更换行为树、效果时序、计分规则、界面或技能逻辑都不需要重编译 Oreo。
 
 ## 十分钟走通一遍
@@ -146,7 +148,7 @@ end, {target=actor})
 - `Attributes.define(name, def)` 可以在 Lua 里声明。`unit` 传单位引用，`house` 传所属方引用，`global` 传 0。第一次读取创建实例。`get(ref,name)` 读结果，`base` 读基础值，`set` 和 `add` 改基础值，`inspect` 返回来源明细。
 - `Attributes.modify(ref,name,source,kind,value,duration)` 给每个来源保留一条修正，再次设置同名来源会替换。`duration` 可省略，存在时为正的有效帧数。`remove(ref,name,source)` 移除指定来源，`clear(ref)` 清理该引用在此插件的所有属性。
 - 结算先加 `flat`，再乘以 `(10000 + percent) / 10000` 并向下取整，然后加 `final`，最后限制在最小值和最大值之间。百分比用基点，`5000` 表示增加 50%。自动恢复只改变基础值，达到边界后停止安排计时器。属性本身不会凭名字修改原有武器，需要在伤害或施法逻辑中使用它。
-- `Timer.after(delay, fn)` 和 `Timer.every(period, fn)` 返回编号。回调接收编号和当前帧，周期回调返回 `false` 即停止。`Timer.remaining(id)` 查看剩余帧数，`Timer.cancel(id)` 只能取消本插件的计时器。同帧任务按安排顺序执行，计时器使用有索引的最小堆。整个模拟模块共用 2048 个排队名额，也包括冷却、AI、属性恢复和时间轴。
+- `Timer.after(delay, fn)` 和 `Timer.every(period, fn)` 返回编号。回调接收编号和当前帧，周期回调返回 `false` 即停止。`Timer.remaining(id)` 查看剩余帧数，`Timer.cancel(id)` 只能取消本插件的计时器。同帧任务按安排顺序执行，计时器使用有索引的最小堆。整个模拟模块共用 2048 个排队名额，也包括冷却、属性恢复和时间轴。行为树使用单独的 Rust 调度队列。
 - `State.set(key, value)`、`State.get(key, default)`、`State.snapshot()`、`State.restore(table)` 管理本插件的普通数据。它们不负责客户端界面本地状态。新存档会带本局模拟源码和运行所需记录。读档从这些记录恢复，测试覆盖了新档后续帧，未测试旧版本存档。
 
 ## 三、界面与同步命令
@@ -236,7 +238,7 @@ end)
 | `F6` | 重新创建界面，模拟不变。会重置界面脚本的本地临时状态 |
 | `F5` | 读取候选模拟代码与界面。在隔离状态中核对已执行的历史，成功后整体替换。指令尚在瞄准、插件顺序变化、历史不再一致或校验失败时保留旧版本 |
 
-改动依赖、模式初始化、地图或早已执行的伤害判定时，重新开局最可靠。调试快捷键不用于联网对局和回放。性能页显示的界面耗时属于本机，逻辑预算以操作数计，两者不能直接换算。单次回调的 `budget` 默认 250000，可设置 1000 到 500000。整个模块另有限额。尽量用定时器、按对象订阅和有限半径查询，避免让每个对象逐帧扫描整张地图。
+改动依赖、模式初始化、地图或早已执行的伤害判定时，重新开局最可靠。调试快捷键不用于联网对局和回放。性能页显示的界面耗时属于本机，逻辑预算以操作数计，两者不能直接换算。模拟帧内同一插件多个回调共享 `budget`，默认 250000，可设置 1000 到 500000。启动回调可使用较大额度。整个模块另有限额。详见[调度与故障处理](engine-kit.md)。尽量用定时器、按对象订阅和有限半径查询，避免让每个对象逐帧扫描整张地图。
 
 ### 联机约定
 
@@ -283,13 +285,14 @@ end
 | --- | --- |
 | `selector`、`sequence` | 选择第一个成功或仍在执行的分支。顺序节点从未完成的步骤继续。分支顺序由 `children` 决定 |
 | `not`、`cooldown`、`wait` | 单子节点取反，成功后阻止重复执行，或等待指定帧数。等待在下一个求值点完成 |
-| `healthBelow`、`findEnemy`、`hasTarget`、`inRange` | 看生命百分比，搜索可见敌人，检查目标存活，判断距离。搜索最多检查 64 个候选，以到格子的距离选近，同距取较小引用。电脑搜索使用执行者的视野并检查隐身等规则 |
+| `healthBelow`、`findEnemy`、`hasTarget`、`inRange` | 看生命百分比，搜索可见敌人，检查目标存活，判断距离。搜索最多读 4 页，每页至多 128 个候选，仍未读完时放弃本次获取。按格子距离选近，同距取较小引用。`findEnemy` 还可设置 `tag`。电脑搜索使用执行者的视野并检查隐身等规则 |
+| `hasTag`、`canCast`、`cast` | `name` 为施法者标签或技能名。检查标签、判断能否释放、通过统一技能接口释放。行为树可使用主动或持续技能 |
 | `move`、`attackMove`、`attack`、`guard`、`hunt` | 下达移动、攻击移动、攻击当前目标、警戒和主动索敌任务。移动点可选 `home`、`goal`、`target`。下令成功只说明任务已接受 |
 | `play`、`condition`、`action` | 播放指定时间轴，或按 `name` 调用已注册 Lua 条件或动作 |
 
 `AI.start(actor, tree, seed)` 为该插件内的一个单位启动一棵树。`AI.board(actor)` 返回该单位的黑板，含 `actor`、`owner`、`home`、`goal`、`target` 和自定义字段。`AI.stop(actor)` 停止调度。单位死亡或转手会停止。用 `AI.register(name, function(board, frame) ... end)` 在顶层或 `on_load` 注册扩展节点，返回布尔值或 `AI.success`、`AI.failure`、`AI.running`。`OnBehaviorStep` 提供 `subject`、`tree`、`node`、`status`、`target`、`frame`。行为树按单位分摊第一次求值时间，之后按 `interval` 求值。
 
-每个插件最多 32 棵树，128 个活跃执行者。每棵树最多 128 个节点、深度 24 层。保存前必须连接好所有节点，不允许环、重复子节点或孤立分支。每个选择或顺序节点最多 24 个子节点。`interval` 默认 15 帧。
+每个插件最多 32 棵树，最多 4096 个活跃执行者。可用 `aiScheduler` 限制并发量、每帧求值单位数和操作量。每棵树最多 128 个节点、深度 24 层。保存前必须连接好所有节点，不允许环、重复子节点或孤立分支。每个选择或顺序节点最多 24 个子节点。`interval` 默认 15 帧。
 
 ### 时间轴
 
@@ -312,7 +315,7 @@ end
 ```
 
 - `Timeline.play(name, context)` 返回实例号。`context` 可含 `actor`、`target`、`cell`、`owner`、`viewer` 和伤害等自定义值。`cell` 锚定固定地点，`actor` 或 `target` 在触发关键帧时重新取单位位置。`Timeline.elapsed(id)` 返回已过帧数，`Timeline.stop(id)` 取消后续关键帧并释放已记录的变换。已经产生的伤害和动画不会回滚。
-- `anim`、`particle`、`voxel` 使用游戏资源标识 `asset`。`light` 的 `size` 可选 `small/medium/large`。`scale`、`rotate`、`alpha` 使用单位锚点、`frames`、`from` 和 `to`。`afterimage` 使用单位锚点、`frames` 和 `from`。变换时段不能超过整条时间轴。
+- `anim`、`particle`、`voxel` 使用游戏资源标识 `asset`。`light` 的 `size` 可选 `small/medium/large`。`bolt` 从 `actor` 向给定目标绘制电流，必须提供两个不重合的端点。二者都不会附加伤害。`scale`、`rotate`、`alpha` 使用单位锚点、`frames`、`from` 和 `to`。`afterimage` 使用单位锚点、`frames` 和 `from`。变换时段不能超过整条时间轴。
 - `event` 是命名触发点。`OnTimelineKey` 接收 `timeline/id/index/at/frame/kind/name/value/subject/cell/context/status`。状态 0 表示接口成功。示例在 `impact` 查询落点附近敌人并调用伤害接口，爆炸画面和判定时刻可以分开调整。自然结束时有 `OnTimelineFinished`。
 - 每个插件最多 64 条定义和 128 个同时播放的实例。每条最多 36000 帧、256 个关键帧，每帧最多 32 个关键帧。
 

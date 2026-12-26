@@ -1,0 +1,9 @@
+[plugin]
+id="scale"
+version="1.0.0"
+api="1.0"
+budget=400000
+critical=true
+[runtime]
+simulation="logic.lua"
+data="game.json"

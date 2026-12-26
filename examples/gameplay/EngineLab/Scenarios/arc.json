@@ -1,0 +1,64 @@
+{
+  "version": 1,
+  "title": "连锁电弧与资源扣费",
+  "plugin": "lab.arc",
+  "map": "sample/breakwater.map",
+  "seed": 20261226,
+  "frames": 110,
+  "captures":[10,25,28,32,86],
+  "actors": {
+    "pilot": {
+      "owner": "human",
+      "type": "APOC"
+    },
+    "lead": {
+      "owner": "enemy",
+      "type": "TRUCKA",
+      "index": 1
+    },
+    "second": {
+      "owner": "enemy",
+      "type": "TRUCKA",
+      "index": 2
+    },
+    "third": {
+      "owner": "enemy",
+      "type": "TRUCKA",
+      "index": 3
+    }
+  },
+  "actions": [
+    {"frame":20,"actor":"pilot","op":"cast","name":"Arc","target":"lead"},
+    {"frame":21,"actor":"pilot","op":"cast","name":"Arc","target":"second","expect":false,"reason":"busy"},
+    {"frame":40,"actor":"pilot","op":"cast","name":"Boost"}
+  ],
+  "assertions": [
+    {"frame":10,"actor":"pilot","metric":"tag","name":"Emitter","op":"eq","value":1},
+    {"frame":10,"actor":"pilot","metric":"resource","name":"cells","op":"eq","value":6},
+    {"frame":20,"actor":"pilot","metric":"component","name":"Capacitor","field":"casts","op":"eq","value":1},
+    {"frame":20,"actor":"pilot","metric":"attribute","name":"charge","op":"eq","value":70},
+    {"frame":20,"actor":"pilot","metric":"charges","name":"Arc","op":"eq","value":1},
+    {"frame":20,"actor":"pilot","metric":"casting","name":"Arc","op":"eq","value":1},
+    {"frame":21,"actor":"pilot","metric":"cooldown","name":"Arc","op":"eq","value":19},
+    {"frame":21,"actor":"pilot","metric":"resource","name":"cells","op":"eq","value":5},
+    {"frame":22,"actor":"pilot","metric":"event","name":"OnAbilityRejected.Arc","op":"eq","value":1},
+    {"frame":24,"actor":"lead","metric":"lostHealth","op":"eq","value":0},
+    {"frame":26,"actor":"pilot","metric":"component","name":"Capacitor","field":"contacts","op":"eq","value":3},
+    {"frame":26,"actor":"lead","metric":"lostHealth","op":"gt","value":0},
+    {"frame":26,"actor":"lead","metric":"effect","name":"Ions","op":"eq","value":1},
+    {"frame":26,"actor":"lead","metric":"component","name":"Dummy","field":"hits","op":"eq","value":1},
+    {"frame":26,"actor":"second","metric":"lostHealth","op":"gt","value":0},
+    {"frame":26,"actor":"second","metric":"effect","name":"Ions","op":"eq","value":1},
+    {"frame":26,"actor":"second","metric":"component","name":"Dummy","field":"hits","op":"eq","value":1},
+    {"frame":26,"actor":"third","metric":"lostHealth","op":"gt","value":0},
+    {"frame":26,"actor":"third","metric":"effect","name":"Ions","op":"eq","value":1},
+    {"frame":26,"actor":"third","metric":"component","name":"Dummy","field":"hits","op":"eq","value":1},
+    {"frame":41,"actor":"pilot","metric":"attribute","name":"drive","op":"eq","value":15000},
+    {"frame":41,"actor":"pilot","metric":"tag","name":"Overdrive","op":"eq","value":1},
+    {"frame":74,"actor":"second","metric":"tag","name":"Ionized","op":"eq","value":0},
+    {"frame":81,"actor":"pilot","metric":"charges","name":"Arc","op":"eq","value":2},
+    {"frame":86,"actor":"pilot","metric":"attribute","name":"drive","op":"eq","value":10000},
+    {"frame":86,"actor":"pilot","metric":"tag","name":"Overdrive","op":"eq","value":0},
+    {"frame":99,"actor":"pilot","metric":"component","name":"Capacitor","field":"casts","op":"eq","value":2}
+  ]
+}

@@ -1,0 +1,21 @@
+[
+  {"id":"deck","kind":"panel","anchor":"bottom-left","x":20,"y":22,"w":408,"h":132,"background":"#091018EF","color":"#7B929E"},
+  {"id":"rail","kind":"label","anchor":"bottom-left","x":21,"y":23,"w":3,"h":130,"background":"#8EE5E8"},
+  {"id":"title","kind":"label","anchor":"bottom-left","x":38,"y":119,"w":148,"h":24,"text":"电弧试验场","color":"#F6FAFC"},
+  {"id":"charge","kind":"label","anchor":"bottom-left","x":198,"y":119,"w":105,"h":24,"text":"电量  {value}","bind":"global.battery","color":"#98F0ED"},
+  {"id":"store","kind":"label","anchor":"bottom-left","x":306,"y":119,"w":112,"h":24,"text":"电芯  {value} / {max}","bind":"house.resource.cells","maximum":"house.limit.cells","color":"#FFD690"},
+  {"id":"arc","kind":"button","anchor":"bottom-left","x":38,"y":68,"w":120,"h":39,"text":"连锁电弧","command":"arc","color":"#ABF7F7","background":"#16404B","tooltip":"选择一辆靶车，最多连锁 3 个目标。每次消耗 30 电量和 1 枚电芯。"},
+  {"id":"arcCD","kind":"cooldown","anchor":"bottom-left","x":38,"y":60,"w":120,"h":5,"command":"arc","color":"#88E8EE"},
+  {"id":"boost","kind":"button","anchor":"bottom-left","x":166,"y":68,"w":120,"h":39,"text":"超载推进","command":"boost","color":"#F5F9FE","background":"#263441","tooltip":"消耗 15 电量，移动速度提升 50%，持续 45 帧。"},
+  {"id":"boostCD","kind":"cooldown","anchor":"bottom-left","x":166,"y":60,"w":120,"h":5,"command":"boost","color":"#A0B7C7"},
+  {"id":"repair","kind":"button","anchor":"bottom-left","x":294,"y":68,"w":118,"h":39,"text":"持续修复","command":"repair","color":"#F5F9FE","background":"#263441","tooltip":"消耗 20 电量，40 帧内修复 4 次，干扰标签会中断修复。"},
+  {"id":"repairCD","kind":"cooldown","anchor":"bottom-left","x":294,"y":60,"w":118,"h":5,"command":"repair","color":"#A0B7C7"},
+  {"id":"casts","kind":"label","anchor":"bottom-left","x":38,"y":31,"w":119,"h":20,"text":"施放  {value} 次","bind":"global.casts","color":"#B6C6D0"},
+  {"id":"hits","kind":"label","anchor":"bottom-left","x":166,"y":31,"w":156,"h":20,"text":"电弧命中  {value} 辆","bind":"global.hits","color":"#B6C6D0"},
+  {"id":"guide","kind":"button","anchor":"bottom-left","x":348,"y":29,"w":64,"h":24,"text":"说明","color":"#F6FAFC"},
+  {"id":"help","kind":"panel","anchor":"bottom-left","x":20,"y":165,"w":408,"h":107,"hidden":true,"background":"#091018F5","color":"#7B929E"},
+  {"id":"step1","kind":"label","anchor":"bottom-left","x":38,"y":236,"w":380,"h":22,"hidden":true,"text":"选中天启坦克，点击连锁电弧，再选择靶车。","color":"#F4FBFE"},
+  {"id":"step2","kind":"label","anchor":"bottom-left","x":38,"y":207,"w":380,"h":22,"hidden":true,"text":"电弧每跳保留七成伤害，靶车摧毁后会补充。","color":"#B6C6D0"},
+  {"id":"step3","kind":"label","anchor":"bottom-left","x":38,"y":178,"w":380,"h":22,"hidden":true,"text":"按 F12 查看插件预算和最近事件。","color":"#8FE7ED"},
+  {"id":"target","kind":"world","x":0,"y":-41,"w":84,"h":20,"text":"已感电","color":"#A6F5FF","show_if":"unit.shock","bind":"unit.shock"}
+]

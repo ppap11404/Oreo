@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "plugin": "scale",
+  "map": "sample/breakwater.map",
+  "frames": 290,
+  "actors": {
+    "pilot": {
+      "type": "APOC",
+      "owner": "human"
+    }
+  },
+  "captures": [
+    266
+  ],
+  "assertions": [
+    {
+      "frame": 220,
+      "metric": "ai",
+      "name": "active",
+      "value": 2048
+    },
+    {
+      "frame": 220,
+      "metric": "entities",
+      "name": "entities",
+      "value": 2048
+    },
+    {
+      "frame": 250,
+      "metric": "ai",
+      "name": "steps",
+      "op": "le",
+      "value": 64
+    },
+    {
+      "frame": 290,
+      "metric": "ai",
+      "name": "total",
+      "op": "ge",
+      "value": 9000
+    },
+    {
+      "frame": 290,
+      "metric": "ai",
+      "name": "peakLag",
+      "op": "le",
+      "value": 32
+    },
+    {
+      "frame": 290,
+      "actor": "pilot",
+      "metric": "attribute",
+      "name": "fleet",
+      "value": 2048
+    }
+  ],
+  "title": "2048 辆车的调度覆盖率与积压",
+  "actions": [
+    {
+      "frame": 1,
+      "actor": "pilot",
+      "op": "attribute",
+      "name": "fleet",
+      "value": 2048
+    }
+  ]
+}
