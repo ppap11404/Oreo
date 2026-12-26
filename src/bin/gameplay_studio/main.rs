@@ -12,13 +12,17 @@ fn main() -> std::process::ExitCode {
     match run() {
         Ok(Some(value)) => {
             println!("{value}");
-            if value["ok"] == false {
+            if value["ok"] == false
+                || value.get("error").is_some() && value.get("jsonrpc").is_some()
+            {
                 return std::process::ExitCode::FAILURE;
             }
         }
         Ok(None) => (),
         Err(e) => {
-            if std::env::args_os().any(|a| a == "--json") {
+            if std::env::args_os()
+                .any(|a| a == "--json" || a == "--rpc" || a == "--serve" || a == "--listen")
+            {
                 println!(
                     "{}",
                     serde_json::json!({"ok":false,"error":format!("{e:#}")})
@@ -53,6 +57,8 @@ fn run() -> anyhow::Result<Option<serde_json::Value>> {
     let mut action = None;
     let mut input = None;
     let mut scenario = None;
+    let mut forge = None;
+    let mut data_dir = None;
     let mut map = None;
     let mut frames = 180u32;
     while let Some(arg) = args.next() {
@@ -66,6 +72,29 @@ fn run() -> anyhow::Result<Option<serde_json::Value>> {
             Some("--no-open") => auto = false,
             Some("--demo") => demo = true,
             Some("--json") => json_mode = true,
+            Some("--rpc" | "--serve" | "--listen") => {
+                ensure!(
+                    action.replace("forge".to_owned()).is_none(),
+                    "Choose one operation"
+                );
+                forge = Some(match arg.to_str().unwrap() {
+                    "--rpc" => project::forge::Entry::Once(PathBuf::from(
+                        args.next().context("missing request file or -")?,
+                    )),
+                    "--serve" => project::forge::Entry::Stdio,
+                    _ => project::forge::Entry::Loopback(
+                        args.next()
+                            .context("missing port, 0 for auto")?
+                            .to_string_lossy()
+                            .parse()?,
+                    ),
+                });
+            }
+            Some("--data") => {
+                data_dir = Some(PathBuf::from(
+                    args.next().context("missing data directory")?,
+                ))
+            }
             Some("--scenario") => {
                 ensure!(
                     action.replace("--scenario".to_owned()).is_none(),
@@ -108,6 +137,7 @@ fn run() -> anyhow::Result<Option<serde_json::Value>> {
                 println!(
                     "OreoStudio [--mod Mods/Name] [--new] [--game Oreo.exe] [--no-open]\n\
                     Automation: --json [--describe | --inspect | --check [--draft FILE] | --apply --draft FILE | --maps | --play ID [--frames 180] | --run ID --draft FILE | --scenario FILE [--draft FILE] | --suite [--draft FILE] | --export]\n\
+                    Forge: --rpc FILE | --serve (stdio JSON-RPC) | --listen PORT (localhost). Optional --data PATH.\n\
                     FILE can be - for stdin. --play runs a muted, hidden test. GUI Play asks for a map."
                 );
                 return Ok(None);
@@ -119,7 +149,7 @@ fn run() -> anyhow::Result<Option<serde_json::Value>> {
     if action == Some("--describe") {
         return Ok(Some(
             json!({"ok":true,"api":1,"workflow":"--run ID --draft - --frames 180 validates and tests before saving and exporting","steps":["--new --json","--inspect","--check --draft -","--apply --draft -","--maps","--play ID --frames 180","--scenario FILE --json","--suite --json","--export"],"draft":{"revision":"from --inspect","edits":[{"folder":"Main","role":"presentation","text":"-- full UTF-8 source\n"}]},"limits":{"bytes":16777216,"frames":[1,3600]},"roles":"Use keys from plugins[].sources. Re-read after each save.","launch":"--play accepts a returned map ID. Use trusted maps only.",
-            "scenario":project::Workspace::trial_format()}),
+            "scenario":project::Workspace::trial_format(),"forge":project::forge::interface()}),
         ));
     }
     ensure!(
@@ -167,6 +197,10 @@ fn run() -> anyhow::Result<Option<serde_json::Value>> {
             .find(|p| p.is_file());
     }
     let mut workspace = project::Workspace::open(&root, launch.as_deref(), demo)?;
+    if let Some(entry) = forge {
+        ensure!(web.is_none() && !demo, "Use a standalone Forge process");
+        return project::forge::run(entry, workspace, data_dir);
+    }
     let Some(op) = action else {
         if !auto || web.is_some() {
             // Explicit compatibility path for automation against the previous UI.

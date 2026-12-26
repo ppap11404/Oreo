@@ -105,7 +105,7 @@ const REASONS: &[&str] = &[
 ];
 
 impl Trial {
-    fn parse(bytes: &[u8]) -> Result<Self> {
+    pub(super) fn parse(bytes: &[u8]) -> Result<Self> {
         ensure!(bytes.len() <= 128 * 1024, "测试定义超过 128 KiB");
         let plan: Self =
             serde_json::from_slice(bytes.strip_prefix(&[239, 187, 191]).unwrap_or(bytes))?;
@@ -306,7 +306,7 @@ impl Trial {
         Ok(plan)
     }
 
-    fn instrument(&self, doc: &mut Document) -> Result<()> {
+    pub(super) fn instrument(&self, doc: &mut Document) -> Result<()> {
         let plugin = doc
             .plugins
             .iter()
@@ -337,7 +337,7 @@ impl Trial {
         Ok(())
     }
 
-    fn verdict(&self, samples: &Value) -> (Value, Value, bool) {
+    pub(super) fn verdict(&self, samples: &Value) -> (Value, Value, bool) {
         let mut success = samples["frame"].as_u64() == Some(self.frames as u64);
         let actions: Vec<_> = self
             .actions
@@ -536,7 +536,7 @@ mod tests {
 // immutable draft. No Slint handle, file lock or borrowed document crosses
 // threads. Status polling keeps the editor responsive during GPU readback.
 impl Workspace {
-    fn plans(&self) -> Result<BTreeMap<String, PathBuf>> {
+    pub(super) fn plans(&self) -> Result<BTreeMap<String, PathBuf>> {
         let mut found = BTreeMap::new();
         let base = Path::new("Scenarios");
         if !check_path(&self.root, base, true)? {

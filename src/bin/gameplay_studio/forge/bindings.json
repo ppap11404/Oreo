@@ -1,0 +1,1088 @@
+{
+  "ability": {
+    "angle": {
+      "enum": [
+        30,
+        45,
+        60,
+        90,
+        120,
+        180
+      ],
+      "max": 180,
+      "min": 1,
+      "type": "enum",
+      "unit": "degrees"
+    },
+    "blocked": {
+      "maxItems": 8,
+      "type": "tags[]"
+    },
+    "castTime": {
+      "default": 0,
+      "max": 36000,
+      "min": 0,
+      "type": "int",
+      "unit": "frames"
+    },
+    "charges": {
+      "default": 1,
+      "max": 32,
+      "min": 1,
+      "type": "int"
+    },
+    "command": {
+      "type": "identifier"
+    },
+    "cooldown": {
+      "default": 0,
+      "max": 1000000,
+      "min": 0,
+      "type": "int",
+      "unit": "frames"
+    },
+    "cost": {
+      "fields": [
+        "resources",
+        "attributes",
+        "ammo",
+        "money"
+      ],
+      "type": "object"
+    },
+    "cue": {
+      "type": "timeline"
+    },
+    "duration": {
+      "max": 36000,
+      "min": 2,
+      "type": "int",
+      "unit": "frames"
+    },
+    "effects": {
+      "maxItems": 8,
+      "minItems": 1,
+      "type": "effects[]"
+    },
+    "endCue": {
+      "type": "timeline"
+    },
+    "event": {
+      "enum": [
+        "AfterFire",
+        "AfterDamage",
+        "OnOrder"
+      ],
+      "type": "enum"
+    },
+    "falloff": {
+      "default": 10000,
+      "max": 10000,
+      "min": 0,
+      "type": "int",
+      "unit": "basisPoints"
+    },
+    "limit": {
+      "defaultByShape": {
+        "other": 8,
+        "single": 1
+      },
+      "maxByShape": {
+        "chain": 12,
+        "other": 32,
+        "single": 1
+      },
+      "min": 1,
+      "type": "int"
+    },
+    "linkCue": {
+      "type": "timeline"
+    },
+    "mode": {
+      "default": "active",
+      "enum": [
+        "active",
+        "passive",
+        "channel"
+      ],
+      "type": "enum"
+    },
+    "period": {
+      "maximumExclusive": "duration",
+      "min": 1,
+      "type": "int",
+      "unit": "frames"
+    },
+    "radius": {
+      "max": 64,
+      "min": 1,
+      "type": "int",
+      "unit": "cells"
+    },
+    "range": {
+      "max": 128,
+      "min": 1,
+      "type": "int",
+      "unit": "cells"
+    },
+    "recharge": {
+      "max": 1000000,
+      "min": 1,
+      "type": "int",
+      "unit": "frames"
+    },
+    "relation": {
+      "default": "enemy",
+      "enum": [
+        "own",
+        "friendly",
+        "ally",
+        "enemy",
+        "any",
+        "neutral"
+      ],
+      "type": "enum"
+    },
+    "required": {
+      "maxItems": 8,
+      "type": "tags[]"
+    },
+    "shape": {
+      "default": "single",
+      "enum": [
+        "single",
+        "circle",
+        "chain",
+        "cone",
+        "line"
+      ],
+      "type": "enum"
+    },
+    "target": {
+      "default": "self",
+      "enum": [
+        "self",
+        "unit",
+        "cell"
+      ],
+      "type": "enum"
+    },
+    "targetBlocked": {
+      "maxItems": 8,
+      "type": "tags[]"
+    },
+    "targetRequired": {
+      "maxItems": 8,
+      "type": "tags[]"
+    },
+    "width": {
+      "max": 32,
+      "min": 1,
+      "type": "int",
+      "unit": "cells"
+    }
+  },
+  "components": {
+    "Armor": [
+      "Armor"
+    ],
+    "Controller": [
+      "Owner",
+      "Type"
+    ],
+    "Health": [
+      "Health",
+      "Strength"
+    ],
+    "Movement": [
+      "Mission",
+      "Cell"
+    ],
+    "Targeting": [
+      "Mission",
+      "Target"
+    ],
+    "Transform": [
+      "Cell",
+      "Facing"
+    ],
+    "Veterancy": [
+      "Experience"
+    ]
+  },
+  "events": {
+    "AfterDamage": {
+      "phase": "after",
+      "via": "TakeDamage"
+    },
+    "AfterFire": {
+      "phase": "after",
+      "via": "Fire"
+    },
+    "BeforeDamage": {
+      "id": 1000,
+      "phase": "decision"
+    },
+    "BeforeDeath": {
+      "id": 1003,
+      "phase": "decision"
+    },
+    "BeforeDefeat": {
+      "id": 1033,
+      "phase": "decision"
+    },
+    "BeforeDeploy": {
+      "id": 1050,
+      "phase": "decision"
+    },
+    "BeforeFire": {
+      "id": 1044,
+      "phase": "decision"
+    },
+    "BeforeOrder": {
+      "id": 1034,
+      "phase": "decision"
+    },
+    "BeforeProduction": {
+      "id": 1032,
+      "phase": "decision"
+    },
+    "BeforeRetaliate": {
+      "id": 1045,
+      "phase": "decision"
+    },
+    "IdleMission": {
+      "id": 1060,
+      "phase": "decision"
+    },
+    "OnAbilityCast": {
+      "phase": "sdk"
+    },
+    "OnAbilityEnd": {
+      "phase": "sdk"
+    },
+    "OnAbilityPulse": {
+      "phase": "sdk"
+    },
+    "OnAbilityRejected": {
+      "phase": "sdk"
+    },
+    "OnArchetype": {
+      "phase": "sdk"
+    },
+    "OnAttributeChanged": {
+      "phase": "sdk"
+    },
+    "OnBehaviorStep": {
+      "phase": "sdk"
+    },
+    "OnBirth": {
+      "phase": "after",
+      "via": "Birth"
+    },
+    "OnChargeRestored": {
+      "phase": "sdk"
+    },
+    "OnCommandRejected": {
+      "phase": "sdk"
+    },
+    "OnComponentChanged": {
+      "phase": "sdk"
+    },
+    "OnDeploy": {
+      "phase": "after",
+      "via": "Deployed"
+    },
+    "OnDetonate": {
+      "phase": "after",
+      "via": "Detonated"
+    },
+    "OnEffectApplied": {
+      "phase": "sdk"
+    },
+    "OnEffectRemoved": {
+      "phase": "sdk"
+    },
+    "OnEnterArea": {
+      "phase": "after",
+      "requires": "area"
+    },
+    "OnKill": {
+      "phase": "after",
+      "via": "Killed"
+    },
+    "OnLeaveArea": {
+      "phase": "after",
+      "requires": "area"
+    },
+    "OnMatchEnd": {
+      "phase": "sdk"
+    },
+    "OnOrder": {
+      "phase": "after",
+      "via": "Commanded"
+    },
+    "OnOrderRefused": {
+      "phase": "after",
+      "via": "OrderRefused"
+    },
+    "OnOwnershipChanged": {
+      "phase": "after",
+      "via": "HouseTransferred"
+    },
+    "OnProductionComplete": {
+      "phase": "after",
+      "via": "ProductionComplete"
+    },
+    "OnProjectileUpdate": {
+      "id": 1036,
+      "phase": "decision"
+    },
+    "OnPromotion": {
+      "phase": "after",
+      "via": "Promoted"
+    },
+    "OnResourceChanged": {
+      "phase": "sdk"
+    },
+    "OnRespawn": {
+      "phase": "sdk"
+    },
+    "OnScoreChanged": {
+      "phase": "sdk"
+    },
+    "OnSuperWeapon": {
+      "phase": "after",
+      "via": "SuperWeaponLaunched"
+    },
+    "OnTagChanged": {
+      "phase": "sdk"
+    },
+    "OnTargetChanged": {
+      "phase": "after",
+      "via": "TargetChanged"
+    },
+    "OnTimelineFinished": {
+      "phase": "sdk"
+    },
+    "OnTimelineKey": {
+      "phase": "sdk"
+    },
+    "ProductionAllowed": {
+      "id": 1031,
+      "phase": "decision"
+    },
+    "vera.AttackedBy": {
+      "id": 1002,
+      "phase": "subscription"
+    },
+    "vera.Birth": {
+      "id": 1011,
+      "phase": "subscription"
+    },
+    "vera.Cloaked": {
+      "id": 1054,
+      "phase": "subscription"
+    },
+    "vera.Commanded": {
+      "id": 1016,
+      "phase": "subscription"
+    },
+    "vera.Crushed": {
+      "id": 1017,
+      "phase": "subscription"
+    },
+    "vera.Decloaked": {
+      "id": 1055,
+      "phase": "subscription"
+    },
+    "vera.Deployed": {
+      "id": 1051,
+      "phase": "subscription"
+    },
+    "vera.Detonated": {
+      "id": 1010,
+      "phase": "subscription"
+    },
+    "vera.ExperienceGained": {
+      "id": 1053,
+      "phase": "subscription"
+    },
+    "vera.FatalDamage": {
+      "id": 1003,
+      "phase": "subscription"
+    },
+    "vera.Fire": {
+      "id": 1005,
+      "phase": "subscription"
+    },
+    "vera.HouseTransferred": {
+      "id": 1019,
+      "phase": "subscription"
+    },
+    "vera.Killed": {
+      "id": 1004,
+      "phase": "subscription"
+    },
+    "vera.ModifierExpire": {
+      "id": 1021,
+      "phase": "subscription"
+    },
+    "vera.ModifierStacks": {
+      "id": 1022,
+      "phase": "subscription"
+    },
+    "vera.ModifierStart": {
+      "id": 1020,
+      "phase": "subscription"
+    },
+    "vera.OrderRefused": {
+      "id": 1043,
+      "phase": "subscription"
+    },
+    "vera.PassengerAdded": {
+      "id": 1014,
+      "phase": "subscription"
+    },
+    "vera.PassengerRemoved": {
+      "id": 1015,
+      "phase": "subscription"
+    },
+    "vera.ProductionComplete": {
+      "id": 1066,
+      "phase": "subscription"
+    },
+    "vera.Promoted": {
+      "id": 1052,
+      "phase": "subscription"
+    },
+    "vera.SuperWeaponLaunched": {
+      "id": 1024,
+      "phase": "subscription"
+    },
+    "vera.TakeDamage": {
+      "id": 1000,
+      "phase": "subscription"
+    },
+    "vera.TargetChanged": {
+      "id": 1008,
+      "phase": "subscription"
+    },
+    "vera.Timer": {
+      "id": 1023,
+      "phase": "subscription"
+    },
+    "vera.TransportEntered": {
+      "id": 1012,
+      "phase": "subscription"
+    },
+    "vera.TransportExited": {
+      "id": 1013,
+      "phase": "subscription"
+    }
+  },
+  "scopes": {
+    "cells": 2,
+    "houses": 1,
+    "modifiers": 7,
+    "objects": 0,
+    "supers": 8,
+    "types": 3
+  },
+  "signatures": {
+    "AI.board": [
+      "actor"
+    ],
+    "AI.register": [
+      "name",
+      "fn"
+    ],
+    "AI.start": [
+      "actor",
+      "name",
+      "seed"
+    ],
+    "AI.startMany": [
+      "refs",
+      "name",
+      "seed"
+    ],
+    "AI.stats": [],
+    "AI.stop": [
+      "actor"
+    ],
+    "AI.stopMany": [
+      "refs"
+    ],
+    "Ability.canCast": [
+      "ref",
+      "name",
+      "target"
+    ],
+    "Ability.cancel": [
+      "ref",
+      "name"
+    ],
+    "Ability.cast": [
+      "ref",
+      "name",
+      "target"
+    ],
+    "Ability.grant": [
+      "ref",
+      "name"
+    ],
+    "Ability.revoke": [
+      "ref",
+      "name"
+    ],
+    "Ability.state": [
+      "ref",
+      "name"
+    ],
+    "Attributes.add": [
+      "ref",
+      "name",
+      "delta"
+    ],
+    "Attributes.base": [
+      "ref",
+      "name"
+    ],
+    "Attributes.clear": [
+      "ref"
+    ],
+    "Attributes.define": [
+      "name",
+      "def"
+    ],
+    "Attributes.get": [
+      "ref",
+      "name"
+    ],
+    "Attributes.inspect": [
+      "ref",
+      "name"
+    ],
+    "Attributes.modify": [
+      "ref",
+      "name",
+      "source",
+      "kind",
+      "value",
+      "duration"
+    ],
+    "Attributes.remove": [
+      "ref",
+      "name",
+      "source"
+    ],
+    "Attributes.set": [
+      "ref",
+      "name",
+      "value"
+    ],
+    "Commands.register": [
+      "name",
+      "opts",
+      "fn"
+    ],
+    "Effect.apply": [
+      "name",
+      "source",
+      "target"
+    ],
+    "Effect.count": [
+      "ref",
+      "name"
+    ],
+    "Effect.dispel": [
+      "target",
+      "name"
+    ],
+    "Effect.inspect": [
+      "id"
+    ],
+    "Effect.remove": [
+      "id"
+    ],
+    "Entity.add": [
+      "ref",
+      "name",
+      "values"
+    ],
+    "Entity.alive": [
+      "ref"
+    ],
+    "Entity.apply": [
+      "ref",
+      "name"
+    ],
+    "Entity.archetype": [
+      "ref"
+    ],
+    "Entity.column": [
+      "refs",
+      "name",
+      "field"
+    ],
+    "Entity.define": [
+      "name",
+      "fields"
+    ],
+    "Entity.get": [
+      "ref",
+      "name"
+    ],
+    "Entity.has": [
+      "ref",
+      "name"
+    ],
+    "Entity.query": [
+      "names",
+      "after",
+      "limit"
+    ],
+    "Entity.remove": [
+      "ref",
+      "name"
+    ],
+    "Entity.scan": [
+      "options",
+      "fields"
+    ],
+    "Entity.set": [
+      "ref",
+      "name",
+      "values"
+    ],
+    "Entity.setColumn": [
+      "refs",
+      "name",
+      "field",
+      "values"
+    ],
+    "Entity.spawn": [
+      "name",
+      "owner",
+      "cell",
+      "mission"
+    ],
+    "Entity.stats": [],
+    "Events.emit": [
+      "name",
+      "data"
+    ],
+    "Events.listen": [
+      "source",
+      "name",
+      "fn"
+    ],
+    "Events.off": [
+      "id"
+    ],
+    "Events.on": [
+      "name",
+      "fn",
+      "opt"
+    ],
+    "Mode.actor": [
+      "owner"
+    ],
+    "Mode.award": [
+      "owner",
+      "points"
+    ],
+    "Mode.eliminate": [
+      "owner"
+    ],
+    "Mode.finish": [
+      "owner"
+    ],
+    "Mode.hero": [
+      "owner",
+      "unit",
+      "home"
+    ],
+    "Mode.join": [
+      "owner",
+      "team"
+    ],
+    "Mode.score": [
+      "owner"
+    ],
+    "Mode.spawn": [
+      "owner",
+      "type_name",
+      "cell",
+      "mission"
+    ],
+    "Mode.team": [
+      "owner"
+    ],
+    "Mode.teamScore": [
+      "id"
+    ],
+    "Plugin.data": [
+      "name"
+    ],
+    "Plugin.log": [
+      "s"
+    ],
+    "Plugin.provide": [
+      "name",
+      "fn"
+    ],
+    "Plugin.require": [
+      "id"
+    ],
+    "Plugin.trace": [
+      "name",
+      "ref"
+    ],
+    "Resources.add": [
+      "owner",
+      "name",
+      "delta"
+    ],
+    "Resources.canPay": [
+      "owner",
+      "cost"
+    ],
+    "Resources.define": [
+      "name",
+      "d"
+    ],
+    "Resources.get": [
+      "owner",
+      "name"
+    ],
+    "Resources.open": [
+      "owner"
+    ],
+    "Resources.pay": [
+      "owner",
+      "cost"
+    ],
+    "Resources.transfer": [
+      "from",
+      "to",
+      "name",
+      "n"
+    ],
+    "State.get": [
+      "k",
+      "default"
+    ],
+    "State.restore": [
+      "values"
+    ],
+    "State.set": [
+      "k",
+      "v"
+    ],
+    "State.snapshot": [],
+    "Tags.add": [
+      "ref",
+      "name",
+      "source",
+      "duration"
+    ],
+    "Tags.count": [
+      "ref",
+      "name"
+    ],
+    "Tags.has": [
+      "ref",
+      "name"
+    ],
+    "Tags.matches": [
+      "ref",
+      "required",
+      "blocked"
+    ],
+    "Tags.remove": [
+      "ref",
+      "name",
+      "source"
+    ],
+    "Targets.select": [
+      "actor",
+      "name",
+      "target"
+    ],
+    "Timeline.elapsed": [
+      "id"
+    ],
+    "Timeline.play": [
+      "name",
+      "context"
+    ],
+    "Timeline.stop": [
+      "id"
+    ],
+    "Timer.after": [
+      "delay",
+      "fn"
+    ],
+    "Timer.cancel": [
+      "id"
+    ],
+    "Timer.every": [
+      "n",
+      "fn"
+    ],
+    "Timer.remaining": [
+      "id"
+    ],
+    "Timer.stats": [],
+    "UI.bind": [
+      "id",
+      "binding"
+    ],
+    "UI.create": [
+      "def"
+    ],
+    "UI.on": [
+      "id",
+      "fn"
+    ],
+    "UI.send": [
+      "command",
+      "arg"
+    ],
+    "UI.set": [
+      "id",
+      "field",
+      "value"
+    ],
+    "View.set": [
+      "name",
+      "value",
+      "scope"
+    ],
+    "vera.action": [
+      "name",
+      "target?",
+      "options?"
+    ],
+    "vera.apply_many": [
+      "refs",
+      "action",
+      "options"
+    ],
+    "vera.attach_anim": [
+      "obj",
+      "name",
+      "frames"
+    ],
+    "vera.bolt": [
+      "from",
+      "to"
+    ],
+    "vera.capture_model": [
+      "viewer",
+      "target",
+      "options"
+    ],
+    "vera.cell": [
+      "x",
+      "y"
+    ],
+    "vera.cell_xy": [
+      "c"
+    ],
+    "vera.detach_anim": [
+      "obj",
+      "name"
+    ],
+    "vera.distance": [
+      "a",
+      "b"
+    ],
+    "vera.draw_model_frame": [
+      "viewer",
+      "frame",
+      "options",
+      "token?"
+    ],
+    "vera.find": [
+      "o"
+    ],
+    "vera.frame": [],
+    "vera.get": [
+      "ref",
+      "property"
+    ],
+    "vera.get_many": [
+      "refs",
+      "properties"
+    ],
+    "vera.hide": [
+      "viewer",
+      "target",
+      "frames"
+    ],
+    "vera.humans": [],
+    "vera.lerp": [
+      "a",
+      "b",
+      "t",
+      "d"
+    ],
+    "vera.light": [
+      "point",
+      "size"
+    ],
+    "vera.log": [
+      "s"
+    ],
+    "vera.lookup": [
+      "kind",
+      "name"
+    ],
+    "vera.model_afterimage": [
+      "viewer",
+      "target",
+      "frames",
+      "alpha"
+    ],
+    "vera.model_alpha": [
+      "viewer",
+      "target",
+      "alpha",
+      "frames"
+    ],
+    "vera.model_frame": [
+      "refs"
+    ],
+    "vera.model_layers": [
+      "..."
+    ],
+    "vera.model_offset": [
+      "viewer",
+      "target",
+      "x",
+      "y",
+      "frames"
+    ],
+    "vera.model_rotate": [
+      "viewer",
+      "target",
+      "angle",
+      "frames",
+      "to_angle"
+    ],
+    "vera.modify": [
+      "ref",
+      "property",
+      "operation",
+      "value",
+      "frames",
+      "source?",
+      "group?"
+    ],
+    "vera.name_of": [
+      "kind",
+      "id"
+    ],
+    "vera.off": [
+      "h"
+    ],
+    "vera.offset_cell": [
+      "c",
+      "dx",
+      "dy"
+    ],
+    "vera.on": [
+      "name",
+      "fn",
+      "opt"
+    ],
+    "vera.overlay": [
+      "cell"
+    ],
+    "vera.particles": [
+      "point",
+      "name"
+    ],
+    "vera.random": [
+      "low",
+      "high"
+    ],
+    "vera.reduce_ore": [
+      "point"
+    ],
+    "vera.release_effect": [
+      "viewer",
+      "handle"
+    ],
+    "vera.set": [
+      "ref",
+      "property",
+      "value"
+    ],
+    "vera.spawn_anim": [
+      "cell",
+      "name",
+      "owner"
+    ],
+    "vera.supports": [
+      "kind",
+      "name"
+    ],
+    "vera.terrain": [
+      "cell",
+      "speed"
+    ],
+    "vera.transform": [
+      "viewer",
+      "target",
+      "opt"
+    ],
+    "vera.transform_layer": [
+      "viewer",
+      "target",
+      "mask",
+      "options"
+    ],
+    "vera.try_lookup": [
+      "kind",
+      "name"
+    ],
+    "vera.type_ref": [
+      "name"
+    ],
+    "vera.unmodify": [
+      "h"
+    ],
+    "vera.var_get": [
+      "scope",
+      "index"
+    ],
+    "vera.var_set": [
+      "scope",
+      "index",
+      "value"
+    ],
+    "vera.voxel_anim": [
+      "point",
+      "name"
+    ],
+    "vera.walls": [
+      "cell",
+      "token",
+      "radius",
+      "scale"
+    ],
+    "vera.watch_area": [
+      "options",
+      "fn",
+      "interval",
+      "frames"
+    ],
+    "vera.waypoint": [
+      "n"
+    ]
+  }
+}

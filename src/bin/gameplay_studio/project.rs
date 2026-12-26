@@ -12,6 +12,8 @@ use std::{
 };
 use vera20k_core::sim::gameplay_sdk::{Manifest, check::validate_directory};
 
+#[path = "forge/mod.rs"]
+pub(super) mod forge;
 #[path = "preview.rs"]
 mod preview;
 #[path = "scenario.rs"]

@@ -1224,8 +1224,7 @@ pub(crate) fn has_kind(rules: &RuleSet, table: i32, id: i32) -> bool {
                 )
         }
         TABLE_ACTION => actions::has_action(id, rules),
-        TABLE_PROPERTY => property_name(id)
-            .is_some_and(|name| READABLE.contains(&name) || Stat::wired_property(name).is_some()),
+        TABLE_PROPERTY => supports_property(id),
         TABLE_NAME_KIND => matches!(
             id,
             NAME_TECHNO_TYPE
@@ -1837,6 +1836,17 @@ impl SimHost for Host<'_, '_> {
             });
         Ok(Status::Ok)
     }
+}
+
+/// Editor introspection shares the runtime allowlists. A name being in the
+/// ABI table alone does not imply that the simulation implements it.
+pub fn supports_action(kind: i32, ares: bool) -> bool {
+    actions::available(kind, ares)
+}
+
+pub fn supports_property(id: i32) -> bool {
+    property_name(id)
+        .is_some_and(|name| READABLE.contains(&name) || Stat::wired_property(name).is_some())
 }
 
 /// The properties [`Host::get`] reads (others answer `Unsupported`).

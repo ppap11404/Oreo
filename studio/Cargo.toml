@@ -22,6 +22,9 @@ zip = { version = "=9.8.1", default-features = false, features = ["deflate-flate
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 slint = { version = "=1.19.1", default-features = false, features = ["std", "backend-winit", "renderer-software", "software-renderer-systemfonts", "software-renderer-path", "compat-1-2"] }
 getrandom = "=0.3.4"
+base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["png", "ico"] }
+vera20k-wasm-ext = { path = "../wasm-ext" }
 
 # Slint uses system fonts. Resolve Fontconfig at runtime on Unix desktops
 # so a build host needs neither the development package nor fontconfig.pc.

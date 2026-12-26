@@ -3770,13 +3770,16 @@ name = "oreo-studio"
 version = "1.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "fontique",
  "getrandom 0.3.4",
+ "image",
  "serde",
  "serde_json",
  "slint",
  "tempfile",
  "vera20k-core",
+ "vera20k-wasm-ext",
  "zip",
 ]
 
