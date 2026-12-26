@@ -1,11 +1,21 @@
--- Bounded behavior trees for script-controlled units. One indexed timer
--- per actor. No world scan between evaluations. Queries have an explicit
--- viewpoint, visibility filter and stable-ID tie breaker.
+-- Native due-queue. Time is the simulation tick, never frame rendering or
+-- host latency. Backpressure leaves actors ordered in the queue. The Lua
+-- side owns the trees and blackboards only.
 locals.OnBehaviorStep=true
 local function behavior(p,env,data)
     local trees,agents,handlers,total={},{},{},0
     local api={success="success",failure="failure",running="running"}
     env.AI=api
+    local config=data.aiScheduler or {}
+    local quota,steps=config.maxAgents or 4096,config.steps or 32
+    local info={active=0,steps=0,lag=0,late=0,peakLag=0,total=0}
+    function api.stats()
+        local r=shallow(info)
+        r.active=total
+        local oldest=p.records(13)[2]
+        r.lag=oldest>=0 and oldest<frame and frame-oldest or 0
+        return r
+    end
     for name,def in sorted_pairs(data.behaviors or {}) do
         local nodes={}
         for i,original in ipairs(def.nodes) do
@@ -28,15 +38,34 @@ local function behavior(p,env,data)
     local function acquire(b,radius)
         local at=vera.get(b.actor,"Cell")
         if not at then return false end
-        local candidates=vera.find{viewpoint=b.actor,cell=at,radius=radius*256,limit=64,
+        local opt={viewpoint=b.actor,cell=at,radius=radius*256,limit=128,
             where={{"Visible","==",1},{"Relation","==",2},{"Health",">",0}}}
         local best,distance=nil,0x7fffffff
-        for _,target in ipairs(candidates) do
-            local d=range(at,vera.get(target,"Cell"))
-            if d<distance or (d==distance and (not best or target<best)) then best,distance=target,d end
+        local x,y=vera.cell_xy(at)
+        -- A sparse early page must not hide the closest target on a later
+        -- page. Bounded overload is a failed acquisition, never a partial one.
+        for _=1,4 do
+            local candidates,after,rc=vera.find(opt)
+            if rc~=0 then break end
+            if #candidates>0 then
+                local cells,status=vera.get_many(candidates,{"Cell"})
+                if status~=0 then break end
+                for i,target in ipairs(candidates) do
+                    local u,v=vera.cell_xy(cells[i][1])
+                    if u then
+                        local d=(x-u)*(x-u)+(y-v)*(y-v)
+                        if d<distance or d==distance and (not best or target<best) then best,distance=target,d end
+                    end
+                end
+            end
+            if after==0 then
+                b.target=best
+                return best~=nil
+            end
+            opt.after=after
         end
-        b.target=best
-        return best~=nil
+        b.target=nil
+        return false
     end
     local function order(a,mission,other,cell)
         local b=a.board
@@ -112,7 +141,7 @@ local function behavior(p,env,data)
         if not a then return false end
         agents[actor]=nil
         total=total-1
-        if a.timer then cancel(p,a.timer) end
+        p.records(11,actor)
         publish(actor,p.id..":ai.node",nil)
         publish(actor,p.id..":ai.target",nil)
         return true
@@ -140,22 +169,70 @@ local function behavior(p,env,data)
         end
         notify(p,"OnBehaviorStep",{subject=actor,frame=frame,tree=a.name,node=node.id,status=status,target=b.target or 0})
         if agents[actor]==a then
-            a.timer=schedule(p,a.tree.interval,nil,function() evaluate(a) end)
+            p.records(10,actor,0,frame+a.tree.interval)
         end
+    end
+    local function start(actor,name,tree,seed,owner,home)
+        api.stop(actor)
+        if total>=quota then return false,"quota" end
+        local b=copy(seed or {})
+        b.actor,b.owner=actor,owner
+        b.home=b.home or home
+        local a={tree=tree,name=name,actor=actor,owner=b.owner,board=b,cursor={},ready={}}
+        p.records(10,actor,0,frame+1+actor%tree.interval)
+        agents[actor]=a
+        total=total+1
+        return true
     end
     function api.start(actor,name,seed)
         local tree=assert(trees[name],"unknown behavior")
         if not live_unit(actor) then return false end
-        api.stop(actor)
-        assert(total<128,"AI quota")
-        local b=copy(seed or {})
-        b.actor,b.owner=actor,vera.get(actor,"Owner")
-        b.home=b.home or vera.get(actor,"Cell")
-        local a={tree=tree,name=name,actor=actor,owner=b.owner,board=b,cursor={},ready={}}
-        agents[actor]=a
-        total=total+1
-        a.timer=schedule(p,1+actor%tree.interval,nil,function() evaluate(a) end)
-        return true
+        return start(actor,name,tree,seed,vera.get(actor,"Owner"),vera.get(actor,"Cell"))
+    end
+    function api.startMany(refs,name,seed)
+        local tree=assert(trees[name],"unknown behavior")
+        assert(#refs<=256,"AI batch too large")
+        local values,rc=vera.get_many(refs,{"Health","Owner","Cell"})
+        local n,seen=0,{}
+        for i,ref in ipairs(refs) do
+            if not seen[ref] then
+                seen[ref]=true
+                local ok
+                if rc~=0 then ok=api.start(ref,name,seed)
+                elseif values[i][1]>0 then ok=start(ref,name,tree,seed,values[i][2],values[i][3]) end
+                if ok then n=n+1 end
+            end
+        end
+        return n
+    end
+    function api.stopMany(refs)
+        assert(#refs<=256,"AI batch too large")
+        local n=0
+        for _,actor in ipairs(refs) do if api.stop(actor) then n=n+1 end end
+        return n
+    end
+    p.step_ai=function(tick,floor)
+        info.steps=0
+        if total==0 then return end
+        local cap=remaining()-(config.operations or 125000)
+        if floor>cap then cap=floor end
+        while info.steps<steps and remaining()>cap and not ending and not p.disabled do
+            local due=p.records(12,tick,0,1)
+            if #due==0 then break end
+            info.steps,info.total=info.steps+1,info.total+1
+            local lag=tick-due[2]
+            if lag>0 then info.late=info.late+1 end
+            if lag>info.peakLag then info.peakLag=lag end
+            call(p,evaluate,agents[due[1]])
+        end
+    end
+    p.measure_ai=function()
+        if total~=0 or info.total~=0 then
+            local r=api.stats()
+            for _,key in ipairs({"active","steps","late","total","lag","peakLag"}) do
+                publish(-1,p.id..":ai."..key,r[key])
+            end
+        end
     end
     p.validate_ai=function()
         for _,tree in sorted_pairs(trees) do
@@ -168,5 +245,15 @@ local function behavior(p,env,data)
     end
 end
 extensions[#extensions+1]={
-    install=behavior,ready=function() for _,p in ipairs(plugins) do p.validate_ai() end end
+    install=behavior,
+    tick=function(tick)
+        -- Rotate the first service slot. Preserve at least half of the
+        -- remaining export for synchronous gameplay and ordinary callbacks.
+        local floor=remaining()//2
+        for i=1,#plugins do
+            local p=plugins[1+(tick+i-2)%#plugins]
+            if not p.disabled then p.step_ai(tick,floor) end
+        end
+    end,
+    ready=function() for _,p in ipairs(plugins) do p.validate_ai() end end
 }

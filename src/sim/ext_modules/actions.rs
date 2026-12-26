@@ -622,6 +622,7 @@ impl Run<'_, '_, '_, '_> {
         let mut rng = SimRng::new(0);
         let mut orders = Vec::new();
         f(&mut Host {
+            spatial: Default::default(),
             sim: &mut *self.sim,
             rules: self.ctx.rules,
             overlay_registry: self.ctx.overlay_registry,

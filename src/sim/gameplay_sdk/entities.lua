@@ -1,8 +1,6 @@
 -- Real object handles are never truncated to a slot. Custom columns (and
 -- aggregate tag counts) live on the native VM. Authoritative engine fields
 -- are projected on demand, never mirrored into a second simulation.
-local records = _sdk_records
-_sdk_records = nil
 locals.OnComponentChanged,locals.OnTagChanged,locals.OnArchetype = true,true,true
 local projections = {
     Health={"Health","Strength"}, Transform={"Cell","Facing"},
@@ -286,7 +284,7 @@ extensions[#extensions+1]={
     start=function() for _,p in ipairs(plugins) do p.start_prefabs() end end,
     tick=function(tick)
         for _,p in ipairs(plugins) do
-            if tick%4==p.index%4 then p.collect_objects() end
+            if not p.disabled and tick%4==p.index%4 then p.collect_objects() end
         end
     end
 }

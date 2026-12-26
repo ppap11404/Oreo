@@ -47,6 +47,9 @@ end
 extensions[#extensions+1]={
     install=function(p,env)
         p.timers={}
+        p.drop_timers=function()
+            for _,id in ipairs(ordered(p.timers)) do cancel(p,id) end
+        end
         env.Timer={
             after=function(delay,fn) return schedule(p,delay,nil,fn) end,
             every=function(n,fn) return schedule(p,n,n,fn) end,
@@ -62,7 +65,7 @@ extensions[#extensions+1]={
             local t=heap[1]
             detach(t)
             local again=call(t.p,t.fn,t.id,tick)
-            if t.interval and again~=false and t.p.timers[t.id] then
+            if not t.p.disabled and t.interval and again~=false and t.p.timers[t.id] then
                 t.due=tick+t.interval
                 fix(#heap+1,t)
             else

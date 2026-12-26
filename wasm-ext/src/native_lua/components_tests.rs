@@ -45,3 +45,29 @@ fn gameplay_component_quota_and_no_partial_mutation() {
     assert_eq!(db.request([2, 1, 3, 5, 0], &[]), Ok(vec![9]));
     assert_eq!(db.request([7, 1, 0, 0, 0], &[]), Ok(vec![1, 1, 1]));
 }
+
+#[test]
+fn gameplay_component_native_schedule_bounded_sorted_and_reschedulable() {
+    let mut db = Components::default();
+    for id in (1..=MAX_AGENTS as i64).rev() {
+        db.request([10, 1, id, 0, 13], &[]).unwrap();
+    }
+    assert_eq!(db.request([10, 1, 9001, 0, 14], &[]), Err(LIMIT));
+    db.request([10, 1, 7, 0, 3], &[]).unwrap();
+    db.request([10, 1, 8, 0, 4], &[]).unwrap();
+    db.request([10, 2, 7, 0, 7], &[]).unwrap();
+    db.request([11, 1, 2, 0, 0], &[]).unwrap();
+    assert_eq!(db.request([12, 1, 2, 0, 5], &[]), Ok(Vec::new()));
+    assert_eq!(db.request([13, 1, 0, 0, 0], &[]), Ok(vec![4095, 3]));
+    assert_eq!(
+        db.request([12, 1, 14, 0, 3], &[]),
+        Ok(vec![7, 3, 8, 4, 1, 13])
+    );
+    assert_eq!(
+        db.request([12, 1, 14, 0, 5], &[]),
+        Ok(vec![3, 13, 4, 13, 5, 13, 6, 13, 9, 13])
+    );
+    db.request([9, 1, 0, 0, 0], &[]).unwrap();
+    assert_eq!(db.request([13, 1, 0, 0, 0], &[]), Ok(vec![0, -1]));
+    assert_eq!(db.request([12, 2, 14, 0, 1], &[]), Ok(vec![7, 7]));
+}

@@ -7,6 +7,9 @@ fn assert_healthy(s: &HeadlessScenario) {
 }
 fn field(scene: &HeadlessScenario, key: &str) -> Option<i64> {
     assert_healthy(scene);
+    let view = scene.sim().ext_modules().gameplay_view().unwrap();
+    let faults = view.faults().collect::<Vec<_>>();
+    assert!(faults.is_empty(), "{faults:?}");
     scene
         .sim()
         .ext_modules()
@@ -226,4 +229,258 @@ Events.on("OnCommandRejected",function(e) View.set("rejected",1) end)
         field(&s, "arena:money").unwrap(),
         field(&s, "arena:initial").unwrap() - 20
     );
+}
+
+#[test]
+fn gameplay_kit_runaway_and_errors_are_quarantined_but_unrelated_plugins_live() {
+    let Some(mut scene) = gameplay_sdk_scenario(&[
+        (
+            "Plugins/Bug/plugin.toml",
+            "[plugin]\nid=\"bug\"\nversion=\"1.0.0\"\napi=\"1.0\"\n[runtime]\nsimulation=\"test.lua\"",
+        ),
+        (
+            "Plugins/Bug/test.lua",
+            r#"
+function on_start()
+    Timer.every(2,function() error("timer went wrong") end)
+    Timer.after(4,function() View.set("bad",1) end)
+end"#,
+        ),
+        (
+            "Plugins/Run/plugin.toml",
+            "[plugin]\nid=\"runaway\"\nversion=\"1.0.0\"\napi=\"1.0\"\nbudget=1500\n[runtime]\nsimulation=\"test.lua\"",
+        ),
+        (
+            "Plugins/Run/test.lua",
+            r#"
+function on_frame(n)
+    while true do end
+end"#,
+        ),
+        (
+            "Plugins/Dependent/plugin.toml",
+            "[plugin]\nid=\"usesbug\"\nversion=\"1.0.0\"\napi=\"1.0\"\n[dependencies]\nbug=\"1.0\"\n[runtime]\nsimulation=\"test.lua\"",
+        ),
+        (
+            "Plugins/Dependent/test.lua",
+            "function on_frame(n) View.set('last',n) end",
+        ),
+        (
+            "Plugins/Ok/plugin.toml",
+            "[plugin]\nid=\"healthy\"\nversion=\"1.0.0\"\napi=\"1.0\"\n[runtime]\nsimulation=\"test.lua\"",
+        ),
+        (
+            "Plugins/Ok/test.lua",
+            r#"
+function on_start()
+    Timer.after(7,function() View.set("timer",7) end)
+end
+function on_frame(n) View.set("last",n) end"#,
+        ),
+    ]) else {
+        return;
+    };
+    for _ in 0..16 {
+        scene.tick();
+    }
+    assert_healthy(&scene);
+    let view = scene.sim().ext_modules().gameplay_view().unwrap();
+    assert_eq!(view.get(-1, "bug:disabled"), Some(1));
+    assert_eq!(view.get(-1, "runaway:disabled"), Some(2));
+    assert_eq!(view.get(-1, "usesbug:disabled"), Some(3));
+    assert_eq!(view.get(-1, "healthy:disabled"), None);
+    assert_eq!(view.get(0, "bug:bad"), None);
+    assert!(view.get(0, "usesbug:last").unwrap_or(0) <= 2);
+    assert_eq!(view.get(0, "healthy:timer"), Some(7));
+    assert!(view.get(0, "healthy:last").unwrap() > 12);
+    assert!(view.get(-1, "healthy:maxFrame").unwrap() > 0);
+    assert!(
+        view.faults()
+            .any(|(_, text)| text.contains("timer went wrong"))
+    );
+    assert!(
+        view.faults()
+            .any(|(_, text)| text.contains("instruction limit"))
+    );
+}
+
+#[test]
+fn gameplay_kit_mandatory_gameplay_fails_closed() {
+    let Some(mut scene) = gameplay_sdk_scenario(&[
+        (
+            "Plugins/Test/plugin.toml",
+            "[plugin]\nid=\"must\"\nversion=\"1.0.0\"\napi=\"1.0\"\ncritical=true\n[runtime]\nsimulation=\"test.lua\"",
+        ),
+        (
+            "Plugins/Test/test.lua",
+            "function on_frame() error('required') end",
+        ),
+    ]) else {
+        return;
+    };
+    for _ in 0..3 {
+        scene.tick();
+    }
+    let status = scene.sim().ext_modules().status();
+    assert!(
+        status[0]
+            .1
+            .as_ref()
+            .is_some_and(|s| s.contains("mandatory gameplay failed")),
+        "{status:?}"
+    );
+}
+
+#[test]
+fn gameplay_kit_targeting_falloff_cast_time_and_interruptions() {
+    let Some(mut scene) = sdk_mode_scene(
+        r#"{
+        "mode":{"id":"targets","victory":"script","vision":"revealed"},
+        "attributes":{"mark":{"max":1000}},
+        "effects":{"mark":{"kind":"attribute","attribute":"mark","value":1},"light":{"kind":"damage","value":10,"warhead":"HE"}},
+        "abilities":{
+            "Chain":{"target":"unit","relation":"own","shape":"chain","limit":3,"range":12,"radius":3,"falloff":5000,"targetRequired":["Probe"],"effects":["mark"]},
+            "Ring":{"target":"cell","relation":"own","shape":"circle","radius":2,"range":12,"targetRequired":["Probe"],"effects":["mark"]},
+            "Beam":{"target":"cell","relation":"own","shape":"line","width":1,"range":12,"targetRequired":["Probe"],"effects":["mark"]},
+            "Cone":{"target":"cell","relation":"own","shape":"cone","angle":90,"range":12,"targetRequired":["Probe"],"effects":["mark"]},
+            "Channel":{"target":"unit","relation":"own","mode":"channel","castTime":2,"duration":18,"period":3,"range":12,"blocked":["Stunned"],"effects":["mark"]}
+        },
+        "archetypes":{"Probe":{"type":"MTNK","tags":["Probe"]}}
+    }"#,
+        r#"
+local order={}
+Events.on("OnAbilityEnd",function(e) if e.name=="Channel" and e.reason=="tags" then View.set("ended",1) end end)
+function on_start()
+    local us=vera.humans()[1]
+    local actor=assert(vera.find{owner=us,where={{"Health",">",1}}}[1])
+    local base=vera.get(actor,"Cell")
+    local function put(x,y)
+        local at=vera.offset_cell(base,x,y)
+        local id,rc=Entity.spawn("Probe",us,at)
+        assert(id and rc==0 and vera.get(id,"Cell")==at,"probe "..x..","..y)
+        return id
+    end
+    local a,b,c,side=put(3,0),put(5,0),put(7,0),put(5,3)
+    local endCell=vera.offset_cell(base,8,0)
+    local t=assert(Targets.select(actor,"Chain",a))
+    assert(#t==3 and t[1]==a and t[2]==b and t[3]==c)
+    t=assert(Targets.select(actor,"Ring",vera.get(b,"Cell")))
+    assert(#t==3 and t[1]==b and t[2]==a and t[3]==c)
+    t=assert(Targets.select(actor,"Beam",endCell))
+    assert(#t==3 and t[1]==a and t[2]==b and t[3]==c)
+    t=assert(Targets.select(actor,"Cone",endCell))
+    assert(#t==4 and t[3]==side and t[4]==c)
+    assert(not Targets.select(actor,"Beam",base))
+    assert(not Targets.select(actor,"Beam",vera.offset_cell(base,13,0)))
+    Ability.grant(actor,"Channel")
+    assert(Ability.cast(actor,"Channel",a))
+    assert(Attributes.get(a,"mark")==0)
+    Timer.after(4,function()
+        assert(Attributes.get(a,"mark")==1)
+        Tags.add(actor,"Stunned","test")
+    end)
+    Timer.after(10,function()
+        assert(not Ability.state(actor,"Channel").casting)
+        View.set("pulses",Attributes.get(a,"mark"))
+    end)
+    View.set("hits",#t)
+end"#,
+    ) else {
+        return;
+    };
+    for _ in 0..15 {
+        scene.tick();
+    }
+    assert_eq!(field(&scene, "arena:hits"), Some(4));
+    assert_eq!(field(&scene, "arena:pulses"), Some(1));
+    assert_eq!(field(&scene, "arena:ended"), Some(1));
+}
+
+#[test]
+fn gameplay_kit_many_actors_native_budget_and_spatial_parity() {
+    let Some(mut scene) = sdk_mode_scene(
+        r#"{
+        "mode":{"id":"squad","victory":"script","vision":"revealed"},
+        "aiScheduler":{"maxAgents":160,"steps":7,"operations":60000},
+        "behaviors":{"test":{"root":"step","interval":1,"nodes":[{"id":"step","kind":"action","name":"checked"}]}}
+    }"#,
+        r#"
+local units,seen={},{}
+local count=0
+AI.register("checked",function(b)
+    if not seen[b.actor] then seen[b.actor]=true count=count+1 end
+    return true
+end)
+local function verify(centre,shape)
+    local x,y=vera.cell_xy(centre)
+    local q={cell=centre,limit=9,type="MTNK"}
+    if shape=="rect" then q.width,q.height=8,6 else q.radius=6*256 end
+    local ids={}
+    repeat
+        local page,after,rc=vera.find(q)
+        assert(rc==0)
+        for _,id in ipairs(page) do
+            assert(not ids[id])
+            ids[id]=true
+        end
+        q.after=after
+    until q.after==0
+    for _,id in ipairs(units) do
+        local a,b=vera.cell_xy(vera.get(id,"Cell"))
+        local dx,dy=a-x,b-y
+        local wanted
+        if shape=="rect" then wanted=dx>=0 and dx<8 and dy>=0 and dy<6
+        else wanted=dx*dx+dy*dy<=36 end
+        assert(wanted==not not ids[id],"bad spatial candidate")
+    end
+end
+function on_start()
+    local us=vera.humans()[1]
+    local first=vera.find{owner=us,where={{"Health",">",1}}}[1]
+    local base=vera.get(first,"Cell")
+    local kind=assert(vera.try_lookup("TechnoType","MTNK"))
+    local index=0
+    Timer.every(1,function()
+        for n=1,18 do
+            local at=vera.offset_cell(base,index%23-10,index//23-7)
+            index=index+1
+            if at and vera.get(at,"LandType") then
+                local id,rc=vera.action("CreateObject",at,{id=kind,house=us,arg=5})
+                if id and id>0 and rc==0 then units[#units+1]=id end
+            end
+            if #units==145 then break end
+        end
+        if #units<145 then return true end
+        verify(base,"rect")
+        verify(base,"circle")
+        local _,rc=vera.action("Teleport",units[1],{cell=base})
+        assert(rc==0)
+        verify(base,"rect")
+        assert(AI.startMany(units,"test")==145)
+        assert(AI.stopMany({units[1],units[1],units[2]})==2)
+        assert(AI.startMany({units[1],units[2],units[2]},"test")==2)
+        View.set("active",AI.stats().active)
+        return false
+    end)
+end
+function on_frame(n)
+    local s=AI.stats()
+    assert(s.steps<=7)
+    if count==145 then
+        View.set("seen",count)
+        View.set("late",s.peakLag)
+    end
+end"#,
+    ) else {
+        return;
+    };
+    for _ in 0..60 {
+        scene.tick();
+    }
+    assert_eq!(field(&scene, "arena:active"), Some(145));
+    assert_eq!(field(&scene, "arena:seen"), Some(145));
+    assert!(field(&scene, "arena:late").unwrap() > 10);
+    let view = scene.sim().ext_modules().gameplay_view().unwrap();
+    assert_eq!(view.get(-1, "arena:ai.active"), Some(145));
+    assert!(view.get(-1, "arena:ai.total").unwrap() >= 145);
 }

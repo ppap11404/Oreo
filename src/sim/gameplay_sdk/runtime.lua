@@ -58,27 +58,88 @@ local function copy(value)
     end
     return visit(value,0)
 end
-local function call(p,fn,...)
-    if fn==nil then return end
-    depth=depth+1
-    assert(depth<=16,"plugin call nesting limit")
-    local parent=current
-    current=p
-    local before=remaining()
-    local result=fn(...)
-    local used=before-remaining()
-    p.calls=p.calls+1
-    p.used=p.used+used
-    if used>p.peak then p.peak=used end
-    if started and used>p.budget then
-        error(p.id.." exceeded callback budget "..p.budget)
+
+-- The C guard preempts even a loop that never returns to Lua. Bootstrap
+-- and host failures still fail the match. At runtime, retire the offending
+-- plugin and its declared consumers. A custom victory rule is mandatory.
+local guard,records,retire = _sdk_guard,_sdk_records
+_sdk_guard,_sdk_records=nil,nil
+local running,nested=false,{}
+local function disable(p,reason)
+    if p.disabled then return end
+    p.disabled,p.batch=reason,nil
+    if p.data.mode or p.critical then error(p.id.." mandatory gameplay failed ("..reason..")") end
+    retire(p,reason)
+    for _,consumer in ipairs(plugins) do
+        if consumer.requires[p.id] then disable(consumer,3) end
     end
-    current=parent
-    depth=depth-1
-    return result
+end
+local function call(p,fn,...)
+    if fn==nil or p.disabled then return end
+    local parent,prior=current,depth
+    if prior>=16 or type(fn)~="function" then
+        if not running then error("invalid gameplay call or excessive nesting") end
+        disable(p,1)
+        return
+    end
+    current,depth=p,prior+1
+    nested[depth]=0
+    local before=remaining()
+    local code,result
+    if running then
+        local budget=p.budget
+        if not started then budget=budget*8 end
+        code,result=guard(p.index,budget,fn,...)
+    else
+        result=fn(...)
+    end
+    local used=before-remaining()
+    current,depth=parent,prior
+    p.calls=p.calls+1
+    -- An inner callback's work is already in its caller's elapsed count.
+    -- Attribute it to the inner plugin only, including exported functions.
+    local exclusive=used-nested[prior+1]
+    if parent then nested[prior]=nested[prior]+used end
+    p.used=p.used+exclusive
+    if used>p.peak then p.peak=used end
+    if code and code~=0 then disable(p,code) end
+    if running and parent and parent.disabled then error("dependent plugin suspended") end
+    if not p.disabled then return result end
 end
 local function api(p)
     local v=shallow(vera)
+    -- Low-level subscriptions must pass through the same callback boundary.
+    -- A handle belonging to a different plugin is never released here.
+    p.raw,p.mods={},{}
+    for _,name in ipairs({"on","watch_area"}) do
+        v[name]=function(kind,fn,...)
+            assert(type(fn)=="function","callback expected")
+            local h,rc=vera[name](kind,function(e)
+                if p.disabled then return end
+                frame=e.frame
+                return call(p,fn,e)
+            end,...)
+            if h then p.raw[h]=true end
+            return h,rc
+        end
+    end
+    v.off=function(h)
+        if not p.raw[h] then return 1 end
+        local rc=vera.off(h)
+        if rc==0 or rc==1 then p.raw[h]=nil end
+        return rc
+    end
+    v.modify=function(...)
+        local h,rc=vera.modify(...)
+        if h then p.mods[h]=true end
+        return h,rc
+    end
+    v.unmodify=function(h)
+        if not p.mods[h] then return 1 end
+        local rc=vera.unmodify(h)
+        if rc==0 or rc==1 then p.mods[h]=nil end
+        return rc
+    end
     v.log=function(s) vera.log("["..p.id.."] "..tostring(s)) end
     local plugin={id=p.id,api="1.0",version=p.version,settings=copy(p.settings)}
     function plugin.data(name)
@@ -124,6 +185,7 @@ end
 local function register(spec,source)
     local p=spec
     p.used,p.calls,p.peak,p.exports,p.requires=0,0,0,{},{}
+    p.high,p.total,p.samples=0,0,0
     p.index=#plugins+1
     plugins[p.index]=p
     by_id[p.id]=p
@@ -145,6 +207,7 @@ local function ready()
 end
 function on_start(tick)
     frame=tick
+    running=true
     for _,extension in ipairs(extensions) do
         if extension.start then extension.start() end
     end

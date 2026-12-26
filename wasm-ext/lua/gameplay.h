@@ -35,3 +35,48 @@ static int plugin_records(lua_State *L) {
     }
     return 1;
 }
+
+
+/* Protect only a gameplay callback. The caller cannot opt into catching
+ * VM faults or host traps. Never longjmp through a Rust frame. Errors in a
+ * nested call must propagate if its caller's allowance was also exhausted. */
+static int plugin_guard(lua_State *L) {
+    VM *v=owner(L);
+    lua_Integer slot=luaL_checkinteger(L,1);
+    lua_Integer allowance=luaL_checkinteger(L,2);
+    luaL_checktype(L,3,LUA_TFUNCTION);
+    uint64_t parent=v->floor;
+    /* Keep enough fuel for the dispatcher to isolate a failed plugin. */
+    uint64_t reserve=parent>8192 ? parent : 8192;
+    if (allowance<=0 || v->left<=reserve+100) {
+        lua_pushinteger(L,2);
+        lua_pushnil(L);
+        return 2;
+    }
+    uint64_t quota=(uint64_t)allowance;
+    v->floor=quota>=v->left-reserve ? reserve : v->left-quota;
+    int status=lua_pcall(L,lua_gettop(L)-3,1,0);
+    int spent=v->left<=v->floor;
+    v->floor=parent;
+    if (status!=LUA_OK && (v->fatal || status!=LUA_ERRRUN ||
+            (parent && v->left<=parent))) return lua_error(L);
+    if (status==LUA_OK && !spent) {
+        lua_pushinteger(L,0);
+        lua_insert(L,-2);
+    } else {
+        /* Diagnostic text can contain pointers or vary between machines.
+         * It never enters gameplay, replay data, fuel accounting or hashes. */
+        if (status!=LUA_OK && lua_type(L,-1)==LUA_TSTRING) {
+            size_t n;
+            const char *msg=lua_tolstring(L,-1,&n);
+            if (n>384) n=384;
+            memcpy(v->scratch+256,msg,n);
+            int64_t args[8]={slot,(int64_t)n};
+            v->call(v->host,22,args,v->scratch,&v->left);
+        }
+        lua_pop(L,1);
+        lua_pushinteger(L,spent ? 2 : 1);
+        lua_pushnil(L);
+    }
+    return 2;
+}

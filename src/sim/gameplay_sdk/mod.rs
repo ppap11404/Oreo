@@ -106,6 +106,7 @@ pub struct Plugin {
     pub presentation: Option<String>,
     dependencies: Vec<String>,
     budget: i64,
+    critical: bool,
 }
 
 #[derive(Debug, Default)]
@@ -216,6 +217,7 @@ impl Project {
                 presentation,
                 dependencies: m.dependencies.into_keys().collect(),
                 budget: m.budget,
+                critical: m.critical,
             });
         }
         mode::validate(&project.plugins)?;
@@ -244,7 +246,7 @@ impl Project {
             for p in &self.plugins {
                 let spec = serde_json::json!({
                     "id":p.id, "version":p.version, "settings":p.settings, "data":p.data,
-                    "dependencies":p.dependencies, "budget":p.budget
+                    "dependencies":p.dependencies, "budget":p.budget, "critical":p.critical
                 });
                 source.push_str("register(");
                 lua_value(&spec, &mut source);

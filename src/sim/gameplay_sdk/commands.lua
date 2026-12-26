@@ -31,7 +31,7 @@ local function valid_unit(sender,target,relation)
     return false
 end
 local function accept(p,sender,name,kind,actor,target,arg)
-    if ending then return end
+    if ending or p.disabled then return end
     local spec=p.commands[name]
     if not spec then return end
     local function no(reason) reject(p,sender,name,reason) end
@@ -61,6 +61,7 @@ local function accept(p,sender,name,kind,actor,target,arg)
     local e={sender=sender,name=name,actor=actor,target=target,cell=cell,arg=arg,frame=frame}
     if spec.validate and not call(p,spec.validate,copy(e)) then return no("condition") end
     if call(p,spec.run,e)==false then return no("declined") end
+    if p.disabled then return end
     mark(p,"command."..name,actor)
     if spec.cooldown>0 then
         local due=frame+spec.cooldown

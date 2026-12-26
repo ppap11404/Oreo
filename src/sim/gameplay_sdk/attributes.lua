@@ -189,7 +189,9 @@ local function attributes(p,env,data)
 end
 extensions[#extensions+1]={install=attributes,tick=function(tick)
     for _,p in ipairs(plugins) do
-        p.flush_bindings()
-        if tick%15==0 then p.sweep() end
+        if not p.disabled then
+            p.flush_bindings()
+            if tick%15==0 then p.sweep() end
+        end
     end
 end}

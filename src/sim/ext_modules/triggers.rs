@@ -490,6 +490,7 @@ impl Simulation {
                 })
             }
             None => f(&mut Host {
+                spatial: Default::default(),
                 sim: self,
                 rules,
                 overlay_registry,
@@ -530,7 +531,10 @@ impl Simulation {
                     &self.power_states,
                     self.session.binary_frame(),
                 ),
-                rules, event.subject, receiver, event.value != 0,
+                rules,
+                event.subject,
+                receiver,
+                event.value != 0,
             );
         }
         if !self.trigger_runtime.module_listens(event.kind) {

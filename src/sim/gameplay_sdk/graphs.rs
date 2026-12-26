@@ -37,6 +37,19 @@ fn list<'a>(m: &'a Record, k: &str, max: usize) -> Result<&'a [Value], String> {
 }
 
 pub(super) fn validate(p: &Plugin) -> Result<(), String> {
+    if let Some(v) = p.data.get("aiScheduler") {
+        let limits = obj(v)?;
+        fields(limits, "steps maxAgents operations")?;
+        for (k, lo, hi) in [
+            ("steps", 1, 256),
+            ("maxAgents", 1, 4096),
+            ("operations", 1000, 250000),
+        ] {
+            if limits.contains_key(k) {
+                int(limits, k, lo, hi)?;
+            }
+        }
+    }
     let mut timelines = BTreeSet::new();
     if let Some(v) = p.data.get("timelines") {
         let defs = obj(v)?;

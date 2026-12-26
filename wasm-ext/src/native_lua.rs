@@ -66,6 +66,7 @@ pub struct GameplayView {
     values: BTreeMap<i64, BTreeMap<String, i64>>,
     count: usize,
     trace: VecDeque<String>,
+    faults: BTreeMap<i64, String>,
 }
 impl GameplayView {
     pub fn get(&self, scope: i64, key: &str) -> Option<i64> {
@@ -77,6 +78,10 @@ impl GameplayView {
             .into_iter()
             .flatten()
             .map(|(k, v)| (k.as_str(), *v))
+    }
+    /// Local-only explanations, never consumed by the simulation or its hash.
+    pub fn faults(&self) -> impl Iterator<Item = (i64, &str)> {
+        self.faults.iter().map(|(&slot, s)| (slot, s.as_str()))
     }
     pub fn trace(&self) -> impl DoubleEndedIterator<Item = &str> {
         self.trace.iter().map(String::as_str)
@@ -230,6 +235,20 @@ impl Bridge<'_> {
         memory: &mut [u8],
         left: &mut u64,
     ) -> Option<i32> {
+        if op == 22 {
+            // The native callback guard is the only writer. Do not let
+            // platform-dependent error messages change any observable reply.
+            if (1..=33).contains(&a[0]) && (0..=384).contains(&a[1]) {
+                let text = String::from_utf8_lossy(&memory[256..256 + a[1] as usize]);
+                self.view.faults.insert(
+                    a[0],
+                    text.chars()
+                        .map(|c| if c.is_control() { ' ' } else { c })
+                        .collect(),
+                );
+            }
+            return Some(0);
+        }
         self.trace = hash(self.trace, &[op as u8]);
         for value in a {
             self.trace = hash(self.trace, &value.to_le_bytes());

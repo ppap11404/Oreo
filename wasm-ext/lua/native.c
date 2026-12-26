@@ -16,7 +16,8 @@ typedef struct {
     size_t used;
     HostCall call;
     void *host;
-    uint64_t left;
+    uint64_t left, floor;
+    int fatal;
     const char *source;
     size_t length;
     const void *events;
@@ -39,8 +40,9 @@ static void *allocate(void *ctx, void *ptr, size_t old, size_t size) {
 static void count_ops(lua_State *L, lua_Debug *ar) {
     (void)ar;
     VM *v = owner(L);
-    if (v->left < 100) { v->left = 0; luaL_error(L, "Lua instruction budget exhausted"); }
+    if (v->left < 100) { v->left = 0; v->fatal=1; luaL_error(L, "Lua instruction budget exhausted"); }
     v->left -= 100;
+    if (v->floor && v->left<=v->floor) luaL_error(L,"plugin instruction limit");
 }
 
 /* Never longjmp across the Rust call frame. The host returns a sentinel
@@ -49,7 +51,8 @@ static int invoke(lua_State *L, int op, const int64_t *a) {
     VM *v = owner(L);
     if (!v->host) return luaL_error(L, "inactive Lua context");
     int64_t rc = v->call(v->host, op, a, v->scratch, &v->left);
-    if (rc == INT64_MIN) return luaL_error(L, "simulation call failed");
+    if (rc == INT64_MIN) { v->fatal=1; return luaL_error(L, "simulation call failed"); }
+    if (v->floor && v->left<=v->floor) return luaL_error(L,"plugin host operation limit");
     return (int)rc;
 }
 #define CALL(op,...) invoke(L,op,(const int64_t[8]){__VA_ARGS__})
@@ -211,6 +214,7 @@ static void initialize(lua_State *L,VM *v) {
     lua_setfield(L,LUA_REGISTRYINDEX,"oreo_areas");
     const char signature[]="-- Oreo.Gameplay/1.0\n";
     if (v->length>=sizeof(signature)-1 && !memcmp(v->source,signature,sizeof(signature)-1)) {
+        lua_pushcfunction(L,plugin_guard); lua_setglobal(L,"_sdk_guard");
         lua_pushcfunction(L,plugin_records); lua_setglobal(L,"_sdk_records");
         lua_pushcfunction(L,plugin_chunk); lua_setglobal(L,"_sdk_chunk");
         lua_pushcfunction(L,plugin_remaining); lua_setglobal(L,"_sdk_remaining");
@@ -295,7 +299,7 @@ int oreo_lua_check(const char *source,size_t length,char *error) {
 int oreo_lua_run(VM *v,void *host,int entry,uint64_t *left,const char *src,size_t len,
                  const void *events,int count,char *error,int64_t *answer) {
     lua_State *L=v->state;
-    v->host=host; v->answer=answer; v->entry=entry; v->left=*left;
+    v->host=host; v->answer=answer; v->entry=entry; v->left=*left; v->floor=0; v->fatal=0;
     v->source=src; v->length=len; v->events=events; v->count=count;
     lua_sethook(L,count_ops,LUA_MASKCOUNT,100);
     lua_pushcfunction(L,run);

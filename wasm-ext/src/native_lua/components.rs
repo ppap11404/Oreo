@@ -5,7 +5,7 @@
 //! The store belongs to a single Lua VM. Its operations are replayed from the
 //! same inputs, not recorded as extra external replies. Keep the wire protocol
 //! private to the SDK and ordered independently of allocations and Hash seeds.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound::{Excluded, Unbounded};
 
 #[cfg(test)]
@@ -17,6 +17,7 @@ const MAX_WORDS: usize = 262_144;
 const MAX_PLUGIN_ROWS: usize = 32_768;
 const MAX_PLUGIN_WORDS: usize = 131_072;
 const MAX_FIELDS: usize = 16;
+const MAX_AGENTS: usize = 4096;
 const MAX_KIND: i64 = 1024;
 const MAX_PAGE: i64 = 256;
 const LIMIT: i32 = 3;
@@ -25,6 +26,10 @@ const BAD_REQUEST: i32 = 4;
 #[derive(Default)]
 struct Namespace {
     entities: BTreeMap<i64, BTreeMap<i64, Box<[i64]>>>,
+    // Native scheduler entries are unique even after rapid retarget/restart.
+    // No tombstones, polling of idle agents, or dependence on wall clock.
+    due: BTreeSet<(i64, i64)>,
+    actors: BTreeMap<i64, i64>,
     rows: usize,
     words: usize,
 }
@@ -47,6 +52,7 @@ fn kind(id: i64) -> bool {
 impl Components {
     // 1 replace row, 2 read, 3 remove, 4 membership, 5 intersection,
     // 6 clear entity, 7 counts, 8 project one field in a batch, 9 clear slot.
+    // 10 schedule or replace, 11 cancel, 12 pop due, 13 peek earliest.
     // The caller precharges bounded work including empty query pages.
     fn request(
         &mut self,
@@ -167,6 +173,41 @@ impl Components {
                 self.plugins.remove(&slot);
                 Ok(Vec::new())
             }
+            10 if reference(id) && (0..=u32::MAX as i64).contains(&arg) => {
+                if ns.actors.len() >= MAX_AGENTS && !ns.actors.contains_key(&id) {
+                    return Err(LIMIT);
+                }
+                if let Some(old) = ns.actors.insert(id, arg) {
+                    ns.due.remove(&(old, id));
+                }
+                ns.due.insert((arg, id));
+                Ok(Vec::new())
+            }
+            11 if reference(id) => {
+                if let Some(old) = ns.actors.remove(&id) {
+                    ns.due.remove(&(old, id));
+                }
+                Ok(Vec::new())
+            }
+            12 if (0..=u32::MAX as i64).contains(&id) && (1..=MAX_PAGE).contains(&arg) => {
+                let mut out = Vec::new();
+                for _ in 0..arg {
+                    let Some(&(due, actor)) = ns.due.first() else {
+                        break;
+                    };
+                    if due > id {
+                        break;
+                    }
+                    ns.due.pop_first();
+                    ns.actors.remove(&actor);
+                    out.extend([actor, due]);
+                }
+                Ok(out)
+            }
+            13 => Ok(vec![
+                ns.actors.len() as i64,
+                ns.due.first().map_or(-1, |x| x.0),
+            ]),
             _ => Err(BAD_REQUEST),
         }
     }
@@ -191,6 +232,8 @@ impl Components {
                     * (2 + len as u64)
             }
             6 => 128,
+            12 => 24 * arg.clamp(1, MAX_PAGE) as u64,
+            10 | 11 => 24,
             _ => len as u64 * 4,
         };
         *left = left.checked_sub(crate::HOST_CALL_COST + work)?;
