@@ -260,9 +260,9 @@ pub fn start_game_workers() {
     crate::sim::parallel::start_worker_pool();
 }
 
-#[cfg(windows)]
+#[cfg(not(target_arch = "wasm32"))]
 #[path = "studio_session.rs"]
-mod studio_session;
+pub(crate) mod studio_session;
 
 /// The studio only writes into this match's private profile. Keep a per-run
 /// exclusive lock alive through shutdown. Other launches use their usual gate.

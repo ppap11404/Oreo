@@ -65,6 +65,7 @@ export component Editor inherits Window {
     in-out property<string> query;
     in property<string> dialog;
     in property<string> dialog-title;
+    in property<bool> trial-list;
     in property<string> prompt;
     in property<string> confirm;
     in property<string> alert;
@@ -99,6 +100,7 @@ export component Editor inherits Window {
             if root.dialog!="" {return reject;}
             if e.text==" " && root.tab==1 {root.action("toggle","");return accept;}
             if e.modifiers.control && e.text==Key.Return {root.action("check","");return accept;}
+            if e.text==Key.F7 {root.action("scenarios","");return accept;}
             if e.text==Key.F5 {root.action("play","");return accept;}
             if e.text=="f" && !e.modifiers.control && root.tab<3 {root.action("fit","");return accept;}
             if root.tab==2 && !root.preview {
@@ -226,8 +228,9 @@ export component Editor inherits Window {
                 terrain:=Rectangle {y:(parent.height - 300px)/2;width:parent.width;height:300px;
                     Image {y:0px;source:@image-url("terrain.svg");width:231px; height:138px;x:(parent.width - self.width)/2; }
                     Label {y:150px;x:13px;width:parent.width - 26px;height:35px; horizontal-alignment:center;font-size:21px;font-weight:700;text:root.detail;}
-                    Label {y:194px;width:parent.width;height:30px;horizontal-alignment:center;color:#b3b3b3;text:"地图编辑区已预留    /    当前支持选图与试玩";font-size:13px;}
-                    Btn {x:(parent.width - self.width)/2;y:242px;width:154px;height:40px;strong:true;glyph:"play";title:"试玩这张地图";tip:"直接启动所选地图。请只使用可信来源的地图。";click=>{root.action("map-play","");}}
+                    Label {y:194px;width:parent.width;height:30px;horizontal-alignment:center;color:#b3b3b3;text:"手动体验地图，或按指定场景检查玩法";font-size:13px;}
+                    Btn {x:parent.width/2 - 157px;y:242px;width:154px;height:40px;strong:true;glyph:"play";title:"试玩这张地图";tip:"直接启动所选地图。请只使用可信来源的地图。";click=>{root.action("map-play","");}}
+                    Btn {x:parent.width/2 + 7px;y:242px;width:150px;height:40px;outline:true;glyph:"check";title:"场景测试  F7";tip:"选择项目 Scenarios 内的定义。使用当前草稿在后台单机静音运行，包括断言与指定帧截图。不会写入项目。";click=>{root.action("scenarios","");}}
                 }
             }
         }
@@ -275,8 +278,8 @@ export component Editor inherits Window {
                     VerticalLayout {spacing:4px;
                         for o in root.options: Rectangle { height:46px; border-radius:4px;background:choice-area.has-hover ? #fff : o.active ? #303030 : #191919;
                             Icon {x:14px;y:14px;glyph:o.glyph;ink:choice-area.has-hover ? black : white;}
-                            Label { x:46px; height:parent.height; width:parent.width - 164px;text:o.title;color:choice-area.has-hover ? black : white;}
-                            Label { x:parent.width - 110px; width:94px;height:parent.height;text:o.sub; color:choice-area.has-hover ? #333 : #aaa; horizontal-alignment:right; font-size:12px;}
+                            Label { x:46px; height:parent.height; width:root.trial-list ? parent.width - 237px : parent.width - 164px;text:o.title;color:choice-area.has-hover ? black : white;}
+                            Label { x:parent.width - self.width - 16px; width:root.trial-list ? 164px : 94px;height:parent.height;text:o.sub; color:choice-area.has-hover ? #333 : #aaa; horizontal-alignment:right; font-size:12px;}
                             choice-area:=Hot {title:o.title;tip:o.tip;clicked=>{root.action("pick",o.key);}}
                         }
                         if root.options.length==0: Label {text:"没有匹配的选项";height:50px;horizontal-alignment:center;color:#aaa;}

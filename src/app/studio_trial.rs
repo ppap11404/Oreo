@@ -1,0 +1,162 @@
+//! Observer owned by one private, offline Studio match. The simulation has no
+//! read path from the probe, its file system or GPU. Only the staged gameplay
+//! harness publishes measurements; missing frames never count as success.
+use anyhow::{Context, Result, ensure};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs::File,
+    io::{Seek, Write},
+    path::PathBuf,
+};
+
+#[derive(Default)]
+pub(super) struct Recorder(Option<Run>);
+struct Run {
+    dir: PathBuf,
+    output: File,
+    prefix: Option<String>,
+    captures: BTreeSet<u32>,
+    end: u32,
+    last: Option<u32>,
+    failed: usize,
+}
+
+impl Recorder {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn begin(&mut self, dir: PathBuf) -> Result<()> {
+        let path = dir.join("studio-probe.json");
+        ensure!(path.metadata()?.len() <= 4096, "invalid trial file");
+        let data: serde_json::Value = serde_json::from_slice(&std::fs::read(&path)?)?;
+        let end = data["frames"].as_u64().context("trial frames")?;
+        ensure!(
+            data["protocol"] == 1 && (1..=3600).contains(&end),
+            "unknown trial protocol"
+        );
+        let prefix = data["plugin"].as_str().map(|s| format!("{s}:trial."));
+        let mut captures = BTreeSet::new();
+        for value in data["captures"].as_array().context("trial captures")? {
+            let frame = value.as_u64().context("trial capture frame")?;
+            ensure!(
+                prefix.is_some()
+                    && (1..=end).contains(&frame)
+                    && captures.insert(frame as u32)
+                    && captures.len() <= 12,
+                "invalid trial capture"
+            );
+        }
+        self.0 = Some(Run {
+            output: File::create_new(dir.join("studio-result.json"))?,
+            dir,
+            prefix,
+            captures,
+            end: end as u32,
+            last: None,
+            failed: 0,
+        });
+        Ok(())
+    }
+
+    pub(super) fn needs_single_step(&self) -> bool {
+        self.0.as_ref().is_some_and(|r| !r.captures.is_empty())
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(super) fn observe(
+        &mut self,
+        _runtime: Option<&crate::sim::runtime::SimRuntime>,
+        _frame: u32,
+    ) -> Result<Option<u32>> {
+        Ok(None)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn observe(
+        &mut self,
+        runtime: Option<&crate::sim::runtime::SimRuntime>,
+        frame: u32,
+    ) -> Result<Option<u32>> {
+        let Some(run) = &mut self.0 else {
+            return Ok(None);
+        };
+        let Some(view) = runtime.and_then(|rt| rt.simulation.ext_modules().gameplay_view()) else {
+            return Ok(None);
+        };
+        let tick = match &run.prefix {
+            None => frame,
+            Some(prefix) => view
+                .get(0, &format!("{prefix}frame"))
+                .and_then(|n| u32::try_from(n).ok())
+                .unwrap_or(0),
+        };
+        let wanted = run.captures.contains(&tick).then_some(tick);
+        let disabled = view
+            .fields(-1)
+            .filter(|(k, _)| k.ends_with(":disabled"))
+            .count();
+        if disabled == run.failed
+            && (run.last == Some(tick)
+                || (run.last.is_some() && wanted.is_none() && tick % 30 != 0 && tick != run.end))
+        {
+            return Ok(wanted);
+        }
+        let metrics: BTreeMap<_, _> = view
+            .fields(-1)
+            .filter(|(key, _)| !key.contains(":cmd.") && !key.contains(":duration."))
+            .collect();
+        let faults: BTreeMap<_, _> = view.faults().collect();
+        let mut samples = BTreeMap::new();
+        if let Some(prefix) = &run.prefix {
+            for (name, value) in view.fields(0) {
+                if let Some(k) = name.strip_prefix(prefix) {
+                    samples.insert(k, value);
+                }
+            }
+        }
+        if disabled > run.failed {
+            log::error!(target:"gameplay","Gameplay plugin suspended at frame {frame}: {faults:?}");
+        }
+        let data = serde_json::json!({"protocol":1,"tick":tick,"engineFrame":frame,"samples":samples,
+            "profile":metrics,"disabled":disabled,"faults":faults,
+            "trace":view.trace().rev().take(20).collect::<Vec<_>>()});
+        let bytes = serde_json::to_vec(&data)?;
+        ensure!(bytes.len() <= 1 << 20, "trial observation exceeded 1 MiB");
+        run.output.rewind()?;
+        run.output.write_all(&bytes)?;
+        run.output.set_len(bytes.len() as u64)?;
+        run.output.flush()?;
+        run.last = Some(tick);
+        run.failed = disabled;
+        Ok(wanted)
+    }
+
+    pub(super) fn complete(
+        &mut self,
+        tick: u32,
+        width: u32,
+        height: u32,
+        pixels: &[u8],
+    ) -> Result<()> {
+        use image::ImageEncoder;
+        let run = self.0.as_mut().context("inactive Studio trial")?;
+        ensure!(
+            run.captures.contains(&tick)
+                && pixels.len() as u64 == u64::from(width) * u64::from(height) * 4,
+            "invalid Studio readback"
+        );
+        let mut rgba = pixels.to_vec();
+        for pixel in rgba.chunks_exact_mut(4) {
+            pixel.swap(0, 2);
+            pixel[3] = 255;
+        }
+        let file = File::create_new(run.dir.join(format!("frame-{tick:04}.png")))?;
+        image::codecs::png::PngEncoder::new(file).write_image(
+            &rgba,
+            width,
+            height,
+            image::ExtendedColorType::Rgba8,
+        )?;
+        run.captures.remove(&tick);
+        log::info!(target:"gameplay","Studio captured frame {tick} at {width}x{height}");
+        Ok(())
+    }
+}

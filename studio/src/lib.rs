@@ -48,6 +48,55 @@ fn s(v: &Value) -> &str {
 fn arr(v: &Value) -> &[Value] {
     v.as_array().map_or(&[], Vec::as_slice)
 }
+fn trial_detail(r: &Value) -> String {
+    if let Some(err) = r["error"]
+        .as_str()
+        .or(r["preview"]["script_errors"][0].as_str())
+        .or(r["preview"]["report"]["reason"]
+            .as_str()
+            .filter(|s| !s.is_empty()))
+    {
+        return err.to_owned();
+    }
+    if let Some(q) = arr(&r["actions"]).iter().find(|q| q["passed"] != true) {
+        let a = &q["action"];
+        return format!(
+            "第 {} 帧    {} {} {}    预期 {} {}    实际 {} {}",
+            a["frame"],
+            s(&a["actor"]),
+            s(&a["op"]),
+            s(&a["name"]),
+            a["expect"].as_bool().unwrap_or(true),
+            s(&a["reason"]),
+            q["actual"],
+            s(&q["reason"])
+        );
+    }
+    if let Some(q) = arr(&r["assertions"]).iter().find(|q| q["passed"] != true) {
+        let a = &q["assertion"];
+        let address = ["actor", "metric", "name", "field"]
+            .into_iter()
+            .filter_map(|k| a[k].as_str())
+            .collect::<Vec<_>>()
+            .join(".");
+        return format!(
+            "第 {} 帧    {address}    预期 {} {}    实际 {}",
+            a["frame"],
+            s(&a["op"]),
+            a["value"],
+            q["actual"]
+        );
+    }
+    if let Some(pic) = arr(&r["captures"]).iter().find(|q| q["captured"] != true) {
+        return format!("没有收到第 {} 帧的截图", pic["frame"]);
+    }
+    format!(
+        "{} 帧    ·    {} 个动作    ·    {} 张截图",
+        r["frames"],
+        arr(&r["actions"]).len(),
+        arr(&r["captures"]).len()
+    )
+}
 fn model<T: 'static + Clone>(v: Vec<T>) -> ModelRc<T> {
     Rc::new(VecModel::from(v)).into()
 }
@@ -244,6 +293,7 @@ impl Studio {
         entries: Vec<Item>,
     ) {
         self.dialog = key.into();
+        w.set_trial_list(key == "trial");
         self.options = entries;
         w.set_options(model(self.options.clone()));
         w.set_alert("".into());
@@ -381,6 +431,17 @@ impl Studio {
                     w.set_query("".into());
                     w.invoke_reset_pan();
                 }
+                "trial" => {
+                    ensure!(!self.running, "请先等待当前对局结束");
+                    let draft = self.draft();
+                    (self.host)("run-scenario", json!({"name":v,"draft":draft}))?;
+                    self.running = true;
+                    w.set_running(true);
+                    let name = if v == "*" { "全部场景" } else { v };
+                    w.set_feedback(
+                        format!("正在后台测试    /    {name}    ·    保留当前草稿").into(),
+                    );
+                }
                 "plugins" => {
                     self.plugin = v.parse()?;
                     self.doc.clear();
@@ -471,7 +532,7 @@ impl Studio {
         let mut rows = vec![];
         match k {
             "help" => {
-                self.message(w,"工坊指南","行为树    点左侧节点添加，拖动卡片排版。点父节点底部的 + 再点子节点建立连线。用滚轮缩放，拖动空白处平移。\n\n时间轴    点轨道定位，再点左侧类型添加关键帧。界面控件可以拖动并在右下角调整尺寸。\n\n字段    输入后按 Enter 应用。悬停查看设置说明，Esc 取消连接或关闭弹窗。\n\nCtrl + S 保存　Ctrl + Z / Y 撤销与恢复　F5 选图试玩\nAI 自动化    OreoStudio.exe --describe --json");
+                self.message(w,"工坊指南","行为树    点左侧节点添加，拖动卡片排版。点父节点底部的 + 再点子节点建立连线。用滚轮缩放，拖动空白处平移。\n\n时间轴    点轨道定位，再点左侧类型添加关键帧。界面控件可以拖动并在右下角调整尺寸。\n\n字段    输入后按 Enter 应用。悬停查看设置说明，Esc 取消连接或关闭弹窗。\n\nCtrl + S 保存　Ctrl + Z / Y 撤销与恢复　F5 选图试玩　F7 场景测试\nAI 自动化    OreoStudio.exe --describe --json");
                 return Ok(());
             }
             "projects" => {
@@ -569,6 +630,50 @@ impl Studio {
                 let d = self.draft();
                 let r = (self.host)("export", d)?;
                 self.message(w, "已导出玩法包", s(&r["archive"]));
+                return Ok(());
+            }
+            "scenarios" => {
+                ensure!(
+                    self.project["playable"] == true,
+                    "请把工坊放在 Oreo.exe 旁边，并从 Mods 打开项目。"
+                );
+                ensure!(!self.running, "已有对局正在运行。");
+                let list = (self.host)("scenarios", json!({}))?;
+                let mut entries = vec![];
+                for v in arr(&list) {
+                    let name = s(&v["name"]);
+                    let mut option = item(name, s(&v["title"]), "check", s(&v["hint"]));
+                    option.sub = s(&v["detail"]).into();
+                    entries.push(option);
+                }
+                if entries.is_empty() {
+                    self.message(
+                        w,
+                        "暂无测试场景",
+                        "在项目中添加 Scenarios/*.json。可参考 EngineLab 示例项目。",
+                    );
+                    return Ok(());
+                }
+                if entries.len() > 1 {
+                    let mut suite = item(
+                        "*",
+                        "运行全部场景",
+                        "play",
+                        "逐个启动单机测试。每个场景独立开局，结束后汇总断言、截图和失败详情。",
+                    );
+                    suite.sub = format!("共 {} 个场景", entries.len()).into();
+                    entries.insert(0, suite);
+                }
+                self.modal(
+                    w,
+                    "list",
+                    "trial",
+                    "选择自动测试场景",
+                    "",
+                    "运行首项",
+                    entries,
+                );
+                w.set_alert("静音后台运行  ·  测试当前草稿  ·  不保存修改".into());
                 return Ok(());
             }
             "play" => {
@@ -730,6 +835,52 @@ impl Studio {
         self.running = false;
         w.set_running(false);
         let r = v?;
+        if r["protocol"] == 1 && r["cases"].is_array() {
+            let summary = format!("场景测试    ·    {} / {} 通过", r["passed"], r["total"]);
+            let mut lines = Vec::new();
+            for row in arr(&r["cases"]) {
+                let name = row["title"].as_str().unwrap_or(s(&row["name"]));
+                if row["ok"] == true {
+                    lines.push(format!(
+                        "通过    {name}    ·    {} 项断言    ·    {} 张截图",
+                        arr(&row["assertions"]).len(),
+                        arr(&row["captures"]).len()
+                    ));
+                } else {
+                    lines.push(format!(
+                        "失败    {name}\n{}\n{}",
+                        trial_detail(row),
+                        s(&row["report"])
+                    ));
+                }
+            }
+            lines.push(format!("\n汇总报告\n{}", s(&r["report"])));
+            w.set_feedback(summary.clone().into());
+            if self.dialog.is_empty() {
+                self.message(w, &summary, &lines.join("\n"));
+            }
+            return Ok(());
+        }
+        if r["protocol"] == 1 && r["assertions"].is_array() {
+            let checks = arr(&r["assertions"]);
+            let failed = checks.iter().filter(|q| q["passed"] != true).count();
+            let title = if r["ok"] == true {
+                "场景测试通过"
+            } else {
+                "场景测试未通过"
+            };
+            let detail = trial_detail(&r);
+            let summary = format!(
+                "{title}    ·    {} / {} 项断言",
+                checks.len() - failed,
+                checks.len()
+            );
+            w.set_feedback(summary.clone().into());
+            if self.dialog.is_empty() {
+                self.message(w, &summary, &format!("{detail}\n{}", s(&r["report"])));
+            }
+            return Ok(());
+        }
         if r["ok"] != true {
             bail!(
                 "{}",

@@ -627,6 +627,17 @@ impl Studio {
                                 .5
                                 .clone();
                             n["kind"] = json!(arg);
+                            if matches!(arg, "cast" | "canCast") {
+                                let ability = old["abilities"]
+                                    .as_object()
+                                    .and_then(|defs| {
+                                        defs.iter()
+                                            .find(|(_, v)| v["mode"] != "passive")
+                                            .map(|(k, _)| k)
+                                    })
+                                    .context("请先在玩法数据的 abilities 中定义主动或持续技能。")?;
+                                n["name"] = json!(ability);
+                            }
                             if arg == "play" {
                                 n["name"] = json!(
                                     old["timelines"]

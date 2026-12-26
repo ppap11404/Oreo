@@ -1,4 +1,5 @@
 //! Offline matches use a fresh working directory, never the lobby's spawn files.
+use super::scenario::Trial;
 use super::*;
 use vera20k_core::{map::map_file::MapFile, util::config::GameConfig};
 
@@ -268,6 +269,17 @@ impl Workspace {
         id: &str,
         frames: Option<u32>,
     ) -> Result<Value> {
+        self.launch_trial(doc, id, frames, None)
+    }
+
+    fn launch_trial(
+        &mut self,
+        doc: &Document,
+        id: &str,
+        frames: Option<u32>,
+        plan: Option<&Trial>,
+    ) -> Result<Value> {
+        ensure!(self.trial.is_none(), "场景测试中，请等待其完成");
         let exe = self.game.as_ref().context("未配置试玩程序")?;
         if let Some(c) = self.child.as_mut()
             && c.child.try_wait()?.is_none()
@@ -275,6 +287,14 @@ impl Workspace {
             bail!("试玩正在运行。在对局中按 F12 后用 F5 或 F6 重载。")
         }
         let tmp = self.prepare(doc, id)?;
+        if let Some(trial) = plan {
+            let spawn = tmp.path().join("spawn.ini");
+            let sample = fs::read_to_string(&spawn)? == studio_session::offline(true);
+            replace_file(
+                &spawn,
+                studio_session::offline_seed(sample, trial.seed).as_bytes(),
+            )?;
+        }
         studio_session::validate(tmp.path(), exe)?;
         let mut command = Command::new(exe);
         command
@@ -284,6 +304,7 @@ impl Workspace {
             .env_remove("RA2_QUICKPLAY")
             .env_remove("OREO_LUA_SYNC_PROBE")
             .env_remove("OREO_LUA_SYNC_LOG")
+            .env_remove("OREO_STUDIO_PROBE")
             .env("RUST_LOG", "info,gameplay=info,ext_module=info")
             .env("OREO_STUDIO_PREVIEW", "1")
             .arg("--mod")
@@ -294,7 +315,15 @@ impl Workspace {
             .stderr(Stdio::null());
         if let Some(count) = frames {
             ensure!((1..=3600).contains(&count), "--frames 取值 1 到 3600");
+            let probe = json!({"protocol":1,"frames":plan.map_or(count,|p|p.frames),
+                "plugin":plan.map(|p|p.plugin.as_str()),"captures":plan.map_or(&[][..],|p|p.captures.as_slice())});
+            put_file(
+                tmp.path(),
+                Path::new("studio-probe.json"),
+                &serde_json::to_vec(&probe)?,
+            )?;
             command
+                .env("OREO_STUDIO_PROBE", "1")
                 .env("VERA20K_SPAWN_HIDDEN_WINDOW", "1")
                 .env("VERA20K_SPAWN_LEAVE_AT_FRAME", count.to_string());
         }
@@ -359,14 +388,19 @@ impl Workspace {
             .take(10)
             .map(|v| v.chars().take(512).collect::<String>())
             .collect();
+        let probe: Value = read_bounded(&dir.join("studio-result.json"), 1 << 20)
+            .ok()
+            .and_then(|v| serde_json::from_slice(&v).ok())
+            .unwrap_or_default();
         let ok = loaded
+            && (run.expected.is_none() || (probe["protocol"] == 1 && probe["disabled"] == 0))
             && hud
             && errors.is_empty()
             && completed_match(&report, exit.code())
             && frames > 0
             && run.expected.is_none_or(|n| frames >= u64::from(n));
         Ok(
-            json!({"running":false,"ok":ok,"map":run.map,"report":report,"plugins_loaded":loaded,"hud_loaded":hud,"load_order":order,"script_errors":errors}),
+            json!({"running":false,"ok":ok,"map":run.map,"report":report,"plugins_loaded":loaded,"hud_loaded":hud,"load_order":order,"script_errors":errors,"probe":probe}),
         )
     }
 
@@ -427,6 +461,28 @@ impl Workspace {
 
     fn test_snapshot(&mut self, doc: &Document, id: &str, frames: u32) -> Result<Value> {
         self.launch(doc, id, Some(frames))?;
+        self.await_exit(frames)
+    }
+
+    pub(super) fn play_trial(
+        &mut self,
+        doc: &Document,
+        plan: &Trial,
+    ) -> Result<(Value, tempfile::TempDir)> {
+        // Let the last requested observation and GPU readback finish before
+        // the existing spawn driver asks the player to leave the game.
+        let frames = plan.frames + 2;
+        self.launch_trial(doc, &plan.map, Some(frames), Some(plan))?;
+        let result = self.await_exit(frames)?;
+        let folder = self
+            .child
+            .take()
+            .and_then(|mut run| run.folder.take())
+            .context("缺少试玩副本")?;
+        Ok((result, folder))
+    }
+
+    fn await_exit(&mut self, frames: u32) -> Result<Value> {
         let start = std::time::Instant::now();
         loop {
             let status = self.status()?;
@@ -466,6 +522,21 @@ fn gameplay_studio_lock_requires_private_settings_and_offline_recipe() {
         fs::write(work.join("spawn.ini"), studio_session::offline(sample)).unwrap();
         studio_session::validate(&work, &exe).unwrap();
     }
+    fs::write(
+        work.join("spawn.ini"),
+        studio_session::offline_seed(true, 987),
+    )
+    .unwrap();
+    studio_session::validate(&work, &exe).unwrap();
+    for seed in [0, u32::MAX] {
+        fs::write(
+            work.join("spawn.ini"),
+            studio_session::offline_seed(true, seed),
+        )
+        .unwrap();
+        assert!(studio_session::validate(&work, &exe).is_err());
+    }
+    fs::write(work.join("spawn.ini"), studio_session::offline(true)).unwrap();
     config("../..");
     assert!(studio_session::validate(&work, &exe).is_err());
     config(".");

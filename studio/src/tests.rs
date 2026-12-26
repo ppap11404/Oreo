@@ -22,7 +22,34 @@ fn desktop_editor() -> Result<()> {
     let base = tempfile::tempdir()?;
     let root = base.path().join("Mods/MyMode");
     project::create_project(&root)?;
-    let mut ws = project::Workspace::open(&root, None, false)?;
+    let programs = root.join("Scenarios");
+    std::fs::create_dir(&programs)?;
+    std::fs::write(
+        programs.join("case.json"),
+        serde_json::to_vec(&project::Workspace::trial_format()["example"])?,
+    )?;
+    for (file, title) in [
+        ("arc", "连锁电弧与资源扣费"),
+        ("channel", "持续修复与自然结束"),
+        ("controller", "自动索敌与释放条件"),
+        ("interrupt", "干扰中断与恢复"),
+    ] {
+        let mut t = project::Workspace::trial_format()["example"].clone();
+        t["title"] = json!(title);
+        std::fs::write(
+            programs.join(format!("{file}.json")),
+            serde_json::to_vec(&t)?,
+        )?;
+    }
+    let game = base.path().join("game.stub");
+    // The list test only opens the modal. A dummy file can never start a match.
+    std::fs::write(&game, b"studio fixture")?;
+    let mut ws = project::Workspace::open(&root, Some(&game), false)?;
+    let list = ws.dispatch("/api/scenarios", b"{}")?;
+    assert_eq!(list[0]["name"], "arc.json");
+    assert_eq!(list[0]["title"], "连锁电弧与资源扣费");
+    assert_eq!(list[1]["title"], "case.json");
+    assert!(list[0]["detail"].as_str().unwrap().contains("30 帧"));
     let (w, _poll) =
         create(move |op, v| ws.dispatch(&format!("/api/{op}"), &serde_json::to_vec(&v)?))?;
     adapter.set_size(PhysicalSize::new(1410, 874));
@@ -38,7 +65,8 @@ fn desktop_editor() -> Result<()> {
                     image.height()
                 )),
                 image.as_bytes(),
-            )?;
+            )
+            .map_err(|err| anyhow::anyhow!("snapshot {name} into {dir:?}: {err}"))?;
         }
         Ok(())
     };
@@ -81,6 +109,23 @@ fn desktop_editor() -> Result<()> {
         act("tab", &i.to_string());
         snap(key)?;
     }
+    act("scenarios", "");
+    assert_eq!(
+        w.get_dialog_title(),
+        "选择自动测试场景",
+        "{}",
+        w.get_prompt()
+    );
+    assert_eq!(w.get_options().row_count(), 6);
+    assert_eq!(w.get_options().row_data(0).unwrap().key, "*");
+    snap("scenarios")?;
+    act("search", "干扰");
+    assert_eq!(w.get_options().row_count(), 1);
+    assert_eq!(w.get_options().row_data(0).unwrap().key, "interrupt.json");
+    act("cancel", "");
+    adapter.set_size(PhysicalSize::new(1100, 690));
+    snap("maps_small")?;
+    adapter.set_size(PhysicalSize::new(1410, 874));
     act("tab", "2");
     act("resolution", "");
     act("pick", "1280 720 168 32");
@@ -116,4 +161,17 @@ fn desktop_editor() -> Result<()> {
     snap("small")?;
     w.hide()?;
     Ok(())
+}
+
+#[test]
+fn gameplay_studio_trial_detail_names_the_first_failed_operation() {
+    let mut r = json!({"preview":{"report":{"reason":""}},
+        "actions":[{"passed":false,"action":{"frame":10,"op":"cast","actor":"pilot","name":"Foo"},"actual":false,"reason":"charges"}],
+        "assertions":[{"passed":false,"assertion":{"frame":12,"metric":"component","actor":"pilot","name":"Core","field":"used","op":"eq","value":1},"actual":0}]});
+    assert!(trial_detail(&r).contains("charges"));
+    r["actions"][0]["passed"] = json!(true);
+    assert!(trial_detail(&r).contains("pilot.component.Core.used"));
+    r["assertions"][0]["passed"] = json!(true);
+    r["captures"] = json!([{"frame":77,"captured":false}]);
+    assert!(trial_detail(&r).contains("77"));
 }

@@ -1,7 +1,12 @@
 //! The editor and Windows startup share exactly two offline launch recipes.
 //! A user-supplied lobby configuration never qualifies for a Studio lock.
 pub(super) fn offline(sample: bool) -> String {
+    offline_seed(sample, 1592590337)
+}
+
+pub(super) fn offline_seed(sample: bool, seed: u32) -> String {
     let text = include_str!("bin/gameplay_studio/offline.ini").replace("\r\n", "\n");
+    let text = text.replace("Seed=1592590337", &format!("Seed={seed}"));
     if sample {
         text
     } else {
@@ -10,7 +15,7 @@ pub(super) fn offline(sample: bool) -> String {
     }
 }
 
-pub(super) fn validate(work: &std::path::Path, exe: &std::path::Path) -> anyhow::Result<()> {
+pub(crate) fn validate(work: &std::path::Path, exe: &std::path::Path) -> anyhow::Result<()> {
     use anyhow::{Context, ensure};
     let game = exe.parent().context("Studio engine directory")?;
     let output = game.join("StudioOutput");
@@ -34,7 +39,15 @@ pub(super) fn validate(work: &std::path::Path, exe: &std::path::Path) -> anyhow:
     );
     let ini = std::fs::read_to_string(work.join("spawn.ini"))?.replace("\r\n", "\n");
     ensure!(
-        (ini == offline(true) || ini == offline(false)) && work.join("spawnmap.ini").is_file(),
+        (ini == offline(true)
+            || ini == offline(false)
+            || ini
+                .lines()
+                .find_map(|s| s.strip_prefix("Seed="))
+                .and_then(|s| s.parse::<u32>().ok())
+                .is_some_and(|seed| (1..=i32::MAX as u32).contains(&seed)
+                    && (ini == offline_seed(true, seed) || ini == offline_seed(false, seed))))
+            && work.join("spawnmap.ini").is_file(),
         "Studio accepts only an offline preview"
     );
     Ok(())
