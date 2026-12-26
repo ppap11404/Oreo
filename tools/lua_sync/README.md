@@ -59,7 +59,7 @@ python tools/lua_sync/lua_sync.py stress --exe Game/Oreo.exe --data D:/GameData 
 - 房主与客机分处不同出生点，分别请求 1024×768 和 1280×720、1 和 4 个 Rayon 线程、不同的刷新、VXL 破碎和光照选项。实际 FPS 受驱动和隐藏窗口影响。
 - 脚本每帧从引擎取 12 个整数，交错订阅 4 个定时器，每隔 20 帧查询两方单位，应用限时速度修正并发送分玩家旋转通知。
 - --frames 是开始发出离开指令的逻辑帧。客户端可能继续运行若干帧，工具比较直至最后一条记录。双方正常退出、达到目标、确有随机调用和事件且记录相同才通过。可用 --timeout 调节进程总超时秒数。
-- `--mismatch` 在普通模式下给客机的脚本增加一行注释，在玩法模式下把客机 Warmup 技能的电量消耗从 10 改为 11。通过条件是模拟尚未开始，没有联机帧日志，且启动结果明确提示中英文规则文件差异。一般错误和超时不算通过。
+- `--mismatch` 在普通模式下给客机的脚本增加一行注释，在玩法模式下把客机 Warmup 技能的电量消耗从 10 改为 11。要求房主和客机各自停在第 0 帧，双方都以退出码 1 明确报告规则文件差异，并且未生成联机帧日志。单端拒绝、一般错误、断线和超时不算通过。
 - 每一轮结果在 runs 下的独立目录，report.json 汇总结果。host 和 guest 中的 sync.jsonl 可再次用 compare 比对。测试目录还含地图副本和本机日志，分享时只取所需诊断文件。
 
 不需要联网服务器或旧存档。回环直连不覆盖跨机器、互联网延迟、丢包和真实隧道。
@@ -87,3 +87,19 @@ python tools/lua_sync/lua_sync.py stress --exe Game/Oreo.exe --data D:/GameData 
 ```
 
 鼠标消息仅发给当前测试启动的两个进程，不移动桌面指针。两个界面分别通过 `UI.send` 提交 11 和 22 两种参数，模拟规则按发送方扣除 2 点资源。报告里的 `inputs.records` 依次列出发送方引用、参数、模拟帧、该方累计次数、扣款前余额和扣款后余额。双方记录必须完全相同，且每种参数各出现 3 次。缺少任何一方、同一玩家冒领全部指令、重复扣费和冷却间隔不够都判失败。实际执行帧受机器负载影响。请在仓库中执行 `python -m unittest tools.lua_sync.test_sync` 复核比较器。
+
+### 错开两端启动
+
+附带的 `SyncCheck.map` 从示例 Breakwater 派生，移除了任务专用的单位和建筑，适合直接启动双人自测。`--start-gap-ms` 将第二个进程延迟 0 到 5000 毫秒启动。加上 `--guest-first` 可先启动客机。`startup.order` 记录启动顺序，结果始终按房主、客机排列。
+
+```powershell
+python tools/lua_sync/lua_sync.py stress --exe Game/Oreo.exe --data D:/GameData --map tools/lua_sync/SyncCheck.map --out runs --frames 100 --gameplay --mismatch --guest-first --start-gap-ms 2300
+```
+
+故意让技能费用不一致时，只有两端都在第 0 帧明确报出规则不同，且都没开始写模拟记录，才算 `rejected`。单方拒绝、超时或普通断线均算测试失败。双方校验通过的对局仍可用相同参数检查错时启动。
+
+### 开发包自测
+
+Windows 上的开发包可以直接运行 `Run-Network-Tests.cmd`。也可以在源码仓库执行 `python -B tools/lua_sync/local_suite.py --game D:/Game`，其中目录包含开发版 `Oreo.exe` 和 `config.toml`。使用 Python 3.10 或更新版本，无需第三方库。Python 3.10 下请按包内模板将 `[paths]` 的 `ra2_dir` 写成双引号包裹、正斜杠分隔的绝对路径。
+
+它先验证一次不同界面下的真实双向点击，再让两端分别晚启动，检查两次故意修改技能费用都被双方拒绝。索引位于 `StudioOutput/Network-*/report.json`，每个子目录保留双方的日志、配置和逐帧记录。只通过本机回环通信，不连接联机大厅或公网隧道。

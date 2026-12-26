@@ -85,6 +85,80 @@ fn chat_reaches_others_in_the_fixed_colour_and_skips_its_own_copy() {
 }
 
 #[test]
+fn direct_terminal_proof_reaches_both_roles_before_any_queued_probe() {
+    use crate::app::shell_network_setup::agreement::{MultiplayerAgreement, version};
+    use std::time::{Duration, Instant};
+
+    for first_is_host in [false, true] {
+        let mut local = service();
+        let mut peer = service();
+        let here = local.transport.as_ref().unwrap().primary_addr().unwrap();
+        let there = peer.transport.as_ref().unwrap().primary_addr().unwrap();
+        let local_session = session(first_is_host, there);
+        let peer_session = session(!first_is_host, here);
+        let pair = PeerAdmission {
+            join_nonce: [17; 16],
+            admission_nonce: [29; 16],
+        };
+        for (lan, host, remote, digest) in [
+            (&mut local, first_is_host, there, "ours"),
+            (&mut peer, !first_is_host, here, "theirs"),
+        ] {
+            lan.preadmitted = true;
+            lan.setup_agreement = Some(MultiplayerAgreement {
+                version: version(),
+                rules_digest: digest.into(),
+            });
+            if !host {
+                lan.admitted_host = Some(("Host".into(), remote));
+                lan.join_nonce = Some(pair.join_nonce);
+                lan.admission_nonce = Some(pair.admission_nonce);
+            }
+            let name = if host { "Guest" } else { "Host" };
+            lan.replace_peer_admissions([(remote, name.into(), pair)]);
+        }
+        assert!(
+            local
+                .setup_keepalive_for(&local_session, here)
+                .unwrap()
+                .is_none()
+        );
+        global_capacity(&mut local, 1);
+        assert!(local.send(b"pending", direct(there), true));
+        local
+            .send_terminal_setup_proof(&local_session, there)
+            .unwrap();
+        drop(local); // Never service the pending send queue.
+        let until = Instant::now() + Duration::from_secs(2);
+        let incoming = loop {
+            let transport = peer.transport.as_mut().unwrap();
+            transport.service(1);
+            if let Some(msg) = transport.pop_global_received() {
+                break msg;
+            }
+            assert!(
+                Instant::now() < until,
+                "no final proof for host={first_is_host}"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        assert_eq!(incoming.source, here);
+        let message = LanMessage::decode(&incoming.payload).unwrap();
+        let proof = message.session_proof().unwrap().unwrap();
+        assert_eq!(proof.rules_digest, "ours");
+        assert_eq!(proof.join_nonce, pair.join_nonce);
+        assert_eq!(proof.admission_nonce, pair.admission_nonce);
+        let name = if first_is_host { "Host" } else { "Guest" };
+        assert_eq!(
+            peer.accept_setup_keepalive(&peer_session, &incoming, &message, 1)
+                .unwrap(),
+            SetupKeepalive::OtherRules(name.into())
+        );
+        assert!(!peer.direct_peers_heard());
+    }
+}
+
+#[test]
 fn direct_start_waits_for_cold_peers_on_both_sides() {
     let endpoint = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 30123);
     let now = u32::MAX - 20;

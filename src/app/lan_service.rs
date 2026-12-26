@@ -862,6 +862,55 @@ impl LanService {
             .collect();
     }
 
+    /// A setup proof is local and recipient-specific, including on shutdown.
+    fn setup_keepalive_for(
+        &self,
+        session: &super::match_runtime::session::MatchSession,
+        endpoint: SocketAddrV4,
+    ) -> anyhow::Result<Option<LanMessage>> {
+        let Some(launch) = session.network_setup() else {
+            return Ok(None);
+        };
+        let mut proof = self.agreed_proof()?;
+        if session.host() {
+            let Some(peer) = self.peer_admissions.get(&endpoint) else {
+                return Ok(None);
+            };
+            // A host echoes the recipient's confirmed pair. A former
+            // same-endpoint join cannot renew its replacement.
+            proof.join_nonce = peer.identity.join_nonce;
+            proof.admission_nonce = peer.identity.admission_nonce;
+        } else if !self
+            .admitted_host
+            .as_ref()
+            .is_some_and(|(_, addr)| *addr == endpoint)
+        {
+            return Ok(None);
+        }
+        Ok(Some(
+            LanMessage::named(LanNamedMessage::Keepalive, &launch.local_player().name)?
+                .with_session_proof(&proof)?,
+        ))
+    }
+
+    /// Receive can run before our first outgoing probe. Give the admitted
+    /// peer our own proof before closing, even if the ordinary queue is full.
+    fn send_terminal_setup_proof(
+        &mut self,
+        session: &super::match_runtime::session::MatchSession,
+        endpoint: SocketAddrV4,
+    ) -> anyhow::Result<()> {
+        if self.preadmitted
+            && let Some(message) = self.setup_keepalive_for(session, endpoint)?
+        {
+            self.transport
+                .as_mut()
+                .ok_or_else(closed_visit)?
+                .send_terminal_global(message.as_bytes(), &[endpoint])?;
+        }
+        Ok(())
+    }
+
     fn send_setup_keepalives(
         &mut self,
         session: &super::match_runtime::session::MatchSession,
@@ -882,19 +931,9 @@ impl LanService {
                 .collect()
         };
         for endpoint in endpoints {
-            let mut proof = self.agreed_proof()?;
-            if session.host() {
-                let Some(peer) = self.peer_admissions.get(&endpoint) else {
-                    continue;
-                };
-                // A host's probe echoes this recipient's confirmed pair. A
-                // former same-endpoint join cannot renew its replacement.
-                proof.join_nonce = peer.identity.join_nonce;
-                proof.admission_nonce = peer.identity.admission_nonce;
-            }
-            let message =
-                LanMessage::named(LanNamedMessage::Keepalive, &launch.local_player().name)?
-                    .with_session_proof(&proof)?;
+            let Some(message) = self.setup_keepalive_for(session, endpoint)? else {
+                continue;
+            };
             // Probes are intentionally lossy: the existing global queue owns
             // capacity, and the next presence tick retries without a new FIFO.
             self.send(message.as_bytes(), direct(endpoint), false);
@@ -2379,13 +2418,17 @@ fn receive(state: &mut AppState, incoming: GlobalMessage, now: u32) -> anyhow::R
                     SetupKeepalive::Ignored | SetupKeepalive::Renewed => None,
                 };
                 if let Some(reason) = differs {
-                    // As when its lease runs out, with the reason.
-                    state
+                    let service = state
                         .match_state
                         .lan_service
                         .as_mut()
-                        .ok_or_else(closed_visit)?
-                        .retire_setup_peer(incoming.source);
+                        .ok_or_else(closed_visit)?;
+                    if let Err(error) = service
+                        .send_terminal_setup_proof(&state.match_state.session, incoming.source)
+                    {
+                        log::warn!("Cannot notify direct peer of setup disagreement: {error}");
+                    }
+                    service.retire_setup_peer(incoming.source);
                     super::App::fail_external_launch(state, &reason);
                 }
             }

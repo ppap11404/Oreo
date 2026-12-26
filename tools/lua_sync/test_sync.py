@@ -7,10 +7,10 @@ from pathlib import Path
 
 if __package__:
     from . import hud_probe
-    from .lua_sync import compare, compare_rows, difference
+    from .lua_sync import compare, compare_rows, difference, launch_order, rejection_report
 else:
     import hud_probe
-    from lua_sync import compare, compare_rows, difference
+    from lua_sync import compare, compare_rows, difference, launch_order, rejection_report
 
 
 def row():
@@ -26,6 +26,31 @@ def row():
 
 
 class Comparison(unittest.TestCase):
+    def test_launch_order_is_bounded(self):
+        self.assertEqual(launch_order(False, 0), (0, 1))
+        self.assertEqual(launch_order(True, 5000), (1, 0))
+        for gap in (-1, 5001):
+            with self.assertRaises(ValueError):
+                launch_order(True, gap)
+
+    def test_mismatch_needs_both_peers_to_diagnose_the_same_problem(self):
+        good = [dict(result="failed", frames=0, mode="direct", source_index=i,
+                     reason=why, exit_code=1) for i, why in
+                enumerate(["different rules files", "玩家们的游戏规则文件不同。"])]
+
+        def status(peers, codes=(1, 1), started=False):
+            return rejection_report(peers, list(codes), started)["status"]
+
+        self.assertEqual(status(good), "rejected")
+        self.assertEqual(status(good[:1]), "unexpected")
+        self.assertEqual(status(good, started=True), "unexpected")
+        self.assertEqual(status(good, (0, 1)), "unexpected")
+        for key, bad in [("reason", "timeout"), ("source_index", 1), ("frames", 3),
+                         ("exit_code", 0), ("mode", "single"), ("result", "quit")]:
+            wrong = copy.deepcopy(good)
+            wrong[0][key] = bad
+            self.assertEqual(status(wrong), "unexpected", key)
+
     def test_hud_centers_use_the_actual_battlefield(self):
         self.assertEqual(hud_probe.center(0, 1024, 768), (91, 134))
         self.assertEqual(hud_probe.center(1, 1280, 720), (403, 163))
