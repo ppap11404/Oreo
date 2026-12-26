@@ -120,15 +120,27 @@ pub(super) struct Gameplay {
 }
 impl Gameplay {
     pub fn read(root: &std::path::Path) -> Result<Self, String> {
-        let project = Project::read(root)?;
+        use crate::sim::gameplay_sdk::compiled;
         let mut state = Self {
             root: root.to_owned(),
             dirty: true,
             ..Self::default()
         };
         let mut total = 0;
-        for p in &project.plugins {
-            let hud = Hud::load(p).map_err(|e| format!("{} UI: {e}", p.id))?;
+        let huds = if root
+            .join(compiled::GAME)
+            .try_exists()
+            .map_err(|e| e.to_string())?
+        {
+            compiled::read_hud(root)?
+        } else {
+            Project::read(root)?
+                .plugins
+                .iter()
+                .map(|p| Hud::load(p).map_err(|e| format!("{} UI: {e}", p.id)))
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        for hud in huds {
             total += hud.widgets.len();
             if total > 512 {
                 return Err("project exceeds 512 controls".into());
@@ -745,5 +757,45 @@ impl Gameplay {
             self.world = world;
             self.revision = self.revision.wrapping_add(1);
         }
+    }
+}
+
+impl Gameplay {
+    pub(super) fn visual_hud(&self) -> serde_json::Value {
+        use serde_json::json;
+        let hits = self
+            .hits
+            .iter()
+            .take(2048)
+            .filter_map(|h| {
+                let hud = self.huds.get(h.hud)?;
+                let w = hud.widgets.get(h.node)?;
+                Some(json!({
+                    "plugin":hud.id, "id":w.id, "kind":format!("{:?}",w.kind),
+                    "rect":h.rect, "item":h.item, "disabled":h.disabled, "command":w.command,
+                    "value":h.value
+                }))
+            })
+            .collect::<Vec<_>>();
+        // Include the evaluated layout for labels, bars and images too.
+        // Pixel labels themselves and filesystem image names stay private.
+        let paint = self
+            .shapes
+            .iter()
+            .take(4096)
+            .map(|shape| {
+                let (kind, rect) = match shape {
+                    Shape::Image(r, _) => ("image", r),
+                    Shape::Text(r, ..) => ("text", r),
+                    Shape::Fill(r, _) => ("fill", r),
+                };
+                json!({"kind":kind,"rect":rect})
+            })
+            .collect::<Vec<_>>();
+        json!({
+            "canvas":self.canvas, "hits":hits, "paint":paint,
+            "truncated":self.hits.len()>2048 || self.shapes.len()>4096,
+            "basis":"gameplay paint and interaction rectangles in logical UI pixels, in draw order"
+        })
     }
 }

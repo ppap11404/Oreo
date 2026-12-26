@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "title": "电脑追击、回充、过载与反射",
+  "plugin": "lab.aegis",
+  "map": "project/range.map",
+  "seed": 20261226,
+  "frames": 244,
+  "captures": [96,139,187,227],
+  "actors": {
+    "pilot": {"owner":"human","type":"APOC"},
+    "foe": {"owner":"enemy","type":"APOC"}
+  },
+  "actions": [
+    {"frame":86,"actor":"foe","op":"attribute","name":"shield","value":20}
+  ],
+  "assertions": [
+    {"frame":4,"metric":"ai","value":1,"op":"eq","name":"active"},
+    {"frame":88,"metric":"component","value":0,"op":"eq","name":"Reactor","field":"overload","actor":"foe"},
+    {"frame":98,"metric":"component","value":1,"op":"eq","name":"Reactor","field":"repair","actor":"foe"},
+    {"frame":98,"metric":"attribute","value":92,"op":"eq","name":"shield","actor":"foe"},
+    {"frame":109,"metric":"component","value":1,"op":"eq","name":"Reactor","field":"overload","actor":"foe"},
+    {"frame":109,"metric":"attribute","value":17500,"op":"eq","name":"gun","actor":"foe"},
+    {"frame":183,"metric":"attribute","value":10000,"op":"eq","name":"gun","actor":"foe"},
+    {"frame":183,"metric":"component","value":1,"op":"eq","name":"Reactor","field":"mirror","actor":"foe"},
+    {"frame":230,"metric":"component","value":120,"op":"ge","name":"Reactor","field":"absorbed","actor":"pilot"},
+    {"frame":230,"metric":"ai","value":1,"op":"eq","name":"active"},
+    {"frame":230,"metric":"ai","value":0,"op":"eq","name":"peakLag"},
+    {"frame":230,"metric":"timers","value":0,"op":"eq","name":"rejected"},
+    {"frame":232,"metric":"health","value":528,"op":"eq","actor":"pilot"},
+    {"frame":240,"metric":"component","value":1,"op":"ge","name":"Reactor","field":"outbound","actor":"foe"}
+  ]
+}

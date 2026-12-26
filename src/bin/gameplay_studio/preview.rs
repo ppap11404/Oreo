@@ -3,7 +3,8 @@ use super::scenario::Trial;
 use super::*;
 use vera20k_core::{map::map_file::MapFile, util::config::GameConfig};
 
-const SAMPLE: &[u8] = include_bytes!("../../../examples/gameplay/Breakwater/Maps/breakwater.map");
+pub(super) const SAMPLE: &[u8] =
+    include_bytes!("../../../examples/gameplay/Breakwater/Maps/breakwater.map");
 #[path = "../../studio_session.rs"]
 mod studio_session;
 const PROFILE: &str = "[Intro]\nPlay=no\n[Audio]\nSoundVolume=0\nVoiceVolume=0\nScoreVolume=0\nMusicVolume=0\nInGameMusic=no\n[Video]\nScreenWidth=1280\nScreenHeight=720\nWindowed=yes\n[VERA]\nGameResolution=1280x720\nFullScreen=no\n";
@@ -167,7 +168,7 @@ impl Workspace {
         Ok(json!({"maps":ids}))
     }
 
-    fn map_bytes(&self, id: &str) -> Result<Vec<u8>> {
+    pub(super) fn map_bytes(&self, id: &str) -> Result<Vec<u8>> {
         if id == "sample/breakwater.map" {
             return Ok(SAMPLE.to_vec());
         }
@@ -179,10 +180,42 @@ impl Workspace {
     }
 
     pub(super) fn prepare(&self, doc: &Document, id: &str) -> Result<tempfile::TempDir> {
+        let bytes = self.map_bytes(id)?;
+        let tmp = self.offline_folder(&bytes)?;
+        let dir = tmp.path();
+        let project = dir.join("Mods").join(&self.name);
+        for (rel, data) in &doc.files {
+            put_file(&project, rel, data)?;
+        }
+        let mut total = 0;
+        for rel in self.extra(doc, true)? {
+            if doc.files.contains_key(&rel) {
+                continue;
+            }
+            let data = read_bounded(&self.root.join(&rel), 128 << 20)?;
+            total += data.len();
+            ensure!(total <= 512 << 20, "试玩资源超过 512 MiB");
+            put_file(&project, &rel, &data)?;
+        }
+        if let Some(rel) = id.strip_prefix("project/") {
+            // The ID has already been resolved by maps(), not used as a user path.
+            let staged = project.join("Maps").join(rel);
+            ensure!(
+                read_bounded(&staged, 16 << 20)? == bytes,
+                "地图在准备时有变更"
+            );
+        }
+        ensure!(
+            Document::read(&self.root)?.revision == doc.revision,
+            "启动时项目已变更"
+        );
+        Ok(tmp)
+    }
+
+    fn offline_folder(&self, bytes: &[u8]) -> Result<tempfile::TempDir> {
         let exe = self.game.as_deref().context("未配置试玩程序")?;
         let game = exe.parent().context("无效的试玩目录")?;
-        let bytes = self.map_bytes(id)?;
-        let map = MapFile::from_bytes(&bytes).context("读取地图失败")?;
+        let map = MapFile::from_bytes(bytes).context("读取地图失败")?;
         ensure!(
             map.waypoints.contains_key(&0) && map.waypoints.contains_key(&1),
             "此地图缺少 0、1 号出生点，请选择双人或多人遭遇战地图"
@@ -210,33 +243,7 @@ impl Workspace {
         ] {
             put_file(dir, Path::new(file), text.as_bytes())?;
         }
-        put_file(dir, Path::new("spawnmap.ini"), &bytes)?;
-        let project = dir.join("Mods").join(&self.name);
-        for (rel, data) in &doc.files {
-            put_file(&project, rel, data)?;
-        }
-        let mut total = 0;
-        for rel in self.extra(doc, true)? {
-            if doc.files.contains_key(&rel) {
-                continue;
-            }
-            let data = read_bounded(&self.root.join(&rel), 128 << 20)?;
-            total += data.len();
-            ensure!(total <= 512 << 20, "试玩资源超过 512 MiB");
-            put_file(&project, &rel, &data)?;
-        }
-        if let Some(rel) = id.strip_prefix("project/") {
-            // The ID has already been resolved by maps(), not used as a user path.
-            let staged = project.join("Maps").join(rel);
-            ensure!(
-                read_bounded(&staged, 16 << 20)? == bytes,
-                "地图在准备时有变更"
-            );
-        }
-        ensure!(
-            Document::read(&self.root)?.revision == doc.revision,
-            "启动时项目已变更"
-        );
+        put_file(dir, Path::new("spawnmap.ini"), bytes)?;
         Ok(tmp)
     }
 
@@ -279,14 +286,62 @@ impl Workspace {
         frames: Option<u32>,
         plan: Option<&Trial>,
     ) -> Result<Value> {
+        self.ready_to_launch()?;
+        let tmp = self.prepare(doc, id)?;
+        let plugins = doc
+            .plugins
+            .iter()
+            .map(|p| {
+                format!(
+                    "{}@{}",
+                    p["id"].as_str().unwrap_or_default(),
+                    p["version"].as_str().unwrap_or_default()
+                )
+            })
+            .collect();
+        self.launch_folder(tmp, id, frames, plan, plugins)
+    }
+
+    fn ready_to_launch(&mut self) -> Result<()> {
         ensure!(self.trial.is_none(), "场景测试中，请等待其完成");
-        let exe = self.game.as_ref().context("未配置试玩程序")?;
+        self.game.as_ref().context("未配置试玩程序")?;
         if let Some(c) = self.child.as_mut()
             && c.child.try_wait()?.is_none()
         {
             bail!("试玩正在运行。在对局中按 F12 后用 F5 或 F6 重载。")
         }
-        let tmp = self.prepare(doc, id)?;
+        Ok(())
+    }
+
+    pub(super) fn play_compiled(
+        &mut self,
+        id: &str,
+        frames: u32,
+        bytes: &[u8],
+        records: &forge::content::Image,
+        plugins: Vec<String>,
+    ) -> Result<Value> {
+        self.ready_to_launch()?;
+        let tmp = self.offline_folder(bytes)?;
+        records.stage(&tmp.path().join("Mods").join(&self.name))?;
+        self.launch_folder(tmp, id, Some(frames), None, plugins)?;
+        let result = self.await_exit(frames)?;
+        ensure!(
+            result["compiled"] == true,
+            "game did not load compiled rules: {result}"
+        );
+        Ok(result)
+    }
+
+    fn launch_folder(
+        &mut self,
+        tmp: tempfile::TempDir,
+        id: &str,
+        frames: Option<u32>,
+        plan: Option<&Trial>,
+        plugins: Vec<String>,
+    ) -> Result<Value> {
+        let exe = self.game.as_ref().context("未配置试玩程序")?;
         if let Some(trial) = plan {
             let spawn = tmp.path().join("spawn.ini");
             let sample = fs::read_to_string(&spawn)? == studio_session::offline(true);
@@ -315,7 +370,7 @@ impl Workspace {
             .stderr(Stdio::null());
         if let Some(count) = frames {
             ensure!((1..=3600).contains(&count), "--frames 取值 1 到 3600");
-            let probe = json!({"protocol":1,"frames":plan.map_or(count,|p|p.frames),
+            let probe = json!({"protocol":1,"frames":plan.map_or(count,|p|p.frames),"visual":plan.is_some_and(|p|p.visual),
                 "plugin":plan.map(|p|p.plugin.as_str()),"captures":plan.map_or(&[][..],|p|p.captures.as_slice())});
             put_file(
                 tmp.path(),
@@ -333,17 +388,7 @@ impl Workspace {
             folder: Some(tmp),
             map: id.to_owned(),
             expected: frames,
-            plugins: doc
-                .plugins
-                .iter()
-                .map(|p| {
-                    format!(
-                        "{}@{}",
-                        p["id"].as_str().unwrap_or_default(),
-                        p["version"].as_str().unwrap_or_default()
-                    )
-                })
-                .collect(),
+            plugins,
         });
         Ok(json!({"started":true,"spawn":true,"map":id}))
     }
@@ -392,15 +437,20 @@ impl Workspace {
             .ok()
             .and_then(|v| serde_json::from_slice(&v).ok())
             .unwrap_or_default();
-        let ok = loaded
+        let completed = completed_match(&report, exit.code());
+        let ended = completed && matches!(report["result"].as_str(), Some("won" | "lost" | "draw"));
+        let reached = run.expected.is_none_or(|n| frames >= u64::from(n));
+        let healthy = loaded
             && (run.expected.is_none() || (probe["protocol"] == 1 && probe["disabled"] == 0))
             && hud
             && errors.is_empty()
-            && completed_match(&report, exit.code())
-            && frames > 0
-            && run.expected.is_none_or(|n| frames >= u64::from(n));
+            && completed
+            && frames > 0;
+        // A naturally finished match is a valid play-through. A scenario
+        // separately requires every observation and capture that it requested.
+        let ok = healthy && (reached || ended);
         Ok(
-            json!({"running":false,"ok":ok,"map":run.map,"report":report,"plugins_loaded":loaded,"hud_loaded":hud,"load_order":order,"script_errors":errors,"probe":probe}),
+            json!({"running":false,"ok":ok,"completed":completed,"ended":ended,"framesReached":reached,"healthy":healthy,"map":run.map,"report":report,"plugins_loaded":loaded,"hud_loaded":hud,"compiled":text.lines().any(|l|l.ends_with("gameplay] Oreo compiled gameplay loaded")),"load_order":order,"script_errors":errors,"probe":probe}),
         )
     }
 
@@ -422,7 +472,7 @@ impl Workspace {
         let changes = next.apply(serde_json::from_slice(bytes)?)?;
         let check = self.staged_check(&next)?;
         let played = self.test_snapshot(&next, id, frames)?;
-        if played["ok"] != true {
+        if played["ok"] != true || played["framesReached"] != true {
             return Ok(json!({"ok":false,"saved":false,"check":check,"preview":played}));
         }
         // Compare every exported resource against the actual match snapshot.

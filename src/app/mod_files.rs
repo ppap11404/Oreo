@@ -19,7 +19,7 @@ use std::sync::mpsc::{Receiver, channel};
 use crate::util::file_system;
 
 /// The list's file in a mod's folder.
-pub(crate) const LIST_NAME: &str = "mod-files.txt";
+pub(crate) const LIST_NAME: &str = crate::util::mod_package::identity::LIST;
 /// The list's first line. A later form of the list gets another number, and
 /// this build then says it cannot read the list.
 const HEADER: &str = "VERA20K mod files 1";
@@ -29,70 +29,11 @@ const LIST_LIMIT: u64 = 16 * 1024 * 1024;
 /// How deep below a mod's folder its files are compared: deeper than the game
 /// reads, and an end to a folder that links back into itself.
 const FILES_DEPTH: usize = 6;
-/// Files in a mod's folder itself that players need not share, by
-/// [`name_key`]: `mod.ini`, the mod's account of itself; `veraui.ini`, which
-/// lays out the sidebar and only changes what a player sees
-/// (docs/en/interface-layout.md); and the list, which only says what the others
-/// are.
-const UNCOMPARED: [&str; 3] = [
-    "MOD.INI",
-    crate::ui::match_layout::FILE_NAME,
-    "MOD-FILES.TXT",
-];
+pub(crate) use crate::util::mod_package::identity::uncompared;
+use crate::util::mod_package::identity::{digest_ordered, name_key};
 /// The folder in a mod's folder itself that holds an HD art pack, by
 /// [`name_key`]: neither compared nor listed (`collect_files`).
 const HD_ART_FOLDER: &str = "HD_ART";
-/// `name`, a file in a mod's folder itself, is one that players need not
-/// share ([`UNCOMPARED`]), or one of the mod's text files,
-/// `strings.ini` and `strings.<tag>.ini`, which only change what one player
-/// reads (`i18n::is_mod_strings_file`).
-pub(crate) fn uncompared(name: &str) -> bool {
-    UNCOMPARED.contains(&name_key(name).as_str()) || crate::i18n::is_mod_strings_file(name)
-}
-
-/// Kinds of file, by the ending of their [`name_key`], that players of one
-/// mod need not share ([`FileList::digest`]): what they hold only shows,
-/// plays or tells one player something. They are text tables, fonts, movies,
-/// the pictures only screens draw and documents. The simulation side (`sim`,
-/// `rules`, `map`, `net`) reads no file of these kinds. A Rules, Art, AI or
-/// mode INI or a map that includes one is compared as it was read, the
-/// included file with it (`retail_sources::select_ini`). Where one of them
-/// switches what else is read, another digest tells: in a folder of INI
-/// additions it makes the folder a mod that adds none (`mod_additions`,
-/// whose own notes are a shorter list), and beside a mod's parts it stops
-/// their assembly, which changes every path (`util::mod_package`). A mod's
-/// list still names them ([`FileList::scan`]).
-///
-/// RESIDUAL: a sound, EVA or theme INI that includes a file of these kinds
-/// is no longer compared with it. Trigger: an Ares game whose such INI
-/// names one in `[#include]`, and players whose copies of it differ. Effect:
-/// as for the original game without a mod, whose sound, EVA and theme INIs
-/// no room compares: a map trigger that takes such a list's number as a
-/// value is refused at the start by the world it certifies. Rare.
-///
-/// Sounds, music and palettes are not among them. The sound, EVA and theme
-/// lists number what a map's triggers name, a theme counts only while its
-/// WAV is there (`rules::theme_ini`), and whether a palette loads decides a
-/// building's death animation (`rules::effect_asset_catalog`). An archive
-/// can hold any file, so every archive counts whatever it is named for.
-const SHOWN_KINDS: [&str; 21] = [
-    "CSF", "FNT", "BIK", "WEBM", "VQA", "PCX", "PNG", "WEBP", "JPG", "JPEG", "BMP", "GIF", "ICO",
-    "TXT", "MD", "PDF", "RTF", "HTM", "HTML", "URL", "LOG",
-];
-/// The mouse pointer's shapes, which only the screen draws: the one file
-/// among [`SHOWN_KINDS`] known by its whole name.
-const SHOWN_NAMES: [&str; 1] = ["MOUSE.SHA"];
-/// Whether the file under `key` only shows, plays or tells something
-/// ([`SHOWN_KINDS`]). A name outside ASCII has no ending to tell by
-/// ([`name_key`]) and counts as any other file.
-fn only_shown(key: &str) -> bool {
-    let name = key.rsplit('/').next().unwrap_or(key);
-    SHOWN_NAMES.contains(&name)
-        || name
-            .rsplit_once('.')
-            .is_some_and(|(_, kind)| SHOWN_KINDS.contains(&kind))
-}
-
 /// The most files of one mod that are compared. A mod has a few thousand;
 /// folders that link into one another can list far more.
 const FILES_LIMIT: usize = 50_000;
@@ -110,7 +51,7 @@ struct Entry {
     digest: [u8; 32],
 }
 
-/// A mod's files but the [`UNCOMPARED`], in the order of their keys.
+/// A mod's files but the `uncompared`, in the order of their keys.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct FileList {
     entries: Vec<Entry>,
@@ -143,7 +84,19 @@ pub(crate) fn read_for_match(dir: &Path) -> std::io::Result<Checked> {
     // input leaves out the local presentation roles of validated packages.
     // An arbitrary .lua, .json, or similarly named folder still counts.
     #[cfg(not(target_arch = "wasm32"))]
-    if dir.join("Plugins").try_exists()? {
+    if dir
+        .join(crate::sim::gameplay_sdk::compiled::GAME)
+        .try_exists()?
+    {
+        use crate::sim::gameplay_sdk::compiled;
+        // Only this exact root-level presentation stream is local. Gameplay.ogc
+        // contains the complete simulation and remains a match input.
+        compiled::read_game(dir).map_err(std::io::Error::other)?;
+        result
+            .found
+            .entries
+            .retain(|e| !e.path.eq_ignore_ascii_case(compiled::HUD));
+    } else if dir.join("Plugins").try_exists()? {
         let project =
             crate::sim::gameplay_sdk::Project::read(dir).map_err(std::io::Error::other)?;
         result
@@ -191,9 +144,9 @@ impl FileList {
     /// match only with the same files. Each file counts by its path below the
     /// folder ([`name_key`]) and by what it holds. The folder's own name and
     /// the order the file system lists in do not count, nor do the files in
-    /// the folder itself that no match reads ([`UNCOMPARED`]), nor a file
+    /// the folder itself that no match reads (`uncompared`), nor a file
     /// that only shows, plays or tells one player something
-    /// ([`SHOWN_KINDS`]): players with another translation or other screens
+    /// (`only_shown`): players with another translation or other screens
     /// play together. Only what can be read as a file counts: a link to
     /// nothing, a pipe or a device is none of the mod's files.
     pub(crate) fn digest(&self) -> [u8; 32] {
@@ -209,20 +162,12 @@ impl FileList {
     }
 
     fn digest_entries(&self, include: impl Fn(&str) -> bool) -> ([u8; 32], bool) {
-        let mut all = crate::util::sha256::Sha256::new();
-        all.update(b"VERA20k mod files v1\0");
-        let mut any = false;
-        for entry in self
-            .entries
-            .iter()
-            .filter(|entry| !only_shown(&entry.key) && include(&entry.key))
-        {
-            any = true;
-            all.update(&(entry.key.len() as u64).to_le_bytes());
-            all.update(entry.key.as_bytes());
-            all.update(&entry.digest);
-        }
-        (all.finalize(), any)
+        digest_ordered(
+            self.entries
+                .iter()
+                .filter(|e| include(&e.key))
+                .map(|e| (e.key.as_str(), &e.digest)),
+        )
     }
 
     /// The start of [`FileList::digest`] in a form two players can read to
@@ -440,19 +385,6 @@ fn collect_files(
         }
     }
     Ok(())
-}
-
-/// How a file's or folder's name counts in the digest: without ASCII case,
-/// as the game finds files. A name with a letter outside ASCII counts as one
-/// fixed mark, so only its place and what the file holds are compared:
-/// systems spell such names differently (macOS can keep `é` as `e` and an
-/// accent), and the same mod must give the same digest on each.
-fn name_key(name: &str) -> String {
-    if name.is_ascii() {
-        name.to_ascii_uppercase()
-    } else {
-        "\u{fffd}".to_owned()
-    }
 }
 
 /// A file's size and the SHA-256 of what it holds, read a piece at a time: a

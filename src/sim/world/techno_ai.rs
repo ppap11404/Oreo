@@ -624,11 +624,17 @@ impl Simulation {
                     now,
                     rules,
                     id,
+                    crate::sim::ext_modules::projectiles::FlightTargets {
+                        entities: &self.substrate.entities,
+                        houses: &self.houses,
+                        alliances: &self.house_alliances,
+                        terrain: self.map.resolved_terrain.as_ref(),
+                    },
                 )
-                .map(|ask| self.decide(rules, ask));
+                .map(|(ask, reflection)| (self.decide(rules, ask), reflection));
                 crate::sim::ext_modules::projectiles::projectile_motion(
                     &mut self.ext_modules,
-                    &self.projectiles,
+                    &mut self.projectiles,
                     now,
                     id,
                     decided,

@@ -12,6 +12,8 @@ Oreo 是基于 vera2mod20k 的 Mod 开发分支，用于开发和测试《红色
 
 要制作新玩法，可以先看[引擎开发手册](docs/zh-CN/engine-kit.md)。把 [EngineLab](examples/gameplay/EngineLab) 和 [ScaleTest](examples/gameplay/ScaleTest) 放到游戏目录的 `Mods` 下，在工坊里按 F5 选图试玩，按 F7 验证当前草稿。两个示例分别演示连锁技能和大批量单位调度。自动化工具可以通过[命令行和 JSON](docs/zh-CN/gameplay-studio-ai.md)提交场景、检查真实模拟结果和读取截图。
 
+[Oreo Forge 本地开发服务](docs/zh-CN/forge.md) 支持 AI 查询接口、预演整批修改、运行和重放模拟、缩减失败用例、编译玩法包、生成地图及检查渲染图层。[棱镜重坦试验场](examples/gameplay/AegisLab) 提供弹道反射、护盾、过载、AI 对抗和技能面板的完整示例。
+
 ## 可选开发素材
 
 [开发资源下载](https://github.com/ppap11404/Oreo/releases/tag/oreo-dev-assets-617ea0e8)提供以下两个包，日常编译和客户端打包都不需要它们。

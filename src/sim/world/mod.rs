@@ -45,15 +45,15 @@ pub use disk_laser::DiskLaserObservation;
 pub(crate) mod entry_test_fixture;
 mod frame_channel;
 mod frame_effects;
+pub(crate) mod gated;
 #[cfg(feature = "unit-ai-split")]
 pub mod hash_profile;
+mod ice;
+mod idle_sleep;
 #[cfg(feature = "unit-ai-split")]
 pub mod per_cell_profile;
 #[cfg(feature = "unit-ai-split")]
 pub mod unit_ai_profile;
-pub(crate) mod gated;
-mod ice;
-mod idle_sleep;
 pub(crate) use idle_sleep::infantry_sleep_at_slot;
 pub(crate) use object_turn::ground_building_in_cell;
 #[cfg(all(test, tests_sim_world_c_o))]
@@ -85,7 +85,7 @@ pub(crate) use frame_channel::FrameChannel;
 pub(crate) use frame_effects::client_world;
 pub use frame_effects::{
     ClientWorld, FrameClient, FrameEffects, LocalPlanningBoundary, NetworkCommandBoundary,
-    NetworkCommandError, OutcomeWaitBoundary, SoundBoundary, TacticalRadarBoundary,
+    NetworkCommandError, ObservedEvent, OutcomeWaitBoundary, SoundBoundary, TacticalRadarBoundary,
 };
 pub use network_commands::{
     NetworkCommandQueues, NetworkInterruption, NetworkQueueContext, NetworkQueueError,
@@ -794,7 +794,6 @@ pub(crate) use sim_state_access::control_scope_for_source;
 pub(crate) use sim_state_access::crate_slot_updates;
 pub use sim_state_access::effective_fog_of_war;
 pub(crate) use sim_state_access::effective_shared_cell_dummy;
-pub use sim_state_access::viewer_is_defeated;
 #[cfg(test)]
 pub(crate) use sim_state_access::initialize_random_number_system;
 pub(crate) use sim_state_access::install_bridge_runtime;
@@ -834,6 +833,7 @@ pub(crate) use sim_state_access::set_next_stable_object_id_for_test;
 pub(crate) use sim_state_access::set_trigger_variable_for_test;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use sim_state_access::substrate_mut_for_test;
+pub use sim_state_access::viewer_is_defeated;
 pub(crate) use sinking::begin_living_ship_sinking;
 pub(crate) use sinking::begin_ship_sinking;
 pub(crate) use spotlight::SpotlightStore;
@@ -1331,8 +1331,7 @@ pub struct Simulation {
     /// The Lightning Storm's globals (one at a time).
     pub(crate) lightning_storm: crate::sim::superweapon::lightning_storm::LightningStorm,
     /// The Psychic Dominator instances in launch order.
-    pub(crate) psychic_dominator:
-        crate::sim::superweapon::psychic_dominator::PsychicDominatorState,
+    pub(crate) psychic_dominator: crate::sim::superweapon::psychic_dominator::PsychicDominatorState,
     /// Pending UnitDelivery effects; simulation-owned, saved and hashed.
     #[serde(default)]
     pub(crate) unit_deliveries: crate::sim::superweapon::unit_delivery::UnitDeliveryState,
@@ -1692,7 +1691,11 @@ pub(crate) fn repair_zone_after_recalc(
         {
             let _ = zones.refresh_base_cell_attributes_at(terrain, cell.0, cell.1);
             let mut rebuilt = zones.rebuild_from_retained_classes_with_native_map_context(
-                path_grid, terrain, bridge_records, bridge_geometry, playfield_bounds,
+                path_grid,
+                terrain,
+                bridge_records,
+                bridge_geometry,
+                playfield_bounds,
             );
             rebuilt.advance_hierarchy_replaces_from(Some(zones));
             *zones = rebuilt;

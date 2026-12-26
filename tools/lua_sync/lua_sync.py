@@ -4,18 +4,21 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import socket
 import subprocess
 import sys
-import tempfile
 import time
+import uuid
 from itertools import zip_longest
 
 if __package__:
-    from . import hud_probe
+    from . import compiled_probe, hud_probe, probe_runtime
 else:
+    import compiled_probe
     import hud_probe
+    import probe_runtime
 
 FIELDS = ("started", "disabled", "calls", "rng", "ops", "budget", "globals", "pages")
 
@@ -133,13 +136,40 @@ def compare_rows(left, right):
     return summary
 
 
+def prepare_aegis(mod, i, args):
+    lab = mod / "Plugins" / "Prism"
+    shutil.copytree(args.aegis / "Plugins" / "Prism", lab)
+    with (lab / "logic.lua").open("ab") as script:
+        script.write(b"\n" + Path(__file__).with_name("aegis_probe.lua").read_bytes())
+    if i and args.mismatch:
+        path = lab / "game.json"
+        data = json.loads(path.read_bytes())
+        data["abilities"]["Mirror"]["cost"]["attributes"]["charge"] += 1
+        path.write_text(json.dumps(data), encoding="utf8")
+    if i and args.ui_difference:
+        with (lab / "ui.lua").open("ab") as script:
+            script.write(b'\nUI.set("manual","text","Help")\n')
+
+
+def aegis_report(logs):
+    fields = ["returned", "outbound", "flashes", "absorbed", "gun_before", "gun_after",
+              "pilot_before", "pilot_after"]
+    records = [[list(map(int, row)) for row in re.findall(
+        r"AEGIS_SHOT (\d+) (\d+) (\d+) (\d+) (\d+) (\d+) (\d+) (\d+)", log)] for log in logs]
+    a, b = records
+    ok = (a == b and len(a) == 1 and a[0][:4] == [1, 1, 1, 0]
+          and a[0][4] > a[0][5] and a[0][6] == a[0][7] > 0)
+    return dict(ok=ok, fields=fields, host=a, guest=b)
+
+
 def prepare(w, i, ports, args):
     mod = w / "Mods" / "SyncProbe"
     mod.mkdir(parents=True)
-    (w / ".oreo-sync-probe").touch(exist_ok=False)
     (mod / "mod.ini").write_text("[Mod]\nName=SyncProbe\nVersion=1\n", encoding="ascii")
     shutil.copyfile(Path(__file__).with_name("sync_probe.lua"), mod / "rules.lua")
-    if args.gameplay:
+    if args.aegis:
+        prepare_aegis(mod, i, args)
+    elif args.gameplay:
         src = Path(__file__).with_name("NetworkLab")
         lab = mod / "Plugins" / "NetworkLab"
         shutil.copytree(src, lab)
@@ -259,9 +289,22 @@ def duel(args):
     if args.frames < 60 or args.timeout < 1:
         raise ValueError("use at least 60 frames and a positive timeout")
     args.out.mkdir(exist_ok=True, parents=True)
-    root = Path(tempfile.mkdtemp(prefix="sync-", dir=args.out.resolve()))
+    root = args.out.resolve() / ("sync-" + uuid.uuid4().hex[:12])
+    root.mkdir()
     print(root, file=sys.stderr, flush=True)
-    dirs = [root / "host", root / "guest"]
+    runtime = args.runtime or probe_runtime.workspace(args.exe.resolve().parent) / "GameTest" / "Oreo"
+    with probe_runtime.installations(runtime, args.exe.resolve(), root) as dirs:
+        procs, packs = launch(args, order, root, dirs)
+    dirs = [root / role.lower() for role in probe_runtime.ROLES]
+    report = evaluate(args, timing, dirs, procs, packs)
+    if packs:
+        report["compiled"] = packs
+    (root / "report.json").write_text(json.dumps(report, indent=2), encoding="utf8")
+    return report
+
+
+def launch(args, order, root, dirs):
+    packs = None
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as a, \
             socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as b:
         for s in (a,b):
@@ -269,6 +312,14 @@ def duel(args):
         ports = [s.getsockname()[1] for s in (a,b)]
         for i, w in enumerate(dirs):
             prepare(w, i, ports, args)
+            initial = root / "startup" / w.name
+            initial.mkdir(parents=True)
+            for name in ("VERA.INI", "RA2MD.ini", "spawn.ini"):
+                shutil.copyfile(w / name, initial / name)
+        if args.studio:
+            packages = [compiled_probe.build(args.studio.resolve(), w, root / "build" / w.name)
+                        for w in dirs]
+            packs = compiled_probe.compare_packages(packages, args.mismatch, args.ui_difference)
     procs = []
     try:
         for pos, i in enumerate(order):
@@ -279,9 +330,12 @@ def duel(args):
                        VERA20K_SPAWN_LEAVE_AT_FRAME=str(args.frames),
                        VERA20K_SPAWN_HIDDEN_WINDOW="1", VERA20K_GRAPHICS_API="vulkan",
                        RAYON_NUM_THREADS=str([1,4][i]), RUST_LOG="info")
+            for key in ("RA2_DIR", "RA2_QUICKPLAY", "VERA20K_REQUIRE_RETAIL_ASSETS",
+                        "OREO_STUDIO_PREVIEW", "OREO_STUDIO_PROBE"):
+                env.pop(key, None)
             with (w / "console.log").open("wb") as f:
                 procs.append(subprocess.Popen(
-                    [str(args.exe.resolve()), "--mod", "SyncProbe", "-SPAWN", "-WIN"],
+                    [str(w / "Oreo.exe"), "--mod", "SyncProbe", "-SPAWN", "-WIN"],
                     cwd=w, env=env, stdout=f, stderr=subprocess.STDOUT,
                     creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0)))
         if args.guest_first:
@@ -303,6 +357,13 @@ def duel(args):
             if p.poll() is None:
                 p.kill()
             p.wait()
+        (root / "processes.json").write_text(json.dumps([
+            dict(exe=p.args[0], pid=p.pid, exit_code=p.returncode) for p in procs
+        ], indent=2), encoding="utf8")
+    return procs, packs
+
+
+def evaluate(args, timing, dirs, procs, packs):
     results = [json.loads((w / "spawn_result.json").read_text(encoding="utf-8-sig")) for w in dirs]
     if args.mismatch:
         # Do not kill one client as soon as its peer rejects the setup.
@@ -311,28 +372,29 @@ def duel(args):
                                   any((w / "sync.jsonl").exists() for w in dirs))
         report["seed"] = args.seed
         report["startup"] = timing
-        (root / "report.json").write_text(json.dumps(report,indent=2),encoding="utf8")
         return report
     summary = compare(*(w / "sync.jsonl" for w in dirs))
-    if args.gameplay:
+    logs = [(w / "logs" / "ra2.log").read_text(encoding="utf8", errors="replace") for w in dirs]
+    if packs and summary["status"] == "equal":
+        packs["loaded"] = compiled_probe.loaded(packs["packages"], summary["modules"], logs)
+        if not packs["loaded"]:
+            summary["status"] = "package-load-failure"
+    if args.aegis:
+        summary["aegis"] = aegis_report(logs)
+        if summary["status"] == "equal" and not summary["aegis"]["ok"]:
+            summary["status"] = "reflection-failure"
+    elif args.gameplay:
         summary["sdk"] = {
             "ui_difference": args.ui_difference,
-            "components_and_casts": [
-                "SDK_ENGINE_KIT_OK" in (w / "logs" / "ra2.log").read_text(
-                    encoding="utf8", errors="replace") for w in dirs
-            ],
-            "timelines_completed": [
-                "SDK_NETWORK_TIMELINES_OK" in (w / "logs" / "ra2.log").read_text(
-                    encoding="utf8", errors="replace") for w in dirs
-            ],
+            "components_and_casts": ["SDK_ENGINE_KIT_OK" in log for log in logs],
+            "timelines_completed": ["SDK_NETWORK_TIMELINES_OK" in log for log in logs],
         }
         if summary["status"] == "equal" and (not all(
             summary["sdk"]["timelines_completed"] + summary["sdk"]["components_and_casts"]
         ) or not summary.get("gameplay", {}).get("sdk.networklab:ai.total", 0)):
             summary["status"] = "incomplete"
         if args.hud_clicks:
-            summary["inputs"] = hud_probe.summarize(
-                (w / "logs" / "ra2.log").read_text(encoding="utf8", errors="replace") for w in dirs)
+            summary["inputs"] = hud_probe.summarize(logs)
             if summary["status"] == "equal" and not summary["inputs"]["ok"]:
                 summary["status"] = "input-failure"
     summary["results"] = results
@@ -347,7 +409,6 @@ def duel(args):
         or summary["probe_events"] == 0
     ):
         summary["status"] = "incomplete"
-    (root / "report.json").write_text(json.dumps(summary,indent=2),encoding="utf8")
     return summary
 
 
@@ -360,6 +421,9 @@ def main():
     run = cmd.add_parser("stress")
     for key in ("exe","data","map","out"):
         run.add_argument("--"+key, type=Path, required=True)
+    run.add_argument("--runtime", type=Path, help="Persistent Host and Guest parent directory")
+    run.add_argument("--studio", type=Path, help="Build and run compiled SDK probes with OreoStudio")
+    run.add_argument("--aegis", type=Path, help="Exercise AegisLab's reflection with two human houses")
     run.add_argument("--frames", type=int, default=1200)
     run.add_argument("--timeout", type=int, default=240)
     run.add_argument("--seed", type=int, default=77)
@@ -370,6 +434,14 @@ def main():
     run.add_argument("--ui-difference", action="store_true", help="Give the guest a different local HUD")
     run.add_argument("--hud-clicks", action="store_true", help="Windows: click both test HUDs and check all six commands")
     args = cli.parse_args()
+    if args.cmd == "stress" and args.aegis:
+        if args.hud_clicks or not (args.aegis / "Plugins" / "Prism" / "plugin.toml").is_file():
+            cli.error("--aegis requires the AegisLab example and is incompatible with --hud-clicks")
+        args.gameplay = True
+    if args.cmd == "stress" and args.studio:
+        if not args.studio.is_file():
+            cli.error("--studio requires an OreoStudio executable")
+        args.gameplay = True
     if args.cmd == "stress" and args.hud_clicks:
         if sys.platform != "win32" or args.mismatch or args.frames < 360:
             cli.error("--hud-clicks requires Windows, at least 360 frames and no --mismatch")
@@ -378,7 +450,7 @@ def main():
         cli.error("--ui-difference requires --gameplay without --mismatch")
     try:
         result = compare(args.left, args.right) if args.cmd == "compare" else duel(args)
-    except (OSError, ValueError, TypeError, KeyError, IndexError) as error:
+    except (OSError, ValueError, TypeError, KeyError, IndexError, subprocess.TimeoutExpired) as error:
         print(f"Invalid or incomplete run: {error}", file=sys.stderr)
         return 2
     print(json.dumps(result, indent=2))

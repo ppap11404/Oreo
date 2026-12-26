@@ -1,0 +1,12 @@
+[plugin]
+id = "lab.aegis"
+version = "1.0.0"
+api = "1.0"
+budget = 180000
+critical = true
+
+[runtime]
+data = "game.json"
+simulation = "logic.lua"
+presentation = "ui.lua"
+layout = "ui.json"

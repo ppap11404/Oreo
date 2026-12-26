@@ -412,6 +412,7 @@ pub(super) fn dispatch_draw_passes(
     settings: &RetailOptionsProfile,
     encoder: &mut wgpu::CommandEncoder,
     view: &wgpu::TextureView,
+    mut visual: Option<&mut crate::app::studio_trial::Visual>,
     data: &DrawPassData<'_>,
 ) {
     #[cfg(feature = "video")]
@@ -480,6 +481,22 @@ pub(super) fn dispatch_draw_passes(
         ),
     );
     let tactical = [tac_x, tac_y, tac_w, tac_h];
+    if let Some(probe) = visual.as_deref_mut() {
+        let origin = renderer
+            .match_zoom_pass(&frontend.screen)
+            .map_or((0, 0), |up| up.geometry().origin);
+        let camera = renderer.batch_renderer.camera_uniform();
+        let ui = renderer.batch_renderer.ui_camera_uniform().zoom;
+        probe.geometry = serde_json::json!({
+            "origin":origin, "size":[view.texture().width(),view.texture().height()],
+            "uiScale":[ui,ui], "tactical":tactical,
+            "worldCamera":camera.camera_pos, "zoom":camera.zoom
+        });
+        probe.hud = match_state
+            .ui_modules
+            .as_ref()
+            .map_or(serde_json::Value::Null, |ui| ui.visual_hud());
+    }
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     let water = renderer.reshade.as_mut().and_then(|effects| {
         let batch = &renderer.batch_renderer;
@@ -805,6 +822,13 @@ pub(super) fn dispatch_draw_passes(
     // railing pass from its tables. Retail gate/resource regression:
     // map::theater::theater_tests::active_retail_tile_shadow_route_is_dormant.
 
+    if let Some(probe) = visual.as_deref_mut() {
+        drop(pass);
+        probe.scene(renderer.gpu.device(), encoder, "ground", view.texture());
+        pass = begin_main_load_pass(encoder, view, &world_depth);
+        pass.set_scissor_rect(tac_x, tac_y, tac_w, tac_h);
+    }
+
     // Native6D3AC0 -> Ground6D97D0 draws static trees backward, after the
     // cell content6D3290 and before the tile shadows6D3040 (dormant on
     // retail, above) and the building bases.
@@ -997,6 +1021,31 @@ pub(super) fn dispatch_draw_passes(
         Some(&mut renderer.combat_light_renderer),
     );
 
+    if let Some(probe) = visual.as_deref_mut()
+        && probe.valid(view.texture())
+    {
+        let device = renderer.gpu.device();
+        probe.scene(device, encoder, "base", view.texture());
+        probe.words(
+            device,
+            encoder,
+            "depth",
+            "Depth32Float native Z",
+            world_depth.texture(),
+        );
+        super::visual_owners::capture(
+            probe,
+            renderer,
+            &match_state.sim_runtime,
+            &match_state.match_presentation,
+            &pose_cache,
+            encoder,
+            &world_depth,
+            tactical,
+            data.object_layers,
+        );
+    }
+
     // --- Step 8: Debug overlays ---
     // Drawn above entities, below fog and UI, in a pass that opens only while
     // one of them is on.
@@ -1099,7 +1148,7 @@ pub(super) fn dispatch_draw_passes(
             use super::draw_plan_lowering::ObjectTexture;
             use crate::render::reshade_qgr::SurfaceDraw;
             let mut surfaces = Vec::new();
-            if effects.needs_model_surfaces(!data.qgr_emitters.is_empty()) {
+            if effects.needs_model_surfaces(!data.qgr_emitters.is_empty()) || visual.is_some() {
                 let units = match_state.match_presentation.unit_atlas.as_ref();
                 let sprites = match_state.match_presentation.sprite_atlas.as_ref();
                 // Same instance ranges and display order as the battlefield.
@@ -1136,6 +1185,93 @@ pub(super) fn dispatch_draw_passes(
                 &world_depth,
                 &surfaces,
             );
+            if let Some(probe) = visual.as_deref_mut()
+                && probe.valid(view.texture())
+                && viewport[2] > 0
+                && viewport[3] > 0
+            {
+                use crate::render::visual_probe::{building_receivers, project_normals};
+                let device = renderer.gpu.device();
+                let batch = &renderer.batch_renderer;
+                let emitting = !data.qgr_emitters.is_empty();
+                let [sprites, masks, spatial, halo] =
+                    crate::render::reshade_qgr::Emitter::visual_counts(data.qgr_emitters);
+                probe.sources = serde_json::json!({
+                    "sprites":sprites,"occluders":masks,"spatialSegments":spatial,"haloSegments":halo,
+                });
+                if effects.needs_model_surfaces(emitting) {
+                    probe.sample(device, encoder, "surface", effects.visual_normals());
+                } else {
+                    let tex =
+                        project_normals(device, encoder, batch, &world_depth, viewport, &surfaces);
+                    probe.words(
+                        device,
+                        encoder,
+                        "surface",
+                        "diagnostic surface replay",
+                        &tex,
+                    );
+                }
+                if probe.receivers {
+                    let tex = building_receivers(
+                        device,
+                        encoder,
+                        batch,
+                        effects.live(),
+                        view.texture().size(),
+                        viewport,
+                    );
+                    probe.words(
+                        device,
+                        encoder,
+                        "receiver",
+                        "lighting atlas projection",
+                        &tex,
+                    );
+                }
+                if water.is_some()
+                    && let Some(mask) = effects.water_mask_mut().visual_mask()
+                {
+                    probe.sample(device, encoder, "water", mask);
+                } else if !effects.custom_uses_elevation()
+                    && let Some(atlas) = match_state.match_presentation.tile_atlas.as_ref()
+                    && let Some(tiles) = pool.get("terrain")
+                    && let Some(material) = crate::render::visual_probe::water(
+                        &renderer.gpu,
+                        encoder,
+                        view.texture().size(),
+                        viewport,
+                        batch,
+                        atlas,
+                        tiles,
+                        effects.tuning().water_threshold,
+                    )
+                {
+                    probe.words(
+                        device,
+                        encoder,
+                        "water",
+                        "diagnostic terrain replay",
+                        &material,
+                    );
+                }
+                if let Some(fields) = effects.visual_fields(emitting) {
+                    for (name, src) in ["emission", "glow", "spill"].into_iter().zip(&fields) {
+                        probe.sample(device, encoder, name, src);
+                    }
+                    if spatial > 0 {
+                        let response = crate::render::visual_probe::beam_response(
+                            device,
+                            encoder,
+                            batch,
+                            effects.live(),
+                            &fields[3],
+                            viewport,
+                        );
+                        probe.words(device, encoder, "beam", "GPU 3D beam response", &response);
+                    }
+                }
+            }
             effects.encode_snow(
                 &renderer.gpu,
                 encoder,
@@ -1146,6 +1282,10 @@ pub(super) fn dispatch_draw_passes(
                 data.reshade_seconds,
             );
         }
+    }
+
+    if let Some(probe) = visual.as_deref_mut() {
+        probe.scene(renderer.gpu.device(), encoder, "lit", view.texture());
     }
 
     // Filter the composed battlefield before the late tactical overlays and UI.
@@ -1355,6 +1495,9 @@ pub(super) fn dispatch_draw_passes(
     // composition's pixels with the UI camera, which scales frame pixels by
     // the Options zoom (`docs/en/zoom-one-pass.md`).
     drop(pass);
+    if let Some(probe) = visual {
+        probe.scene(renderer.gpu.device(), encoder, "world", view.texture());
+    }
     let frame_depth = renderer.depth_target.view();
     let health_cameras = data
         .object_layers

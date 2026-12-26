@@ -14,6 +14,8 @@
     )
 )]
 
+pub mod identity;
+
 use std::io;
 use std::ops::Deref;
 use std::path::{Path, PathBuf};

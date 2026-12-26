@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "title": "双方同时开盾时禁止连锁反弹",
+  "plugin": "lab.aegis",
+  "map": "project/range.map",
+  "seed": 20261226,
+  "frames": 136,
+  "captures": [98,105,110,116],
+  "actors": {
+    "pilot": {"owner":"human","type":"APOC"},
+    "foe": {"owner":"enemy","type":"APOC"}
+  },
+  "actions": [
+    {"frame":3,"actor":"foe","op":"teleport","cell":[54,50]},
+    {"frame":8,"actor":"foe","op":"stopAI"},
+    {"frame":76,"actor":"pilot","op":"cast","name":"Mirror"},
+    {"frame":76,"actor":"foe","op":"cast","name":"Mirror"},
+    {"frame":78,"actor":"foe","op":"attack","target":"pilot"}
+  ],
+  "assertions": [
+    {"frame":85,"metric":"x","value":54,"op":"eq","actor":"foe"},
+    {"frame":95,"metric":"tag","value":1,"op":"eq","name":"Reflecting","actor":"pilot"},
+    {"frame":95,"metric":"tag","value":1,"op":"eq","name":"Reflecting","actor":"foe"},
+    {"frame":102,"metric":"component","value":2,"op":"eq","name":"Reactor","field":"returned","actor":"pilot"},
+    {"frame":104,"metric":"attribute","value":20,"op":"eq","name":"shield","actor":"foe"},
+    {"frame":104,"metric":"component","value":0,"op":"eq","name":"Reactor","field":"returned","actor":"foe"},
+    {"frame":106,"metric":"component","value":2,"op":"eq","name":"Reactor","field":"outbound","actor":"pilot"},
+    {"frame":106,"metric":"attribute","value":84,"op":"eq","name":"shield","actor":"pilot"},
+    {"frame":106,"metric":"attribute","value":2,"op":"eq","name":"shield","actor":"foe"},
+    {"frame":106,"metric":"component","value":100,"op":"eq","name":"Reactor","field":"absorbed","actor":"foe"},
+    {"frame":106,"metric":"tag","value":1,"op":"eq","name":"Reflecting","actor":"foe"},
+    {"frame":106,"metric":"component","value":1,"op":"eq","name":"Reactor","field":"returned","actor":"foe"},
+    {"frame":112,"metric":"component","value":102,"op":"eq","name":"Reactor","field":"absorbed","actor":"foe"},
+    {"frame":112,"metric":"component","value":1,"op":"eq","name":"Reactor","field":"outbound","actor":"foe"},
+    {"frame":120,"metric":"component","value":84,"op":"eq","name":"Reactor","field":"absorbed","actor":"pilot"},
+    {"frame":120,"metric":"tag","value":1,"op":"eq","name":"Reflecting","actor":"pilot"},
+    {"frame":120,"metric":"health","value":785,"op":"eq","actor":"pilot"},
+    {"frame":130,"metric":"component","value":2,"op":"eq","name":"Reactor","field":"returned","actor":"pilot"},
+    {"frame":130,"metric":"component","value":1,"op":"eq","name":"Reactor","field":"returned","actor":"foe"},
+    {"frame":135,"metric":"tag","value":0,"op":"eq","name":"Reflecting","actor":"pilot"},
+    {"frame":135,"metric":"tag","value":0,"op":"eq","name":"Reflecting","actor":"foe"}
+  ]
+}

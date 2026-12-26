@@ -294,6 +294,15 @@ struct CallOutput {
 }
 
 impl UiModules {
+    /// Never serialized by a player session. Called by an explicit offline
+    /// capture after the HUD has evaluated its live visibility and hit tests.
+    pub(crate) fn visual_hud(&self) -> serde_json::Value {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(hud) = &self.gameplay {
+            return hud.visual_hud();
+        }
+        serde_json::Value::Null
+    }
     /// Forget the pictures, drawn on a device that is gone: the nodes name
     /// them again on the next paint (`App::recover_graphics`).
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
@@ -554,7 +563,9 @@ fn battlefield_cell(state: &AppState, x: f32, y: f32) -> Option<(u16, u16)> {
         && y >= top as f32
         && x < (left + width) as f32
         && y < (top + height) as f32;
-    inside.then(|| crate::app::match_runtime::sim_tick::screen_point_to_world_cell(&state.match_state, x, y))
+    inside.then(|| {
+        crate::app::match_runtime::sim_tick::screen_point_to_world_cell(&state.match_state, x, y)
+    })
 }
 
 /// The battlefield's frame-pixel rect.
@@ -604,12 +615,17 @@ pub(crate) fn install(state: &mut AppState, sources: UiModuleSources) {
         .iter()
         .map(|problem| (problem.clone(), true))
         .collect();
-    let Some(runtime) = state.match_state.sim_runtime.runtime() else { return };
+    let Some(runtime) = state.match_state.sim_runtime.runtime() else {
+        return;
+    };
     // Trusted, bundled model-frame renderer, including when a saved Lua
     // session is restored without the original mod files.
-    let lua_companion = runtime.simulation.ext_modules().status().iter().any(|(source, _)| {
-        *source == crate::sim::ext_modules::ModuleSource::Mod
-    });
+    let lua_companion = runtime
+        .simulation
+        .ext_modules()
+        .status()
+        .iter()
+        .any(|(source, _)| *source == crate::sim::ext_modules::ModuleSource::Mod);
     // Read from the mod's own rulesmd.ini each time, so a restored save
     // keeps the policy too: the simulation does not hold it. The budgets are
     // read with the room's `WasmBudget=`, as the match's start read them and
@@ -651,7 +667,10 @@ pub(crate) fn install(state: &mut AppState, sources: UiModuleSources) {
             .process_assets
             .manager()
             .and_then(|assets| assets.mod_dir())
-        && root.join("Plugins").is_dir()
+        && (root.join("Plugins").is_dir()
+            || root
+                .join(crate::sim::gameplay_sdk::compiled::GAME)
+                .is_file())
     {
         match gameplay::Gameplay::read(root) {
             Ok(hud) => {
@@ -719,7 +738,9 @@ pub(crate) fn install(state: &mut AppState, sources: UiModuleSources) {
         };
         let mut out = CallOutput::default();
         let gui = state.match_state.match_presentation.dialog_ui.gui_mut();
-        ui.call_each(gui, &view, &inputs, &mut out, |module, host| module.init(host));
+        ui.call_each(gui, &view, &inputs, &mut out, |module, host| {
+            module.init(host)
+        });
         lines.extend(out.lines);
         // `client_init` may only look names up and log (appendix 2.2):
         // nothing of it reaches the app.
@@ -761,7 +782,10 @@ pub(crate) fn install(state: &mut AppState, sources: UiModuleSources) {
         || !ui.status.is_empty()
         || !ui.pending_lines.is_empty()
     {
-        state.match_state.sim_runtime.capture_status_amounts(ui.status.has_templates());
+        state
+            .match_state
+            .sim_runtime
+            .capture_status_amounts(ui.status.has_templates());
         state.match_state.ui_modules = Some(ui);
         rebind_game_keys(&mut state.match_state);
     }
@@ -1199,9 +1223,7 @@ pub(crate) fn pointer_button(
         ui.consumed_buttons &= !bit;
         return consumed;
     }
-    let consumed = ui
-        .tree
-        .pointer_down(gui, x as i32, y as i32, index, cell);
+    let consumed = ui.tree.pointer_down(gui, x as i32, y as i32, index, cell);
     if consumed {
         ui.consumed_buttons |= bit;
     }

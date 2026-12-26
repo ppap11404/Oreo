@@ -685,6 +685,17 @@ impl Effects {
         self.live_lighting() || (emitting && self.indexed_bloom_enabled())
     }
 
+    pub(crate) fn visual_normals(&self) -> &wgpu::TextureView {
+        &self.live.data.normals
+    }
+
+    pub(crate) fn visual_fields(&self, emitting: bool) -> Option<[wgpu::TextureView; 4]> {
+        if !emitting || !self.indexed_bloom_enabled() {
+            return None;
+        }
+        self.qgr.as_ref()?.visual_fields()
+    }
+
     pub(crate) fn indexed_bloom_enabled(&self) -> bool {
         self.tuning.bloom > 0.0 && self.qgr.as_ref().is_some_and(QgrEffects::bloom_enabled)
     }
@@ -1402,7 +1413,15 @@ mod tests {
                 ][..],
             ),
             (
-                concat!(include_str!("reshade_filter.wgsl"), "\n", include_str!("animation_spill.wgsl")),
+                concat!(
+                    include_str!("reshade_filter.wgsl"),
+                    "\n",
+                    include_str!("building_receiver.wgsl"),
+                    "\n",
+                    include_str!("beam_illumination.wgsl"),
+                    "\n",
+                    include_str!("animation_spill.wgsl"),
+                ),
                 &[
                     "IndexedNeoBloom",
                 ][..],

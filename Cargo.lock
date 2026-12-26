@@ -3770,13 +3770,17 @@ name = "oreo-studio"
 version = "1.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
+ "flate2",
  "fontique",
  "getrandom 0.3.4",
+ "image",
  "serde",
  "serde_json",
  "slint",
  "tempfile",
  "vera20k-core",
+ "vera20k-wasm-ext",
  "zip",
 ]
 
@@ -5752,6 +5756,7 @@ dependencies = [
  "bytemuck",
  "console_error_panic_hook",
  "console_log",
+ "flate2",
  "getrandom 0.3.4",
  "glam 0.29.3",
  "half",

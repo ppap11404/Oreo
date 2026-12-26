@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "name": "Forge - Shield Range",
+  "theater": "TEMPERATE",
+  "seed": 487,
+  "size": [48, 48],
+  "players": 2,
+  "starts": [[36, 49], [74, 49]],
+  "homeOre": false,
+  "objects": [
+    {"kind": "unit", "type": "APOC", "owner": "human", "at": [50, 50], "facing": 192},
+    {"kind": "building", "type": "GAPOWR", "owner": "Neutral", "at": [38, 56], "footprint": [2, 2]},
+    {"kind": "building", "type": "NAHAND", "owner": "computer", "at": [65, 43], "footprint": [2, 2]},
+    {"kind": "building", "type": "NAPOWR", "owner": "computer", "at": [69, 44], "footprint": [3, 2]}
+  ],
+  "lighting": {"ambient": 1.0, "red": 1.0, "green": 1.0, "blue": 1.0},
+  "constraints": {"minBaseCells": 150, "minRoutes": 2}
+}

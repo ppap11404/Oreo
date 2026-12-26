@@ -163,7 +163,10 @@ pub struct Hud {
 }
 impl Hud {
     pub fn load(p: &Plugin) -> Result<Self, String> {
-        let mut script = String::from(include_str!("presentation.lua"));
+        Self::load_source(&p.id, &Self::source(p))
+    }
+    pub(super) fn source(p: &Plugin) -> String {
+        let mut script = include_str!("presentation.lua").replace("\r\n", "\n");
         script.push_str("\nUI.settings=");
         lua_value(&p.settings, &mut script);
         if let Some(rows) = p.layout.as_array() {
@@ -179,12 +182,15 @@ impl Hud {
             script.push_str("\nend\nbuild()\n");
         }
         script.push_str("\nreturn snapshot()");
-        let (vm, output) = PresentationLua::load(&script)?;
+        script
+    }
+    pub(super) fn load_source(id: &str, script: &str) -> Result<Self, String> {
+        let (vm, output) = PresentationLua::load(script)?;
         let output = parsed(&output)?;
         let active = output.nodes.iter().any(|w| w.callback);
         Ok(Self {
             widgets: output.nodes,
-            id: p.id.clone(),
+            id: id.to_owned(),
             vm: active.then_some(vm),
         })
     }

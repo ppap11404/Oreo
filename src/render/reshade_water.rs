@@ -76,6 +76,11 @@ impl WaterMask {
         &self.layout
     }
 
+    /// Call only if this draw actually produced a mask.
+    pub(crate) fn visual_mask(&self) -> Option<&wgpu::TextureView> {
+        self.targets.as_ref().map(|t| &t.mask)
+    }
+
     pub(super) fn dry(&self) -> &wgpu::BindGroup {
         &self.dry
     }

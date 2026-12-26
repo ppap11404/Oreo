@@ -515,6 +515,7 @@ impl Simulation {
         frame_effects: &mut FrameEffects<'_>,
         event: ModuleEvent,
     ) {
+        frame_effects.observe_event(&event);
         if event.kind == vera20k_wasm_ext::triggers::EVENT_DEPLOYED {
             let receiver = if event.other == 0 {
                 event.subject

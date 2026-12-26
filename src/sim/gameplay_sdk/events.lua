@@ -125,12 +125,21 @@ function on_decide(e,native,previous)
     if not h or h.p.disabled then return end
     frame=e.frame
     e.name,e.native,e.previous=h.name,native,previous
+    -- RFLT is an internal scalar reply on the native Lua path. The host
+    -- computes eligibility. Only the first responding listener may pay.
+    local reflectable=h.name=="OnProjectileUpdate" and e.value2==1 and previous==0
+    if h.name=="OnProjectileUpdate" then
+        e.canReflect,e.reflected=reflectable,e.value2==-1
+        e.source,e.target=e.other,vera.get(e.subject,"Target") or 0
+    end
     in_decision=true
     local answer=call(h.p,h.fn,e)
     in_decision=false
-    -- Projectile data is observational. A full flight plan requires the
-    -- engine's structured result area, never an unvalidated scalar.
-    if h.name=="OnProjectileUpdate" or answer==nil then return end
+    if h.name=="OnProjectileUpdate" then
+        if reflectable and answer=="reflect" then return 0x52464c54 end
+        return
+    end
+    if answer==nil then return end
     if type(answer)=="boolean" then return answer and 1 or 0 end
     if not integer(answer,-0x80000000,0x7fffffff) then disable(h.p,1) return end
     return answer

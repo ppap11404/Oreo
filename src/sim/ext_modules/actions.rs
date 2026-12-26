@@ -283,11 +283,15 @@ pub fn run_action(
 
 /// Whether action `kind` runs in this game (`has_kind(ActionKind, id)`).
 pub(crate) fn has_action(kind: i32, rules: &RuleSet) -> bool {
+    available(kind, rules.ares_form())
+}
+
+pub(super) fn available(kind: i32, ares: bool) -> bool {
     if kind >= vera20k_wasm_ext::FIRST_ATOMIC_ACTION {
         return ATOMIC.contains(&kind);
     }
     match stock_operands(kind) {
-        Some(Operands::Ares(_)) => rules.ares_form(),
+        Some(Operands::Ares(_)) => ares,
         Some(_) => true,
         None => false,
     }

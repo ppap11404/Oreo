@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "title": "击毁爆炸、敌我筛选与重生",
+  "plugin": "lab.aegis",
+  "map": "project/range.map",
+  "seed": 20261226,
+  "frames": 119,
+  "captures": [11,23,104],
+  "actors": {
+    "pilot": {"owner":"human","type":"APOC"},
+    "foe": {"owner":"enemy","type":"APOC"},
+    "near": {"owner":"enemy","type":"HTNK","at":[52,50]},
+    "friendly": {"owner":"human","type":"HTNK","at":[50,48]},
+    "far": {"owner":"enemy","type":"HTNK","at":[54,50]},
+    "wing": {"owner":"enemy","archetype":"Aegis","at":[50,52]}
+  },
+  "actions": [
+    {"frame":3,"actor":"pilot","op":"attribute","name":"shield","value":0},
+    {"frame":8,"actor":"foe","op":"damage","target":"pilot","name":"AP","value":2000}
+  ],
+  "assertions": [
+    {"frame":5,"metric":"entities","value":3,"op":"eq","name":"entities"},
+    {"frame":5,"metric":"health","value":400,"op":"eq","actor":"near"},
+    {"frame":10,"metric":"alive","value":0,"op":"eq","actor":"pilot"},
+    {"frame":10,"metric":"health","value":160,"op":"eq","actor":"near"},
+    {"frame":10,"metric":"health","value":400,"op":"eq","actor":"friendly"},
+    {"frame":10,"metric":"health","value":400,"op":"eq","actor":"far"},
+    {"frame":10,"metric":"health","value":800,"op":"eq","actor":"foe"},
+    {"frame":10,"metric":"health","value":680,"op":"eq","actor":"wing"},
+    {"frame":10,"metric":"component","value":1,"op":"eq","name":"Reactor","field":"blastHits","actor":"wing"},
+    {"frame":10,"metric":"component","value":120,"op":"eq","name":"Reactor","field":"absorbed","actor":"wing"},
+    {"frame":10,"metric":"attribute","value":0,"op":"eq","name":"shield","actor":"wing"},
+    {"frame":20,"metric":"entities","value":2,"op":"eq","name":"entities"},
+    {"frame":95,"metric":"entities","value":2,"op":"eq","name":"entities"},
+    {"frame":105,"metric":"entities","value":3,"op":"eq","name":"entities"},
+    {"frame":105,"metric":"alive","value":0,"op":"eq","actor":"pilot"}
+  ]
+}

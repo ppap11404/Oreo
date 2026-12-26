@@ -27,7 +27,7 @@ use crate::ui::match_layout_tree::{TABLES, Tree, TreeProblem, VALUE_CAPACITY, ex
 use crate::ui::sidebar::{Edge, PanelPlaces, SidebarChromeLayoutSpec, SidebarPart, SidebarTheme};
 
 /// The file's name in the game folder or a mod MIX.
-pub const FILE_NAME: &str = "VERAUI.INI";
+pub const FILE_NAME: &str = crate::util::mod_package::identity::LAYOUT;
 
 /// `[Layouts]`: one `Side=Layout` line per `[Sides]` name, and `Default=`
 /// for every side without a line.

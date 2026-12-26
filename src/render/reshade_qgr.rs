@@ -463,6 +463,10 @@ impl QgrEffects {
                         concat!(
                             include_str!("reshade_filter.wgsl"),
                             "\n",
+                            include_str!("building_receiver.wgsl"),
+                            "\n",
+                            include_str!("beam_illumination.wgsl"),
+                            "\n",
                             include_str!("animation_spill.wgsl")
                         ),
                         "IndexedNeoBloom",
@@ -487,6 +491,19 @@ impl QgrEffects {
     pub(super) fn active(&self, tuning: Tuning, emitting: bool) -> bool {
         (tuning.cloud > 0.0 && self.cloud_enabled())
             || (emitting && tuning.bloom > 0.0 && self.bloom_enabled())
+    }
+
+    /// Current inputs to IndexedNeoBloom. Only queried on an emitting
+    /// Studio frame, after the render graph has resolved the three passes.
+    pub(super) fn visual_fields(&self) -> Option<[wgpu::TextureView; 4]> {
+        let targets = self.bloom.as_ref()?.targets.borrow();
+        let fields = targets.as_ref()?;
+        Some([
+            fields.raw.clone(),
+            fields.extracted.clone(),
+            fields.spill.clone(),
+            fields.beams.create_view(&Default::default()),
+        ])
     }
 
     pub(super) fn bloom_enabled(&self) -> bool {

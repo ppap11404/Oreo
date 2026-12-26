@@ -1,5 +1,7 @@
 # Oreo 玩法 SDK 1.0
 
+需要由 AI 主导开发时，先看 [Forge 本地服务与七阶段工作流](forge.md)。
+
 组件、原型、技能、批量调度和场景回归见 [Oreo 引擎开发手册](engine-kit.md)。可从电弧试验场开始，按 F5 试玩，或按 F7 测试当前草稿。
 
 这份手册适用于 Oreo 桌面版和独立工坊。示例为防守关卡「防波堤」。玩法代码、数据和界面都放在模组目录里。更换行为树、效果时序、计分规则、界面或技能逻辑都不需要重编译 Oreo。
@@ -115,7 +117,7 @@ end)
 | --- | --- | --- |
 | 决策 | `BeforeDamage`、`BeforeDeath`、`BeforeFire`、`BeforeRetaliate`、`BeforeDeploy`、`IdleMission` | 用 `e.previous` 接续前一个处理器，`e.native` 是基础结果。返回 `nil` 保持结果。伤害返回整数，其他事件遵循各自的引擎值域 |
 | 命令与生产 | `BeforeOrder`、`BeforeProduction`、`ProductionAllowed`、`BeforeDefeat` | 规则拦截。`BeforeDefeat` 由模式结算也会订阅，避免多个插件互相覆盖 |
-| 弹体 | `OnProjectileUpdate` | 观察回调，可按 `projectile` 过滤，标量返回值不改变飞行轨迹 |
+| 弹体 | `OnProjectileUpdate` | 按 `projectile` 类型过滤。`e.source` 和 `e.target` 为当前来源与目标。`e.canReflect` 为真时返回 `"reflect"` 会让原弹体沿直线飞向拦截时的发射者位置。伤害归拦截者，保留弹头、射程、引信与碰撞。每发限一次，`e.reflected` 表示已经折返。其他返回值不干预飞行。仅支持对准存活敌对实体的普通飞行弹体，双方均须在场，排除垂直弹、核弹和非伤害弹。参见 [AegisLab](../../examples/gameplay/AegisLab) |
 | 模拟通知 | `AfterDamage`、`OnKill`、`AfterFire`、`OnBirth`、`OnOrder`、`OnOrderRefused`、`OnProductionComplete`、`OnOwnershipChanged`、`OnDetonate`、`OnTargetChanged`、`OnPromotion`、`OnDeploy`、`OnSuperWeapon` | 按对应底层事件读取 `subject`、`frame` 等字段 |
 | 区域 | `OnEnterArea`、`OnLeaveArea` | 传入 `area`，可选 `interval` 和 `frames`，复用 `vera.watch_area` 的查询定义。注册时复制筛选条件，采样消耗所属插件的执行预算 |
 | SDK 通知 | `OnAttributeChanged`、`OnResourceChanged`、`OnScoreChanged`、`OnCommandRejected`、`OnRespawn`、`OnMatchEnd`、`OnBehaviorStep`、`OnTimelineKey`、`OnTimelineFinished` | 通常只通知所属插件。结束事件会发给所有插件。决策期间的 SDK 通知延后处理 |
@@ -132,6 +134,18 @@ local handle = Events.on("BeforeDamage", function(e)
         return e.previous - used
     end
 end, {target=actor})
+```
+
+原生事件在 `on_start` 或之后注册。弹体回调中，`e.projectile` 为当前弹体，`e.source`、`e.target` 可能为空。需要反射时先检查 `e.canReflect`。只在首个处理器明确返回 `"reflect"` 时折返，后续处理器收到的 `e.canReflect` 已经为假。下一次该弹体回调的 `e.reflected` 为真。决策期只修改插件状态，需要的动画和视觉反馈留到下一帧提交。
+
+```lua
+function on_start()
+    Events.on("OnProjectileUpdate", function(e)
+        if e.canReflect and Tags.has(e.target, "Reflecting") then
+            return "reflect"
+        end
+    end, {projectile="Cannon"})
+end
 ```
 
 ### 属性与计时

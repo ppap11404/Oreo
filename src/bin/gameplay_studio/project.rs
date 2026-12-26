@@ -12,6 +12,8 @@ use std::{
 };
 use vera20k_core::sim::gameplay_sdk::{Manifest, check::validate_directory};
 
+#[path = "forge/mod.rs"]
+pub(super) mod forge;
 #[path = "preview.rs"]
 mod preview;
 #[path = "scenario.rs"]
@@ -52,6 +54,9 @@ pub struct Workspace {
     root: PathBuf,
     name: String,
     game: Option<PathBuf>,
+    // A temporary read-only snapshot can outlive neither its source project
+    // nor its caller. Keep reports beside the source so their IDs remain valid.
+    report_root: Option<PathBuf>,
     child: Option<preview::Preview>,
     trial: Option<std::thread::JoinHandle<Result<Value>>>,
 }
@@ -305,6 +310,7 @@ impl Workspace {
             root,
             name,
             game,
+            report_root: None,
             child: None,
             trial: None,
         })
@@ -457,10 +463,11 @@ impl Workspace {
         } else {
             parent
         };
-        let dir = parent.join("StudioOutput");
-        if !dir.try_exists()? {
-            fs::create_dir(&dir)?;
-        }
+        let dir = self
+            .report_root
+            .clone()
+            .unwrap_or_else(|| parent.join("StudioOutput"));
+        fs::create_dir_all(&dir)?;
         ensure!(plain(&dir)?.is_dir(), "输出目录无效");
         Ok(dir)
     }
@@ -473,6 +480,7 @@ impl Workspace {
         if modified.is_empty() {
             return Ok(None);
         }
+        let _lease = forge::write_lock(self)?;
         let backup = self
             .output()?
             .join(format!("{}-backup-{}", self.name, time_id()));
@@ -709,6 +717,27 @@ mod tests {
             path,
             &serde_json::to_vec(&json!({"revision":rev,"edits":edits})).unwrap(),
         )
+    }
+
+    #[test]
+    fn studio_writes_share_distinct_locks_for_valid_non_archive_names() {
+        let base = tempfile::tempdir().unwrap();
+        let mut leases = Vec::new();
+        let digest = vera20k_core::util::sha256::sha256_hex(b"Demo~1");
+        for name in ["Demo~1", "Demo..old", &digest] {
+            let root = base.path().join("Mods").join(name);
+            create_project(&root).unwrap();
+            let mut ws = Workspace::open(&root, None, false).unwrap();
+            let rev = Document::read(&root).unwrap().revision;
+            let edits = json!([{"folder":"Main","role":"editor","text":"{\"zoom\":2}"}]);
+            let lease = forge::write_lock(&ws).unwrap();
+            assert!(request(&mut ws, "/api/save", &rev, edits.clone()).is_err());
+            assert_eq!(Document::read(&root).unwrap().revision, rev);
+            drop(lease);
+            request(&mut ws, "/api/save", &rev, edits).unwrap();
+            assert_ne!(Document::read(&root).unwrap().revision, rev);
+            leases.push(forge::write_lock(&ws).unwrap());
+        }
     }
 
     #[test]

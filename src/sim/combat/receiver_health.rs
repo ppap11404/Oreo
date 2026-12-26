@@ -202,6 +202,11 @@ impl super::object_health::ObjectHealthHost for ReceiverHealthHost<'_, '_, '_> {
             let event = self.take_damage_event(damage);
             self.world
                 .raise_module_event(self.rules, &mut self.effects, event);
+        } else if self.effects.observing_events() {
+            // No module listening: observe the committed result without
+            // creating subscriptions or running event dispatch.
+            let event = self.take_damage_event(damage);
+            self.effects.observe_event(&event);
         }
         if self
             .world

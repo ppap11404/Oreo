@@ -66,6 +66,17 @@ impl SimResources {
     }
 }
 
+/// Interactive matches and developer simulations must split the same random
+/// streams and commit the same batched search decisions. Configure only a
+/// freshly loaded world, after publication and before its first ordinary tick.
+pub fn configure_match_execution(simulation: &mut Simulation) {
+    simulation.batch_path_searches();
+    simulation.batch_target_scans();
+    simulation.present_effect_anims();
+    simulation.separate_turn_streams(true);
+    simulation.sleep_idle_objects_in_match();
+}
+
 /// The runtime owner: one deterministic simulation plus its bound resources.
 /// Not `Clone`: drawing reads a copy without the objects
 /// ([`SimRuntime::presentation_copy`]), never a whole one.

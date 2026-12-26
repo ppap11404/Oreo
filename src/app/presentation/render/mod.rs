@@ -47,6 +47,7 @@ mod object_stages;
 #[cfg(all(test, tests_app_presentation_render))]
 mod object_stages_gpu_tests;
 pub(crate) mod terrain_picture;
+mod visual_owners;
 
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
@@ -572,6 +573,7 @@ pub(crate) fn render_game(
         vsh,
         bracket_palette,
         &cursor_targets,
+        state.external_launch.trial.visual(),
     );
     // The skip table the bodies just built name, before any of this picture's
     // command buffers (`PassSubmission` submits inside the draw passes).
@@ -1213,6 +1215,7 @@ pub(crate) fn render_game(
         &state.settings,
         encoder,
         &composition_view,
+        state.external_launch.trial.visual(),
         &draw_passes::DrawPassData {
             cell_body_draws: &world.cell_body_draws,
             terrain: &world.terrain.normal,

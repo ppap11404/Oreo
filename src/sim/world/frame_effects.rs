@@ -7,7 +7,7 @@
 
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
-use crate::sim::command::{CommandEnvelope, CommandRecord};
+use crate::sim::command::{CommandEnvelope, CommandRecord, CommandRefusal};
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
@@ -293,6 +293,22 @@ pub trait FrameClient {
     fn production_request_cleared(&mut self, _type_id: crate::sim::intern::InternedId) {}
 }
 
+/// Read-only evidence for offline tools. Never serialized, consumed by the
+/// simulation or forwarded as gameplay input.
+#[derive(Clone, Copy, Debug)]
+pub struct ObservedEvent {
+    pub kind: i32,
+    pub subject: u64,
+    pub other: u64,
+    pub value: i64,
+    pub value2: i64,
+    pub id: i32,
+    pub projectile: u64,
+    pub weapon: i32,
+    pub warhead: i32,
+    pub cell: Option<(u16, u16)>,
+}
+
 /// Stack-scoped process effects accompanying this simulation visit. The
 /// simulation reaches each lent owner through `&mut`, so a callback cannot
 /// re-enter a boundary that is already running: the handle is passed on as
@@ -308,6 +324,8 @@ pub struct FrameEffects<'a> {
     selection_voice_suppressed: bool,
     network_commands: Option<&'a mut dyn NetworkCommandBoundary>,
     before_logic: Option<&'a mut dyn FnMut(&Simulation)>,
+    observation: Option<&'a mut dyn FnMut(ObservedEvent)>,
+    local_order: Option<&'a mut dyn FnMut(&CommandEnvelope, Result<(), CommandRefusal>)>,
     command_applied: Option<&'a mut dyn FnMut(&Simulation, &CommandRecord, bool)>,
     bounty_text:
         Option<&'a mut dyn FnMut(ClientWorld<'_>, &RuleSet, crate::sim::bounty::BountyText)>,
@@ -337,6 +355,8 @@ impl<'a> FrameEffects<'a> {
             selection_voice_suppressed: false,
             network_commands: None,
             before_logic: None,
+            observation: None,
+            local_order: None,
             command_applied: None,
             bounty_text: None,
             production_factories: &[],
@@ -357,6 +377,8 @@ impl<'a> FrameEffects<'a> {
             selection_voice_suppressed: self.selection_voice_suppressed,
             network_commands: self.network_commands.as_deref_mut().map(|b| b as _),
             before_logic: self.before_logic.as_deref_mut().map(|f| f as _),
+            observation: self.observation.as_deref_mut().map(|f| f as _),
+            local_order: self.local_order.as_deref_mut().map(|f| f as _),
             command_applied: self.command_applied.as_deref_mut().map(|f| f as _),
             bounty_text: self.bounty_text.as_deref_mut().map(|f| f as _),
             production_factories: self.production_factories,
@@ -541,6 +563,54 @@ impl<'a> FrameEffects<'a> {
         Self {
             before_logic: Some(boundary),
             ..self
+        }
+    }
+
+    /// Frame-local capture, with no gameplay object or mutable reference escaping.
+    pub fn with_event_observer(self, callback: &'a mut dyn FnMut(ObservedEvent)) -> Self {
+        Self {
+            observation: Some(callback),
+            ..self
+        }
+    }
+    pub(crate) fn observing_events(&self) -> bool {
+        self.observation.is_some()
+    }
+    pub(crate) fn observe_event(&mut self, v: &crate::sim::ext_modules::ModuleEvent) {
+        if let Some(f) = self.observation.as_deref_mut() {
+            f(ObservedEvent {
+                kind: v.kind,
+                subject: v.subject,
+                other: v.other,
+                value: v.value,
+                value2: v.value2,
+                id: v.id,
+                projectile: v.projectile,
+                weapon: v.weapon,
+                warhead: v.warhead,
+                cell: v.cell,
+            });
+        }
+    }
+
+    /// Post-dispatch outcome of an ordinary local order. These semantic
+    /// commands have no native record and cannot use with_command_applied.
+    pub fn with_local_order_observer(
+        self,
+        observer: &'a mut dyn FnMut(&CommandEnvelope, Result<(), CommandRefusal>),
+    ) -> Self {
+        Self {
+            local_order: Some(observer),
+            ..self
+        }
+    }
+    pub(super) fn local_order_observed(
+        &mut self,
+        cmd: &CommandEnvelope,
+        outcome: Result<(), CommandRefusal>,
+    ) {
+        if let Some(observer) = self.local_order.as_deref_mut() {
+            observer(cmd, outcome)
         }
     }
 

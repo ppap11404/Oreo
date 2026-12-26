@@ -66,6 +66,58 @@ layout="local/layout.json"
 }
 
 #[test]
+fn compiled_match_identity_ignores_only_the_root_hud_stream() {
+    use crate::sim::gameplay_sdk::{Project, compiled};
+    let (root, write) = folder("compiled-match");
+    write(
+        "Source/Plugins/One/plugin.toml",
+        br#"
+[plugin]
+id="lab"
+version="1.0.0"
+api="1.0"
+[runtime]
+simulation="rules.lua"
+presentation="hud.lua"
+"#,
+    );
+    write("Source/Plugins/One/rules.lua", b"function on_start() end");
+    write("Source/Plugins/One/hud.lua", b"return {}");
+    let compile =
+        || compiled::compile(&Project::read(&root.join("Source")).unwrap(), None).unwrap();
+    let install = || {
+        let r = compile();
+        write("Mod/Gameplay.ogc", &r.game);
+        write("Mod/Interface.ogc", &r.hud);
+        r
+    };
+    let identity = || read_for_match(&root.join("Mod")).unwrap().found.digest();
+    let initial = install();
+    let base = identity();
+    write("Source/Plugins/One/hud.lua", b"-- local change\nreturn {}");
+    let local = install();
+    assert_ne!(initial.hud, local.hud);
+    assert_eq!(initial.game, local.game);
+    assert_eq!(identity(), base);
+    write("Mod/Illustration.png", b"local");
+    assert_eq!(identity(), base);
+    write(
+        "Source/Plugins/One/rules.lua",
+        b"function on_start() local v=1 end",
+    );
+    let changed = install();
+    assert_ne!(initial.game, changed.game);
+    assert_eq!(local.hud, changed.hud);
+    let rules = identity();
+    assert_ne!(rules, base);
+    write("Mod/Maps/Interface.ogc", b"mod content");
+    assert_ne!(identity(), rules);
+    write("Mod/rules.lua", b"return {}");
+    assert!(read_for_match(&root.join("Mod")).is_err());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn host_inis_replace_only_the_mod_files_the_room_supplies() {
     let (root, write) = folder("room-rules");
     let shared = ["RULESMD.INI".to_string()].into_iter().collect();

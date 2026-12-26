@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "title": "能量门槛、冷却与技能互斥",
+  "plugin": "lab.aegis",
+  "map": "project/range.map",
+  "seed": 20261226,
+  "frames": 82,
+  "captures": [17,79],
+  "actors": {
+    "pilot": {"owner":"human","type":"APOC"},
+    "foe": {"owner":"enemy","type":"APOC"}
+  },
+  "actions": [
+    {"frame":3,"actor":"pilot","op":"cast","name":"Recharge","expect":false,"reason":"tags"},
+    {"frame":5,"actor":"pilot","op":"attribute","name":"charge","value":24},
+    {"frame":6,"actor":"pilot","op":"cast","name":"Mirror","expect":false,"reason":"attribute"},
+    {"frame":7,"actor":"pilot","op":"attribute","name":"charge","value":25},
+    {"frame":8,"actor":"pilot","op":"cast","name":"Mirror"},
+    {"frame":9,"actor":"pilot","op":"cast","name":"Mirror","expect":false,"reason":"cooldown"},
+    {"frame":10,"actor":"pilot","op":"cast","name":"Overload","expect":false,"reason":"tags"},
+    {"frame":72,"actor":"pilot","op":"cast","name":"Overload","expect":false,"reason":"attribute"},
+    {"frame":75,"actor":"pilot","op":"attribute","name":"charge","value":45},
+    {"frame":76,"actor":"pilot","op":"cast","name":"Overload"},
+    {"frame":78,"actor":"pilot","op":"cast","name":"Recharge","expect":false,"reason":"tags"}
+  ],
+  "assertions": [
+    {"frame":4,"metric":"attribute","value":100,"op":"eq","name":"charge","actor":"pilot"},
+    {"frame":6,"metric":"attribute","value":24,"op":"eq","name":"charge","actor":"pilot"},
+    {"frame":6,"metric":"cooldown","value":0,"op":"eq","name":"Mirror","actor":"pilot"},
+    {"frame":11,"metric":"attribute","value":0,"op":"eq","name":"charge","actor":"pilot"},
+    {"frame":11,"metric":"tag","value":1,"op":"eq","name":"Reflecting","actor":"pilot"},
+    {"frame":11,"metric":"event","value":2,"op":"eq","name":"OnAbilityRejected.Mirror","actor":"pilot"},
+    {"frame":11,"metric":"component","value":1,"op":"eq","name":"Reactor","field":"mirror","actor":"pilot"},
+    {"frame":62,"metric":"tag","value":1,"op":"eq","name":"Reflecting","actor":"pilot"},
+    {"frame":63,"metric":"tag","value":0,"op":"eq","name":"Reflecting","actor":"pilot"},
+    {"frame":67,"metric":"effect","value":0,"op":"eq","name":"Reflector","actor":"pilot"},
+    {"frame":74,"metric":"event","value":2,"op":"eq","name":"OnAbilityRejected.Overload","actor":"pilot"},
+    {"frame":74,"metric":"cooldown","value":0,"op":"eq","name":"Overload","actor":"pilot"},
+    {"frame":76,"metric":"attribute","value":0,"op":"eq","name":"charge","actor":"pilot"},
+    {"frame":79,"metric":"attribute","value":4,"op":"eq","name":"charge","actor":"pilot"},
+    {"frame":79,"metric":"component","value":1,"op":"eq","name":"Reactor","field":"overload","actor":"pilot"},
+    {"frame":79,"metric":"tag","value":1,"op":"eq","name":"Vented","actor":"pilot"},
+    {"frame":79,"metric":"attribute","value":17500,"op":"eq","name":"gun","actor":"pilot"}
+  ]
+}

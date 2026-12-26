@@ -101,6 +101,34 @@ impl PendingTextureReadback {
         Self::encode_rect(device, encoder, texture, origin, size, 1, false, false)
     }
 
+    /// Raw one-layer words from the optional Studio visual observer. The
+    /// normal screen path keeps its format conversions and row validation.
+    pub(crate) fn encode_visual(
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        texture: &wgpu::Texture,
+    ) -> Result<Self, FrameReadbackError> {
+        use wgpu::TextureFormat::*;
+        let stride = match texture.format() {
+            Depth32Float | R32Uint | Rgba8Uint | Rgba8Unorm => 4,
+            Rgba16Float => 8,
+            other => return Err(FrameReadbackError::UnsupportedFormat(other)),
+        };
+        if !texture.usage().contains(wgpu::TextureUsages::COPY_SRC) || texture.sample_count() != 1 {
+            return Err(FrameReadbackError::UnsupportedFormat(texture.format()));
+        }
+        Self::encode_rect(
+            device,
+            encoder,
+            texture,
+            [0, 0],
+            [texture.width(), texture.height()],
+            stride,
+            false,
+            false,
+        )
+    }
+
     fn encode_rect(
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,

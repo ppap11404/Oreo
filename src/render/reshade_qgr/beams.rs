@@ -13,6 +13,27 @@ pub(super) struct Segment {
 }
 
 impl Emitter {
+    /// Count submitted primitives, not gameplay objects or fired weapons.
+    /// Several segments may describe one beam or one curved bolt.
+    pub(crate) fn visual_counts(inputs: &[Self]) -> [usize; 4] {
+        let mut counts = [0; 4];
+        for e in inputs {
+            let category = if e.page.is_some() {
+                usize::from(e.quad.params[2] != 0.)
+            } else if e
+                .beam
+                .as_ref()
+                .is_some_and(|b| b.radius > 0. && b.intensity > 0.)
+            {
+                2
+            } else {
+                3
+            };
+            counts[category] += 1;
+        }
+        counts
+    }
+
     // Capture the original geometry before the impact mask trims the halo.
     // Decorative antialiasing rows have a halo but no physical emitter.
     pub(crate) fn spatial(mut self, lift: Option<[i32; 2]>, config: BeamLight, zoom: f32) -> Self {
