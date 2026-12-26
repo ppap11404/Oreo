@@ -75,6 +75,54 @@ class Smoke(unittest.TestCase):
         self.assertEqual(self.initial, tree(self.mod))
         return dict(args, candidate=dry["candidate"]), dry
 
+    @unittest.skipUnless(FLAGS, "Windows PowerShell launcher")
+    def test_captured_concurrent_start_and_stop(self):
+        # A long-lived Studio must never keep the parent's pipes open. Use an
+        # isolated install with spaces and non-ASCII characters in the path.
+        home = self.mod.parent.parent
+        launcher = home / "forge.ps1"
+        shutil.copyfile(Path(__file__).with_name("forge.ps1"), launcher)
+        shutil.copyfile(STUDIO, home / "OreoStudio.exe")
+
+        timed_out = []
+
+        def control(action):
+            cmd = ["powershell.exe", "-NoProfile", "-NonInteractive", "-File",
+                   str(launcher), action, "-Project", "Range"]
+            proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, creationflags=FLAGS)
+            try:
+                out, err = proc.communicate(timeout=25)
+            except subprocess.TimeoutExpired:
+                # A descendant can keep the reader threads busy even after
+                # PowerShell exits. Stop Studio before closing those streams.
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=5)
+                timed_out.append(proc)
+                raise
+            self.assertFalse(b'"token"' in out + err)
+            self.assertEqual(proc.returncode, 0, action)
+            obj = json.loads(out)
+            return obj.get("result", obj)
+
+        self.assertEqual(control("status"), {"running": False})
+        try:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                a, b = pool.map(control, ["start", "start"])
+            self.assertEqual(a["project"], "Range")
+            self.assertTrue(a["pid"] > 0)
+            self.assertEqual(a, b)
+            self.assertEqual(control("status"), a)
+        finally:
+            stopped = control("stop")
+            for proc in timed_out:
+                proc.communicate(timeout=5)
+        self.assertTrue(stopped.get("stopping", False))
+        self.assertEqual(control("status"), {"running": False})
+        self.assertFalse((home / "StudioOutput/Sessions/Range.local").exists())
+        self.assertEqual(tree(self.mod), self.initial)
+
     def test_contract(self):
         db = self.call("engine.describe",{"section":"all"})
         self.assertIn("Health", db["properties"])

@@ -8,7 +8,8 @@ param(
     [string]$RequestFile,
     [string]$Project='AegisLab',
     [string]$HomeDir,
-    [ValidateRange(1,3600)][int]$TimeoutSeconds=600
+    [ValidateRange(1,3600)][int]$TimeoutSeconds=600,
+    [Parameter(DontShow=$true)][switch]$StartWorker
 )
 $ErrorActionPreference='Stop'
 $utf8=[Text.UTF8Encoding]::new($false)
@@ -63,6 +64,26 @@ function Invoke-OreoLocalRequest($Session, [string]$Operation, [string]$Payload)
         return $line
     }finally{$client.Dispose()}
 }
+# A short-lived hidden worker has no handles to an AI caller's captured
+# stdout/stderr. Redirecting the Studio streams alone on Windows PowerShell
+# still lets the resident process keep the caller waiting for EOF.
+$startRequested=$Action -eq 'start' -and !$StartWorker
+if ($startRequested) {
+    if (!(Test-Path -LiteralPath (Join-Path $mod 'Plugins') -PathType Container)){throw 'Missing editable project'}
+    $worker=[Diagnostics.ProcessStartInfo]::new()
+    $worker.FileName=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $worker.WorkingDirectory=$homePath
+    $worker.Arguments='-NoLogo -NoProfile -NonInteractive -File "'+$PSCommandPath+
+        '" start -Project "'+$Project+'" -HomeDir "'+$homePath.TrimEnd('\')+'\." -StartWorker'
+    $worker.UseShellExecute=$true
+    $worker.WindowStyle=[Diagnostics.ProcessWindowStyle]::Hidden
+    $child=[Diagnostics.Process]::Start($worker)
+    try {
+        if (!$child.WaitForExit(70000)){throw 'Studio startup timed out. Check status before retrying.'}
+        if ($child.ExitCode -ne 0){throw "Studio failed to start. Run OreoStudio.exe --mod Mods\$Project --inspect --json in $homePath."}
+    } finally { $child.Dispose() }
+}
+
 # Serialize starts and stops. Calls never retry a possibly committed write.
 $clock=[Diagnostics.Stopwatch]::StartNew()
 while ($true) {
@@ -76,33 +97,31 @@ while ($true) {
 }
 try {
     $connection=Read-OreoSession
-    if ($Action -eq 'start' -and !$connection) {
+    if ($StartWorker -and $Action -eq 'start') {
+        if ($connection){return}
         if (!(Test-Path -LiteralPath (Join-Path $mod 'Plugins') -PathType Container)){throw 'Missing editable project'}
         $psi=[Diagnostics.ProcessStartInfo]::new()
         $psi.FileName=$studio
         $psi.WorkingDirectory=$homePath
-        # Shell launch does not inherit the AI caller's standard streams.
-        # Read the greeting on a fresh local pipe already owned by this
-        # process. The authorization token never appears in the command line.
-        $nonce=[Guid]::NewGuid().ToString('N')
-        $psi.Arguments='--mod "Mods\'+$Project+'" --listen session-'+$nonce
+        # Capture only the child's greeting. It must never be sent to the
+        # caller, written to disk as plain text or placed on the command line.
+        $psi.Arguments='--mod "Mods\'+$Project+'" --listen 0'
         if (Test-Path -LiteralPath (Join-Path $homePath 'Oreo.exe') -PathType Leaf) {$psi.Arguments+=' --game "Oreo.exe"'}
-        $psi.UseShellExecute=$true
-        $psi.WindowStyle=[Diagnostics.ProcessWindowStyle]::Hidden
-        $pipe=[IO.Pipes.NamedPipeServerStream]::new("OreoStudio-$nonce",[IO.Pipes.PipeDirection]::In,1,[IO.Pipes.PipeTransmissionMode]::Byte,[IO.Pipes.PipeOptions]::Asynchronous)
+        $psi.UseShellExecute=$false
+        $psi.CreateNoWindow=$true
+        $psi.RedirectStandardOutput=$true
+        $psi.StandardOutputEncoding=$utf8
         $proc=$null
         try {
-            $wait=$pipe.WaitForConnectionAsync()
             $proc=[Diagnostics.Process]::Start($psi)
-            $elapsed=[Diagnostics.Stopwatch]::StartNew()
-            while (!$wait.Wait(150)) {
-                if ($proc.HasExited -or $elapsed.Elapsed.TotalSeconds -gt 30){throw 'Studio failed to open this project'}
-            }
-            $reader=[IO.StreamReader]::new($pipe,$utf8)
-            $hello=$reader.ReadLineAsync()
-            if (!$hello.Wait(5000) -or !$hello.Result){throw 'Studio did not start'}
-            $connection=$hello.Result | ConvertFrom-Json
-            if ($connection.pid -ne $proc.Id -or $connection.host -ne '127.0.0.1' -or $connection.project -ne $Project -or $connection.token -notmatch '^[0-9a-f]{64}$'){throw 'Invalid Studio greeting'}
+            $hello=$proc.StandardOutput.ReadLineAsync()
+            if (!$hello.Wait(30000) -or !$hello.Result){throw 'No Studio greeting'}
+            try { $connection=$hello.Result | ConvertFrom-Json }
+            catch { throw 'Invalid Studio greeting' }
+            if ($connection.error){throw 'Studio failed to open the project'}
+            if ($connection.pid -ne $proc.Id -or $connection.host -ne '127.0.0.1' -or
+                $connection.project -ne $Project -or $connection.token -notmatch '^[0-9a-f]{64}$' -or
+                $connection.port -lt 1 -or $connection.port -gt 65535) {throw 'Invalid Studio greeting'}
             $connection | Add-Member -NotePropertyName born -NotePropertyValue $proc.StartTime.ToUniversalTime().Ticks.ToString()
             $plain=$utf8.GetBytes(($connection|ConvertTo-Json -Compress))
             try { $encrypted=[Security.Cryptography.ProtectedData]::Protect($plain,$null,$scope) }
@@ -117,9 +136,16 @@ try {
         } catch {
             if ($proc -and !$proc.HasExited){ $proc.Kill(); $proc.WaitForExit() }
             throw
-        } finally { $pipe.Dispose(); if ($proc) { $proc.Dispose() } }
+        } finally {
+            if ($proc) {
+                $proc.StandardOutput.Dispose()
+                $proc.Dispose()
+            }
+        }
+        return
     }
     if (!$connection){
+        if ($startRequested){throw 'Studio did not stay running. Check status before retrying.'}
         if ($Action -eq 'call'){throw 'No service for this project. Run start first.'}
         [Console]::WriteLine('{"running":false}')
         return
