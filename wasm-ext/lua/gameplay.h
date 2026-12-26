@@ -46,25 +46,45 @@ static int plugin_fail(lua_State *L) {
     return luaL_error(L,"%s mandatory gameplay failed (%I)",id,reason);
 }
 
+/* Reserve fuel for all active dispatchers independently of which plugin
+ * is running. Subtracting an allowance from the remaining VM budget turns
+ * it into the absolute floor checked by both the count hook and invoke. */
+static uint64_t plugin_reserve(unsigned depth) { return 8192+1024*depth; }
+static uint64_t plugin_floor(uint64_t left,uint64_t allowance,unsigned depth) {
+    uint64_t reserve=plugin_reserve(depth);
+    return left<=reserve || allowance>=left-reserve ? reserve : left-allowance;
+}
+
 /* Protect only a gameplay callback. The caller cannot opt into catching
- * VM faults or host traps. Never longjmp through a Rust frame. Errors in a
- * nested call must propagate if its caller's allowance was also exhausted. */
+ * VM faults or host traps. Never longjmp through a Rust frame. */
 static int plugin_guard(lua_State *L) {
     VM *v=owner(L);
     lua_Integer slot=luaL_checkinteger(L,1);
     lua_Integer allowance=luaL_checkinteger(L,2);
     luaL_checktype(L,3,LUA_TTABLE);
     luaL_checktype(L,4,LUA_TFUNCTION);
-    uint64_t parent=v->floor;
-    /* Keep enough fuel for the dispatcher to isolate a failed plugin. */
-    uint64_t reserve=parent ? parent+1024 : 8192;
+    unsigned depth=v->depth;
+    if (depth>=MAX_PLUGIN_DEPTH) return luaL_error(L,"excessive plugin nesting");
+    uint64_t reserve=plugin_reserve(depth);
+    if (depth && (v->left<=reserve+100 || v->left<=v->floor))
+        return luaL_error(L,"caller has no fuel for another callback");
     if (allowance<=0 || v->left<=reserve+100) {
         lua_pushinteger(L,2);
         lua_pushnil(L);
         return 2;
     }
+    /* Pause the parent. A -> B charges B, while A -> B -> A must reuse
+     * the allowance left by A. Otherwise re-entry can reset a frame quota. */
+    if (depth) v->slices[depth-1].remaining=v->left-v->floor;
+    PluginSlice *outer=NULL;
     uint64_t quota=(uint64_t)allowance;
-    v->floor=quota>=v->left-reserve ? reserve : v->left-quota;
+    for (unsigned i=depth;i>0;i--) {
+        if (v->slices[i-1].slot==slot) {
+            outer=&v->slices[i-1];
+            if (quota>outer->remaining) quota=outer->remaining;
+            break;
+        }
+    }
     /* The registry holds the current plugin's private acquisition table.
      * Save its parent on this call's stack across nested plugin callbacks.
      * Restore even when a hook or a host call aborts the callback. */
@@ -72,13 +92,18 @@ static int plugin_guard(lua_State *L) {
     lua_pushvalue(L,3);
     lua_rawsetp(L,LUA_REGISTRYINDEX,v);
     lua_replace(L,3);
+    v->slices[depth].slot=slot;
+    v->floor=plugin_floor(v->left,quota,depth);
+    v->depth=depth+1;
     int status=lua_pcall(L,lua_gettop(L)-4,1,0);
+    int spent=v->left<=v->floor;
+    if (outer) outer->remaining=spent ? 0 : v->left-v->floor;
+    v->depth=depth;
+    v->floor=depth ? plugin_floor(v->left,v->slices[depth-1].remaining,depth-1) : 0;
     lua_pushvalue(L,3);
     lua_rawsetp(L,LUA_REGISTRYINDEX,v);
-    int spent=v->left<=v->floor;
-    v->floor=parent;
     if (status!=LUA_OK && (v->fatal || status!=LUA_ERRRUN ||
-            (parent && v->left<=parent))) return lua_error(L);
+            (depth && v->left<=v->floor))) return lua_error(L);
     if (status==LUA_OK && !spent) {
         lua_pushinteger(L,0);
         lua_insert(L,-2);

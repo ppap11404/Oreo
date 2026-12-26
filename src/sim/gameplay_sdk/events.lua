@@ -149,14 +149,14 @@ local function dispose(p)
     p.cleanup=nil
     for _,id in ipairs(ordered(p.unsub)) do p.unsub[id]() p.unsub[id]=nil end
     for _,h in ipairs(ordered(p.raw)) do vera.off(h) end
-    for _,h in ipairs(ordered(p.mods)) do vera.unmodify(h) end
     for _,name in ipairs(ordered(p.commands)) do publish(-1,p.id..":cmd."..name,nil) end
-    p.raw,p.mods,p.listeners,p.commands={},{},{},{}
+    p.raw,p.listeners,p.commands={},{},{}
     p.unbind_all()
-    -- A guard can trip after a host allocation, before Lua stores its owner.
+    -- Revoke raw modifiers and any subscriptions interrupted during
+    -- handoff from the host to their regular SDK owners.
     -- Removal is idempotent if the interrupt landed at the final handoff.
-    for _,h in ipairs(ordered(p.acquiring)) do
-        if p.acquiring[h]==8 then
+    for _,h in ipairs(ordered(p.owned)) do
+        if p.owned[h]==modifier_handle then
             vera.unmodify(h)
         elseif h<0 then
             vera.off(h)
@@ -164,7 +164,7 @@ local function dispose(p)
             if vera.off(h)==1 then release(h) end
             decisions[h]=nil
         end
-        p.acquiring[h]=nil
+        p.owned[h]=nil
     end
     p.drop_timers()
 end
@@ -180,7 +180,7 @@ extensions[#extensions+1]={
             local id=p.next_listener
             local undo,h=subscribe(p,name,fn,opt or {})
             p.unsub[id]=undo
-            if h then p.acquiring[h]=nil end
+            if h then p.owned[h]=nil end
             return id
         end
         function E.off(id)

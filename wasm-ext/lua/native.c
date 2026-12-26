@@ -11,8 +11,14 @@
 #include "api.inc"
 
 typedef int64_t (*HostCall)(void *, int, const int64_t *, unsigned char *, uint64_t *);
+/* Match the trusted runtime's callback depth limit. A suspended caller
+ * retains its own allowance while another plugin is running. */
+enum { MAX_PLUGIN_DEPTH=16, ACTION_MODIFY=1022 };
+typedef struct { lua_Integer slot; uint64_t remaining; } PluginSlice;
 typedef struct {
     lua_State *state;
+    PluginSlice slices[MAX_PLUGIN_DEPTH];
+    unsigned depth;
     size_t used;
     HostCall call;
     void *host;
@@ -60,7 +66,10 @@ static int invoke(lua_State *L, int op, const int64_t *a) {
     /* A modifier or trigger already exists when the host returns. Record
      * ownership before a budget check, trigger_bind or Lua count hook can
      * interrupt the handoff to its regular SDK owner. No user code runs here. */
-    if (v->floor && !rc && (op==8 || op==14 || op==15)) {
+    /* Modify and the generic Modify action (also used by apply_many)
+     * create identical handles. Neither path may escape owner cleanup. */
+    int resource=(op==13 && a[0]==ACTION_MODIFY) ? 8 : op;
+    if (v->floor && !rc && (resource==8 || resource==14 || resource==15)) {
         int64_t handle;
         lua_rawgetp(L,LUA_REGISTRYINDEX,v);
         if (op==15) {
@@ -69,7 +78,7 @@ static int invoke(lua_State *L, int op, const int64_t *a) {
             lua_pushnil(L);
         } else {
             memcpy(&handle,v->scratch,sizeof(handle));
-            lua_pushinteger(L,op);
+            lua_pushinteger(L,resource);
         }
         lua_rawseti(L,-2,handle);
         lua_pop(L,1);
@@ -322,7 +331,7 @@ int oreo_lua_check(const char *source,size_t length,char *error) {
 int oreo_lua_run(VM *v,void *host,int entry,uint64_t *left,const char *src,size_t len,
                  const void *events,int count,char *error,int64_t *answer) {
     lua_State *L=v->state;
-    v->host=host; v->answer=answer; v->entry=entry; v->left=*left; v->floor=0; v->fatal=0;
+    v->host=host; v->answer=answer; v->entry=entry; v->left=*left; v->floor=0; v->depth=0; v->fatal=0;
     v->source=src; v->length=len; v->events=events; v->count=count;
     lua_sethook(L,count_ops,LUA_MASKCOUNT,100);
     lua_pushcfunction(L,run);

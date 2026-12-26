@@ -98,7 +98,7 @@ local function call(p,fn,...)
         end
         -- Leave other plugins a share even if one declares the VM maximum.
         if #plugins>1 and budget>before*2//3 then budget=before*2//3 end
-        code,result=guard(p.index,budget,p.acquiring,fn,...)
+        code,result=guard(p.index,budget,p.owned,fn,...)
     else
         result=fn(...)
     end
@@ -128,13 +128,16 @@ local function watch(p,options,fn,interval,frames)
         if not result then return {},0,3 end
         return result[1],result[2],result[3]
     end
-    return vera.watch_area(copy(options),fn,interval,frames,query,p.acquiring)
+    return vera.watch_area(copy(options),fn,interval,frames,query,p.owned)
 end
+-- Matches the resource kind written by native invoke for both Modify
+-- imports. Attribute rows take their handles out of this public set.
+local modifier_handle=8
 local function api(p)
     local v=shallow(vera)
     -- Low-level subscriptions must pass through the same callback boundary.
     -- A handle belonging to a different plugin is never released here.
-    p.raw,p.mods,p.acquiring={},{},{}
+    p.raw,p.owned={},{}
     local function guarded(fn)
         assert(type(fn)=="function","callback expected")
         return function(e)
@@ -146,7 +149,7 @@ local function api(p)
     local function retain(h,rc)
         if h then
             p.raw[h]=true
-            p.acquiring[h]=nil
+            p.owned[h]=nil
         end
         return h,rc
     end
@@ -160,18 +163,10 @@ local function api(p)
         if rc==0 or rc==1 then p.raw[h]=nil end
         return rc
     end
-    v.modify=function(...)
-        local h,rc=vera.modify(...)
-        if h then
-            p.mods[h]=true
-            p.acquiring[h]=nil
-        end
-        return h,rc
-    end
     v.unmodify=function(h)
-        if not p.mods[h] then return 1 end
+        if p.owned[h]~=modifier_handle then return 1 end
         local rc=vera.unmodify(h)
-        if rc==0 or rc==1 then p.mods[h]=nil end
+        if rc==0 or rc==1 then p.owned[h]=nil end
         return rc
     end
     v.log=function(s) vera.log("["..p.id.."] "..tostring(s)) end

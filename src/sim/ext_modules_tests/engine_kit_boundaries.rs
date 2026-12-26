@@ -59,6 +59,11 @@ fn gameplay_kit_boundary_budget_interrupt_cannot_leak_native_handles() {
             "speed",
             "assert(vera.modify(actor,'SpeedMultiplier','multiply',131072,-1))",
         ),
+        ("action", "assert(vera.action('Modify',actor,args))"),
+        (
+            "batch",
+            "assert(vera.apply_many({actor,actor},'Modify',args)==2)",
+        ),
         (
             "event",
             "assert(vera.on('Fire',function() end,{target=actor}))",
@@ -71,14 +76,23 @@ fn gameplay_kit_boundary_budget_interrupt_cannot_leak_native_handles() {
         for n in 0..6 {
             let id = format!("{group}{n}");
             let budget = 1200 + n * 79;
-            files.push((format!("Plugins/{id}/plugin.toml"),format!(
-                "[plugin]\nid=\"{id}\"\nversion=\"1.0.0\"\napi=\"1.0\"\nbudget={budget}\n[runtime]\nsimulation=\"run.lua\"")));
+            let manifest = format!(
+                r#"[plugin]
+id="{id}"
+version="1.0.0"
+api="1.0"
+budget={budget}
+[runtime]
+simulation="run.lua""#
+            );
+            files.push((format!("Plugins/{id}/plugin.toml"), manifest));
             files.push((
                 format!("Plugins/{id}/run.lua"),
                 format!(
                     r#"
-local actor
+local actor,args
 function on_start()
+    args={{id=assert(vera.try_lookup("Property","SpeedMultiplier")),arg=1,value=131072,value2=-1}}
     actor=assert(vera.find{{where={{{{"Health",">",1}}}}}}[1])
 end
 function on_frame()
@@ -107,7 +121,7 @@ end"#
     }
     assert_healthy(&scene);
     let v = scene.sim().ext_modules().gameplay_view().unwrap();
-    for group in ["speed", "event", "decision"] {
+    for group in ["speed", "action", "batch", "event", "decision"] {
         for n in 0..6 {
             let key = format!("{group}{n}:disabled");
             assert_eq!(
@@ -181,7 +195,10 @@ fn gameplay_kit_boundary_computer_can_cast_only_within_actor_sight() {
       "effects":{"Stamp":{"kind":"tag","tags":["Seen"],"duration":30}}
     }"#,
         r#"
-Events.on("OnAbilityPulse",function(e) View.set(e.name,e.targets[1]) end)
+Events.on("OnAbilityPulse",function(e)
+    assert(vera.get(e.targets[1],"Owner")==vera.humans()[1])
+    View.set(e.name,e.targets[1])
+end)
 function on_start()
     local us=vera.humans()[1]
     local ours=assert(vera.find{owner=us,where={{"Health",">",1}}}[1])
@@ -214,10 +231,7 @@ end"#,
     let target =
         field(&scene, "arena:Touch").expect("computer must be able to cast on a visible enemy");
     assert_eq!(field(&scene, "arena:Ring"), Some(target));
-    assert_eq!(
-        scene.sim().entities().get(target as u64).unwrap().owner(),
-        scene.sim().session().current_house().unwrap()
-    );
+    assert!(target > 0);
 }
 
 #[test]
@@ -281,4 +295,158 @@ end"#,
         assert_eq!(selected > 0, n <= 512);
         assert_eq!(field(&scene, &format!("arena:ai{n}")), Some(selected));
     }
+}
+
+#[test]
+fn gameplay_kit_boundary_caller_quota_and_cleanup_do_not_cross_exports() {
+    let Some(mut scene) = gameplay_sdk_scenario(&[
+        (
+            "Plugins/Required/plugin.toml",
+            r#"[plugin]
+id="required"
+version="1.0.0"
+api="1.0"
+critical=true
+[runtime]
+simulation="run.lua""#,
+        ),
+        (
+            "Plugins/Required/run.lua",
+            r#"
+local h
+Plugin.provide("test",function(unit)
+    -- More work than the caller's entire 1000-operation budget.
+    local count=0
+    for i=1,1000 do count=count+1 end
+    h=assert(vera.modify(unit,"SpeedMultiplier","multiply",131072,-1))
+    return {count=count,handle=h}
+end)
+function on_frame(n)
+    if n==5 then
+        assert(vera.unmodify(h)==0)
+        View.set("cleaned",n)
+    end
+end"#,
+        ),
+        (
+            "Plugins/Optional/plugin.toml",
+            r#"[plugin]
+id="optional"
+version="1.0.0"
+api="1.0"
+budget=1000
+[dependencies]
+required="1.0"
+[runtime]
+simulation="run.lua""#,
+        ),
+        (
+            "Plugins/Optional/run.lua",
+            r#"
+local api=Plugin.require("required")
+local actor
+function on_start() actor=assert(vera.find{where={{"Health",">",1}}}[1]) end
+function on_frame(n)
+    if n==1 then
+        local result=api.test(actor)
+        assert(result.count==1000 and vera.unmodify(result.handle)==1)
+        View.set("received",1)
+    elseif n==2 then
+        assert(vera.modify(actor,"SpeedMultiplier","multiply",131072,-1))
+        while true do end
+    end
+end"#,
+        ),
+    ]) else {
+        return;
+    };
+    let mut received = false;
+    for _ in 0..7 {
+        scene.tick();
+        assert_healthy(&scene);
+        let m = scene.sim().ext_modules();
+        let view = m.gameplay_view().unwrap();
+        if view.get(0, "optional:received") == Some(1) {
+            received = true;
+            assert!(!m.modifiers().is_empty());
+        }
+    }
+    let m = scene.sim().ext_modules();
+    let v = m.gameplay_view().unwrap();
+    assert!(received);
+    assert_eq!(v.get(-1, "required:disabled"), None);
+    assert_eq!(v.get(-1, "optional:failedAt"), Some(2));
+    assert_eq!(v.get(-1, "optional:disabled"), Some(2));
+    assert_eq!(v.get(0, "required:cleaned"), Some(5));
+    assert!(m.modifiers().is_empty());
+}
+
+#[test]
+fn gameplay_kit_boundary_generic_modify_is_revocable_and_dropped_after_fault() {
+    let Some(mut scene) = sdk_mode_scene(
+        "{}",
+        r#"
+function on_frame(n)
+    if n==1 then
+        local actor=assert(vera.find{where={{"Health",">",1}}}[1])
+        local args={id=assert(vera.try_lookup("Property","SpeedMultiplier")),arg=1,value=131072,value2=-1}
+        local h=assert(vera.action("Modify",actor,args))
+        local n,rows=vera.apply_many({actor,actor},"Modify",args)
+        assert(n==2 and vera.unmodify(h)==0 and vera.unmodify(rows[1].value)==0)
+        assert(vera.unmodify(rows[1].value)==1)
+        View.set("accepted",#vera.find{scope="modifiers"})
+    elseif n==3 then error("script failure after successful allocation") end
+end"#,
+    ) else {
+        return;
+    };
+    let mut seen = false;
+    for _ in 0..7 {
+        scene.tick();
+        assert_healthy(&scene);
+        if scene
+            .sim()
+            .ext_modules()
+            .gameplay_view()
+            .unwrap()
+            .get(0, "arena:accepted")
+            == Some(1)
+        {
+            seen = true;
+        }
+    }
+    assert!(seen);
+    let m = scene.sim().ext_modules();
+    let v = m.gameplay_view().unwrap();
+    assert_eq!(v.get(-1, "arena:disabled"), Some(1));
+    assert_eq!(v.get(-1, "arena:failedAt"), Some(3));
+    assert!(m.modifiers().is_empty());
+}
+
+#[test]
+fn gameplay_kit_boundary_reentered_plugin_uses_original_quota() {
+    let Some(mut scene) = sdk_mode_scene(
+        "{}",
+        r#"
+Events.listen(Plugin.id,"nested",function()
+    local t=0
+    for i=1,90000 do t=t+1 end
+    View.set("finished",t)
+end)
+function on_frame(n)
+    if n~=1 then return end
+    local t=0
+    for i=1,90000 do t=t+1 end
+    Events.emit("nested",{count=t})
+end"#,
+    ) else {
+        return;
+    };
+    for _ in 0..5 {
+        scene.tick();
+    }
+    assert_healthy(&scene);
+    let view = scene.sim().ext_modules().gameplay_view().unwrap();
+    assert_eq!(view.get(-1, "arena:disabled"), Some(2));
+    assert_eq!(view.get(-1, "arena:failedAt"), Some(1));
 }
