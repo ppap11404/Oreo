@@ -15,7 +15,7 @@ python -m tools.forge_first "map.decorate" --sdk-dir "$Game/Forge/docs"
 `$Game` 指向本机游戏目录。替换示例项目名后再验证自己的功能。命令仅查询，不执行项目玩法、不写工程、不启动对局。输出的 `source` 可取 `source`（仓库静态表）、`snapshot`（安装时导出）或 `studio`（实际工坊）。静态表没有运行时按支持条件筛选的动作。候选项只是线索，`unverified` 表示需要继续核实。用带分类的名字查询特定接口，例如 `events.OnSuperWeapon`。查询失败不能证明缺少能力。
 
 - **只有 INI 的 Mod**。若没有 `Plugins/<name>/plugin.toml`，工具标记 `needs-plugin`，优先读指定安装旁的接口清单，否则查源码。此时没有项目版本号。先看 `mod.ini` 的文件映射和被引用的 INI。规则就能完成时无需创建插件。需要脚本时只在隔离副本加入启用的插件，再查实际工坊。空目录和全部停用的插件都不足以让工坊打开项目。
-- **已有工坊项目**。检查 `project.status` 是否为 `inspected`。核对 `files` 和各插件的 `[runtime]` 角色。工坊只索引它管理的文件，例如 `mod.ini` 引用的自定义规则文件可能还在索引之外。不要假设工坊校验或回滚会覆盖这些文件。
+- **已有工坊项目**。在 JSON 中检查 `project.status` 是否为 `inspected`。用 `project.roles` 定位每个插件的实际文件，再与 `project.files` 核对。预留的 `editor` 路径可能还不存在。工坊只索引它管理的文件，例如 `mod.ini` 引用的自定义规则文件可能还在索引之外。不要假设工坊校验或回滚会覆盖这些文件。
 
 没有 Python 时按[进程接口](forge.md#进程接口)直接调用。先查 `system.describe` 的方法和参数，再用 `engine.describe` 按节和键定位签名、阶段、事件选择器与约束。查 `project.index` 拿项目文件、引用和强版本号，再查 `edit.describe` 确定能怎样修改。不要把某个示例的 revision、内置编号或路径写进通用逻辑。
 

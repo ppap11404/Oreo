@@ -62,7 +62,7 @@ TOPICS = {
         "docs/zh-CN/forge-story.md",
     ),
     "ui": (
-        r"面板|按钮|界面|热键|菜单|hud|\bui\b|button|panel|hotkey",
+        r"面板|按钮|界面|热键|菜单|hud|(?<![A-Za-z])ui(?![A-Za-z])|button|panel|hotkey",
         "signatures.UI.on signatures.UI.set signatures.UI.send signatures.Commands.register "
         "methods.acceptance.run methods.test.parity methods.pack.inputs",
         "玩法界面只提交请求，模拟端重新校验。验证真实点击或快捷键路径。工坊自身和启动器 UI 由各自宿主管理。",
@@ -76,7 +76,7 @@ TOPICS = {
         "docs/zh-CN/engine-kit.md",
     ),
     "assets": (
-        r"素材|贴图|纹理|美术|资产|asset|texture|\b(shp|vxl|glb)\b",
+        r"素材|贴图|纹理|美术|资产|asset|texture|(?<![A-Za-z])(shp|vxl|glb)(?![A-Za-z])",
         "methods.asset.describe methods.asset.plan methods.asset.inspect methods.visual.asset methods.asset.audit",
         "先核对素材配方和项目引用，再查看成品表现。",
         "docs/zh-CN/forge-assets.md",
@@ -84,7 +84,7 @@ TOPICS = {
 }
 GENERAL = "methods.catalog.query methods.project.plan methods.project.verify methods.test.parity methods.pack.verify"
 DISCOVERY = ("system.describe", "engine.describe", "project.index", "edit.describe")
-SECTIONS = ("methods", "signatures", "events", "actions", "timelineKeys", "behaviorNodes", "widgets", "properties")
+BARE_NAMES = ("methods", "signatures", "events", "actions", "timelineKeys", "behaviorNodes", "widgets", "properties")
 
 
 def read_json(path):
@@ -110,6 +110,7 @@ def rpc(studio, project, method):
         raise ValueError("Only discovery calls are allowed")
     params = {"section": "all"} if method == "engine.describe" else {}
     request = dict(jsonrpc="2.0", id=1, method=method, params=params)
+    fallback = "Project not verified. For offline lookup replace --studio and --project with --sdk-dir <Game/Forge/docs>."
     try:
         result = subprocess.run(
             [str(studio), "--mod", str(project), "--rpc", "-"],
@@ -117,19 +118,28 @@ def rpc(studio, project, method):
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
     except subprocess.TimeoutExpired as error:
-        raise ValueError(f"{method} timed out after {error.timeout}s. Project not verified. "
-                         "For offline lookup use --sdk-dir <Game/Forge/docs> instead of --studio and --project.") from error
+        raise ValueError(f"{method} timed out after {error.timeout}s. {fallback}") from error
+    except OSError as error:
+        raise ValueError(f"{method} could not start Studio (OS error {error.errno}). {fallback}") from error
     if not result.stdout:
-        raise ValueError(f"{method} failed, Studio exit {result.returncode}, no reply")
+        raise ValueError(f"{method} failed, Studio exit {result.returncode}, no reply. {fallback}")
     try:
         reply = json.loads(result.stdout)
     except ValueError as error:
-        raise ValueError(f"{method} did not return JSON. Project not verified.") from error
+        raise ValueError(f"{method} did not return JSON. {fallback}") from error
+    # A failure before Workspace::open returns the CLI error envelope, not
+    # JSON-RPC. Never echo messages that may contain mod text or private paths.
+    if isinstance(reply, dict) and reply.get("ok") is False and "jsonrpc" not in reply:
+        reason = ("no enabled gameplay plugin" if "没有启用的玩法插件" in str(reply.get("error"))
+                  else "check the mod and plugin manifests")
+        raise ValueError(f"{method} failed during Studio startup (exit {result.returncode}), {reason}. {fallback}")
+    if isinstance(reply, dict) and isinstance(reply.get("error"), dict):
+        code = reply["error"].get("code")
+        raise ValueError(f"{method} RPC error {code if isinstance(code, int) else 'unknown'}. {fallback}")
     if (result.returncode or not isinstance(reply, dict) or reply.get("id") != 1
             or reply.get("jsonrpc") != "2.0" or "error" in reply
             or not isinstance(reply.get("result"), dict) or reply["result"].get("ok") is False):
-        raise ValueError(f"Invalid {method} reply, Studio exit {result.returncode}. "
-                         "Check that the project has an enabled plugin and a compatible Studio version.")
+        raise ValueError(f"Invalid {method} reply, Studio exit {result.returncode}. {fallback}")
     return reply["result"]
 
 
@@ -155,7 +165,7 @@ def inventory(args):
             else:
                 sdk, methods = source_inventory(ROOT)
                 mode = "source"
-            meta = dict(status="needs-plugin", revision=None, edits=[], files=[],
+            meta = dict(status="needs-plugin", revision=None, edits=[], files=[], roles={},
                         advice="未发现 Plugins/<name>/plugin.toml，未查询实时项目。先检查现有 INI。"
                         "需要脚本时，在隔离副本添加启用的插件后重查。参考 examples/forge/LaunchCue。")
         else:
@@ -168,6 +178,7 @@ def inventory(args):
                     or not isinstance(edit["operations"], dict) or not edit["operations"]):
                 raise ValueError("Expected revision and edit operations")
             meta = dict(status="inspected", revision=revision, edits=sorted(edit["operations"]),
+                        roles=index.get("roles", {}),
                         files=[item["path"] for item in index["files"]])
             mode = "studio"
     elif args.sdk_dir:
@@ -201,12 +212,16 @@ def lookup(task, mode, catalog, meta):
     # Also allow explicit API names, including future methods outside the hints.
     terms = {s.casefold(): s for s in re.findall(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*", task, re.ASCII)}
     matches = {}
-    for section in SECTIONS:
+    # Qualified names also work for schema fields (ability.castTime etc.).
+    # Never expose the per-project data returned by engine.describe(all).
+    sections = dict.fromkeys(BARE_NAMES)
+    sections.update({k: None for k, v in catalog.items() if k != "project" and isinstance(v, dict)})
+    for section in sections:
         names = {name.casefold(): name for name in catalog.get(section, {})}
         for key, original in terms.items():
             if key.startswith(section.casefold() + "."):
                 name = names.get(key.split(".", 1)[1], original.split(".", 1)[1])
-            elif key in names:
+            elif section in BARE_NAMES and key in names:
                 name = names[key]
             else:
                 continue
@@ -245,6 +260,8 @@ def explain(data):
                                 if isinstance(value, dict) and k in value)
             if isinstance(value, dict) and isinstance(value.get("signature"), list):
                 detail = "(" + ", ".join(map(str, value["signature"])) + ") " + detail
+            if not detail:
+                detail = json.dumps(value, ensure_ascii=False)[:240]
         print(f"  {ref}  {detail}".rstrip())
     if data["unverified"]:
         print("待核实  " + ", ".join(data["unverified"]))
@@ -259,7 +276,7 @@ def main(argv=None):
     group.add_argument("--studio", type=Path, help="Trusted local OreoStudio executable, requires --project")
     group.add_argument("--sdk-dir", type=Path, help="Offline directory containing engine-sdk.json and forge-api.json")
     parser.add_argument("--project", type=Path, help="Existing mod to inspect, only with --studio")
-    parser.add_argument("--json", action="store_true", help="Include signatures and project file paths as JSON")
+    parser.add_argument("--json", action="store_true", help="Include signatures, file paths and plugin roles as JSON")
     args = parser.parse_args(argv)
     if bool(args.studio) != bool(args.project):
         parser.error("Pass --studio and --project together")

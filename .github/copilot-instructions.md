@@ -1,6 +1,6 @@
 # Oreo gameplay and content
 
-Start new gameplay, superweapons, missions, game UI, maps and effects in the
+Start new gameplay, superweapons, AI, behavior trees, missions, game UI, maps and effects in the
 target Oreo Forge project. Read [the Forge workflow](../.agents/skills/oreo-forge-first/SKILL.md).
 Run `python -m tools.forge_first "feature or API"` from the checkout. Check the
 actual SDK and project revision before relying on a search result. Prefer rules,

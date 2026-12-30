@@ -11,7 +11,7 @@
 
 ## 在工坊内预演
 
-可以把 `idle.json` 作为新增场景传给工坊。它使用工坊自带的 `sample/breakwater.map`，检查没有施放时没有活动的时间轴，也没有定时器被拒绝。请用只含本例的隔离工程执行，其他插件也可能有活动时间轴。以下 Python 片段沿用[工坊文档](../../../docs/zh-CN/forge.md)的 `call` 函数约定，从样例文件夹读取 JSON。
+可以把 `idle.json` 作为新增场景传给工坊。它使用工坊自带的 `sample/breakwater.map`，检查没有施放时没有活动的时间轴，也没有定时器被拒绝。建议在只含本例的隔离工程执行，其他插件也可能有活动时间轴。使用以下片段前需要按[工坊进程接口](../../../docs/zh-CN/forge.md#进程接口)提供 `call(method, params)` 函数，返回成功响应中的 `result`。运行时从样例文件夹读取 JSON。
 
 ```python
 from pathlib import Path

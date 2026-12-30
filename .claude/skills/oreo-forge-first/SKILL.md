@@ -1,6 +1,6 @@
 ---
 name: oreo-forge-first
-description: Plan and implement Oreo gameplay or content through Oreo Forge. Use for superweapons, abilities, units, missions, maps, in-game UI and effects, including 超武、技能、战役、地图、玩法特效. Separate project work from a missing reusable engine capability.
+description: Plan and implement Oreo gameplay or content through Oreo Forge. Use for superweapons, abilities, units, AI, behavior trees, missions, maps, in-game UI and effects, including 超武、技能、行为树、战役、地图、玩法特效. Separate project work from a missing reusable engine capability.
 ---
 
 # Start with the playable project

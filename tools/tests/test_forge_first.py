@@ -79,6 +79,24 @@ class ForgeDiscovery(unittest.TestCase):
         self.assertIn("timelineKeys.light", result["unverified"])
         self.assertNotIn("do not print me", json.dumps(result))
 
+    def test_explicit_schema_fields_preserve_case_and_exclude_project_data(self):
+        source = forge.inventory(argparse.Namespace(studio=None, sdk_dir=None))
+        result = forge.lookup("components.TRANSFORM ability.castTime ability.noField", *source)
+        self.assertIn("Cell", result["candidates"]["components.Transform"])
+        self.assertEqual(result["candidates"]["ability.castTime"]["unit"], "frames")
+        self.assertIn("ability.noField", result["unverified"])
+        args = argparse.Namespace(studio=None, sdk_dir=self.add_snapshot())
+        actual = forge.lookup("project.private", *forge.inventory(args))
+        self.assertNotIn("do not print me", json.dumps(actual))
+
+    def test_mixed_language_terms(self):
+        source = forge.inventory(argparse.Namespace(studio=None, sdk_dir=None))
+        for task, topic in [("游戏内UI", "ui"), ("替换SHP", "assets"), ("给GLB加材质", "assets"),
+                            ("渲染VXL", "assets"), ("给AI增加巡逻", "unit")]:
+            with self.subTest(task=task):
+                self.assertIn(topic, {t["topic"] for t in forge.lookup(task, *source)["topics"]})
+        self.assertNotIn("ui", {t["topic"] for t in forge.lookup("building", *source)["topics"]})
+
     @patch("tools.forge_first.subprocess.run")
     def test_ini_only_mod_is_not_opened_or_changed(self, run):
         for expected in ["source", "snapshot"]:
@@ -95,7 +113,8 @@ class ForgeDiscovery(unittest.TestCase):
     def test_live_query_is_read_only_and_does_not_emit_mod_contents(self):
         self.add_plugin()
         replies = {"system.describe": {"methods": self.methods}, "engine.describe": self.sdk,
-                   "project.index": {"revision": "abc", "files": [{"path": "mod.ini", "text": "private"}]},
+                   "project.index": {"revision": "abc", "files": [{"path": "mod.ini", "text": "private"}],
+                                     "roles": {"sample": {"simulation": "Plugins/Custom/order.lua"}}},
                    "edit.describe": {"operations": {"plugin": "id", "ini": "name,text"}}}
         calls = []
 
@@ -114,6 +133,7 @@ class ForgeDiscovery(unittest.TestCase):
         self.assertEqual(project["revision"], "abc")
         self.assertEqual(project["edits"], ["ini", "plugin"])
         self.assertEqual(project["files"], ["mod.ini"])
+        self.assertEqual(project["roles"]["sample"]["simulation"], "Plugins/Custom/order.lua")
         self.assertNotIn("private", json.dumps([catalog, project]))
 
     def test_bad_live_replies_fail_instead_of_claiming_project_support(self):
@@ -139,3 +159,16 @@ class ForgeDiscovery(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "read-only"):
                 forge.inventory(self.args)
             call.assert_called_once_with(self.exe, self.project, "system.describe")
+
+    def test_cli_and_rpc_errors_are_distinct_without_echoing_mod_text(self):
+        self.add_plugin()
+        cases = [
+            (dict(ok=False, error="private 没有启用的玩法插件"), "startup.*no enabled gameplay plugin"),
+            (dict(jsonrpc="2.0", id=1, error=dict(code=-32000, message="private")), "RPC error -32000"),
+        ]
+        for body, hint in cases:
+            result = subprocess.CompletedProcess([], 1, json.dumps(body).encode())
+            with self.subTest(hint=hint), patch("tools.forge_first.subprocess.run", return_value=result):
+                with self.assertRaisesRegex(ValueError, hint + ".*--sdk-dir") as error:
+                    forge.inventory(self.args)
+                self.assertNotIn("private", str(error.exception))
