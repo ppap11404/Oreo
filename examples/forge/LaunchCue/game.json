@@ -1,0 +1,13 @@
+{
+  "cue": {"weapon":"LightningStormSpecial", "timeline":"Pulse"},
+  "timelines": {
+    "Pulse": {
+      "duration": 28,
+      "keys": [
+        {"at":3,  "kind":"light", "size":"small"},
+        {"at":11, "kind":"light", "size":"medium"},
+        {"at":19, "kind":"light", "size":"large"}
+      ]
+    }
+  }
+}

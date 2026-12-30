@@ -1,0 +1,4 @@
+interface:
+  display_name: "Oreo 工坊优先开发"
+  short_description: "先核实工坊能力，用项目实现玩法，只为已验证的缺口扩展通用接口"
+  default_prompt: "用 $oreo-forge-first 核对当前工坊的能力和目标项目，给出实现层选择并验证最小玩法。"

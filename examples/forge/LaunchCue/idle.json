@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "title": "No launch, no active cue",
+  "plugin": "sample.launchcue",
+  "map": "sample/breakwater.map",
+  "seed": 101,
+  "frames": 42,
+  "captures": [5,30],
+  "actors": {},
+  "actions": [],
+  "assertions": [
+    {"frame":5, "metric":"timers", "name":"timelines", "op":"eq", "value":0},
+    {"frame":30, "metric":"timers", "name":"timelines", "op":"eq", "value":0},
+    {"frame":40, "metric":"timers", "name":"rejected", "op":"eq", "value":0}
+  ]
+}

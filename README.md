@@ -6,6 +6,10 @@ Oreo is a mod development branch based on vera2mod20k. It uses VERA20K, a Rust r
 
 Oreo requires your own legitimate copy of Yuri’s Revenge for the original game assets.
 
+## Building a game or mod
+
+Start with [Oreo Forge](.agents/skills/oreo-forge-first/SKILL.md) for gameplay, missions, superweapons and effects. Run `python -m tools.forge_first "superweapon"` from this checkout to find project APIs. Keep content in mod data, scripts and assets. If an operation is missing, demonstrate the gap before extending a shared engine API.
+
 ## Gameplay SDK 1.0
 
 This development branch includes a Lua gameplay SDK and Oreo Studio. Build the `vera20k` and `oreo-studio` binaries, then copy [Breakwater](examples/gameplay/Breakwater) to `Mods/Breakwater`. The [Chinese guide](docs/zh-CN/gameplay-sdk.md) covers offline play, plugin dependencies, commands, mode rules, behavior trees, timelines, debugging and export.
