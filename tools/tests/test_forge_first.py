@@ -79,6 +79,16 @@ class ForgeDiscovery(unittest.TestCase):
         self.assertIn("timelineKeys.light", result["unverified"])
         self.assertNotIn("do not print me", json.dumps(result))
 
+    @patch("tools.forge_first.subprocess.run")
+    def test_installed_tools_use_bundled_docs_without_starting_studio(self, run):
+        docs = self.add_snapshot()
+        with patch.object(forge, "ROOT", docs.parent):
+            mode, catalog, project = forge.inventory(argparse.Namespace(studio=None, sdk_dir=None))
+        self.assertEqual(mode, "snapshot")
+        self.assertEqual(catalog["methods"], self.methods)
+        self.assertEqual(project, {})
+        run.assert_not_called()
+
     def test_explicit_schema_fields_preserve_case_and_exclude_project_data(self):
         source = forge.inventory(argparse.Namespace(studio=None, sdk_dir=None))
         result = forge.lookup("components.TRANSFORM ability.castTime ability.noField", *source)
@@ -89,13 +99,24 @@ class ForgeDiscovery(unittest.TestCase):
         actual = forge.lookup("project.private", *forge.inventory(args))
         self.assertNotIn("do not print me", json.dumps(actual))
 
+    def test_signature_with_a_schema_prefix_is_not_also_reported_as_missing(self):
+        source = forge.inventory(argparse.Namespace(studio=None, sdk_dir=None))
+        result = forge.lookup("Ability.cast Events.on ability.castTime ability.unknown", *source)
+        self.assertIn("signatures.Ability.cast", result["candidates"])
+        self.assertIn("signatures.Events.on", result["candidates"])
+        self.assertIn("ability.castTime", result["candidates"])
+        self.assertEqual(result["unverified"], ["ability.unknown"])
+
     def test_mixed_language_terms(self):
         source = forge.inventory(argparse.Namespace(studio=None, sdk_dir=None))
         for task, topic in [("游戏内UI", "ui"), ("替换SHP", "assets"), ("给GLB加材质", "assets"),
-                            ("渲染VXL", "assets"), ("给AI增加巡逻", "unit")]:
+                            ("渲染VXL", "assets"), ("给AI增加巡逻", "unit"),
+                            ("修改map布局", "map"), ("给weapon加效果", "ability")]:
             with self.subTest(task=task):
                 self.assertIn(topic, {t["topic"] for t in forge.lookup(task, *source)["topics"]})
         self.assertNotIn("ui", {t["topic"] for t in forge.lookup("building", *source)["topics"]})
+        self.assertNotIn("map", {t["topic"] for t in forge.lookup("bitmap", *source)["topics"]})
+        self.assertNotIn("ability", {t["topic"] for t in forge.lookup("SuperWeapon", *source)["topics"]})
 
     @patch("tools.forge_first.subprocess.run")
     def test_ini_only_mod_is_not_opened_or_changed(self, run):

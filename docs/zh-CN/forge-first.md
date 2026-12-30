@@ -12,7 +12,9 @@ python -m tools.forge_first "OnSuperWeapon" --studio "$Game/OreoStudio.exe" --pr
 python -m tools.forge_first "map.decorate" --sdk-dir "$Game/Forge/docs"
 ```
 
-`$Game` 指向本机游戏目录。替换示例项目名后再验证自己的功能。命令仅查询，不执行项目玩法、不写工程、不启动对局。输出的 `source` 可取 `source`（仓库静态表）、`snapshot`（安装时导出）或 `studio`（实际工坊）。静态表没有运行时按支持条件筛选的动作。候选项只是线索，`unverified` 表示需要继续核实。用带分类的名字查询特定接口，例如 `events.OnSuperWeapon`。查询失败不能证明缺少能力。
+`$Game` 指向本机游戏目录。替换示例项目名后再验证自己的功能。若安装目录 `Forge/tools` 已带此工具，也可在 `Forge` 下运行第一条命令，工具会自动读取旁边的 `docs` 清单。命令仅查询，不执行项目玩法、不写工程、不启动对局。
+
+输出的 `source` 可取 `source`（仓库静态表）、`snapshot`（安装时导出）或 `studio`（实际工坊）。静态表没有运行时按支持条件筛选的动作。候选项只是线索，`unverified` 表示需要继续核实。用带分类的名字查询特定接口，例如 `events.OnSuperWeapon`。查询失败不能证明缺少能力。
 
 - **只有 INI 的 Mod**。若没有 `Plugins/<name>/plugin.toml`，工具标记 `needs-plugin`，优先读指定安装旁的接口清单，否则查源码。此时没有项目版本号。先看 `mod.ini` 的文件映射和被引用的 INI。规则就能完成时无需创建插件。需要脚本时只在隔离副本加入启用的插件，再查实际工坊。空目录和全部停用的插件都不足以让工坊打开项目。
 - **已有工坊项目**。在 JSON 中检查 `project.status` 是否为 `inspected`。用 `project.roles` 定位每个插件的实际文件，再与 `project.files` 核对。预留的 `editor` 路径可能还不存在。工坊只索引它管理的文件，例如 `mod.ini` 引用的自定义规则文件可能还在索引之外。不要假设工坊校验或回滚会覆盖这些文件。

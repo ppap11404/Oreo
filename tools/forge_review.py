@@ -23,9 +23,14 @@ def changes(base: str, head: str | None):
     refs = [revision(base)]
     if head:
         refs.append(revision(head))
-    data = git("diff", "--no-renames", "--no-ext-diff", "--no-textconv", "--diff-filter=AM", "--name-status",
-               "-z", *refs, "--", "src").split("\0")
-    result = {name: status for status, name in zip(data[::2], data[1::2])}
+    # A working-tree reversal can hide a staged addition from git diff HEAD.
+    result = {}
+    for options in ([()] if head else [(), ("--cached",)]):
+        data = git("diff", *options, "--no-renames", "--no-ext-diff", "--no-textconv", "--diff-filter=AM",
+                   "--name-status", "-z", *refs, "--", "src").split("\0")
+        for status, name in zip(data[::2], data[1::2]):
+            if result.get(name) != "A":
+                result[name] = status
     if not head:
         for name in git("ls-files", "-z", "--others", "--exclude-standard", "--", "src").split("\0"):
             if name:

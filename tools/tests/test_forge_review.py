@@ -28,7 +28,15 @@ class ForgeReview(unittest.TestCase):
 
     @patch("tools.forge_review.git")
     def test_only_local_reviews_include_untracked_files(self, run):
-        run.side_effect = ["\n", "base\n", "M\0src/render/a.rs\0", "src/sim/combat/b.rs\0"]
+        run.side_effect = ["\n", "base\n", "M\0src/render/a.rs\0", "", "src/sim/combat/b.rs\0"]
         self.assertEqual(forge_review.changes("HEAD", None), {"src/render/a.rs": "M", "src/sim/combat/b.rs": "A"})
         run.side_effect = ["\n", "base\n", "head\n", "A\0src/new file.rs\0"]
         self.assertEqual(forge_review.changes("main", "HEAD"), {"src/new file.rs": "A"})
+
+    @patch("tools.forge_review.git")
+    def test_staged_changes_survive_an_unstaged_reversal(self, run):
+        run.side_effect = ["\n", "base\n", "", "A\0src/sim/superweapon/pulse.rs\0", ""]
+        changes = forge_review.changes("HEAD", None)
+        self.assertIn("--cached", run.call_args_list[3].args)
+        self.assertEqual(changes, {"src/sim/superweapon/pulse.rs": "A"})
+        self.assertTrue(forge_review.review(changes))

@@ -32,7 +32,7 @@ TOPICS = {
         "docs/zh-CN/gameplay-sdk.md",
     ),
     "ability": (
-        r"技能|冷却|连锁|护盾|被动|(?<!超级)(?<!超)武器|弹头|伤害|特性|abilit(y|ies)|\bweapons?\b|damage|shield|buff",
+        r"技能|冷却|连锁|护盾|被动|(?<!超级)(?<!超)武器|弹头|伤害|特性|abilit(y|ies)|(?<![A-Za-z])weapons?(?![A-Za-z])|damage|shield|buff",
         "signatures.Ability.cast signatures.Ability.canCast signatures.Effect.apply "
         "signatures.Targets.select signatures.Timeline.play events.OnAbilityCast "
         "events.AfterFire events.OnDetonate events.BeforeDamage",
@@ -48,7 +48,7 @@ TOPICS = {
         "docs/zh-CN/forge-visual.md",
     ),
     "map": (
-        r"地图|地形|水面|植被|树木|地表|斜坡|地貌|悬崖|场景|terrain|landscape|landform|vegetation|\bmaps?\b",
+        r"地图|地形|水面|植被|树木|地表|斜坡|地貌|悬崖|场景|terrain|landscape|landform|vegetation|(?<![A-Za-z])maps?(?![A-Za-z])",
         "methods.map.describe methods.map.search methods.map.patch methods.map.decorate "
         "methods.map.surface methods.map.playability",
         "先预览配方、局部编辑和地表参数，验证通行、出生点及试玩结果。",
@@ -184,6 +184,10 @@ def inventory(args):
     elif args.sdk_dir:
         sdk, methods = snapshot(args.sdk_dir)
         mode = "snapshot"
+    elif not (ROOT / "src").exists() and (ROOT / "docs/forge-api.json").is_file():
+        # Installed Forge/tools lives beside Forge/docs, without the source checkout.
+        sdk, methods = snapshot(ROOT / "docs")
+        mode = "snapshot"
     else:
         sdk, methods = source_inventory(ROOT)
         mode = "source"
@@ -216,11 +220,16 @@ def lookup(task, mode, catalog, meta):
     # Never expose the per-project data returned by engine.describe(all).
     sections = dict.fromkeys(BARE_NAMES)
     sections.update({k: None for k, v in catalog.items() if k != "project" and isinstance(v, dict)})
-    for section in sections:
-        names = {name.casefold(): name for name in catalog.get(section, {})}
+    by_section = {section: {name.casefold(): name for name in catalog.get(section, {})}
+                  for section in sections}
+    for section, names in by_section.items():
         for key, original in terms.items():
             if key.startswith(section.casefold() + "."):
-                name = names.get(key.split(".", 1)[1], original.split(".", 1)[1])
+                field = key.split(".", 1)[1]
+                # Ability.cast is a real signature, not an absent field of ability.
+                if field not in names and any(key in by_section[s] for s in BARE_NAMES):
+                    continue
+                name = names.get(field, original.split(".", 1)[1])
             elif section in BARE_NAMES and key in names:
                 name = names[key]
             else:
