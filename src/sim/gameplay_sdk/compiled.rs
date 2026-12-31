@@ -383,6 +383,21 @@ mod tests {
             .replace("\r\n", "\n");
         assert_eq!(current.matches(&targets).count(), 1);
         let historical = current.replacen(&targets, &published, 1);
+        // The published command route did not carry object-argument bit 3.
+        // Recreate that declaration in this fixture only. The accepted IDs
+        // stay pinned to the actual released bytes.
+        let start = historical
+            .find("        -- Only the full positive int32")
+            .unwrap();
+        let end = start
+            + historical[start..]
+                .find("        publish(-1,p.id..\":duration.\"")
+                .unwrap();
+        let historical = [
+            &historical[..start],
+            "        publish(-1,p.id..\":cmd.\"..name,(p.index<<8) | spec.kind | (spec.actor and 4 or 0))\n",
+            &historical[end..],
+        ].concat();
         // View.object is authoring syntax only in the new compiler.
         // The published dispatcher ended the View table after View.set.
         let set = "                publish(scope or 0,p.id..\":\"..name,value)\n";

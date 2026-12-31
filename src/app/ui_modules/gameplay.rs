@@ -75,19 +75,14 @@ struct Hit {
     disabled: bool,
 }
 // A plugin's local HUD index need not equal its synchronized VM slot.
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct Route {
-    slot: u8,
-    schema: u8,
-}
+use crate::sim::gameplay_sdk::presentation::CommandRoute as Route;
 fn routes<'a>(
     id: &str,
     fields: impl Iterator<Item = (&'a str, i64)>,
 ) -> impl Iterator<Item = (&'a str, Route)> {
     fields.filter_map(move |(key, value)| {
         let name = key.strip_prefix(id)?.strip_prefix(":cmd.")?;
-        let [schema, slot] = u16::try_from(value).ok()?.to_le_bytes();
-        (slot != 0 && matches!(schema, 0..=2 | 4..=6)).then_some((name, Route { slot, schema }))
+        Some((name, Route::decode(value)?))
     })
 }
 #[derive(Clone)]
@@ -530,6 +525,9 @@ impl Bindings<'_, '_> {
             _ => return missing,
         };
         let key = format!("{id}:{suffix}");
+        if !crate::sim::ext_modules::client_reads::public_hud_field(&key) {
+            return missing;
+        }
         let Some(value) = self.values.get(scope, &key) else {
             return missing;
         };

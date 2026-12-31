@@ -447,6 +447,29 @@ impl Hud {
     }
 }
 
+/// Published by Commands.register, consumed by both the HUD and player RPC.
+/// The top byte selects the plugin. Low bits 0..1 specify the target type,
+/// bit 2 requires an actor, and bit 3 permits an object as the argument.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CommandRoute {
+    pub slot: u8,
+    pub schema: u8,
+}
+
+impl CommandRoute {
+    const OBJECT_ARGUMENT: u8 = 8;
+
+    pub fn decode(value: i64) -> Option<Self> {
+        let [schema, slot] = u16::try_from(value).ok()?.to_le_bytes();
+        (slot != 0 && matches!(schema & !Self::OBJECT_ARGUMENT, 0..=2 | 4..=6))
+            .then_some(Self { slot, schema })
+    }
+
+    pub fn accepts_object(self) -> bool {
+        self.schema & Self::OBJECT_ARGUMENT != 0
+    }
+}
+
 pub fn packet(
     slot: u8,
     name: &str,

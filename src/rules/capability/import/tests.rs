@@ -1242,3 +1242,70 @@ fn header_reader_still_drops_empty_sections_before_inheritance() {
         }
     }
 }
+
+#[test]
+fn replaying_a_partial_template_cannot_split_a_physical_alias_conflict() {
+    let _scope = crate::rules::ares_switch::read_ares_way(true);
+    for first in ["Strength", "sTRENGTH", "Shield.Capacity"] {
+        for other in ["10", "20", "bad"] {
+            let text = format!(
+                "[Base]\n{first}=10\n[Early]:[Base]\n[Base]\nShield.Capacity={other}\n\
+                 [Mid]:[Base]\n[Mid]:[Early]\n[Barrier]:[Mid]\n[ShieldTypes]\n0=Barrier\n"
+            );
+            let ini = with_inheritance(&text, None);
+            let report = inspect_ini_layers(&[("root.ini", &ini)]);
+            let settled = RulesLayerStack::new(ini).process();
+            if other == "10" {
+                assert_eq!(report["valid"], true, "{report}");
+                assert_eq!(
+                    report["definitions"][0]["sources"]
+                        .as_array()
+                        .unwrap()
+                        .len(),
+                    2
+                );
+                assert_eq!(capacity(&settled.unwrap()), 10);
+            } else {
+                assert!(settled.is_err());
+                let error = &report["diagnostics"][0];
+                assert_eq!(
+                    error["code"],
+                    if other == "bad" {
+                        "invalid-value"
+                    } else {
+                        "same-layer-conflict"
+                    },
+                    "{report}"
+                );
+                let mut lines = error["sources"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|x| x["line"].as_u64().unwrap())
+                    .collect::<Vec<_>>();
+                lines.sort_unstable();
+                assert_eq!(lines, [2, 5], "{report}");
+            }
+        }
+    }
+}
+
+#[test]
+fn forwarding_shared_receipts_keeps_unrelated_sections_and_explicit_overrides_separate() {
+    let _scope = crate::rules::ares_switch::read_ares_way(true);
+    for (extra, expected) in [
+        ("[Mid]:[B]\n[Mid]:[A]\n", 10),
+        ("[Mid]:[B]\nStrength=50\n", 50),
+    ] {
+        let body = format!(
+            "[A]\nStrength=10\n[B]\nShield.Capacity=20\n[Mid]:[A]\n{extra}[Barrier]:[Mid]\n[ShieldTypes]\n0=Barrier\n"
+        );
+        let ini = with_inheritance(&body, None);
+        let report = inspect_ini_layers(&[("root.ini", &ini)]);
+        assert_eq!(report["valid"], true, "{report}");
+        assert_eq!(
+            capacity(&RulesLayerStack::new(ini).process().unwrap()),
+            expected
+        );
+    }
+}

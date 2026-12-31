@@ -61,6 +61,10 @@ pub(super) fn packet_bytes(hud: &mut Gameplay) -> Vec<Vec<u8>> {
 }
 
 fn plugin_hud(rt: &mut SimRuntime, logic: &str, ui: &str) -> Gameplay {
+    plugin_with_data(rt, logic, ui, None)
+}
+
+fn plugin_with_data(rt: &mut SimRuntime, logic: &str, ui: &str, data: Option<&str>) -> Gameplay {
     let folder = tempfile::tempdir().unwrap();
     let plugin = folder.path().join("Plugins/Observer");
     std::fs::create_dir_all(&plugin).unwrap();
@@ -79,6 +83,15 @@ presentation="hud.lua"
     .unwrap();
     std::fs::write(plugin.join("logic.lua"), logic).unwrap();
     std::fs::write(plugin.join("hud.lua"), ui).unwrap();
+    if let Some(data) = data {
+        use std::io::Write;
+        let mut manifest = std::fs::OpenOptions::new()
+            .append(true)
+            .open(plugin.join("plugin.toml"))
+            .unwrap();
+        writeln!(&mut manifest, "data=\"game.json\"").unwrap();
+        std::fs::write(plugin.join("game.json"), data).unwrap();
+    }
     let project = Project::read(folder.path()).unwrap();
     let bytes = project.bundle(None).unwrap().unwrap();
     let ini = crate::rules::ini_parser::IniFile::empty();
@@ -203,7 +216,10 @@ fn hud_identity_revalidates_objects_and_scopes_arguments_to_the_viewer() {
     let attempt = |arg, target, local: &LocalState| {
         let request = Targeting {
             hud: 0,
-            route: Route { slot: 1, schema: 4 },
+            route: Route {
+                slot: 1,
+                schema: 12,
+            },
             action: Intent {
                 command: "cast".into(),
                 arg,
@@ -514,4 +530,108 @@ fn hud_identity_subjects_are_rechecked_after_fog_death_and_view_change() {
         &local,
         &mut serde_json::json!({"follow":next})
     ));
+}
+
+#[test]
+fn hud_identity_narrow_scalar_bounds_cannot_probe_a_unit_id() {
+    for extra in [0, 10] {
+        let (mut rt, viewer, _, own) = arena(extra);
+        let mut hud = plugin_hud(
+            &mut rt,
+            r#"Commands.register("ping",{max=8,cooldown=30},function() end)"#,
+            r#"UI.create{id="go",kind="button",w=140,h=30,bind="selection",
+                click=function(e) return UI.send("ping",e.selection) end}"#,
+        );
+        let mut selected = vec![own];
+        let mut view = view(&rt, viewer);
+        view.set_visible_selection(&mut selected);
+        let mut local = LocalState::new();
+        local.begin_view(viewer);
+        hud.update(
+            &view,
+            &mut local,
+            (0, 0, 1280, 720),
+            [0; 2],
+            50,
+            (1280, 720),
+            false,
+            &mut crate::app::presentation::story::Director::default(),
+        );
+        assert_ne!(hud.selected.handle, 0);
+        assert!(hud.pointer(0, true, [10, 10], None, None));
+        assert!(hud.pointer(0, false, [10, 10], None, None));
+        assert!(hud.take_packets(&view, &local).is_empty());
+        let request = Targeting {
+            hud: 0,
+            route: hud.routes[&(0, "ping".to_owned())],
+            action: Intent {
+                command: "ping".into(),
+                arg: 1,
+            },
+            actor: 0,
+            kind: 0,
+        };
+        assert_eq!(
+            identity::encode(&view, &local, request, 0).unwrap().0,
+            packet(1, "ping", 0, 0, 0, 1).unwrap()
+        );
+    }
+}
+
+#[test]
+fn hud_identity_auto_modifier_sources_do_not_disclose_unseen_effects() {
+    use crate::sim::ext_modules::client_reads::public_hud_field;
+    let data = r#"{
+        "attributes":{"power":{"min":0,"initial":10,"max":100}},
+        "effects":{"Boost":{"kind":"modifier","operation":"flat","value":5,
+                  "attribute":"power","duration":100,"policy":"stack","maxStacks":4}}
+    }"#;
+    for extra in [0, 3] {
+        let (mut rt, viewer, hidden, own) = arena(extra);
+        let logic = format!(
+            r#"
+            for i=1,{extra} do assert(Effect.apply("Boost",{hidden},{hidden})) end
+            assert(Effect.apply("Boost",{own},{own}))
+        "#
+        );
+        let mut hud = plugin_with_data(
+            &mut rt,
+            &logic,
+            r#"
+            UI.create{id="power",kind="world",bind="unit.attr.power",text="{value}",w=80,h=24}
+            UI.create{id="count",kind="world",bind="unit.stacks.Boost",text="{value}",w=80,h=24}
+            UI.create{id="first",kind="world",bind="unit.mod.power.flat.sdk.fx.1",text="{value}",w=80,h=24}
+            UI.create{id="fourth",kind="world",bind="unit.mod.power.flat.sdk.fx.4",text="{value}",w=80,h=24}
+            "#,
+            Some(data),
+        );
+        let mut selected = vec![own];
+        let mut view = view(&rt, viewer);
+        view.set_visible_selection(&mut selected);
+        let mut local = LocalState::new();
+        local.begin_view(viewer);
+        hud.update(
+            &view,
+            &mut local,
+            (0, 0, 1280, 720),
+            [0; 2],
+            50,
+            (1280, 720),
+            false,
+            &mut crate::app::presentation::story::Director::default(),
+        );
+        let raw = rt.simulation.ext_modules().gameplay_view().unwrap();
+        let key = format!("scope:mod.power.flat.sdk.fx.{}", extra + 1);
+        assert_eq!(raw.get(own as i64, &key), Some(5));
+        assert!(!public_hud_field(&key));
+        assert!(public_hud_field("scope:mod.power.flat.morale"));
+        assert!(public_hud_field("scope:attr.power"));
+        assert_eq!(
+            hud.world
+                .iter()
+                .map(|entry| entry.1.as_str())
+                .collect::<Vec<_>>(),
+            ["15", "1", "0", "0"]
+        );
+    }
 }

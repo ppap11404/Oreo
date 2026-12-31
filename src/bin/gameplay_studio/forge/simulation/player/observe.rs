@@ -218,9 +218,11 @@ impl Player<'_> {
             "canFire":s.can_fire&&s.can_afford&&s.sidebar_enabled()&&s.ares_refusal.is_none()
         })).collect::<Vec<_>>();
         let hud = sim.ext_modules().gameplay_view();
+        let unrestricted = references.is_none();
         let mut entries = hud
             .into_iter()
-            .flat_map(|v| v.fields(self.client.frame.viewer.house));
+            .flat_map(|v| v.fields(self.client.frame.viewer.house))
+            .filter(|(key, _)| unrestricted || client_reads::public_hud_field(key));
         let mut fields = BTreeMap::new();
         for (key, value) in entries.by_ref().take(1024) {
             let field = match references.as_deref_mut() {

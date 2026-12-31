@@ -294,6 +294,28 @@ impl<'a> Player<'a> {
             let parsed = references.map_or_else(
                 || Ok(v.clone()),
                 |r| {
+                    if v.get("op").and_then(Value::as_str) == Some("command")
+                        && v.get("arg").and_then(Value::as_u64).is_some_and(
+                            vera20k_core::sim::vision::ObserverHandles::in_handle_range,
+                        )
+                    {
+                        let plugin = field(v, "plugin")?;
+                        let name = field(v, "name")?;
+                        let route = self
+                            .sim
+                            .ext_modules()
+                            .gameplay_view()
+                            .and_then(|view| view.get(-1, &format!("{plugin}:cmd.{name}")))
+                            .and_then(
+                                vera20k_core::sim::gameplay_sdk::presentation::CommandRoute::decode,
+                            );
+                        ensure!(
+                            route
+                                .is_some_and(|r| r.accepts_object()
+                                    && self.slots.get(plugin) == Some(&r.slot)),
+                            Denied("ArgumentType", "command does not accept object arguments")
+                        );
+                    }
                     r.decode_order(v, |id, is_target| {
                         if is_target {
                             self.target(id).is_ok()

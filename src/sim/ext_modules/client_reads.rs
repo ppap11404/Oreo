@@ -550,6 +550,21 @@ pub fn house_object_field(key: &str) -> bool {
             .is_some_and(|(_, suffix)| suffix == "hero" || suffix.starts_with('@'))
 }
 
+/// SDK modifier tokens are assigned by a global counter inside each plugin.
+/// The aggregate attribute and stack count are public. The per-instance
+/// source belongs only in explicit full diagnostics.
+pub fn public_hud_field(key: &str) -> bool {
+    let Some((_, name)) = key.split_once(':') else {
+        return true;
+    };
+    let Some(modifier) = name.strip_prefix("mod.") else {
+        return true;
+    };
+    !modifier
+        .rsplit_once(".sdk.fx.")
+        .is_some_and(|(_, token)| !token.is_empty() && token.bytes().all(|c| c.is_ascii_digit()))
+}
+
 /// Resolve a player-side read before validating its schema. Otherwise a
 /// malformed property or variable distinguishes an absent handle from a
 /// still-existing object outside sight. Non-object references keep their ABI.

@@ -102,7 +102,12 @@ extensions[#extensions+1]={install=function(p,env)
         p.commands[name]=spec
         -- Bind schema and slot together. The local HUD may have been reloaded
         -- from a different directory order while this VM kept its old slots.
-        publish(-1,p.id..":cmd."..name,(p.index<<8) | spec.kind | (spec.actor and 4 or 0))
+        -- Only the full positive int32 domain can accept a viewer handle.
+        -- A narrower scalar range would test the hidden stable id against
+        -- min/max after translation and leak prior births via the cooldown.
+        local objectArg=spec.min<=1 and spec.max==0x7fffffff
+        publish(-1,p.id..":cmd."..name,(p.index<<8) | spec.kind |
+            (spec.actor and 4 or 0) | (objectArg and 8 or 0))
         publish(-1,p.id..":duration."..name,spec.cooldown)
     end
 end}

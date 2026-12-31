@@ -220,21 +220,30 @@ impl Inspector {
         let mut fields = |scope: i64, title: String, color: Color| {
             rows.push((title, color));
             if let Some(values) = modules.gameplay_view() {
-                rows.extend(values.fields(scope).take(512).map(|(k, v)| {
-                    let v = super::identity::projection(
-                        view,
-                        local,
-                        selected,
-                        scope,
-                        k,
-                        v,
-                        self.full_trace,
-                    );
-                    (
-                        format!("  {k}   {v}"),
-                        if k.contains(":mod.") { AMBER } else { INK },
-                    )
-                }));
+                rows.extend(
+                    values
+                        .fields(scope)
+                        .filter(|(k, _)| {
+                            self.full_trace
+                                || crate::sim::ext_modules::client_reads::public_hud_field(k)
+                        })
+                        .take(512)
+                        .map(|(k, v)| {
+                            let v = super::identity::projection(
+                                view,
+                                local,
+                                selected,
+                                scope,
+                                k,
+                                v,
+                                self.full_trace,
+                            );
+                            (
+                                format!("  {k}   {v}"),
+                                if k.contains(":mod.") { AMBER } else { INK },
+                            )
+                        }),
+                );
             }
         };
         match self.page {

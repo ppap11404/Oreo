@@ -135,6 +135,9 @@ pub(super) fn encode(
         return None;
     }
     let original = request.action.arg;
+    if i32::try_from(original).is_err() && !request.route.accepts_object() {
+        return None;
+    }
     let arg = wire_argument(view, local, original)?;
     let bytes = packet(
         request.route.slot,

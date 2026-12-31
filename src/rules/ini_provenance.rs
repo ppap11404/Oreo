@@ -86,6 +86,9 @@ struct ImportAssignment {
     /// Stable for every copy of this physical assignment, local to the
     /// imported document. Distinct duplicates have distinct receipts.
     receipt: u64,
+    // The physical write layer survives every change in copy priority.
+    // Section identity comes from Origin::inherited_from (or the parent).
+    declaration: u32,
     source: u32,
     field: Arc<str>,
     value: Arc<str>,
@@ -111,6 +114,7 @@ struct Visible {
     through: usize,
     fields: HashSet<LogicalKey>,
     positions: HashMap<u64, usize>,
+    repeated_receipt: bool,
     bytes: usize,
     capacity: Option<usize>,
     setting: Option<usize>,
@@ -140,6 +144,7 @@ impl Visible {
                     self.bytes = self.bytes.saturating_add(row.field.len() + row.value.len());
                 }
                 std::collections::hash_map::Entry::Occupied(mut e) => {
+                    self.repeated_receipt = true;
                     if rank(origins, rows[*e.get()].source) < rank(origins, row.source) {
                         e.insert(index);
                     }
@@ -282,6 +287,7 @@ impl ImportSources {
             .or_default()
             .push(ImportAssignment {
                 receipt: self.assignments,
+                declaration: source,
                 source,
                 field: field.into(),
                 value: value.into(),
@@ -358,6 +364,9 @@ impl ImportSources {
             // Keep input order inside every layer, independent of hash order.
             indices.sort_unstable();
             inputs.extend(indices.into_iter().map(|i| rows[i].clone()));
+            if current.repeated_receipt && inputs.len() > 1 {
+                self.keep_declarations_together(parent, &mut inputs);
+            }
         }
         // An unregistered section can be ordinary building data. Preserve
         // its native copy and defer rejection to the actual import scope.
@@ -370,6 +379,32 @@ impl ImportSources {
             }
         }
         Snapshot(inputs)
+    }
+
+    /// A template may be copied both before and after another alias was
+    /// written in the same physical section. Selecting the highest copy of
+    /// each receipt alone could then split a conflicting pair across layers.
+    /// Keep every distinct receipt once, using the highest surviving copy of
+    /// its original section, write layer and logical field. Independent
+    /// settings, sections, files and explicit overrides keep their precedence.
+    fn keep_declarations_together(&self, parent: &str, inputs: &mut [ImportAssignment]) {
+        let key = |row: &ImportAssignment| {
+            let section = self
+                .origin(row.source)
+                .and_then(|o| o.inherited_from.as_deref())
+                .unwrap_or(parent);
+            (row.declaration, section, LogicalKey::parse(&row.field))
+        };
+        let mut winners = HashMap::new();
+        for row in inputs.iter() {
+            let best = winners.entry(key(row)).or_insert(row.source);
+            if rank(&self.origins, *best) < rank(&self.origins, row.source) {
+                *best = row.source;
+            }
+        }
+        for row in inputs {
+            row.source = winners[&key(row)];
+        }
     }
 
     fn copy_origin(&mut self, source: u32, parent: &str, kind: SourceKind) -> u32 {
@@ -415,6 +450,7 @@ impl ImportSources {
             self.assignments += 1;
             inputs.push(ImportAssignment {
                 receipt: self.assignments,
+                declaration: value.source,
                 source: value.source,
                 field: field.as_str().into(),
                 value: value.as_str().into(),
@@ -495,6 +531,10 @@ impl super::IniFile {
                     .or_default()
                     .extend(rows.iter().cloned().map(|mut row| {
                         row.receipt += receipt_offset;
+                        if row.declaration != 0 {
+                            row.declaration =
+                                u32::try_from(row.declaration as usize + offset).unwrap_or(0);
+                        }
                         if row.source != 0 {
                             row.source = u32::try_from(row.source as usize + offset).unwrap_or(0);
                         }

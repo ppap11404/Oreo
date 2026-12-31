@@ -193,6 +193,10 @@ end
 
 `ui.json` 是有序数组，后面的图层靠前。`ui.lua` 在独立的界面解释器中运行。模拟脚本用 `View.set("wave", wave)` 或 `View.set("energy", amount, house)` 发布整数，传 `nil` 删除。真实状态的修改统一进入模拟端。
 
+更新插件时请用当前工坊从项目源码重新构建 `Gameplay.ogc` 和 HUD。旧版使用 `global.name` 存放对象编号的标注，应把发布端改成 `View.object("name", unit)`，绑定端改成 `global.@name`。保留普通数值绑定供分数等标量使用。
+
+命令需要指定单位时优先使用 `actor` 和 `target`。若直接将当前选择作为 `UI.send` 或 `player.step` 的 `arg` 传递，命令的数值范围须覆盖 1 到 2147483647。带窄范围的参数只接收普通整数，例如技能序号。引擎会在转换对象句柄前拒绝不匹配的请求。自动效果的 `sdk.fx.N` 序号仅供完整诊断使用。普通界面用 `unit.attr.power` 或 `unit.stacks.Boost` 等聚合字段。
+
 给界面传递单位或建筑时，用 `View.object("escort", unit, house)`，然后在同一插件中绑定 `house.@escort`。省略第三个参数时绑定 `global.@escort`，以单位为作用域时绑定 `unit.@escort`。传入 `nil` 撤销发布。玩家只会获得当前可见对象的本地句柄，目标离开视野后该字段返回 `0`。普通 `View.set` 按原样发布数值，请勿用来公开引擎内部对象编号。
 
 `UI.callouts` 的 `bind` 使用 `global.@name`。从 `UI.onChange` 取得的对象句柄可以直接传给 `camera.follow`、特效的 `follow` 或 `target` 和标注的 `object`。目标失去视野时，跟随镜头退回预设路径点。`UI.send` 的参数可以是普通有符号 32 位整数，或当前可见对象的句柄。客户端会在发出指令前再次验证句柄，模拟端仍接收原来的整数参数。界面切换视角后需要重新读取。`unit.casting.<技能名>` 在受限界面只表示是否正在施法，`0` 为空闲，`1` 为施法中。模拟脚本仍可读取完整施法记录。
