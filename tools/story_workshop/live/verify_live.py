@@ -138,8 +138,9 @@ class Trial:
             self.record("saved dialogue on pause", frame=pos, text=r["text"]["story.radio:line1"], result=res["message"])
             rejected(lambda: self.dispatch("save", file=key, base=old["hash"], text=old["text"]), "外部更改")
             p.ask("capture", arg=1)
-            self.send("flag", "saved", 101)
-            require(self.flag(p.poll(), "saved") == 101, "flag command")
+            for value in (-2147483647, -1, 0, 2147483647, 101):
+                self.send("flag", "saved", value)
+                require(self.flag(p.poll(), "saved") == value, f"flag command {value}")
             self.send("jump", "route")
             self.send("choice", value=1)
             require(self.node(p.poll()) == "lightLine", "choice")
