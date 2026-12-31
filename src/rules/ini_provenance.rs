@@ -73,6 +73,9 @@ struct Origin {
 #[derive(Debug, Clone, Default)]
 pub(super) struct ImportSources {
     origins: Vec<Origin>,
+    // Zero-based start of each physical load in origins. Header copies
+    // belong to the file doing the copy, not the field's diagnostic path.
+    files: Vec<usize>,
     sections: HashMap<Box<str>, Vec<ImportAssignment>>,
 }
 
@@ -86,6 +89,7 @@ struct ImportAssignment {
 
 impl ImportSources {
     pub(super) fn physical(&mut self, path: Option<&str>) -> u32 {
+        self.files.push(self.origins.len());
         self.origins.push(Origin {
             path: path.map(Into::into),
             inherited_from: None,
@@ -117,16 +121,21 @@ impl ImportSources {
         self.origins.get(id.checked_sub(1)? as usize)
     }
 
-    /// Local writes override inherited defaults. Repeated header copies are
-    /// later-wins, while $Inherits fills missing keys from left to right.
+    /// A later include overrides earlier files, including with a header
+    /// copy. Within a physical file, leave the final slot to explicit
+    /// writes, with header copies below them in copy order. The separate
+    /// $Inherits pass only fills gaps, preferring its first parent.
     fn rank(&self, id: u32) -> usize {
         let count = self.origins.len();
         let Some(origin) = self.origin(id) else {
             return 0;
         };
         match origin.kind {
-            SourceKind::Physical => 2 * count + id as usize,
-            SourceKind::Header => count + id as usize,
+            SourceKind::Physical => {
+                let next = self.files.partition_point(|&start| start < id as usize);
+                count + self.files.get(next).copied().unwrap_or(count)
+            }
+            SourceKind::Header => count + id as usize - 1,
             SourceKind::Defaults => count + 1 - id as usize,
         }
     }
@@ -247,6 +256,13 @@ impl super::IniFile {
     /// sparse history and ordinary values by the same offset when merging.
     pub(super) fn append_sources(&mut self, patch: &Self, add_sections: bool) -> usize {
         let offset = self.import_sources.origins.len();
+        self.import_sources.files.extend(
+            patch
+                .import_sources
+                .files
+                .iter()
+                .map(|&start| start + offset),
+        );
         self.import_sources
             .origins
             .extend(patch.import_sources.origins.iter().cloned());

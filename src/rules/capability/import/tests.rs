@@ -610,6 +610,43 @@ fn inherited_capacity_orders_aliases_by_parent_precedence_across_includes() {
 }
 
 #[test]
+fn later_include_can_replace_a_root_value_with_a_header_copy() {
+    let _scope = crate::rules::ares_switch::read_ares_way(true);
+    for old in ["Strength", "Shield.Capacity"] {
+        for new in ["Strength", "Shield.Capacity"] {
+            let root = format!(
+                "[ShieldTypes]\n0=Barrier\n1=Grand\n[Base]\n{new}=25\n[Barrier]\n{old}=10\n[$Include]\n0=Sub.INI\n"
+            );
+            for (override_line, expected) in [("", 25), ("Shield.Capacity=38\n", 38)] {
+                let patch =
+                    format!("[Intro]\nKey=1\n[Barrier]:[Base]\n{override_line}[Grand]:[Barrier]\n");
+                let ini = with_inheritance(&root, Some(&patch));
+                let report = inspect_ini_layers(&[("root.ini", &ini)]);
+                assert_eq!(report["valid"], true, "{old} {new} {report}");
+                let defs = report["definitions"].as_array().unwrap();
+                assert_eq!(defs.len(), 2);
+                let game = RulesLayerStack::new(ini).process().unwrap();
+                for (row, key) in defs.iter().zip(["Barrier", "Grand"]) {
+                    assert_eq!(row["value"], expected, "{old} {new} {report}");
+                    let winner = row["sources"].as_array().unwrap().last().unwrap();
+                    if expected == 25 {
+                        assert_eq!(winner["section"], "Base");
+                        assert_eq!(winner["path"], "root.ini");
+                        assert_eq!(winner["line"], 5);
+                    } else {
+                        assert_eq!(winner["section"], "Barrier");
+                        assert_eq!(winner["path"], "Sub.INI");
+                        assert_eq!(winner["line"], 4);
+                    }
+                    let shield = game.shield_types().unwrap().entry(key).unwrap();
+                    assert_eq!(shield.strength(), expected);
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn inherited_capacity_defaults_prefer_the_first_parent_even_when_it_inherited_the_value() {
     for mode in [false, true] {
         let _scope = crate::rules::ares_switch::read_ares_way(mode);

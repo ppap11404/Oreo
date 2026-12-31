@@ -749,6 +749,8 @@ fn low_credit_sale(
         MaskedX87Ordering::Less | MaskedX87Ordering::Unordered
     );
     let roll = rng.next_range_u32_inclusive(0, 0x32);
+    #[cfg(all(test, tests_sim_p_s))]
+    crate::sim::scenario_bootstrap::building_ai_sale_tag_retail_tests::sale_probe::accepted(id, roll);
     // UpdateRepairAndPower4507D7..4507DC checks raw Object+34 after
     // the roll: even a disabled Trigger's attached Tag vetoes this order.
     if roll >= tech_level as u32 || object_has_trigger_tag(triggers, id) || yard || !below_red {

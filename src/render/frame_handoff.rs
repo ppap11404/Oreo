@@ -193,6 +193,8 @@ impl FrameHandoff {
                 .expect("the frame hand-off thread outlives its sender");
             return;
         }
+        // Inline fallback blocks its caller for the whole driver call.
+        let _blocking = crate::util::heartbeat::Phase::GpuWait.enter();
         job();
     }
 }

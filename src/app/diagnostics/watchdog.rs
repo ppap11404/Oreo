@@ -63,6 +63,14 @@ impl Detector {
             let i = phase as usize;
             if next[i].active() || next[i] != self.current[i] {
                 self.since[Phase::Main as usize] = now;
+                // A synchronous submit/present holds a GpuWait scope too.
+                // Async hand-off alone cannot reset an unrelated parent.
+                if matches!(
+                    phase,
+                    Phase::GpuWait | Phase::GpuAcquire | Phase::Audio | Phase::SimulationWait
+                ) {
+                    self.since[Phase::Loading as usize] = now;
+                }
             }
         }
         // A worker may have just finished a long job. Only the time
@@ -285,6 +293,54 @@ mod tests {
                 phase
             );
         }
+    }
+
+    #[test]
+    fn synchronous_driver_calls_reset_parent_on_entry_and_return_only() {
+        for driver in [GpuSubmit, GpuPresent] {
+            for (parent, seconds) in [(Main, 5), (Loading, 30)] {
+                let board = Heartbeats::new();
+                let observer = board.subscribe().unwrap();
+                let mut detector = Detector::default();
+                let _parent = board.enter(parent);
+                let mut at = |t| detector.observe(Duration::from_secs(t), observer.sample());
+                assert_eq!(at(0), Change::default());
+                let wait = board.enter(GpuWait);
+                let child = board.enter(driver);
+                for t in 3..3 + seconds {
+                    assert_eq!(at(t), Change::default());
+                }
+                assert_eq!(at(3 + seconds).started.unwrap().phase, driver);
+                drop(child);
+                drop(wait);
+                let returned = at(4 + seconds);
+                assert_eq!(returned.cleared.unwrap().phase, driver);
+                assert!(returned.started.is_none());
+                for t in 5 + seconds..4 + 2 * seconds {
+                    assert_eq!(at(t), Change::default());
+                }
+                assert_eq!(at(4 + 2 * seconds).started.unwrap().phase, parent);
+            }
+        }
+    }
+
+    #[test]
+    fn asynchronous_present_does_not_reset_the_event_loop() {
+        let board = Heartbeats::new();
+        let observer = board.subscribe().unwrap();
+        let mut detector = Detector::default();
+        let _parent = board.enter(Main);
+        detector.observe(Duration::ZERO, observer.sample());
+        let _worker = board.enter(GpuPresent);
+        detector.observe(Duration::from_secs(3), observer.sample());
+        assert_eq!(
+            detector
+                .observe(NORMAL, observer.sample())
+                .started
+                .unwrap()
+                .phase,
+            Main
+        );
     }
 
     #[test]

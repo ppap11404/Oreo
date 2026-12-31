@@ -167,6 +167,7 @@ impl GpuFrame {
     /// Synchronous loading and splash draws present on the main thread.
     /// Keep driver submission and presentation distinct from loader stalls.
     pub(crate) fn submit_and_present(self, queue: &wgpu::Queue, encoder: wgpu::CommandEncoder) {
+        let _blocking = crate::util::heartbeat::Phase::GpuWait.enter();
         {
             let _submit = crate::util::heartbeat::Phase::GpuSubmit.enter();
             queue.submit([encoder.finish()]);

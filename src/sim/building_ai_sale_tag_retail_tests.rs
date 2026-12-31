@@ -7,10 +7,42 @@ use crate::rules::mission_data::MissionType;
 use crate::sim::combat::TargetKind;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::intern::InternedId;
-use crate::sim::rng::trace_draws;
 use crate::sim::trigger_runtime::object_has_trigger_tag;
 use crate::sim::world::{FrameEffects, SimFrameOutput, TickLane};
 use crate::skirmish_launch::{AiDifficulty, LaunchCountry, LaunchStartPosition};
+
+// A stripped or optimized build may not have a named frame for the sale
+// path. Observe its actual accepted draw directly, only in this test group.
+pub(crate) mod sale_probe {
+    use std::cell::Cell;
+
+    thread_local! {
+        static WATCH: Cell<Option<(u64, Option<u32>)>> = const { Cell::new(None) };
+    }
+
+    pub(in crate::sim) fn accepted(building: u64, roll: u32) {
+        if let Some((id, seen)) = WATCH.get()
+            && id == building
+        {
+            assert!(seen.is_none(), "duplicate sale roll for building {id}");
+            WATCH.set(Some((id, Some(roll))));
+        }
+    }
+
+    pub(crate) fn observe<T>(id: u64, run: impl FnOnce() -> T) -> (T, Option<u32>) {
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                WATCH.set(None);
+            }
+        }
+        assert!(WATCH.get().is_none(), "nested sale probe");
+        WATCH.set(Some((id, None)));
+        let _reset = Reset;
+        let value = run();
+        (value, WATCH.get().unwrap().1)
+    }
+}
 
 fn insert_records(map: &mut String, section: &str, records: &str) {
     let marker = format!("[{section}]");
@@ -32,7 +64,7 @@ fn queue(scene: &mut HeadlessScenario, owner: InternedId, command: Command) {
 
 fn frame(scene: &mut HeadlessScenario, building: u64) -> (SimFrameOutput, Option<u32>) {
     let commands = scene.runtime.simulation.take_due_commands();
-    let (output, draws) = trace_draws(|| {
+    let (output, roll) = sale_probe::observe(building, || {
         scene
             .runtime
             .advance_frame(
@@ -44,18 +76,6 @@ fn frame(scene: &mut HeadlessScenario, building: u64) -> (SimFrameOutput, Option
             .expect("ordinary bound-resource frame")
     });
     assert!(!output.network_waiting && !output.outcome_waiting);
-    // Observe the Building's actual sale roll. The final draw is the accepted
-    // RandomRanged65C7E0(0,50) result; preceding draws may have been rejected.
-    let roll = draws
-        .iter()
-        .filter(|draw| {
-            draw["logic_object"].as_u64() == Some(building)
-                && draw["callers"]
-                    .as_str()
-                    .is_some_and(|callers| callers.contains("low_credit_sale"))
-        })
-        .map(|draw| draw["value"].as_u64().unwrap() as u32 & 63)
-        .next_back();
     (output, roll)
 }
 

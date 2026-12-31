@@ -111,6 +111,7 @@ impl PassSubmission {
         self.timer.end(&mut completed);
         self.timer.begin(encoder);
         {
+            let _blocking = crate::util::heartbeat::Phase::GpuWait.enter();
             let _submit = crate::util::heartbeat::Phase::GpuSubmit.enter();
             let started = Instant::now();
             self.queue.submit([completed.finish()]);

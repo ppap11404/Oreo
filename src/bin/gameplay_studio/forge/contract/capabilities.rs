@@ -50,9 +50,12 @@ fn rules_name(image: &Image) -> Option<String> {
     } else {
         base
     };
-    // Resolve names only. An ART or AI file may live in the installation.
-    // Actual access to the selected rules root is checked against the image.
-    Some(config.resolve(|_| true).ok()?.rules().to_owned())
+    // A root outside the image may live in the installation. A managed
+    // zero-byte winner is definitive: it shadows lower-priority providers.
+    let roots = config
+        .resolve(|name| managed(image, name).is_none_or(|(_, bytes)| !bytes.is_empty()))
+        .ok()?;
+    Some(roots.rules().to_owned())
 }
 
 #[derive(Default)]
@@ -481,6 +484,27 @@ mod tests {
             json!({"capability":"fake.unknown"}),
         ] {
             assert!(report(&image, &query).is_err(), "{query}");
+        }
+    }
+
+    #[test]
+    fn empty_managed_required_root_rejects_all_layers() {
+        for kind in ["Rules", "Art", "AI"] {
+            let manifest = format!("[Files]\n{kind}=Project.ini\n");
+            let image = fixture(&[
+                ("mod.ini", manifest.as_bytes()),
+                ("PROject.ini", b""),
+                ("rulesmd.ini", b"[Capabilities]\ncombat.shield=yes\n"),
+                ("Maps/range.map", b"[Capabilities]\ncombat.shield=no\n"),
+            ]);
+            let result = report(&image, &json!({"map":"project/range.map"})).unwrap();
+            assert_eq!(result["valid"], false, "{kind}: {result}");
+            assert_eq!(result["definitions"], json!([]));
+            assert_eq!(result["coverage"]["complete"], false);
+            assert_eq!(
+                result["coverage"]["gaps"][0]["reason"],
+                "invalid-root-selection"
+            );
         }
     }
 

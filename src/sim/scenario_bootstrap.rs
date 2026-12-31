@@ -17,7 +17,7 @@ mod scenario_launch_identity_retail_tests;
 
 #[cfg(all(test, tests_sim_p_s))]
 #[path = "building_ai_sale_tag_retail_tests.rs"]
-mod building_ai_sale_tag_retail_tests;
+pub(in crate::sim) mod building_ai_sale_tag_retail_tests;
 
 #[cfg(all(test, tests_sim_p_s))]
 #[path = "scenario_vera_ai_retail_tests.rs"]
