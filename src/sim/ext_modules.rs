@@ -2330,10 +2330,10 @@ impl Reader<'_> {
                 None => return Ok((FindPage::default(), Status::Gone)),
             },
         };
-        let centre = match query.area {
+        let region = match query.area {
             Area::Map => None,
             Area::Circle { cell, .. } | Area::Rect { cell, .. } => match decode_ref(cell)? {
-                Some(Ref::Cell { x, y }) => Some((x, y)),
+                Some(Ref::Cell { x, y }) => gameplay_spatial::region(query.area, x, y),
                 _ => return Err(Invalid(format!("{cell:#x} is not a cell reference"))),
             },
         };
@@ -2353,7 +2353,22 @@ impl Reader<'_> {
                         .type_handle_in_category(category.into(), &object.id)
                         .is_some()
                 }) {
-                    let ids = store.owned_ids(owner, category);
+                    // The host charges examined candidates, including those
+                    // rejected by area or clauses. Unrelated buildings are
+                    // not candidates for an exact owner/type request. Keep
+                    // other categories in the merge for cross-class names.
+                    // A client must use its perceived owner/type instead.
+                    let ids = if let Some((_, object)) = wanted
+                        && category == EntityCategory::Structure
+                        && self.gate.is_none()
+                        && self.interner.names_are_unique()
+                    {
+                        self.interner
+                            .get(&object.id)
+                            .map_or(&[][..], |kind| store.owned_building_ids(owner, kind))
+                    } else {
+                        store.owned_ids(owner, category)
+                    };
                     *list = &ids[ids.partition_point(|&id| id < after)..];
                 }
             }
@@ -2384,7 +2399,7 @@ impl Reader<'_> {
             if !page.examine(id as i64, query) {
                 break;
             }
-            if centre.is_some_and(|(cx, cy)| !in_area(entity, query.area, cx, cy))
+            if region.is_some_and(|area| area.point_hit(entity).is_none())
                 || wanted.is_some_and(|(wanted, _)| {
                     self.interner
                         .type_handle(entity.type_ref(), self.rules)
@@ -2593,29 +2608,6 @@ impl Reader<'_> {
             }
         }
         Ok((page, Status::Ok))
-    }
-}
-
-/// Whether an object stands in a query area around cell (`cx`, `cy`):
-/// within `radius` leptons of the cell's center, or in the rectangle of
-/// cells from it.
-fn in_area(entity: &GameEntity, area: Area, cx: u16, cy: u16) -> bool {
-    match area {
-        Area::Map => true,
-        Area::Circle { radius, .. } => {
-            let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&entity.position);
-            let dx = i64::from(x) - (i64::from(cx) * 256 + 128);
-            let dy = i64::from(y) - (i64::from(cy) * 256 + 128);
-            dx * dx + dy * dy <= i64::from(radius) * i64::from(radius)
-        }
-        Area::Rect { width, height, .. } => {
-            let (rx, ry) = (
-                i64::from(entity.position.rx()),
-                i64::from(entity.position.ry()),
-            );
-            let (cx, cy) = (i64::from(cx), i64::from(cy));
-            (cx..cx + i64::from(width)).contains(&rx) && (cy..cy + i64::from(height)).contains(&ry)
-        }
     }
 }
 
@@ -3333,6 +3325,9 @@ fn disable_ext_module(
 #[cfg(all(test, tests_sim_c_g))]
 #[path = "ext_modules_tests.rs"]
 mod tests;
+
+#[cfg(all(test, tests_sim_c_g))]
+mod find_tests;
 
 #[cfg(all(test, tests_sim_c_g))]
 #[path = "ext_modules_trigger_tests.rs"]

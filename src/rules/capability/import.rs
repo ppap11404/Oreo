@@ -121,6 +121,9 @@ impl<'a> Field<'a> {
     }
 
     fn resolve(self, row: CapabilityInput<'_>) -> Result<Value, Problem> {
+        if row.inheritance_limited {
+            return Err(Problem::InheritanceLimit);
+        }
         match self {
             Self::Unknown(_) => Err(Problem::Unknown),
             Self::Setting(cap) if !cap.configurable() => Err(Problem::ReadOnly),

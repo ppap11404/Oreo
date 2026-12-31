@@ -1988,15 +1988,36 @@ impl Simulation {
         selected: &std::collections::HashSet<u64>,
     ) -> i32 {
         if !(0..10).contains(&group) || !control.can_select(entity.owner()) {
-            current
-        } else if selected.contains(&entity.stable_id()) {
-            group
-        } else if current == group {
-            -1
-        } else {
-            current
+            return current;
         }
+        group_after_selection(entity.stable_id(), current, group, selected)
     }
+}
+
+/// Both the pending projection and committed assignment use this rule
+/// after admission. An eligible unselected member must leave this group.
+fn group_after_selection(
+    id: u64,
+    current: i32,
+    group: i32,
+    selected: &std::collections::HashSet<u64>,
+) -> i32 {
+    if selected.contains(&id) {
+        group
+    } else if current == group {
+        -1
+    } else {
+        current
+    }
+}
+
+fn control_group_members<'a>(
+    entities: &'a EntityStore,
+    control: &'a ControlProjection<'a>,
+) -> impl Iterator<Item = &'a GameEntity> + 'a {
+    // The owner column includes delegated and campaign houses. Read the
+    // object's stored group only after this exact selection gate passes.
+    entities.values_of_owners(move |_, owner| control.can_select(owner))
 }
 
 pub(super) fn assign_control_group(
@@ -2011,13 +2032,11 @@ pub(super) fn assign_control_group(
     }
     let selected = selected.iter().copied().collect();
     let control = control_projection(session, houses);
-    let changes: Vec<_> = entities
-        .iter_sorted()
-        .filter_map(|(id, entity)| {
+    let changes: Vec<_> = control_group_members(entities, &control)
+        .filter_map(|entity| {
+            let id = entity.stable_id();
             let current = entity.control_group();
-            let next = crate::sim::world::Simulation::assigned_control_group(
-                &control, entity, current, group, &selected,
-            );
+            let next = group_after_selection(id, current, group, &selected);
             (next != current).then_some((id, next))
         })
         .collect();
@@ -3855,3 +3874,7 @@ mod repair_notification_tests {
         ));
     }
 }
+
+#[cfg(all(test, tests_sim_world_t_z))]
+#[path = "control_group_candidates_tests.rs"]
+mod control_group_candidates_tests;

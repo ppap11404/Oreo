@@ -1750,7 +1750,7 @@ impl Simulation {
         // Only the frozen, side-by-side scans may use occupancy summaries.
         // Both the beside-search and standalone arms see these same lists.
         if objects != 0 {
-            self.substrate.occupancy.prepare_threat_scans(
+            self.substrate.occupancy.prepare_turn_scans(
                 &self.substrate.entities,
                 self.map.resolved_terrain.as_ref(),
                 objects,
@@ -1837,7 +1837,7 @@ impl Simulation {
             }
         };
         if scans.is_some() {
-            self.substrate.occupancy.finish_threat_scans();
+            self.substrate.occupancy.finish_turn_scans(scanned.len());
             self.substrate.entities.begin_pass();
             install_scan_answers(
                 &mut self.scan_batch,

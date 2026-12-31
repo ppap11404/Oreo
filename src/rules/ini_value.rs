@@ -85,6 +85,8 @@ pub(super) fn is_import_field(section: &str, field: &str) -> bool {
 #[derive(Clone, Copy)]
 pub(crate) struct CapabilityInput<'a> {
     pub(crate) layer: usize,
+    /// A physical witness for a copy whose complete evidence did not fit.
+    pub(crate) inheritance_limited: bool,
     pub(crate) path: Option<&'a str>,
     pub(crate) inherited_from: Option<&'a str>,
     pub(crate) field: &'a str,
@@ -142,6 +144,7 @@ impl super::IniFile {
                 } else if let Some(value) = active.value(key) {
                     inputs.push(CapabilityInput {
                         layer: 0,
+                        inheritance_limited: false,
                         path: None,
                         inherited_from: None,
                         field: key,

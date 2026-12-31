@@ -74,7 +74,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 
 use super::ini_value::truncate_native_bytes;
-use super::provenance::{HeaderWrites, SourceKind, StoredIniValue};
+use super::provenance::{HeaderWrites, StoredIniValue};
 use super::{
     IniFile, IniSection, NativeLine, find_crc_index_slot, ini_name_crc, lex_line, read_lines,
 };
@@ -252,6 +252,9 @@ fn pre_process(index: &mut LiveSectionIndex, tail: &str) -> Option<usize> {
 pub(super) struct CopyBudget {
     loaded: usize,
     copied: usize,
+    /// Capability evidence has its own allowance under the same ceiling.
+    /// Using it cannot prevent a later native section copy.
+    projected: usize,
 }
 
 impl CopyBudget {
@@ -275,20 +278,26 @@ fn section_to_copy(
     ini: &mut IniFile,
     base: usize,
     name: &str,
+    layers: &mut HeaderWrites,
 ) -> Option<Vec<(String, StoredIniValue)>> {
     let bytes = ini.sections[base]
         .physical_entries()
         .map(|(key, value)| key.len() + value.len())
         .sum();
     if !ini.ares_copies.charge(bytes) {
-        // Log only: every INI the game reads comes through this parser,
-        // which cannot fail and has no channel to the player. Telling the
-        // player takes a notice carried from the rules load to the loading
-        // screen, which is the rules stack's to add (`retail_sources`).
+        // Ordinary INI parsing is infallible. Import rejection belongs to
+        // the later capability pass, once it knows the registered sections.
+        let parent = &ini.sections[base].name;
         log::warn!(
             "Section '{name}' does not inherit from '{}': the INI's inherited sections exceed VERA's copy limit.",
-            ini.sections[base].name
+            parent
         );
+        // A skipped physical header can otherwise expose a previous layer's
+        // capacity. Record only a bounded witness for any affected imports.
+        let mut charged = 0;
+        let snapshot = ini.import_sources.snapshot(parent, None, &mut charged, 0);
+        ini.import_sources
+            .inherit(parent, name, &mut [], snapshot, Some(layers));
         return None;
     }
     let parent = &ini.sections[base];
@@ -299,8 +308,14 @@ fn section_to_copy(
             (key.to_owned(), value.clone())
         })
         .collect();
+    let snapshot = ini.import_sources.snapshot(
+        &parent.name,
+        None,
+        &mut ini.ares_copies.projected,
+        super::directives::copied_text_budget(ini.ares_copies.loaded),
+    );
     ini.import_sources
-        .inherit(&parent.name, name, &mut entries, SourceKind::Header);
+        .inherit(&parent.name, name, &mut entries, snapshot, Some(layers));
     Some(entries)
 }
 
@@ -314,10 +329,9 @@ fn copy_section(
     name: &str,
     layers: &mut HeaderWrites,
 ) {
-    let Some(entries) = section_to_copy(ini, base, name) else {
+    let Some(entries) = section_to_copy(ini, base, name, layers) else {
         return;
     };
-    layers.copied(&mut ini.import_sources, name, &entries);
     for (key, value) in entries {
         put_string(ini, index, written, name, &key, value);
     }
@@ -349,9 +363,8 @@ pub(super) fn load_fresh(text: &str) -> IniFile {
                 let mut section = IniSection::new(name.to_owned());
                 let mut by_crc = HashMap::new();
                 if let Some(base) = pre_process(&mut index, tail)
-                    && let Some(entries) = section_to_copy(&mut ini, base, name)
+                    && let Some(entries) = section_to_copy(&mut ini, base, name, &mut layers)
                 {
-                    layers.copied(&mut ini.import_sources, name, &entries);
                     for (key, value) in entries {
                         replace_entry(&mut section, &mut by_crc, &key, value);
                     }

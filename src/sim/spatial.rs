@@ -3,8 +3,77 @@
 //! Callers re-read those facts from their owners and apply their exact test.
 //! A rejected (empty/huge/unbounded) box means use the ordinary scan.
 
+use crate::sim::game_entity::GameEntity;
+use crate::sim::movement::ground_pose::position_world_xy;
+pub(crate) use vera20k_wasm_ext::geometry::{Point, Shape};
+
 const SIDE: i64 = 8;
 const WORLD_PER_CELL: i64 = 256;
+
+/// The same geometry can describe different things. Script rectangles and
+/// ability shapes test cell coordinates; a range in world units observes
+/// fractional movement as soon as it has been committed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Region {
+    Cells(Shape),
+    World(Shape),
+}
+
+impl Region {
+    pub(crate) fn buckets(self, max: usize) -> Option<BucketRange> {
+        let (shape, to_bucket): (Shape, fn(i64, i64) -> Bucket) = match self {
+            Self::Cells(shape) => (shape, cell_bucket),
+            Self::World(shape) => (shape, world_bucket),
+        };
+        let ([x, y], [u, v]) = shape.bounds()?;
+        BucketRange::bounded(to_bucket(x, y), to_bucket(u, v), max)
+    }
+
+    pub(crate) fn point_hit(self, entity: &GameEntity) -> Option<u128> {
+        match self {
+            Self::Cells(shape) => shape.hit([
+                i32::from(entity.position.rx()),
+                i32::from(entity.position.ry()),
+            ]),
+            Self::World(shape) => shape.hit(position_world_xy(&entity.position)),
+        }
+    }
+}
+
+/// Orders by business priority (smaller first), the owner's distance
+/// measure, then stable entity ID. No hash or worker iteration order leaks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct RankedHit {
+    pub priority: i32,
+    pub distance: u128,
+    pub id: u64,
+}
+
+/// One comparison policy for nearest or ordered queries. Callers that
+/// already hold a visibility-filtered view must pass only those candidates,
+/// never re-open the world to find a closer unseen object. A nearest
+/// selection is a single pass; sorting is only needed for multiple hits.
+pub(crate) fn ranked<T>(
+    shape: Shape,
+    candidates: impl IntoIterator<Item = (u64, Point, T)>,
+    mut priority: impl FnMut(&T) -> Option<i32>,
+) -> impl Iterator<Item = (RankedHit, T)> {
+    candidates
+        .into_iter()
+        .filter_map(move |(id, point, value)| {
+            let distance = shape.hit(point)?;
+            let priority = priority(&value)?;
+            Some((
+                RankedHit {
+                    priority,
+                    distance,
+                    id,
+                },
+                value,
+            ))
+        })
+}
+
 pub(crate) type Bucket = (i64, i64);
 
 pub(crate) fn cell_bucket(x: i64, y: i64) -> Bucket {
@@ -85,3 +154,7 @@ mod tests {
         assert!(BucketRange::bounded((0, 0), (i64::MAX, i64::MAX), usize::MAX).is_none());
     }
 }
+
+#[cfg(all(test, tests_sim_p_s))]
+#[path = "spatial/query_tests.rs"]
+mod query_tests;

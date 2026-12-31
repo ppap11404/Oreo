@@ -28,6 +28,7 @@ fn sources<'a>(
 }
 
 pub(super) enum Problem {
+    InheritanceLimit,
     Conflict,
     Unknown,
     ReadOnly,
@@ -38,6 +39,7 @@ pub(super) enum Problem {
 impl Problem {
     fn code(&self) -> &'static str {
         match self {
+            Self::InheritanceLimit => "inheritance-work-limit",
             Self::Conflict => "same-layer-conflict",
             Self::Unknown => "unknown-capability",
             Self::ReadOnly => "read-only",
@@ -47,6 +49,9 @@ impl Problem {
 
     fn message(&self) -> String {
         match self {
+            Self::InheritanceLimit => {
+                "inherited assignments exceed the capability copy limit".into()
+            }
             Self::Conflict => "conflicting assignments within one physical layer".into(),
             Self::Unknown => "unknown capability ID".into(),
             Self::ReadOnly => "read-only capability, cannot be set explicitly".into(),

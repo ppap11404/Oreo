@@ -6,7 +6,8 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use super::ini_value;
+use super::{IniSection, ini_value};
+use crate::rules::capability::import::CAPABILITIES_SECTION;
 
 /// A boxed value and two indices occupy the same space as a String on 64-bit
 /// targets. Zero marks a projection without a physical input position.
@@ -52,7 +53,7 @@ impl StoredIniValue {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum SourceKind {
+enum SourceKind {
     Physical,
     Header,
     Defaults,
@@ -74,15 +75,93 @@ struct Origin {
 pub(super) struct ImportSources {
     origins: Vec<Origin>,
     sections: HashMap<Box<str>, Vec<ImportAssignment>>,
+    /// Only build an index for a section used in a copy. Appending another
+    /// file or writing again in the same file leaves an unindexed tail.
+    visible: HashMap<Box<str>, Visible>,
 }
 
 #[derive(Debug, Clone)]
 struct ImportAssignment {
     source: u32,
-    field: Box<str>,
-    value: Box<str>,
+    field: Arc<str>,
+    value: Arc<str>,
     line: u32,
+    limited: bool,
 }
+
+impl ImportAssignment {
+    fn tracked(section: &str, field: &str) -> bool {
+        // A template can later supply a setting to [Capabilities]. All
+        // catalog ids are qualified. Skip the catalog lookup for plain keys.
+        ini_value::is_import_field(section, field)
+            || (field.contains('.') && LogicalKey::parse(field).is_some())
+    }
+}
+
+/// One winning layer per exact spelling. Keep every assignment in that
+/// layer, including equal duplicates and disagreements. Distinct spellings
+/// are resolved together only at import, after their sources are rebased.
+#[derive(Debug, Clone, Default)]
+struct Spelling {
+    positions: Vec<usize>,
+    bytes: usize,
+}
+
+#[derive(Debug, Clone, Default)]
+struct Visible {
+    through: usize,
+    fields: HashMap<Arc<str>, Spelling>,
+    bytes: usize,
+    /// Keep one original location per import scope for a bounded failure.
+    /// A limited witness must survive another header or a later write.
+    capacity: Option<usize>,
+    setting: Option<usize>,
+}
+
+impl Visible {
+    fn update(&mut self, rows: &[ImportAssignment], origins: &[Origin]) {
+        for (index, row) in rows.iter().enumerate().skip(self.through) {
+            // Keep diagnostics for unknown [Capabilities] fields on the
+            // existing physical path. They have no logical catalog key.
+            let witness = match LogicalKey::parse(&row.field) {
+                Some(LogicalKey::Capacity) => &mut self.capacity,
+                Some(LogicalKey::Setting(_)) => &mut self.setting,
+                None => continue,
+            };
+            if row.limited {
+                // Suppress the native fallback for this spelling as the
+                // witness is forwarded through another template.
+                self.fields.entry(row.field.clone()).or_default();
+                *witness = Some(index);
+                continue;
+            }
+            let group = self.fields.entry(row.field.clone()).or_default();
+            if let Some(&prior) = group.positions.first()
+                && rows[prior].source != row.source
+            {
+                if rank(origins, rows[prior].source) > rank(origins, row.source) {
+                    continue;
+                }
+                self.bytes -= group.bytes;
+                group.positions.clear();
+                group.bytes = 0;
+            }
+            if witness.is_none_or(|i| !rows[i].limited) {
+                *witness = Some(index);
+            }
+            let bytes = row.field.len() + row.value.len();
+            self.bytes += bytes;
+            group.bytes += bytes;
+            group.positions.push(index);
+        }
+        self.through = rows.len();
+    }
+}
+
+/// Own the selected rows before writing the destination. In particular,
+/// [A]:[A] sees only assignments that preceded its header.
+#[derive(Default)]
+pub(super) struct Snapshot(Vec<ImportAssignment>);
 
 /// During one load a header can replace a value the same file already
 /// wrote. The next explicit assignment to that field overrides the copy.
@@ -121,15 +200,10 @@ impl HeaderWrites {
         }
     }
 
-    pub(super) fn copied(
-        &mut self,
-        sources: &mut ImportSources,
-        section: &str,
-        entries: &[(String, StoredIniValue)],
-    ) {
-        let mut fields = entries
+    fn copied(&mut self, sources: &mut ImportSources, section: &str, inputs: &[ImportAssignment]) {
+        let mut fields = inputs
             .iter()
-            .filter_map(|(key, _)| LogicalKey::parse(key))
+            .filter_map(|row| LogicalKey::parse(&row.field))
             .peekable();
         if fields.peek().is_none() {
             return;
@@ -150,6 +224,19 @@ impl HeaderWrites {
             .get(section)
             .and_then(|fields| fields.get(&LogicalKey::parse(key)?).copied())
             .unwrap_or(self.file)
+    }
+}
+
+/// Physical writes and header copies interleave in application order.
+/// A header opens a new explicit layer only for fields it copied.
+/// The separate $Inherits pass fills gaps, preferring its first parent.
+fn rank(origins: &[Origin], id: u32) -> usize {
+    let count = origins.len();
+    let origin = id.checked_sub(1).and_then(|i| origins.get(i as usize));
+    match origin.map(|origin| origin.kind) {
+        None => 0,
+        Some(SourceKind::Defaults) => count + 1 - id as usize,
+        Some(SourceKind::Physical | SourceKind::Header) => count + id as usize,
     }
 }
 
@@ -186,18 +273,6 @@ impl ImportSources {
         self.origins.get(id.checked_sub(1)? as usize)
     }
 
-    /// Physical writes and header copies interleave in application order.
-    /// A header opens a new explicit layer only for fields it copied.
-    /// The separate $Inherits pass fills gaps, preferring its first parent.
-    fn rank(&self, id: u32) -> usize {
-        let count = self.origins.len();
-        match self.origin(id).map(|origin| origin.kind) {
-            None => 0,
-            Some(SourceKind::Defaults) => count + 1 - id as usize,
-            Some(SourceKind::Physical | SourceKind::Header) => count + id as usize,
-        }
-    }
-
     pub(super) fn note(
         &mut self,
         source: u32,
@@ -206,7 +281,7 @@ impl ImportSources {
         value: &str,
         line: usize,
     ) {
-        if !ini_value::is_import_field(section, field) {
+        if !ImportAssignment::tracked(section, field) {
             return;
         }
         self.sections
@@ -217,6 +292,7 @@ impl ImportSources {
                 field: field.into(),
                 value: value.into(),
                 line: u32::try_from(line).unwrap_or(0),
+                limited: false,
             });
     }
 
@@ -224,14 +300,21 @@ impl ImportSources {
         &self,
         section: &str,
     ) -> impl Iterator<Item = ini_value::CapabilityInput<'_>> {
+        let settings = section == CAPABILITIES_SECTION;
         self.sections
             .get(section)
             .into_iter()
             .flatten()
+            // A known switch on an ordinary template is only a potential
+            // input to [Capabilities], never a shield capacity.
+            .filter(move |row| {
+                settings || matches!(LogicalKey::parse(&row.field), Some(LogicalKey::Capacity))
+            })
             .map(move |row| {
                 let origin = self.origin(row.source);
                 ini_value::CapabilityInput {
-                    layer: self.rank(row.source),
+                    layer: rank(&self.origins, row.source),
+                    inheritance_limited: row.limited,
                     path: origin.and_then(|o| o.path.as_deref()),
                     inherited_from: origin.and_then(|o| o.inherited_from.as_deref()),
                     field: &row.field,
@@ -239,6 +322,75 @@ impl ImportSources {
                     line: row.line as usize,
                 }
             })
+    }
+
+    fn index(&mut self, section: &str) {
+        if let Some(rows) = self.sections.get(section)
+            && self
+                .visible
+                .get(section)
+                .is_none_or(|index| index.through != rows.len())
+        {
+            self.visible
+                .entry(section.into())
+                .or_default()
+                .update(rows, &self.origins);
+        }
+    }
+
+    /// Select the logical parent independently of the physical occurrence
+    /// chosen by the native CRC lookup. A header copies all current fields.
+    /// Defaults copy only missing spellings after include expansion.
+    /// Charge before visiting the retained duplicates, even for a parent
+    /// shared by many children. Only new input advances each index.
+    pub(super) fn snapshot(
+        &mut self,
+        parent: &str,
+        defaults_for: Option<&IniSection>,
+        charged: &mut usize,
+        budget: usize,
+    ) -> Snapshot {
+        self.index(parent);
+        if let Some(child) = defaults_for {
+            self.index(&child.name);
+        }
+        let Some((current, rows)) = self.visible.get(parent).zip(self.sections.get(parent)) else {
+            return Snapshot::default();
+        };
+        let existing = defaults_for.and_then(|child| self.visible.get(child.name.as_str()));
+        let fields = current.fields.iter().filter(|(field, _)| {
+            let key: &str = field;
+            !defaults_for.is_some_and(|child| child.entries.contains_key(key))
+                && !existing.is_some_and(|child| child.fields.contains_key(key))
+        });
+        let bytes = if defaults_for.is_none() {
+            current.bytes
+        } else {
+            fields.clone().map(|(_, group)| group.bytes).sum()
+        };
+        let next = charged.saturating_add(bytes);
+        let limited = next > budget;
+        let mut inputs = Vec::new();
+        if !limited {
+            *charged = next;
+            let mut indices: Vec<_> = fields
+                .flat_map(|(_, group)| group.positions.iter().copied())
+                .collect();
+            // Keep input order inside every layer, independent of hash order.
+            indices.sort_unstable();
+            inputs.extend(indices.into_iter().map(|i| rows[i].clone()));
+        }
+        // An unregistered section can be ordinary building data. Preserve
+        // its native copy and defer rejection to the actual import scope.
+        // The importer must never accept a partial set or an older CRC hit.
+        for i in [current.capacity, current.setting].into_iter().flatten() {
+            if limited || rows[i].limited {
+                let mut witness = rows[i].clone();
+                witness.limited = true;
+                inputs.push(witness);
+            }
+        }
+        Snapshot(inputs)
     }
 
     fn copy_origin(&mut self, source: u32, parent: &str, kind: SourceKind) -> u32 {
@@ -255,31 +407,61 @@ impl ImportSources {
         u32::try_from(self.origins.len()).unwrap_or(0)
     }
 
-    /// Rebase only effective copied values. Preserve each parent's internal
-    /// order so a local alias outranks a grandparent, even if that grandparent
-    /// came from a later include. Never copy superseded physical duplicates.
+    /// Native readers keep exactly the text and slots they would have copied.
+    /// Rebase both views with the same source order. The importer's snapshot
+    /// supersedes only the matching spellings of the physical occurrence.
     pub(super) fn inherit(
         &mut self,
         parent: &str,
         child: &str,
         entries: &mut [(String, StoredIniValue)],
-        kind: SourceKind,
+        snapshot: Snapshot,
+        header: Option<&mut HeaderWrites>,
     ) {
-        let Some((_, first)) = entries.first() else {
+        let kind = if header.is_some() {
+            SourceKind::Header
+        } else {
+            SourceKind::Defaults
+        };
+        let selected = self.visible.get(parent);
+        let mut inputs = snapshot.0;
+        for (field, value) in entries.iter() {
+            if selected.is_some_and(|current| current.fields.contains_key(field.as_str()))
+                || !ImportAssignment::tracked(child, field)
+            {
+                continue;
+            }
+            // Synthetic sections and unknown switches have no indexed row.
+            inputs.push(ImportAssignment {
+                source: value.source,
+                field: field.as_str().into(),
+                value: value.as_str().into(),
+                line: value.line,
+                limited: false,
+            });
+        }
+        let sources = entries
+            .iter()
+            .map(|(_, value)| value.source)
+            .chain(inputs.iter().map(|row| row.source));
+        let Some(first) = sources.clone().next() else {
             return;
         };
-        if entries.iter().all(|(_, v)| v.source == first.source) {
-            let id = self.copy_origin(first.source, parent, kind);
+        if sources.clone().all(|source| source == first) {
+            let id = self.copy_origin(first, parent, kind);
             for (_, v) in entries.iter_mut() {
                 v.source = id;
             }
+            for row in &mut inputs {
+                row.source = id;
+            }
         } else {
             let mut groups = HashMap::new();
-            for (_, value) in entries.iter() {
-                groups.insert(value.source, 0u32);
+            for source in sources {
+                groups.insert(source, 0u32);
             }
             let mut order: Vec<_> = groups.keys().copied().collect();
-            order.sort_unstable_by_key(|id| self.rank(*id));
+            order.sort_unstable_by_key(|id| rank(&self.origins, *id));
             if kind == SourceKind::Defaults {
                 order.reverse();
             }
@@ -289,20 +471,24 @@ impl ImportSources {
             for (_, value) in entries.iter_mut() {
                 value.source = groups.get(&value.source).copied().unwrap_or(0);
             }
+            for row in &mut inputs {
+                row.source = groups.get(&row.source).copied().unwrap_or(0);
+            }
         }
-        for (field, value) in entries {
-            self.note(
-                value.source,
-                child,
-                field,
-                value.as_str(),
-                value.line as usize,
-            );
+        if let Some(layers) = header {
+            layers.copied(self, child, &inputs);
+        }
+        if !inputs.is_empty() {
+            self.sections
+                .entry(child.into())
+                .or_default()
+                .extend(inputs);
         }
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub(super) fn remove_field(&mut self, section: &str, key: &str) {
+        self.visible.remove(section);
         if let Some(rows) = self.sections.get_mut(section) {
             rows.retain(|row| row.field.as_ref() != key)
         }

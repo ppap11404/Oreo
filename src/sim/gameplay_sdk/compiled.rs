@@ -375,7 +375,15 @@ mod tests {
         let current = FRAMEWORK.replace("\r\n", "\n");
         // Pin each published dispatcher independently. Reading a package
         // must never grant a new subscription to its embedded rules.
-        let prior = current.replace("    OnShieldBroken=\"ShieldBroken\",\n", "");
+        // Compiled campaigns embed their own targeting code. Use the exact
+        // published source only in the fixture; changing today's predicates
+        // must not redefine which published compiler IDs the reader accepts.
+        let targets = include_str!("targets.lua").replace("\r\n", "\n");
+        let published = crate::test_fixture::text("tests/fixtures/gameplay/targets_before_geometry.lua")
+            .replace("\r\n", "\n");
+        assert_eq!(current.matches(&targets).count(), 1);
+        let historical = current.replacen(&targets, &published, 1);
+        let prior = historical.replace("    OnShieldBroken=\"ShieldBroken\",\n", "");
         let prior_id = hash(&[GAME_TAG.as_slice(), API.as_bytes(), prior.as_bytes()].concat());
         assert_eq!(prior_id, PRE_SHIELD_GAME_ABI);
         let pre = prior.replace("        e.age=e.value\n", "");

@@ -801,9 +801,12 @@ fn planning_restore_retains_stale_encounter_entries_after_member_detach() {
     assert_eq!(sim.planning.paths[&3].nodes, sim.planning.paths[&2].nodes);
 }
 
-#[test]
-fn two_planned_move_legs_progress_through_spawn_and_master_frame_lifecycle() {
-    use crate::sim::command::CommandEnvelope;
+fn planning_spawn_fixture() -> (
+    Simulation,
+    RuleSet,
+    crate::rules::overlay_types::OverlayTypeRegistry,
+    InternedId,
+) {
     let (mut sim, rules, registry) = crate::sim::world::entry_test_fixture::fixture_with_rules(
         "[VehicleTypes]\n0=PLANNER\n[PLANNER]\nStrength=100\nSpeed=8\nSpeedType=Track\nMovementZone=Normal\nLocomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n",
     );
@@ -813,6 +816,13 @@ fn two_planned_move_legs_progress_through_spawn_and_master_frame_lifecycle() {
             owner, 0, None, true, 0, 10,
         ));
     sim.session.set_current_house_for_test(Some(owner));
+    (sim, rules, registry, owner)
+}
+
+#[test]
+fn two_planned_move_legs_progress_through_spawn_and_master_frame_lifecycle() {
+    use crate::sim::command::CommandEnvelope;
+    let (mut sim, rules, registry, owner) = planning_spawn_fixture();
     let actor = sim
         .spawn_object_with_overlay_registry("PLANNER", "Americans", 15, 15, 0, &rules, &registry)
         .unwrap();
@@ -2465,4 +2475,306 @@ fn retained_highlight_keeps_hidden_node_coordinates_and_full_membership() {
     assert_eq!(graph.highlighted_coord, Some(coord));
     assert_eq!(graph.highlighted_members, vec![2, 1]);
     assert_eq!(graph.hovered_coord, None);
+}
+
+fn spawned_planners() -> (Simulation, RuleSet, InternedId, Vec<u64>) {
+    let (mut sim, rules, registry, owner) = planning_spawn_fixture();
+    let mut ids = Vec::new();
+    for y in 13..21 {
+        for x in 13..21 {
+            ids.push(
+                sim.spawn_object_with_overlay_registry(
+                    "PLANNER",
+                    "Americans",
+                    x,
+                    y,
+                    0,
+                    &rules,
+                    &registry,
+                )
+                .unwrap(),
+            );
+        }
+    }
+    assert!(
+        ids.iter()
+            .all(|id| sim.planning.token_positions.contains_key(id))
+    );
+    (sim, rules, owner, ids)
+}
+
+/// Independent full-roster oracle for these allied, cell-only paths.
+fn ordered_draw_ids(sim: &Simulation, owner: InternedId) -> (Vec<u64>, u64) {
+    let entities = &sim.substrate.entities;
+    let expected: Vec<_> = entities
+        .iter_sorted()
+        .filter_map(|(actor, entity)| {
+            let path = sim.planning.paths.get(&actor)?;
+            let first = *path.nodes.first()?;
+            sim.planning.nodes.get(&first)?.order(actor)?;
+            (entity.owner() == owner).then_some(actor)
+        })
+        .collect();
+    let before = entities.lookups().0;
+    let draw = sim.planning_draw_graph(owner, None, None);
+    let lookups = entities.lookups().0 - before;
+    let actual: Vec<_> = draw.actors.iter().map(|actor| actor.actor_id).collect();
+    assert_eq!(actual, expected);
+    let paths: Vec<_> = sim
+        .planning_paths(owner)
+        .iter()
+        .map(|path| path.actor_id)
+        .collect();
+    assert_eq!(paths, expected);
+    (actual, lookups)
+}
+
+#[test]
+fn idle_spawn_tokens_and_empty_paths_do_not_expand_draw_candidates() {
+    use crate::sim::mission::{MissionDispatchTimer, MissionId, MissionType};
+    let (mut sim, rules, owner, ids) = spawned_planners();
+    let waiting = MissionId::from_known(MissionType::Deliberate);
+    sim.substrate
+        .entities
+        .get_mut(ids[31])
+        .unwrap()
+        .seldom
+        .selection
+        .set_selected_for_test(true);
+    sim.substrate
+        .entities
+        .get_mut(ids[60])
+        .unwrap()
+        .mission
+        .set_current_for_test(waiting, 0);
+    sim.substrate
+        .entities
+        .get_mut(ids[3])
+        .unwrap()
+        .mission
+        .apply_test_fixture(crate::sim::mission::state::MissionTestFixture {
+            current: MissionId::from_known(MissionType::Guard),
+            queued: waiting,
+            suspended: MissionId::NONE,
+            movement_bypass_latch: 0,
+            handler_state: 0,
+            mission_start_frame: 0,
+            ai_counter: 0,
+            dispatch_timer: MissionDispatchTimer::at_frame(0),
+        });
+    // This engine renders links to a remaining node. A selected or
+    // Deliberate actor by itself has no such link.
+    assert_eq!(ordered_draw_ids(&sim, owner), (Vec::new(), 0));
+    let before = sim.substrate.entities.lookups().0;
+    for &id in &ids {
+        assert!(!sim.planning_enter_idle(id, &rules, true));
+    }
+    assert_eq!(sim.substrate.entities.lookups().0, before);
+    for actor in [ids[45], ids[31], ids[9]] {
+        append(&mut sim, &rules, owner, actor, (22, 16));
+    }
+    let (first, lean) = ordered_draw_ids(&sim, owner);
+    assert_eq!(first, [ids[9], ids[31], ids[45]]);
+    let graph = sim.planning_draw_graph(owner, None, None);
+    assert_eq!(graph.nodes[0].members, [ids[45], ids[31], ids[9]]);
+    for &actor in &ids {
+        if !sim.planning.paths.contains_key(&actor) {
+            super::start_empty_planning_path_for_test(&mut sim.planning, actor);
+        }
+    }
+    let hash = sim.state_hash();
+    let (again, with_empty) = ordered_draw_ids(&sim, owner);
+    assert_eq!(again, first);
+    assert_eq!(
+        with_empty, lean,
+        "empty paths must not look up their actors"
+    );
+    assert_eq!(sim.state_hash(), hash);
+    eprintln!(
+        "P02.2 planning tokens={} draw_ids={first:?} roster_lookups={lean} \
+         empty_path_reads_saved={} idle_entity_reads_saved={}",
+        ids.len(),
+        ids.len() - first.len(),
+        ids.len(),
+    );
+}
+
+fn pruning_visits(planning: &super::PlanningState) -> (Vec<u64>, usize) {
+    let expected: Vec<_> = planning
+        .token_slots
+        .iter()
+        .flatten()
+        .copied()
+        .filter(|actor| {
+            planning
+                .paths
+                .get(actor)
+                .is_some_and(|path| !path.nodes.is_empty())
+        })
+        .collect();
+    let slots: Vec<_> = planning.prune_slots().collect();
+    let actual: Vec<_> = slots
+        .iter()
+        .filter_map(|&slot| {
+            let actor = planning.token_slots[slot]?;
+            let path = planning.paths.get(&actor)?;
+            (!path.nodes.is_empty()).then_some(actor)
+        })
+        .collect();
+    assert_eq!(actual, expected);
+    (actual, slots.len())
+}
+
+#[test]
+fn sparse_and_dense_pruning_follow_registration_across_gaps_and_lost_targets() {
+    let (mut sim, rules, owner, ids) = spawned_planners();
+    // Late re-registration puts this actor behind higher stable ids.
+    super::destroy_planning_token(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        &mut sim.planning,
+        ids[9],
+    );
+    super::initialize_planning_token(&mut sim.planning, ids[9]);
+    for actor in [ids[45], ids[31], ids[9]] {
+        append(&mut sim, &rules, owner, actor, (22, 16));
+    }
+    let attack = encode_planning_order_record(
+        &sim.substrate.entities,
+        &sim.session,
+        &sim.houses,
+        owner,
+        &Command::Attack {
+            attacker_id: ids[25],
+            target_id: ids[26],
+        },
+        None,
+    )
+    .unwrap();
+    apply(&mut sim, &rules, attack);
+    let mut sparse = sim.planning.clone();
+    let mut dense = sparse.clone();
+    for &id in &ids {
+        if !dense.paths.contains_key(&id) {
+            super::start_empty_planning_path_for_test(&mut dense, id);
+        }
+    }
+    let (actual, examined) = pruning_visits(&sparse);
+    assert_eq!(actual, [ids[25], ids[31], ids[45], ids[9]]);
+    let (linear, all_slots) = pruning_visits(&dense);
+    assert_eq!(linear, actual);
+    assert_eq!((examined, all_slots), (4, sparse.token_slots.len()));
+    let mut surviving = sim.substrate.entities.clone();
+    assert!(surviving.remove(ids[26]).is_some());
+    for state in [&mut sparse, &mut dense] {
+        super::prune_invalid_planning_nodes(
+            &surviving,
+            &sim.terrain_objects,
+            sim.map.resolved_terrain.as_ref(),
+            state,
+        );
+        assert!(state.paths[&ids[25]].nodes.is_empty());
+        assert_eq!(pruning_visits(state).0, [ids[31], ids[45], ids[9]]);
+    }
+    assert_eq!(
+        save_codec::serialize(&sparse.nodes).unwrap(),
+        save_codec::serialize(&dense.nodes).unwrap()
+    );
+    assert_eq!(sparse.house_charges, dense.house_charges);
+    eprintln!("P02.2 prune scanned_slots={examined} old_slots={all_slots} visits={actual:?}");
+}
+
+fn commit_without_publication(sim: &mut Simulation, rules: &RuleSet, owner: InternedId) {
+    let record = encode_plan_commit_record(&sim.session, &sim.houses, owner).unwrap();
+    assert!(apply_planning_record(
+        &sim.substrate.occupancy,
+        &mut sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &mut sim.lifecycle_outputs,
+        &mut sim.sound_events,
+        &sim.houses,
+        sim.map.resolved_terrain.as_ref(),
+        &mut sim.planning,
+        None,
+        "Americans".into(),
+        &record,
+        rules,
+    ));
+}
+
+#[test]
+fn planning_delete_undo_and_commit_keep_distinct_member_and_dispatch_order() {
+    use crate::sim::mission::{MissionId, MissionType};
+    use crate::sim::snapshot::GameSnapshot;
+    let (mut sim, rules, owner) = fixture();
+    sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+    for actor in [3, 1, 2] {
+        append(&mut sim, &rules, owner, actor, (12, 15));
+        sim.substrate
+            .entities
+            .get_mut(actor)
+            .unwrap()
+            .mission
+            .set_current_for_test(MissionId::from_known(MissionType::Guard), 0);
+    }
+    assert_eq!(ordered_draw_ids(&sim, owner).0, [1, 2, 3]);
+    assert_eq!(
+        sim.planning_draw_graph(owner, None, None).nodes[0].members,
+        [3, 1, 2]
+    );
+    let before = sim.state_hash();
+    let saved = GameSnapshot::save(&sim, 0, 0, "planning undo", 0);
+    let delete = encode_plan_node_delete_record(
+        &sim.substrate.entities,
+        &sim.substrate.voxel_anims,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.houses,
+        sim.map.resolved_terrain.as_ref(),
+        &sim.planning,
+        owner,
+        (12, 15),
+    )
+    .unwrap();
+    apply(&mut sim, &rules, delete);
+    assert!(sim.planning.nodes.is_empty());
+    assert_eq!(ordered_draw_ids(&sim, owner), (Vec::new(), 0));
+    // A removed loop may still carry an edit bit. Commit clears the bit
+    // without starting an order on the now empty path.
+    sim.planning.paths.get_mut(&3).unwrap().loop_changed = true;
+    commit_without_publication(&mut sim, &rules, owner);
+    assert!(!sim.planning.paths[&3].loop_changed);
+    assert!(sim.planning.pending_publication.is_empty());
+
+    // Undo through a current-format internal checkpoint. Nothing from a
+    // previous engine version participates in this test.
+    let mut restored = GameSnapshot::load(&saved).unwrap().sim;
+    assert_eq!(restored.state_hash(), before);
+    assert_eq!(restored.planning.token_order_for_test(), [3, 1, 2]);
+    assert_eq!(ordered_draw_ids(&restored, owner).0, [1, 2, 3]);
+    assert_eq!(
+        restored.planning_draw_graph(owner, None, None).nodes[0].members,
+        [3, 1, 2]
+    );
+    commit_without_publication(&mut restored, &rules, owner);
+    let issued: Vec<_> = restored
+        .planning
+        .pending_publication
+        .iter()
+        .map(|record| {
+            let (order, flag) = super::MegaMissionRecord::decode_planned(record).unwrap();
+            (order.source_id, flag)
+        })
+        .collect();
+    assert_eq!(issued, [(1, 2), (2, 2), (3, 2)]);
+    let committed = restored.state_hash();
+    let before = restored.substrate.entities.lookups().0;
+    commit_without_publication(&mut restored, &rules, owner);
+    assert_eq!(restored.substrate.entities.lookups().0, before);
+    assert_eq!(restored.state_hash(), committed);
+    assert_eq!(restored.planning.pending_publication.len(), 3);
 }

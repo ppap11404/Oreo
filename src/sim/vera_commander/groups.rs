@@ -226,15 +226,26 @@ pub(crate) fn approaching(view: &View, groups: &[EnemyGroup], skip: &[usize]) ->
         if skip.contains(&index) || group.seen != view.frame || group.moved() < MOVED_CELLS {
             continue;
         }
-        let Some(asset) = assets
-            .iter()
-            .filter(|asset| distance_sq(asset.cell, group.cell) <= MEET_CELLS * MEET_CELLS)
-            .filter(|asset| group.closing_on(asset.cell) >= CLOSING_CELLS)
-            .min_by_key(|asset| (distance_sq(asset.cell, group.cell), asset.id))
-        else {
+        use crate::sim::spatial::{Shape, ranked};
+        let meeting = Shape::Circle {
+            center: [i32::from(group.cell.0), i32::from(group.cell.1)],
+            radius: MEET_CELLS,
+        };
+        let candidates = assets.iter().copied().map(|asset| {
+            (
+                asset.id,
+                [i32::from(asset.cell.0), i32::from(asset.cell.1)],
+                asset,
+            )
+        });
+        let Some((key, asset)) = ranked(meeting, candidates, |asset| {
+            (group.closing_on(asset.cell) >= CLOSING_CELLS).then_some(0)
+        })
+        .min_by_key(|(key, _)| *key) else {
             continue;
         };
-        let distance = isqrt(distance_sq(asset.cell, group.cell));
+        // Bounded by MEET_CELLS squared.
+        let distance = isqrt(key.distance as i32);
         found.push(Approach {
             group: index,
             asset: (asset.type_id, asset.cell),

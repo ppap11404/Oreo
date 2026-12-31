@@ -167,14 +167,14 @@ pub(super) fn command_entity_allowed(
     stable_id: u64,
     capability: CommandCapability,
 ) -> bool {
-    entities.get(stable_id).is_some_and(|entity| {
+    entities.owner_of(stable_id).is_some_and(|owner| {
         command_house_allowed(
             interner,
             session,
             houses,
             command_owner,
             granted_source,
-            entity.owner(),
+            owner,
             capability,
         )
     })

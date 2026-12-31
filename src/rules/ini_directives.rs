@@ -219,6 +219,8 @@ struct Traversal<'a> {
     include_references: usize,
     /// Key and value bytes copied into children by inheritance so far.
     inherited_text_bytes: usize,
+    /// Bound the importer's additional evidence independently of native text.
+    projected_text_bytes: usize,
     /// What those copies may aggregate to. Includes never charge it, so it is
     /// set from the composed document after include expansion.
     text_budget: usize,
@@ -404,6 +406,7 @@ pub fn process_directives(
         diagnostics: Vec::new(),
         include_references: 0,
         inherited_text_bytes: 0,
+        projected_text_bytes: 0,
         // Includes never charge it, so the budget follows the composed
         // document once include expansion has finished.
         text_budget: 0,
@@ -752,12 +755,14 @@ fn inherit(
             (entries, copied)
         };
         traversal.reserve_inherited_text(copied)?;
-        ini.import_sources.inherit(
+        let snapshot = ini.import_sources.snapshot(
             &parent,
-            name,
-            &mut entries,
-            super::provenance::SourceKind::Defaults,
+            Some(&ini.sections[index]),
+            &mut traversal.projected_text_bytes,
+            traversal.text_budget,
         );
+        ini.import_sources
+            .inherit(&parent, name, &mut entries, snapshot, None);
         let child = &mut ini.sections[index];
         for (key, value) in entries {
             child.set_stored(&key, value);

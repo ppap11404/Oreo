@@ -2,7 +2,7 @@
 //! physical buckets across calls. Reader still validates life, position,
 //! relation and visibility. Cache warmth cannot affect script work or paging.
 use super::{Area, EntityStore, Query, Ref, SCOPE_OBJECTS, decode_ref};
-use crate::sim::spatial::{BucketRange, cell_bucket, world_bucket};
+use crate::sim::spatial::{BucketRange, Region, Shape};
 
 const MIN_OBJECTS: usize = 128;
 const MAX_BUCKETS: usize = 256;
@@ -16,6 +16,21 @@ pub(super) struct Spatial {
     valid: bool,
 }
 
+pub(super) fn region(area: Area, cx: u16, cy: u16) -> Option<Region> {
+    let [x, y] = [i32::from(cx), i32::from(cy)];
+    match area {
+        Area::Map => None,
+        Area::Rect { width, height, .. } => Some(Region::Cells(Shape::Rect {
+            corner: [x, y],
+            size: [width, height],
+        })),
+        Area::Circle { radius, .. } => Some(Region::World(Shape::Circle {
+            center: [x * 256 + 128, y * 256 + 128],
+            radius,
+        })),
+    }
+}
+
 fn bounds(area: Area) -> Option<BucketRange> {
     let cell = match area {
         Area::Map => return None,
@@ -24,20 +39,7 @@ fn bounds(area: Area) -> Option<BucketRange> {
     let Some(Ref::Cell { x, y }) = decode_ref(cell).ok()? else {
         return None;
     };
-    let (x, y) = (i64::from(x), i64::from(y));
-    let (lo, hi) = match area {
-        Area::Rect { width, height, .. } if width > 0 && height > 0 => (
-            cell_bucket(x, y),
-            cell_bucket(x + i64::from(width) - 1, y + i64::from(height) - 1),
-        ),
-        Area::Circle { radius, .. } if radius >= 0 => {
-            let r = i64::from(radius);
-            let (x, y) = (x * 256 + 128, y * 256 + 128);
-            (world_bucket(x - r, y - r), world_bucket(x + r, y + r))
-        }
-        _ => return None,
-    };
-    BucketRange::bounded(lo, hi, MAX_BUCKETS)
+    region(area, x, y)?.buckets(MAX_BUCKETS)
 }
 
 impl Spatial {

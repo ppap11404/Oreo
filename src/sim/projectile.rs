@@ -2052,7 +2052,7 @@ impl ProjectileStore {
         let removed = self.projectiles.remove(&id);
         if removed.is_some() {
             self.touched.note(id, self.projectiles.len());
-            if self.projectiles.is_empty() && self.spatial.active() {
+            if self.projectiles.is_empty() {
                 self.spatial = buckets::Cache::default();
                 self.touched.reset_reader(buckets::SPATIAL);
             }

@@ -819,3 +819,305 @@ fn inherited_capability_location_does_not_change_storage_or_content_identity() {
         assert_eq!(b["definitions"][0]["sources"][0]["line"], 3);
     }
 }
+
+fn assert_shield_copies(ini: IniFile, expected: &[(&str, i32, &str, &str, usize)]) {
+    let report = inspect_ini_layers(&[("root.ini", &ini)]);
+    assert_eq!(report["valid"], true, "{report}");
+    let definitions = report["definitions"].as_array().unwrap();
+    assert_eq!(definitions.len(), expected.len(), "{report}");
+    let game = RulesLayerStack::new(ini).process().unwrap();
+    let shields = game.shield_types().unwrap();
+    for &(name, value, path, owner, line) in expected {
+        let definition = definitions.iter().find(|d| d["section"] == name).unwrap();
+        assert_eq!(definition["value"], value, "{report}");
+        let source = definition["sources"].as_array().unwrap().last().unwrap();
+        assert_eq!(source["path"], path, "{report}");
+        assert_eq!(source["section"], owner, "{report}");
+        assert_eq!(source["line"], line, "{report}");
+        assert_eq!(shields.entry(name).unwrap().strength(), value, "{name}");
+    }
+}
+
+#[test]
+fn root_header_keeps_the_native_hit_and_derives_the_logical_capacity() {
+    let _scope = crate::rules::ares_switch::read_ares_way(true);
+    let ini = IniFile::from_str(
+        "[Barrier]\nStrength=20\n[Base]\nStrength=10\n[Base]:[Barrier]\nShield.Capacity=25\n[Grand]:[Base]\n[ShieldTypes]\n0=Base\n1=Grand\n",
+    );
+    // The original CRC winner remains authoritative for ordinary building HP.
+    let grand = ini.section("Grand").unwrap();
+    assert_eq!(grand.read_int("Strength", -1), 10);
+    assert!(!grand.is_present("Shield.Capacity"));
+    assert_shield_copies(
+        ini,
+        &[
+            ("Base", 25, "root.ini", "Base", 6),
+            ("Grand", 25, "root.ini", "Base", 6),
+        ],
+    );
+}
+
+#[test]
+fn root_header_copies_do_not_depend_on_crc_order_or_the_last_lookup() {
+    let _scope = crate::rules::ares_switch::read_ares_way(true);
+    for parent in ["Base", "Barrier"] {
+        for gap in ["", "[G]\nKey=1\n"] {
+            for (old, seed, new) in [
+                ("Strength", "Strength", "Strength"),
+                ("Strength", "Strength", "Shield.Capacity"),
+                ("Shield.Capacity", "Strength", "Shield.Capacity"),
+                ("Shield.Capacity", "Shield.Capacity", "Strength"),
+            ] {
+                let base = format!("[Base]\n{seed}=20\n");
+                let barrier = format!("[Barrier]\n{old}=10\n");
+                for prefix in [format!("{base}{barrier}"), format!("{barrier}{base}")] {
+                    let text = format!(
+                        "{prefix}[Barrier]:[{parent}]\n{new}=25\n{gap}[Grand]:[Barrier]\n[Great]:[Grand]\n[ShieldTypes]\n0=Barrier\n1=Grand\n2=Great\n"
+                    );
+                    assert_shield_copies(
+                        IniFile::from_str(&text),
+                        &[
+                            ("Barrier", 25, "root.ini", "Barrier", 6),
+                            ("Grand", 25, "root.ini", "Barrier", 6),
+                            ("Great", 25, "root.ini", "Barrier", 6),
+                        ],
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn root_missing_field_can_be_filled_and_only_the_copied_key_opens_a_layer() {
+    let _scope = crate::rules::ares_switch::read_ares_way(true);
+    for gap in ["", "[G]\nKey=1\n"] {
+        for field in ["Strength", "Shield.Capacity"] {
+            let root = format!(
+                "[Barrier]\nOther=10\n[Barrier]\n{field}=25\n{gap}[Grand]:[Barrier]\n[Great]:[Grand]\n[ShieldTypes]\n0=Barrier\n1=Grand\n2=Great\n"
+            );
+            assert_shield_copies(
+                IniFile::from_str(&root),
+                &[
+                    ("Barrier", 25, "root.ini", "Barrier", 4),
+                    ("Grand", 25, "root.ini", "Barrier", 4),
+                    ("Great", 25, "root.ini", "Barrier", 4),
+                ],
+            );
+            let root = format!(
+                "[Barrier]\nOther=10\n[Barrier]\n{field}=25\n{gap}[Grand]:[Barrier]\nStrength=44\n[ShieldTypes]\n0=Grand\n"
+            );
+            let line = 6 + gap.lines().count();
+            assert_shield_copies(
+                IniFile::from_str(&root),
+                &[("Grand", 44, "root.ini", "Grand", line)],
+            );
+        }
+    }
+}
+
+#[test]
+fn root_headers_freeze_inputs_before_later_writes_and_defaults_follow_includes() {
+    let _scope = crate::rules::ares_switch::read_ares_way(true);
+    let root = "[Seed]\nStrength=20\n[Barrier]\nStrength=10\n[Early]:[Barrier]\n\
+                [Barrier]:[Seed]\nShield.Capacity=25\n[G]\nKey=1\n[Grand]:[Barrier]\n\
+                [Defaulted]\n$Inherits=Barrier\n[ShieldTypes]\n0=Barrier\n1=Early\n\
+                2=Grand\n3=Late\n4=Defaulted\n5=Latest\n[$Include]\n0=Sub.INI\n";
+    let sub = "[Barrier]\nStrength=40\n[Late]:[Barrier]\n[Latest]:[Late]\n";
+    assert_shield_copies(
+        with_inheritance(root, Some(sub)),
+        &[
+            ("Early", 10, "root.ini", "Barrier", 4),
+            ("Grand", 25, "root.ini", "Barrier", 7),
+            ("Barrier", 40, "Sub.INI", "Barrier", 2),
+            ("Late", 40, "Sub.INI", "Barrier", 2),
+            ("Defaulted", 40, "Sub.INI", "Barrier", 2),
+            ("Latest", 40, "Sub.INI", "Barrier", 2),
+        ],
+    );
+}
+
+#[test]
+fn root_copies_keep_same_layer_conflicts_even_on_an_undeclared_template() {
+    let _scope = crate::rules::ares_switch::read_ares_way(true);
+    for second in ["Strength", "Shield.Capacity", "STRENGTH"] {
+        for child in ["[Barrier]:[Template]\n", "[Barrier]\n$Inherits=Template\n"] {
+            let text = format!(
+                "[Template]\nStrength=10\n[Template]\n{second}=25\n[G]\nKey=1\n{child}[ShieldTypes]\n0=Barrier\n"
+            );
+            let ini = with_inheritance(&text, None);
+            let report = inspect_ini_layers(&[("root.ini", &ini)]);
+            let diagnostic = &report["diagnostics"][0];
+            assert_eq!(diagnostic["code"], "same-layer-conflict", "{report}");
+            assert_eq!(
+                diagnostic["sources"],
+                json!([
+                    {"path":"root.ini", "section":"Template", "field":"Strength", "value":"10", "line":2},
+                    {"path":"root.ini", "section":"Template", "field":second, "value":"25", "line":4}
+                ])
+            );
+            assert!(RulesLayerStack::new(ini).process().is_err());
+        }
+    }
+}
+
+#[test]
+fn root_switch_templates_rebase_per_key_and_stay_out_of_shield_values() {
+    let _scope = crate::rules::ares_switch::read_ares_way(true);
+    let text = "[Switch]\ncombat.shield=no\n[Switch]:[Switch]\nCOMBAT.SHIELD=yes\n\
+                [G]\nKey=1\n[Mid]:[Switch]\n[Capabilities]:[Mid]\n\
+                [Barrier]\nStrength=38\ncombat.shield=no\n[ShieldTypes]\n0=Barrier\n";
+    let ini = IniFile::from_str(text);
+    let report = inspect_ini_layers(&[("root.ini", &ini)]);
+    assert_eq!(report["valid"], true, "{report}");
+    let setting = report["definitions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["section"] == "Capabilities")
+        .unwrap();
+    assert_eq!(setting["value"], true, "{report}");
+    let winner = setting["sources"].as_array().unwrap().last().unwrap();
+    assert_eq!(winner["line"], 4);
+    assert_eq!(winner["section"], "Switch");
+    let game = RulesLayerStack::new(ini).process().unwrap();
+    assert_eq!(capacity(&game), 38);
+    assert_eq!(
+        game.capability_overrides(),
+        &[(Capability::CombatShield, true)]
+    );
+}
+
+#[test]
+fn root_rebased_parent_supplies_its_own_origin_when_the_child_is_empty() {
+    let _scope = crate::rules::ares_switch::read_ares_way(true);
+    for key in ["Strength", "Shield.Capacity"] {
+        let text = format!(
+            "[Base]\n{key}=20\n[Barrier]\nStrength=10\n[Barrier]:[Base]\n[G]\nKey=1\n\
+             [Grand]:[Barrier]\n[Defaulted]\n$Inherits=Barrier\n\
+             [ShieldTypes]\n0=Barrier\n1=Grand\n2=Defaulted\n"
+        );
+        assert_shield_copies(
+            with_inheritance(&text, None),
+            &[
+                ("Barrier", 20, "root.ini", "Base", 2),
+                ("Grand", 20, "root.ini", "Base", 2),
+                ("Defaulted", 20, "root.ini", "Base", 2),
+            ],
+        );
+    }
+}
+
+#[test]
+fn root_missing_and_explicitly_empty_values_remain_distinct() {
+    let _scope = crate::rules::ares_switch::read_ares_way(true);
+    let ini = IniFile::from_str(
+        "[Template]\nOther=1\nStrength=\n[Template]\nStrength=25\n[Barrier]:[Template]\n[ShieldTypes]\n0=Barrier\n",
+    );
+    let report = inspect_ini_layers(&[("root.ini", &ini)]);
+    let diagnostic = &report["diagnostics"][0];
+    assert_eq!(diagnostic["code"], "invalid-value", "{report}");
+    assert_eq!(diagnostic["sources"][0]["line"], 3);
+    assert_eq!(diagnostic["sources"][0]["value"], "");
+    assert_eq!(diagnostic["sources"][1]["line"], 5);
+    assert!(RulesLayerStack::new(ini).process().is_err());
+}
+
+#[test]
+fn root_duplicate_evidence_cannot_expand_without_limit() {
+    let _scope = crate::rules::ares_switch::read_ares_way(true);
+    // The native parent has only two keys, but its current layer contains
+    // 96 equal assignments. Each group costs over 20 KiB to expand.
+    let statements = format!("Strength={}1\n", "0".repeat(220)).repeat(96);
+    let mut headers = format!("[Wide]\nHitPoints=321\n{statements}");
+    let mut defaults = headers.clone();
+    for i in 0..96 {
+        headers.push_str(&format!("[Child{i}]:[Wide]\n"));
+        defaults.push_str(&format!("[Child{i}]\n$Inherits=Wide\n"));
+    }
+    headers.push_str("[Descendant]:[Child95]\n");
+    defaults.push_str("[Descendant]\n$Inherits=Child95\n");
+    for text in [headers, defaults] {
+        // Unregistered building data keeps its original native reads, even
+        // when the corresponding amount of import evidence would not fit.
+        let plain = with_inheritance(&text, None);
+        assert_eq!(
+            plain.section_or_empty("Child95").read_int("HitPoints", 0),
+            321
+        );
+        assert_eq!(plain.read_capability_inputs("Child0").len(), 96);
+        let tail = plain.read_capability_inputs("Child95");
+        assert_eq!(tail.len(), 1);
+        assert!(tail[0].inheritance_limited);
+        // Locate the boundary for this dialect. The final admitted child
+        // has the full group. The next one has only the rejection witness.
+        let boundary = (1..96)
+            .find(|i| plain.read_capability_inputs(&format!("Child{i}"))[0].inheritance_limited)
+            .unwrap();
+        let last = plain.read_capability_inputs(&format!("Child{}", boundary - 1));
+        assert_eq!(last.len(), 96);
+        assert!(last.iter().all(|row| !row.inheritance_limited));
+        assert_eq!(
+            plain
+                .read_capability_inputs(&format!("Child{boundary}"))
+                .len(),
+            1
+        );
+        assert_eq!(inspect_ini_layers(&[("root.ini", &plain)])["valid"], true);
+        assert!(RulesLayerStack::new(plain).process().is_ok());
+
+        let register =
+            |name: &str| with_inheritance(&format!("{text}[ShieldTypes]\n0={name}\n"), None);
+        let first = register("Child0");
+        let report = inspect_ini_layers(&[("root.ini", &first)]);
+        assert_eq!(report["valid"], true, "{report}");
+        assert_eq!(report["definitions"][0]["value"], 1);
+        assert_eq!(
+            report["definitions"][0]["sources"]
+                .as_array()
+                .unwrap()
+                .len(),
+            96
+        );
+        for name in ["Child95", "Descendant"] {
+            let ini = register(name);
+            let report = inspect_ini_layers(&[("root.ini", &ini)]);
+            assert_eq!(report["valid"], false, "{report}");
+            assert_eq!(report["definitions"], json!([]));
+            let problem = &report["diagnostics"][0];
+            assert_eq!(problem["code"], "inheritance-work-limit", "{report}");
+            assert_eq!(problem["sources"][0]["section"], "Wide");
+            assert!(RulesLayerStack::new(ini).process().is_err());
+        }
+    }
+}
+
+#[test]
+fn root_skipped_native_header_cannot_republish_an_old_capacity() {
+    let _scope = crate::rules::ares_switch::read_ares_way(true);
+    let mut text = String::from("[Barrier]\nStrength=10\n[Wide]\nStrength=77\n");
+    let payload = "x".repeat(250);
+    for i in 0..80 {
+        text.push_str(&format!("Ordinary{i}={payload}\n"));
+    }
+    for i in 0..96 {
+        text.push_str(&format!("[Child{i}]:[Wide]\n"));
+    }
+    text.push_str("[Barrier]:[Wide]\n");
+    // The ordinary copy budget has run out before the much smaller
+    // capability allowance. Preserve the native skip for non-providers.
+    let plain = IniFile::from_str(&text);
+    assert_eq!(
+        plain.section_or_empty("Barrier").read_int("Strength", 0),
+        10
+    );
+    assert_eq!(inspect_ini_layers(&[("root.ini", &plain)])["valid"], true);
+    text.push_str("[ShieldTypes]\n0=Barrier\n");
+    let ini = IniFile::from_str(&text);
+    let report = inspect_ini_layers(&[("root.ini", &ini)]);
+    assert_eq!(report["definitions"], json!([]));
+    let error = &report["diagnostics"][0];
+    assert_eq!(error["code"], "inheritance-work-limit", "{report}");
+    assert_eq!(error["sources"][0]["line"], 4);
+    assert!(RulesLayerStack::new(ini).process().is_err());
+}

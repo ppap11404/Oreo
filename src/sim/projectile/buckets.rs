@@ -14,11 +14,14 @@ pub(super) fn key(projectile: &Projectile) -> Bucket {
 }
 
 #[derive(Default, Debug)]
-pub(super) struct Cache(Option<Box<Grid>>);
+pub(super) struct Cache {
+    grid: Option<Box<Grid>>,
+    deferred: bool,
+}
 
 impl Cache {
     pub(super) fn active(&self) -> bool {
-        self.0.is_some()
+        self.grid.is_some()
     }
 }
 
@@ -95,6 +98,24 @@ impl ProjectileStore {
             return None;
         }
         let area = BucketRange::swept(at, at, range, 256.min(self.len() / 4))?;
+        // A first request in the middle of a mass launch can otherwise
+        // build the whole grid only to immediately decline it. Sample both
+        // ends of the committed sequence. A false positive merely chooses
+        // the ordinary traversal. Never use nth_key here: sparse storage
+        // can require a walk through the entire live sequence.
+        if !self.spatial.active() && !self.spatial.deferred {
+            let sample = self
+                .projectiles
+                .values()
+                .take(6)
+                .chain(self.projectiles.values().rev().take(6));
+            if sample.filter(|p| !area.contains(key(p))).take(3).count() < 3 {
+                // Defer at most once. The ends could be entirely
+                // unrepresentative of repeated searches in the middle.
+                self.spatial.deferred = true;
+                return None;
+            }
+        }
         // A concentrated salvo is cheaper to read sequentially than to
         // sort most ids and look them up again. Both paths keep the same
         // exact predicates and stable visitation order.
@@ -107,7 +128,7 @@ impl ProjectileStore {
     }
 
     fn read_projectiles(&mut self, area: BucketRange, limit: usize) -> Option<Vec<u64>> {
-        let grid = match (self.spatial.0.take(), self.touched.take(SPATIAL)) {
+        let grid = match (self.spatial.grid.take(), self.touched.take(SPATIAL)) {
             (Some(mut grid), Touched::Ids(ids)) => {
                 for id in ids {
                     grid.refresh(id, self.get(id));
@@ -123,7 +144,7 @@ impl ProjectileStore {
                 grid
             }
         };
-        let found = self.spatial.0.insert(grid).read(area, limit)?;
+        let found = self.spatial.grid.insert(grid).read(area, limit)?;
         debug_assert!(
             !live_read_check_enabled()
                 || found.iter().copied().eq(self

@@ -405,3 +405,16 @@ fn has_kind_adds_the_client_tables() {
         client_action::HOME_CAMERA
     ));
 }
+
+#[test]
+fn owned_type_queries_respect_the_worn_owner_and_type() {
+    let scene = scene();
+    let view = scene.player();
+    let mut q = query(SCOPE_OBJECTS);
+    q.owner = house_ref(scene.americans);
+    q.type_ref = scene.techno("E1");
+    assert_eq!(found(&view, &q), objects(&[scene.own_gi, scene.spy]));
+    q.owner = house_ref(scene.russians);
+    q.type_ref = scene.techno("SPY");
+    assert!(found(&view, &q).is_empty());
+}

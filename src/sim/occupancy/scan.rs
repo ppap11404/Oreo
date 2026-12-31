@@ -19,7 +19,15 @@ const MIN_CELLS: usize = 512;
 const MIN_BATCH: usize = 16;
 
 #[derive(Default)]
-pub(super) struct Cache(Option<Box<Index>>);
+pub(super) struct Cache {
+    index: Option<Box<Index>>,
+    last_answered: usize,
+    retry_after: u8,
+}
+
+// Poor selectivity never discards a dirty tile. Retry after this many
+// *busy* passes, not every tick that happens to change ownership.
+const MIXED_RETRY: u8 = 31;
 
 impl Clone for Cache {
     fn clone(&self) -> Self {
@@ -179,6 +187,7 @@ impl Tile {
 }
 
 struct Index {
+    origin: std::sync::Arc<()>,
     shift: u8,
     tiles: Vec<Tile>,
     dirty: Vec<u64>,
@@ -191,7 +200,7 @@ struct Index {
 }
 
 impl Index {
-    fn new(shift: u8, stamp: Stamp) -> Box<Self> {
+    fn new(shift: u8, stamp: Stamp, entities: &EntityStore) -> Box<Self> {
         let count = (1usize << (2 * shift)) / (TILE * TILE);
         let mut tiles = Vec::with_capacity(count);
         tiles.resize_with(count, Tile::default);
@@ -200,6 +209,7 @@ impl Index {
             tiles,
             dirty: vec![0; count.div_ceil(64)],
             houses: Houses::default(),
+            origin: entities.scan_origin().clone(),
             stamp,
             published: false,
             selective: false,
@@ -300,7 +310,7 @@ impl Index {
 impl Cache {
     #[inline]
     pub(super) fn note(&mut self, rx: u16, ry: u16) {
-        let Some(index) = self.0.as_deref_mut() else {
+        let Some(index) = self.index.as_deref_mut() else {
             return;
         };
         index.published = false;
@@ -315,6 +325,41 @@ impl Cache {
 }
 
 impl OccupancyGrid {
+    /// The logic list also contains sleeping units, dead records and
+    /// unrelated objects. Only the answers actually produced by a recent
+    /// turn pass give a useful estimate. A cold or cloned world walks the
+    /// ordinary lists once. Estimates never decide which targets qualify.
+    pub(crate) fn prepare_turn_scans(
+        &mut self,
+        entities: &EntityStore,
+        terrain: Option<&ResolvedTerrainGrid>,
+        objects: usize,
+    ) {
+        let requests = self.scan.last_answered.min(objects);
+        let minimum = MIN_BATCH.max(self.cells.len().div_ceil(64));
+        if requests < minimum || self.scan.retry_after != 0 {
+            self.finish_threat_scans();
+            if requests >= minimum {
+                self.scan.retry_after -= 1;
+            }
+            return;
+        }
+        self.prepare_threat_scans(entities, terrain, requests);
+        if self
+            .scan
+            .index
+            .as_deref()
+            .is_some_and(|i| i.published && !i.selective)
+        {
+            self.scan.retry_after = MIXED_RETRY;
+        }
+    }
+
+    pub(crate) fn finish_turn_scans(&mut self, answered: usize) {
+        self.finish_threat_scans();
+        self.scan.last_answered = answered;
+    }
+
     /// Publish derived masks immediately before the immutable scan window.
     /// A write invalidates the publication even if it is later undone.
     pub(crate) fn prepare_threat_scans(
@@ -334,8 +379,17 @@ impl OccupancyGrid {
             return;
         };
         let stamp = Stamp::read(self, entities);
-        if requests < MIN_BATCH && !self.scan.0.as_ref().is_some_and(|i| i.stamp == stamp) {
+        if requests < MIN_BATCH && !self.scan.index.as_ref().is_some_and(|i| i.stamp == stamp) {
             return;
+        }
+        if self
+            .scan
+            .index
+            .as_deref()
+            .is_some_and(|i| !std::sync::Arc::ptr_eq(&i.origin, entities.scan_origin()))
+        {
+            self.scan.index = None;
+            self.synced_layout = None;
         }
         self.sync_entity_slots(entities);
         let Some((_, _, filled)) = self.cells.dense_filled() else {
@@ -343,13 +397,13 @@ impl OccupancyGrid {
         };
         let new = self
             .scan
-            .0
+            .index
             .as_ref()
             .is_none_or(|index| index.shift != shift);
         if new {
-            self.scan.0 = Some(Index::new(shift, stamp));
+            self.scan.index = Some(Index::new(shift, stamp, entities));
         }
-        let Some(index) = self.scan.0.as_deref_mut() else {
+        let Some(index) = self.scan.index.as_deref_mut() else {
             return;
         };
         #[cfg(all(test, tests_sim_h_o))]
@@ -374,7 +428,7 @@ impl OccupancyGrid {
     }
 
     pub(crate) fn finish_threat_scans(&mut self) {
-        if let Some(index) = self.scan.0.as_deref_mut() {
+        if let Some(index) = self.scan.index.as_deref_mut() {
             index.published = false;
         }
     }
@@ -386,7 +440,7 @@ impl OccupancyGrid {
         entities: &EntityStore,
         is_ally: impl FnMut(InternedId) -> bool,
     ) -> Option<ThreatFilter<'_>> {
-        if !self.scan.0.as_deref()?.selective {
+        if !self.scan.index.as_deref()?.selective {
             return None;
         }
         self.threat_filter(entities, is_ally)
@@ -400,8 +454,11 @@ impl OccupancyGrid {
         entities: &EntityStore,
         mut is_ally: impl FnMut(InternedId) -> bool,
     ) -> Option<ThreatFilter<'_>> {
-        let index = self.scan.0.as_deref()?;
-        if !index.published || index.stamp != Stamp::read(self, entities) {
+        let index = self.scan.index.as_deref()?;
+        if !index.published
+            || index.stamp != Stamp::read(self, entities)
+            || !std::sync::Arc::ptr_eq(&index.origin, entities.scan_origin())
+        {
             return None;
         }
         let (_, _, filled) = self.cells.dense_filled()?;

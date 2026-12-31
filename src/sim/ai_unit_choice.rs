@@ -730,13 +730,7 @@ fn candidates(
         return Vec::new();
     }
     let class = EntityCategory::from(category);
-    // IsRecruitable refuses other houses' objects, so only `owner`'s are
-    // tallied, in the same order.
-    let entities = entity_store;
-    let objects = entities
-        .owned_ids(owner, class)
-        .iter()
-        .filter_map(|&id| entities.get(id))
+    let objects = recruitment_rows(entity_store, team_script_vm, owner, class)
         .filter_map(|entity| Some((type_index(entity.type_ref())?, entity)));
     let money = crate::sim::credit_income::available_money(houses, owner);
     let class_type = |index: usize| rules.type_array_at(category, index as i32);
@@ -744,7 +738,7 @@ fn candidates(
         type_count,
         teams,
         objects,
-        |entity| is_recruitable(team_script_vm, rules, entity, owner),
+        |entity| is_recruitable(rules, entity),
         money,
         |index| {
             class_type(index).map_or(CanBuild::No, |obj| {
@@ -772,6 +766,27 @@ fn candidates(
     )
 }
 
+/// Reject other owners and classes through the existing ordered index.
+/// Team membership is available by id alone, before fetching the entity
+/// or looking up its possibly converted type. Keep this iterator lazy:
+/// once the last demand is filled no later object can affect the tally.
+fn recruitment_rows<'a>(
+    entities: &'a EntityStore,
+    teams: &'a TeamScriptVm,
+    owner: InternedId,
+    class: EntityCategory,
+) -> impl Iterator<Item = &'a GameEntity> + 'a {
+    entities
+        .owned_ids(owner, class)
+        .iter()
+        .filter_map(move |&id| {
+            if teams.team_of(id).is_some() {
+                return None;
+            }
+            entities.get(id)
+        })
+}
+
 /// The tally and the candidate pass (`0x004FEBDC..0x004FEE3D`) over a class
 /// of `type_count` types: each team, as its creation frame and the class
 /// indexes of the types it still needs (`Get_Needed_Types`, in order), adds
@@ -793,15 +808,25 @@ fn tally<T>(
 ) -> Vec<Candidate> {
     let mut need = vec![0i32; type_count];
     let mut earliest = vec![i32::MAX; type_count];
+    let mut remaining = 0usize;
     for (created, needed) in teams {
+        remaining = remaining.saturating_add(needed.len());
         for index in needed {
             need[index] = need[index].wrapping_add(1);
             earliest[index] = earliest[index].min(created);
         }
     }
+    if remaining == 0 {
+        return Vec::new();
+    }
     for (index, object) in objects {
         if need[index] > 0 && recruitable(object) {
             need[index] -= 1;
+            remaining -= 1;
+            if remaining == 0 {
+                // The chooser still calls pick, including its first RNG draw.
+                return Vec::new();
+            }
         }
     }
     (0..type_count)
@@ -823,16 +848,10 @@ fn tally<T>(
 /// recruit byte (`+0x421`) set.
 /// Native has no Health gate: retained Infantry corpses still cover needs.
 /// `is_active` only excludes VERA's records awaiting native-equivalent removal.
-fn is_recruitable(
-    teams: &TeamScriptVm,
-    rules: &RuleSet,
-    entity: &GameEntity,
-    owner: InternedId,
-) -> bool {
-    entity.owner() == owner
-        && entity.is_active()
+/// The ownership and team checks have already run in recruitment_rows.
+fn is_recruitable(rules: &RuleSet, entity: &GameEntity) -> bool {
+    entity.is_active()
         && !entity.lifecycle.in_limbo()
-        && teams.team_of(entity.stable_id()).is_none()
         && crate::sim::mission::control::mission_recruitable(rules, entity.mission.effective())
         && entity.seldom.base_defense_response.recruitable_a()
 }

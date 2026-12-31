@@ -1044,3 +1044,63 @@ fn npatch_manual_place_holds_an_unfinished_war_factory_product() {
         "the finished vehicle stays held"
     );
 }
+
+#[test]
+fn owned_buildings_follow_factory_cancel_rebuild_placement_and_destruction() {
+    let rules = placement_radius_rules();
+    let mut sim = placement_sim();
+    spawn_structure(&mut sim, &rules, 1, "Americans", "GACNST", 10, 10);
+    sim.remove_entity_occupancy(1);
+    stamp_type_foundation(&mut sim, &rules, 1);
+    assert!(sim.mark_entity_put(1, crate::sim::world::UninitContext::new(&rules)));
+    let owner = sim.interner.intern("Americans");
+    let power = sim.interner.intern("GAPOWR");
+    let check = |sim: &Simulation, expected: &[u64]| {
+        let store = &sim.substrate.entities;
+        assert_eq!(store.owned_building_ids(owner, power), expected);
+        assert!(
+            store
+                .iter_sorted()
+                .filter_map(|(id, entity)| {
+                    (entity.category() == EntityCategory::Structure
+                        && entity.owner() == owner
+                        && entity.type_ref() == power)
+                        .then_some(id)
+                })
+                .eq(expected.iter().copied())
+        );
+    };
+    check(&sim, &[]);
+    let held = super::complete_held_building_for_test(&mut sim, &rules, owner, power);
+    // This is a stored-object query. A separate predicate decides if a
+    // factory-held or building-up object is eligible.
+    assert!(sim.entities().get(held).unwrap().lifecycle.in_limbo());
+    check(&sim, &[held]);
+    assert!(super::cancel_production_for_owner(
+        &mut sim,
+        &rules,
+        owner,
+        super::ProductionCancellation::Type {
+            type_id: power.into(),
+            naval: false
+        },
+        false,
+        &mut crate::sim::world::FrameEffects::default(),
+    ));
+    sim.flush_pending_delete();
+    check(&sim, &[]);
+    let placed = super::complete_held_building_for_test(&mut sim, &rules, owner, power);
+    assert_ne!(held, placed);
+    assert!(place_building(
+        &mut sim,
+        &rules,
+        "Americans",
+        "GAPOWR",
+        (12, 10),
+        None
+    ));
+    check(&sim, &[placed]);
+    sim.uninit_with_rules(placed, &rules);
+    sim.flush_pending_delete();
+    check(&sim, &[]);
+}

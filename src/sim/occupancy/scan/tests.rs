@@ -215,13 +215,13 @@ fn split_planes_mixed_cells_and_foundations_preserve_full_order_and_multiplicity
         o == house(1) || o == house(3)
     });
     assert!(allied.contains(&(64, 8, 647)));
-    let index = grid.scan.0.as_ref().unwrap();
+    let index = grid.scan.index.as_ref().unwrap();
     let tile = &index.tiles[index.tile_index(7, 63)];
     assert_ne!(tile.ground.rows[7], tile.bridge.as_ref().unwrap().rows[7]);
     grid.remove_on_layer(7, 63, 642, Bridge);
     assert!(grid.threat_filter(&entities, |_| false).is_none());
     publish(&mut grid, &entities, &terrain);
-    let index = grid.scan.0.as_ref().unwrap();
+    let index = grid.scan.index.as_ref().unwrap();
     assert!(index.tiles[index.tile_index(7, 63)].bridge.is_none());
     assert!(check(&grid, &entities, (36, 36), 35, |o| o == house(1)).contains(&(7, 63, 641)));
     // Boarding, disembarkation and landing are changes to the actual lists.
@@ -241,21 +241,21 @@ fn publication_expires_on_write_or_owner_change_and_survives_neither_clone_nor_m
         assert!(grid.threat_filter(&entities, |_| false).is_none());
     }
     publish(&mut grid, &entities, &terrain);
-    assert!(grid.scan.0.as_ref().unwrap().work.0);
+    assert!(grid.scan.index.as_ref().unwrap().work.0);
     grid.finish_threat_scans();
     assert!(grid.threat_filter(&entities, |_| false).is_none());
     publish(&mut grid, &entities, &terrain);
-    assert_eq!(grid.scan.0.as_ref().unwrap().work, (false, 0));
+    assert_eq!(grid.scan.index.as_ref().unwrap().work, (false, 0));
     let mut mirror = grid.clone();
-    assert!(mirror.scan.0.is_none());
+    assert!(mirror.scan.index.is_none());
     publish(&mut mirror, &entities, &terrain);
     grid.sync_into(&mut mirror);
-    assert!(mirror.scan.0.is_none());
+    assert!(mirror.scan.index.is_none());
     assert_eq!(digest(&grid), digest(&mirror));
     entities.change_owner(1, house(2));
     assert!(grid.threat_filter(&entities, |_| false).is_none());
     publish(&mut grid, &entities, &terrain);
-    assert!(grid.scan.0.as_ref().unwrap().work.0);
+    assert!(grid.scan.index.as_ref().unwrap().work.0);
     assert_eq!(
         check(&grid, &entities, (16, 16), 16, |o| o == house(1)),
         vec![(0, 0, 1)]
@@ -271,7 +271,7 @@ fn publication_expires_on_write_or_owner_change_and_survives_neither_clone_nor_m
     }
     assert_ne!(version, entities.slot_layout_version());
     publish(&mut grid, &entities, &terrain);
-    assert!(grid.scan.0.as_ref().unwrap().work.0);
+    assert!(grid.scan.index.as_ref().unwrap().work.0);
     assert!(
         grid.threat_filter(&entities, |_| true)
             .unwrap()
@@ -300,7 +300,7 @@ fn repeated_same_frame_moves_are_coalesced_without_consuming_entry_or_mirror_dir
     let mut mirror = OccupancyGrid::new();
     grid.sync_into(&mut mirror);
     publish(&mut grid, &entities, &terrain);
-    assert_eq!(grid.scan.0.as_ref().unwrap().work, (false, 2));
+    assert_eq!(grid.scan.index.as_ref().unwrap().work, (false, 2));
     assert_eq!(
         check(&grid, &entities, (16, 16), 16, |o| o == house(1)),
         vec![(8, 10, 1)]
@@ -309,14 +309,14 @@ fn repeated_same_frame_moves_are_coalesced_without_consuming_entry_or_mirror_dir
     grid.remove_on_layer(8, 10, 1, Ground);
     grid.add(8, 10, 1, Bridge, None, PrependNonBuilding);
     publish(&mut grid, &entities, &terrain);
-    assert_eq!(grid.scan.0.as_ref().unwrap().work, (false, 1));
+    assert_eq!(grid.scan.index.as_ref().unwrap().work, (false, 1));
     let mut marks = Vec::new();
     grid.drain_entry_dirty(|cell| marks.push(cell));
     assert!(marks.contains(&(8, 10)));
     grid.remove_on_layer(8, 10, 1, Bridge);
     grid.add(64, 64, 1, Ground, None, PrependNonBuilding);
     publish(&mut grid, &entities, &terrain);
-    assert!(grid.scan.0.as_ref().unwrap().work.0);
+    assert!(grid.scan.index.as_ref().unwrap().work.0);
     assert_eq!(
         check(&grid, &entities, (32, 32), 32, |o| o == house(1)),
         vec![(64, 64, 1)]
@@ -577,7 +577,7 @@ fn measure_queries(
         }
     }
     let after = entities.lookups();
-    let index = grid.scan.0.as_ref().unwrap();
+    let index = grid.scan.index.as_ref().unwrap();
     for (mode, data) in ["original", "mask"].into_iter().zip(samples) {
         let times: Vec<_> = data.iter().map(|s| s.ns).collect();
         println!(
@@ -772,4 +772,124 @@ fn mixed_occupation_does_not_pay_the_per_scanner_alliance_walk() {
     }
     publish(&mut grid, &entities, &terrain);
     assert!(grid.scan_filter(&entities, |_| true).is_some());
+}
+
+#[test]
+fn swapping_the_store_invalidates_a_mask_even_with_matching_versions() {
+    let (first, mut grid, terrain) = fixture();
+    publish(&mut grid, &first, &terrain);
+    let mut staging = first.clone();
+    staging.change_owner(1, house(2));
+    let next = staging.clone();
+    assert!(Stamp::read(&grid, &first) == Stamp::read(&grid, &next));
+    assert!(grid.threat_filter(&next, |_| true).is_none());
+    grid.finish_threat_scans();
+    publish(&mut grid, &next, &terrain);
+    assert_eq!(
+        check(&grid, &next, (16, 16), 16, |o| o == house(1)),
+        vec![(0, 0, 1)]
+    );
+    assert!(grid.threat_filter(&first, |_| true).is_none());
+    publish(&mut grid, &first, &terrain);
+    assert!(check(&grid, &first, (16, 16), 16, |o| o == house(1)).is_empty());
+}
+
+#[test]
+fn only_busy_turns_build_and_resume_without_losing_deferred_changes() {
+    let (mut entities, mut grid, terrain) = fixture();
+    let count = entities.len();
+    for answered in [0, 0, 1, 4, 1, 0, count] {
+        grid.prepare_turn_scans(&entities, Some(&terrain), count);
+        assert!(
+            grid.scan.index.is_none(),
+            "the logic list alone must not build"
+        );
+        grid.finish_turn_scans(answered);
+    }
+    grid.prepare_turn_scans(&entities, Some(&terrain), count);
+    assert!(grid.scan_filter(&entities, |_| false).is_some());
+    grid.finish_turn_scans(0);
+    entities.change_owner(1, house(2));
+    grid.prepare_turn_scans(&entities, Some(&terrain), count);
+    assert!(grid.threat_filter(&entities, |_| false).is_none());
+    grid.finish_turn_scans(count);
+    grid.prepare_turn_scans(&entities, Some(&terrain), count);
+    assert_eq!(
+        check(&grid, &entities, (16, 16), 16, |o| o == house(1)),
+        vec![(0, 0, 1)]
+    );
+    grid.finish_turn_scans(count);
+    // Interleave owners, then make all but one friendly again during
+    // the back-off interval. No stale masks can escape during the gap.
+    for id in (1..=640).step_by(2) {
+        entities.change_owner(id, house(2));
+    }
+    grid.prepare_turn_scans(&entities, Some(&terrain), count);
+    assert!(grid.scan_filter(&entities, |_| false).is_none());
+    assert_eq!(grid.scan.retry_after, MIXED_RETRY);
+    grid.finish_turn_scans(count);
+    for id in (3..=640).step_by(2) {
+        entities.change_owner(id, house(1));
+    }
+    for left in (0..MIXED_RETRY).rev() {
+        grid.prepare_turn_scans(&entities, Some(&terrain), count);
+        assert!(grid.threat_filter(&entities, |_| false).is_none());
+        assert_eq!(grid.scan.retry_after, left);
+        grid.finish_turn_scans(count);
+    }
+    grid.prepare_turn_scans(&entities, Some(&terrain), count);
+    assert!(grid.scan_filter(&entities, |_| false).is_some());
+    assert_eq!(
+        check(&grid, &entities, (16, 16), 16, |o| o == house(1)),
+        vec![(0, 0, 1)]
+    );
+    grid.finish_turn_scans(count);
+    let mut cloned = grid.clone();
+    cloned.prepare_turn_scans(&entities, Some(&terrain), count);
+    assert!(cloned.scan.index.is_none());
+    assert_eq!(digest(&grid), digest(&cloned));
+}
+
+#[test]
+fn sparse_turns_count_builds_and_include_preparation_in_costs() {
+    let (entities, grid, terrain) = fixture();
+    let n = entities.len();
+    for due in [0usize, 1, 4, 64] {
+        let mut totals = [0u128; 2];
+        let mut built = [0usize; 2];
+        for round in 0..48 {
+            let mut outcomes = [0u64; 2];
+            for method in [round % 2, 1 - round % 2] {
+                let mut local = grid.clone();
+                let timer = std::time::Instant::now();
+                if method == 0 {
+                    local.prepare_threat_scans(&entities, Some(&terrain), n);
+                } else {
+                    local.prepare_turn_scans(&entities, Some(&terrain), n);
+                }
+                built[method] += usize::from(local.scan.index.is_some());
+                for q in 0..due {
+                    let sample = timed_query(
+                        &local,
+                        &entities,
+                        (8 + (q * 31 % 48) as u16, 8),
+                        8,
+                        house(1),
+                        true,
+                    );
+                    outcomes[method] = outcomes[method]
+                        .wrapping_mul(31)
+                        .wrapping_add(sample.signature);
+                }
+                local.finish_turn_scans(due);
+                totals[method] += timer.elapsed().as_nanos();
+            }
+            assert_eq!(outcomes[0], outcomes[1]);
+        }
+        assert_eq!(built, [48, 0]);
+        eprintln!(
+            "COLD_BATCH due={due} passes=48 original_ns={} adaptive_ns={} original_builds={} adaptive_builds={}",
+            totals[0], totals[1], built[0], built[1]
+        );
+    }
 }

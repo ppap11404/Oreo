@@ -126,7 +126,11 @@ fn index_is_lazy_reconstructible_and_releases_its_high_water_storage() {
     // This single bucket covers all but one projectile. Fall back before
     // materializing 63 sorted candidates and re-reading them by index.
     assert!(store.local_projectiles([0, 0], 0).is_none());
+    assert!(!store.spatial.active());
+    assert_eq!(store.touched.reader_capacity_bytes(SPATIAL), 0);
+    assert_eq!(exact(&store, None, [0, 0], 0).len(), 63);
     assert_eq!(store.local_projectiles([0, 8192], 0), Some(vec![64]));
+    assert!(store.spatial.active());
     assert_eq!(save_codec::serialize(&store).unwrap(), bytes);
     let restored: ProjectileStore = save_codec::deserialize(&bytes).unwrap();
     for mut cold in [store.clone(), restored] {
@@ -246,7 +250,7 @@ fn measure_bullet_candidates() {
         }
         indexed_ns.sort_unstable();
         scan_ns.sort_unstable();
-        let grid = store.spatial.0.as_ref().unwrap();
+        let grid = store.spatial.grid.as_ref().unwrap();
         let capacity_bytes = size_of::<Grid>()
             + grid.rows.capacity() * size_of::<(Bucket, Vec<u64>)>()
             + grid
@@ -263,6 +267,36 @@ fn measure_bullet_candidates() {
             indexed_ns[395],
             scan_ns[379],
             scan_ns[395]
+        );
+    }
+}
+
+#[test]
+fn concentrated_cold_queries_can_skip_a_build_without_changing_real_hits() {
+    use std::time::Instant;
+    for count in [64u64, 2000, 20_000] {
+        let mut store = ProjectileStore::default();
+        for id in 1..=count {
+            let xy = if id <= 6 || id > count - 6 { 0 } else { 8192 };
+            add(&mut store, id, xy, 0, 0);
+        }
+        // A deliberately unrepresentative sample must still find every id.
+        let start = Instant::now();
+        let ids = store.local_projectiles([0, 0], 0);
+        assert!(ids.is_none());
+        let actual = exact(&store, ids.as_deref(), [0, 0], 0);
+        let first_cost = start.elapsed().as_nanos();
+        assert_eq!(actual.len(), 12);
+        assert!(!store.spatial.active());
+        assert_eq!(actual, exact(&store, None, [0, 0], 0));
+        let start = Instant::now();
+        let warm_grid = store.local_projectiles([0, 0], 0).expect("defer only once");
+        let found = exact(&store, Some(&warm_grid), [0, 0], 0);
+        let index_cost = start.elapsed().as_nanos();
+        assert_eq!(actual, found);
+        assert_eq!(store.local_projectiles([0, 0], 0), Some(warm_grid));
+        eprintln!(
+            "COLD_SALVO count={count} full_with_sample_ns={first_cost} force_build_ns={index_cost}"
         );
     }
 }

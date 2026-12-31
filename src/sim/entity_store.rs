@@ -37,6 +37,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
 mod components;
+mod owned;
 mod spatial;
 
 pub(crate) use components::EntitySlot;
@@ -131,6 +132,10 @@ pub struct EntityStore {
     /// VERA-only monotonic counter bumped whenever [`Self::change_owner`] moves
     /// a live entity to a different house. Never saved or hashed.
     owner_changes: u64,
+    /// Non-serialized identity for derived occupancy summaries. A replacement
+    /// store can carry identical counters and different owners. Even its
+    /// first allocation is deferred until a batch publishes that summary.
+    scan_origin: std::sync::OnceLock<std::sync::Arc<()>>,
 }
 
 /// The stored entities by slot and the indexes derived from them.
@@ -195,16 +200,11 @@ struct Columns {
     /// serialized as part of each `"GameEntity"` wire record). Kept in lockstep
     /// with `ids`/`entities` across insert, replace and compaction.
     hot: components::HotComponents,
-    /// VERA-only: the stored ids of each owner's objects of each category,
-    /// ascending ([`EntityStore::owned_ids`]), for walks that want one
-    /// house's objects of one class without loading the others. The
-    /// entities' owners and categories are the source of truth:
-    /// [`EntityStore::insert`] and [`EntityStore::remove`] keep it,
-    /// [`EntityStore::change_owner`], the owners' one live writer, moves an
-    /// id between lists, and compaction changes no id. Rebuilt on load
-    /// ([`EntityStore::rebuild_class_registries`]), never saved or hashed,
-    /// and only looked up, never iterated as a map.
-    owned: LookupMap<(InternedId, EntityCategory), Vec<u64>>,
+    /// Derived owner/category and owner/building-type lists, in stable ID
+    /// order. Insert, removal and owner transfer update both from the same
+    /// rows. Compaction never changes IDs. Cloned with the columns, rebuilt
+    /// on load and never serialized or hashed.
+    owned: owned::Lists,
     /// Derived InfantryClass registry, in monotonic construction-ID order.
     /// Uninit retains an entry; remove compacts it. Class/category is immutable
     /// while stored, like indexed identity (replace through remove/insert).
@@ -268,7 +268,7 @@ impl Default for Columns {
             sleep: Vec::new(),
             steady_summaries: Vec::new(),
             hot: HotComponents::default(),
-            owned: LookupMap::default(),
+            owned: owned::Lists::default(),
             infantry_registry: Vec::new(),
             foot_registry: Vec::new(),
             techno_registry: Vec::new(),
@@ -685,6 +685,7 @@ impl Clone for EntityStore {
             detached: self.detached,
             pass: 0,
             owner_changes: 0,
+            scan_origin: std::sync::OnceLock::new(),
         }
     }
 }
@@ -1361,7 +1362,12 @@ impl EntityStore {
             detached: false,
             pass: 0,
             owner_changes: 0,
+            scan_origin: std::sync::OnceLock::new(),
         }
+    }
+
+    pub(super) fn scan_origin(&self) -> &std::sync::Arc<()> {
+        self.scan_origin.get_or_init(|| std::sync::Arc::new(()))
     }
 
     /// Monotonic counter bumped whenever [`Self::change_owner`] transfers an
@@ -1420,21 +1426,18 @@ impl EntityStore {
         let infantry = category == EntityCategory::Infantry;
         let owner = entity.owner();
         let foot = category.is_foot();
-        // A replaced entity leaves its owner's list and the airborne set;
-        // this one joins its owner's list, and the airborne set if the
-        // tracker holds it.
-        if let Some((key, entry)) = self.get(id).map(|replaced| {
-            (
-                (replaced.owner(), replaced.category()),
-                airborne_entry(replaced),
-            )
-        }) {
-            self.unlist_owned(id, key);
-            if let Some(entry) = entry {
+        // A same-ID replacement may change owner, category and type together.
+        // Read its old memberships before publishing the new slot generation.
+        let existing = self.slot_entry(id);
+        if let Some(slot) = existing
+            && let Some(replaced) = self.cols.entities[slot.index()].as_deref()
+        {
+            self.cols.owned.remove(id, replaced);
+            if let Some(entry) = airborne_entry(replaced) {
                 self.cols.airborne.remove(&entry);
             }
         }
-        self.list_owned(id, (owner, category));
+        self.cols.owned.insert(id, &entity);
         if let Some(entry) = airborne_entry(&entity) {
             self.cols.airborne.insert(entry);
         }
@@ -1446,7 +1449,7 @@ impl EntityStore {
         let cell = self.fresh_cell();
         let cols = &mut self.cols;
         let mut generation = cols.alloc_generation();
-        let replaced_category = if let Some(&existing) = cols.slot_of.get(&id) {
+        let replaced_category = if let Some(existing) = existing {
             if generation == existing.generation() {
                 generation = cols.alloc_generation();
             }
@@ -1517,13 +1520,6 @@ impl EntityStore {
             None
         };
         self.refocus();
-        let insert_sorted = |vec: &mut Vec<u64>, val: u64| {
-            if vec.last().is_none_or(|&last| last < val) {
-                vec.push(val);
-            } else if let Err(index) = vec.binary_search(&val) {
-                vec.insert(index, val);
-            }
-        };
         if let Some(old_cat) = replaced_category {
             if old_cat != category {
                 let cols = &mut self.cols;
@@ -1583,7 +1579,7 @@ impl EntityStore {
         let removed = self.cols.entities[slot].take().map(|entity| *entity);
         let removed_cat = removed.as_ref().map(|entity| entity.category());
         if let Some(entity) = &removed {
-            self.unlist_owned(stable_id, (entity.owner(), entity.category()));
+            self.cols.owned.remove(stable_id, entity);
             if let Some(entry) = airborne_entry(entity) {
                 self.cols.airborne.remove(&entry);
             }
@@ -3770,53 +3766,13 @@ impl EntityStore {
             if let Some(e) = self.cols.entities[idx].as_deref_mut()
                 && e.owner() != new_owner
             {
-                let (old_owner, category) = (e.owner(), e.category());
+                self.cols.owned.remove(stable_id, e);
                 e.set_owner_from_store(new_owner, OwnerChangeAuthority(()));
                 self.cols.owners[idx] = new_owner;
-                self.unlist_owned(stable_id, (old_owner, category));
-                self.list_owned(stable_id, (new_owner, category));
+                self.cols.owned.insert(stable_id, e);
                 self.looks.note(stable_id, self.cols.slot_of.len());
                 self.owner_changes = self.owner_changes.wrapping_add(1);
             }
-        }
-    }
-
-    /// The stored ids of `owner`'s objects of `category`, ascending: the ids
-    /// a walk of every entity in stable_id order keeps for that owner and
-    /// category, without loading the others. Debug builds check them against
-    /// that walk (the live-read check).
-    pub(crate) fn owned_ids(&self, owner: InternedId, category: EntityCategory) -> &[u64] {
-        let ids = self
-            .cols
-            .owned
-            .get(&(owner, category))
-            .map_or(&[][..], Vec::as_slice);
-        debug_assert!(
-            !crate::sim::touch_log::live_read_check_enabled()
-                || ids.iter().copied().eq(self
-                    .stored()
-                    .filter(|(_, entity)| entity.owner() == owner && entity.category() == category)
-                    .map(|(id, _)| id)),
-            "the owned index disagrees with the entities of {owner:?}'s {category:?}"
-        );
-        ids
-    }
-
-    /// Put `id` on the `key` owner's list, in order. Ids mostly arrive
-    /// ascending, so this mostly appends.
-    fn list_owned(&mut self, id: u64, key: (InternedId, EntityCategory)) {
-        let ids = self.cols.owned.entry(key).or_default();
-        if let Err(index) = ids.binary_search(&id) {
-            ids.insert(index, id);
-        }
-    }
-
-    /// Take `id` off the `key` owner's list.
-    fn unlist_owned(&mut self, id: u64, key: (InternedId, EntityCategory)) {
-        if let Some(ids) = self.cols.owned.get_mut(&key)
-            && let Ok(index) = ids.binary_search(&id)
-        {
-            ids.remove(index);
         }
     }
 
@@ -3920,14 +3876,9 @@ impl EntityStore {
     /// Owned by Deserialize; synthetic fixtures may also rebuild after raw
     /// setup.
     pub(crate) fn rebuild_class_registries(&mut self) {
-        let mut owned: LookupMap<(InternedId, EntityCategory), Vec<u64>> = LookupMap::default();
-        // Storage iterates in ascending stable_id order, so each list comes
-        // out sorted.
+        let mut owned = owned::Lists::default();
         for (id, entity) in self.stored() {
-            owned
-                .entry((entity.owner(), entity.category()))
-                .or_default()
-                .push(id);
+            owned.insert(id, entity);
         }
         self.cols.owned = owned;
         let infantry: Vec<u64> = self
@@ -4187,6 +4138,16 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
 impl Default for EntityStore {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// The normal construction and restore paths append in ascending order.
+/// Transfers, replacements and a restored earlier ID may insert anywhere.
+fn insert_sorted(ids: &mut Vec<u64>, id: u64) {
+    if ids.last().is_none_or(|&last| last < id) {
+        ids.push(id);
+    } else if let Err(index) = ids.binary_search(&id) {
+        ids.insert(index, id);
     }
 }
 

@@ -24,6 +24,7 @@
 mod action_kinds;
 mod client_host;
 mod client_module;
+pub mod geometry;
 mod host;
 mod instrument;
 mod module;
