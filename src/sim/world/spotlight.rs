@@ -643,7 +643,11 @@ impl Simulation {
             .and_then(|e| e.building.building_light.take())
             && let Some(light_parent) = spotlight_parent(&self.substrate.spotlights, id)
         {
-            self.notify_pointer_expired(id, context);
+            self.notify_pointer_expired(
+                id,
+                crate::sim::world::lifecycle::FullExpiry::Retire,
+                context,
+            );
             finish_spotlight_destruction(
                 &mut self.substrate,
                 &mut self.terrain_objects,

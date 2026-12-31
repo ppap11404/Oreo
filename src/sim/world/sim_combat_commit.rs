@@ -168,17 +168,16 @@ impl Simulation {
                     return;
                 }
                 // 442625 gates SellBuilding(0,0) at 44263B on CanBeOccupied.
-                let object = self
-                    .substrate
-                    .entities
-                    .get(stable_id)
-                    .and_then(|entity| self.interner.object_type(entity.type_ref(), rules));
+                let object =
+                    self.substrate.entities.get(stable_id).and_then(|entity| {
+                        super::entity_object_type(&self.interner, entity, rules)
+                    });
                 if object.is_some_and(|object| object.can_be_occupied) {
                     passenger::garrison_eject::sell_building_occupants(
                         self,
                         rules,
                         stable_id,
-                        passenger::garrison_eject::GarrisonEjectMode::Release,
+                        passenger::garrison_eject::GarrisonEjectMode::Destroyed,
                         uninit_context.effects(),
                     );
                 }

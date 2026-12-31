@@ -701,6 +701,9 @@ impl Simulation {
         let Some(entity) = self.substrate.entities.get(stable_id) else {
             return;
         };
+        if entity.uninit_complete() {
+            return;
+        }
         let category = entity.category();
         // NPATCH (#2969, NPExt changelog item 68): an owner change on a
         // mind-controlled building dissolves the controller's link first.
@@ -738,6 +741,9 @@ impl Simulation {
                 log::warn!("UnitChangeOwner7463A0 references missing follower {id}");
                 return;
             };
+            if entity.uninit_complete() {
+                return;
+            }
             if entity.category() != EntityCategory::Unit {
                 log::warn!("UnitChangeOwner7463A0 references non-Unit follower {id}");
                 return;
@@ -753,6 +759,11 @@ impl Simulation {
             }
             current = entity.unit_follower();
             pending.push((id, current));
+        }
+        // Validate the entire prefix before the first write. There are no
+        // intervening callbacks during descent. Keep the original clear
+        // order and the reverse transfer order once the chain is valid.
+        for &(id, _) in &pending {
             self.substrate
                 .entities
                 .get_mut(id)
@@ -760,9 +771,13 @@ impl Simulation {
                 .set_is_unit_follower(false);
         }
         for (id, peer) in pending.into_iter().rev() {
-            if !self.substrate.entities.contains(id)
-                || peer.is_some_and(|peer| !self.substrate.entities.contains(peer))
-            {
+            let retired = |id| {
+                self.substrate
+                    .entities
+                    .get(id)
+                    .is_none_or(|entity| entity.uninit_complete())
+            };
+            if retired(id) || peer.is_some_and(retired) {
                 // A native retained pointer would now be dangling. Do not
                 // resurrect a retired object or invent its callback result.
                 log::warn!("UnitChangeOwner7463A0 receiver/follower retired during callbacks");
@@ -795,8 +810,12 @@ impl Simulation {
         effects: &mut FrameEffects<'_>,
         mind_control: bool,
     ) {
-        let Some((old_owner, category, has_spawn_manager, build_const_eligible)) =
-            self.substrate.entities.get(stable_id).map(|entity| {
+        let Some((old_owner, category, has_spawn_manager, build_const_eligible)) = self
+            .substrate
+            .entities
+            .get(stable_id)
+            .filter(|entity| !entity.uninit_complete())
+            .map(|entity| {
                 (
                     entity.owner(),
                     entity.category(),

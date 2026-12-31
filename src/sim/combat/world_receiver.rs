@@ -1081,6 +1081,7 @@ pub(crate) fn commit_terrain(
     // the three later DetachAll/UnInit/Limbo announcements.
     world.notify_pointer_expired(
         lethal.stable_id,
+        crate::sim::world::lifecycle::FullExpiry::Retire,
         crate::sim::world::UninitContext::new(rules).with_effects(run.effects()),
     );
     if ignites {

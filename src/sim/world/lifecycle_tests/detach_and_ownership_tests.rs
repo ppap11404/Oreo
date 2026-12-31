@@ -375,3 +375,65 @@ fn target_expiry_carries_on_when_the_suspended_mission_cannot_be_restored() {
     assert_eq!(listener.attack_target.target(), None);
     assert!(!sim.substrate.entities.get(2).unwrap().is_object_alive());
 }
+
+#[test]
+fn dense_stop_fire_clears_every_holder_once_in_descending_order() {
+    let rules = crate::rules::ruleset::RuleSet::empty_for_test();
+    for n in [1024u64, 4096, 8192] {
+        let target = n + 1;
+        let mut sim = Simulation::new();
+        insert_entity(&mut sim, target, EntityCategory::Structure);
+        for id in 1..=n {
+            insert_entity(&mut sim, id, EntityCategory::Infantry);
+        }
+        sim.stop_all_targeting_on_detach(target, rules, &mut FrameEffects::default());
+        for shuffle in [false, true] {
+            for i in 0..n {
+                let id = 1 + if shuffle { i * 2753 % n } else { i };
+                let actor = sim.substrate.entities.get_mut(id).unwrap();
+                actor.store_attack_target(Some(TargetKind::Entity(target)));
+                actor
+                    .mission
+                    .apply_test_fixture(attack_fixture(MissionType::Attack, MissionId::NONE));
+            }
+            sim.lifecycle_test_events.clear();
+            let before = sim.expiry_listeners.entity_rows_read;
+            let start = std::time::Instant::now();
+            sim.stop_all_targeting_on_detach(target, rules, &mut FrameEffects::default());
+            let us = start.elapsed().as_micros();
+            let rows = sim.expiry_listeners.entity_rows_read - before;
+            let visits = sim
+                .lifecycle_test_events
+                .iter()
+                .filter_map(|event| match event {
+                    LifecycleTestEvent::DetachTargetingSweepVisited {
+                        detach_id,
+                        listener_id,
+                        target_cleared: true,
+                        ..
+                    } if *detach_id == target => Some(*listener_id),
+                    _ => None,
+                });
+            assert!(visits.eq((1..=n).rev()));
+            assert!((1..=n).all(|id| {
+                sim.entities()
+                    .get(id)
+                    .unwrap()
+                    .attack_target
+                    .target()
+                    .is_none()
+            }));
+            assert!(rows as u64 <= 2 * n + 2, "rows={rows} n={n}");
+            sim.lifecycle_test_events.clear();
+            sim.stop_all_targeting_on_detach(target, rules, &mut FrameEffects::default());
+            assert!(!sim.lifecycle_test_events.iter().any(|e| matches!(
+                e,
+                LifecycleTestEvent::DetachTargetingSweepVisited {
+                    target_cleared: true,
+                    ..
+                }
+            )));
+            eprintln!("STOP_DENSE n={n} shuffle={shuffle} rows={rows} us={us}");
+        }
+    }
+}

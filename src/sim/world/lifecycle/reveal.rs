@@ -371,6 +371,9 @@ impl Simulation {
         let Some(entity) = self.substrate.entities.get(stable_id) else {
             return RevealOutcome::Failed(RevealFailure::MissingObject);
         };
+        if entity.uninit_complete() {
+            return RevealOutcome::Failed(RevealFailure::RejectedEarly);
+        }
         if !entity.lifecycle.in_limbo {
             return RevealOutcome::AlreadyRevealed;
         }

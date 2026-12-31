@@ -11,6 +11,7 @@ use crate::sim::world::{CallFollowUps, FrameEffects, Simulation};
 
 #[cfg(any(test, feature = "test-support"))]
 use super::LifecycleTestEvent;
+use super::FullExpiry;
 use super::{LifecycleOutput, UninitContext};
 use crate::rules::sound_ini::SoundReference;
 use crate::sim::anim_class::AnimStore;
@@ -127,7 +128,7 @@ impl Simulation {
             &mut self.sound_events,
             stable_id,
         );
-        self.notify_pointer_expired(stable_id, context.reborrow());
+        self.notify_pointer_expired(stable_id, FullExpiry::Retire, context.reborrow());
         self.finish_uninit_kind(stable_id, kind, context);
         queue_uninit_delete(
             &mut self.substrate.phobos_limbo_control,
@@ -268,7 +269,7 @@ impl Simulation {
     fn finish_uninit_kind(&mut self, stable_id: u64, kind: ObjectKind, context: UninitContext<'_>) {
         match kind {
             ObjectKind::Spotlight => {
-                self.notify_pointer_expired(stable_id, context);
+                self.notify_pointer_expired(stable_id, FullExpiry::Retire, context);
                 finish_spotlight_retirement(
                     &mut self.substrate,
                     &mut self.terrain_objects,
@@ -281,7 +282,7 @@ impl Simulation {
             ObjectKind::Smudge => {
                 // Whole Smudge6B4A50 delegates to Object5F65F0. Its Mark(0)
                 // writes no cell data; preserve its existing fused Conceal tail.
-                self.notify_pointer_expired(stable_id, context);
+                self.notify_pointer_expired(stable_id, FullExpiry::Retire, context);
                 self.map
                     .smudge_grid
                     .as_mut()
@@ -363,7 +364,7 @@ impl Simulation {
             begin_particle_system_retirement(&mut self.substrate.particle_systems, stable_id)
         {
             if expire {
-                self.notify_pointer_expired(stable_id, context);
+                self.notify_pointer_expired(stable_id, FullExpiry::Retire, context);
             }
             finish_particle_system_retirement(
                 &mut self.substrate,
@@ -588,7 +589,7 @@ impl Simulation {
             // The drain deletes a dead queued light (0x00725D7A):
             // BuildingLightClass::ScalarDeletingDestructor @ 0x004370C0.
             if let Some(parent) = spotlight_parent(&self.substrate.spotlights, stable_id) {
-                self.notify_pointer_expired(stable_id, context);
+                self.notify_pointer_expired(stable_id, FullExpiry::Retire, context);
                 finish_spotlight_destruction(
                     &mut self.substrate,
                     &mut self.terrain_objects,
@@ -784,7 +785,7 @@ impl Simulation {
             // The ordinary done-empty AI already announced its earlier
             // live Limbo; both callbacks use the same retained-reference
             // owner instead of clearing only its producer after removal.
-            self.notify_pointer_expired(stable_id, context.reborrow());
+            self.notify_pointer_expired(stable_id, FullExpiry::Retire, context.reborrow());
             conceal_particle_system(
                 &mut self.substrate,
                 &mut self.terrain_objects,
@@ -798,12 +799,12 @@ impl Simulation {
             // ParticleDtor62D9A0: its already-limbo check does no work,
             // then62D9C8 announces again before ObjectDtor5F3B80 unregisters
             // and frees the body. No Particle-specific RNG/timer writes.
-            self.notify_pointer_expired(stable_id, context.reborrow());
+            self.notify_pointer_expired(stable_id, FullExpiry::Retire, context.reborrow());
         }
         if kind == Some(ObjectKind::VoxelAnim) {
             // Voxel destructor749A11 announces expiry before its GameActive
             // Limbo749A86 and before ObjectDtor749B0C releases the body.
-            self.notify_pointer_expired(stable_id, context.reborrow());
+            self.notify_pointer_expired(stable_id, FullExpiry::Retire, context.reborrow());
             if (game_state as u8) != 0 {
                 self.object_conceal_with_context(stable_id, context.reborrow());
             }
@@ -812,12 +813,12 @@ impl Simulation {
             // Scalar Smudge6B4FA0 sends its third removed=true expiry at
             //6B4FC6 before leaving Smudge/Object registries. Place's cells
             // survive this destructor and Building Mark(0).
-            self.notify_pointer_expired(stable_id, context.reborrow());
+            self.notify_pointer_expired(stable_id, FullExpiry::Retire, context.reborrow());
         }
         if kind == Some(ObjectKind::Terrain) {
             // Terrain destructor71B7D6 repeats expiry before leaving its
             // registry. This is later than the live lethal/UnInit callbacks.
-            self.notify_pointer_expired(stable_id, context.reborrow());
+            self.notify_pointer_expired(stable_id, FullExpiry::Retire, context.reborrow());
             // TerrainDtor71B7B0 at71B824..71B840 repeats Limbo while GameActive,
             // even for a never-placed or previously UnInit'd object. Its
             // suffix still queries/recalculates the retained cell; the
@@ -831,7 +832,7 @@ impl Simulation {
                 )
             {
                 if limbo.was_live {
-                    self.notify_pointer_expired(stable_id, context.reborrow());
+                    self.notify_pointer_expired(stable_id, FullExpiry::Retire, context.reborrow());
                 }
                 finish_terrain_limbo(
                     self.playfield_bounds(),
@@ -859,7 +860,7 @@ impl Simulation {
         if kind == Some(ObjectKind::Projectile) {
             // BulletDtor466581 announces expiry before clearing construction
             // fields or leaving its registry, including never-Fired bullets.
-            self.notify_pointer_expired(stable_id, context.reborrow());
+            self.notify_pointer_expired(stable_id, FullExpiry::Retire, context.reborrow());
         }
     }
 
@@ -887,7 +888,7 @@ impl Simulation {
             // even when a limbo object never reached UnInit. The original
             // constructed-cancel controls execute this under Factory's
             // A8E7AC bracket; the ordinary late drain repeats it after UnInit.
-            self.notify_pointer_expired(stable_id, context.reborrow());
+            self.notify_pointer_expired(stable_id, FullExpiry::Retire, context.reborrow());
             // Building43BD6C..43BD6E then Limbos the building, whatever
             // GameState holds. The repeat under it at 43BF3B takes the
             // in-limbo branch and only reruns the factory-queue update
@@ -982,7 +983,7 @@ impl Simulation {
             // delegated Foot cached-cell/sound tail: Unit735892,
             // Infantry517E75 and Aircraft414125 -> original7258D0. This also
             // repairs observers of a rejected constructor that never UnInits.
-            self.notify_pointer_expired(stable_id, context.reborrow());
+            self.notify_pointer_expired(stable_id, FullExpiry::Retire, context.reborrow());
         }
         finish_foot_destructor_expiry(&mut self.substrate.entities, stable_id, infantry);
     }

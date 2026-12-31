@@ -12,7 +12,7 @@ use crate::sim::world::{ObjectSubstrate, Simulation};
 
 #[cfg(any(test, feature = "test-support"))]
 use super::LifecycleTestEvent;
-use super::{ConcealOutcome, LifecycleOutput, UninitContext};
+use super::{ConcealOutcome, FullExpiry, LifecycleOutput, UninitContext};
 use crate::sim::anim_class::clear_building_damage_fire_slots;
 use crate::sim::ares_veterancy::update_ares_academy_membership;
 use crate::sim::bounty::flush_bounty_display;
@@ -254,7 +254,7 @@ impl Simulation {
         // itself, so a live spawner's Limbo runs its SpawnManager's owner arm:
         // docked children UnInit with a zero regen timer, and airborne ones
         // turn kamikaze on the wing's target (`0x006B7100`).
-        self.notify_pointer_expired(stable_id, context.reborrow());
+        self.notify_pointer_expired(stable_id, FullExpiry::Detach, context.reborrow());
 
         let unmarked = unmark_entity_remove(
             self.playfield_bounds(),

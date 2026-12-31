@@ -16,7 +16,6 @@
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::cell_rect::CellRect;
-#[cfg(test)]
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::InternedId;
 #[cfg(any(test, feature = "test-support"))]
@@ -424,13 +423,27 @@ impl TerminalLifetime {
     }
 }
 
+impl GameEntity {
+    /// UnInit leaves the row resolvable for the destructor. Only the joint
+    /// state written by finish_uninit_kind is terminal here. A live unit in
+    /// cargo, a zero-health infantryman, a death sequence or a queued ticket
+    /// alone must not block an otherwise valid entry or ownership change.
+    #[inline]
+    pub(super) fn uninit_complete(&self) -> bool {
+        !self.lifecycle.object_alive() && self.death.is_dying()
+    }
+}
+
 /// The control value `DispatchPointerExpiredCleanup @ 0x007258D0` forwards to
 /// every listener's `PointerExpired` slot (`vt+0x28`), i.e. the third argument
 /// of `TechnoClass::PointerExpired @ 0x007077C0`.
 ///
-/// Two production callers, and they disagree on the value:
-/// * `ObjectClass__UnInit @ 0x005F65F0` dispatches with **1** at `0x005F6616` —
-///   the object is going away, so every reference is dropped unconditionally.
+/// A full broadcast does not imply the object is retiring:
+/// * `ObjectClass__UnInit @ 0x005F65F0` dispatches with **1** at `0x005F6616`.
+///   Class destructors also announce retirement, even after a direct delete
+///   that skipped UnInit.
+/// * Conceal dispatches **1** too. A passenger or tunnel entrant can return
+///   with the same stable ID. Keep the cause through nested callbacks.
 /// * `ObjectClass::Detach_All(bool)` (vtable `+0xDC`, `0x005F5280`; the
 ///   `FootClass` override is `0x004D9720`) forwards its own argument, and both
 ///   cloak callers pass **0**: `TechnoClass::StartCloaking @ 0x00703770` and
@@ -449,8 +462,22 @@ impl TerminalLifetime {
 pub(crate) enum PointerExpiryControl {
     /// `Detach_All(false)` — the expiring object survives.
     DetachAll,
-    /// `ObjectClass::UnInit` — the expiring object is being removed.
-    Uninit,
+    /// Control 1, for both `Detach_All(true)` and actual object removal.
+    Full(FullExpiry),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FullExpiry {
+    /// Break contacts, cargo and targets without retiring the stable ID.
+    Detach,
+    /// UnInit or scalar destruction, including direct disposal.
+    Retire,
+}
+
+impl PointerExpiryControl {
+    fn is_full(self) -> bool {
+        matches!(self, Self::Full(_))
+    }
 }
 
 /// Borrowed map authority carried through one synchronous receiver lifecycle

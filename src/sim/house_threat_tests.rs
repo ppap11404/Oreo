@@ -673,3 +673,30 @@ fn a_tank_whose_threat_cell_is_off_the_grid_plays_on() {
         );
     }
 }
+
+#[test]
+fn garrison_threat_generation_changes_only_on_a_retained_grid_write() {
+    let mut names = StringInterner::default();
+    let mut house = HouseState::new(names.intern("Russians"), 0, None, false, 0, 10);
+    let start = house.spatial_threat_generation();
+    let at = (12, 12);
+    for mode in [false, true] {
+        house.adjust_spatial_threat(at, 0, mode);
+        house.adjust_spatial_threat(at, -40, mode);
+        house.adjust_spatial_threat((i16::MIN, i16::MIN), 40, mode);
+    }
+    assert_eq!(house.spatial_threat_generation(), start);
+    house.adjust_spatial_threat(at, 40, false);
+    assert_eq!(house.spatial_threat_generation(), start + 1);
+    assert_eq!(house.spatial_threat_at(at).unwrap(), 40);
+    house.adjust_spatial_threat(at, 0, false);
+    assert_eq!(house.spatial_threat_generation(), start + 1);
+    house.adjust_spatial_threat(at, -40, false);
+    assert_eq!(house.spatial_threat_generation(), start + 2);
+    assert!(
+        house
+            .spatial_threat_values()
+            .iter()
+            .all(|&value| value == 0)
+    );
+}

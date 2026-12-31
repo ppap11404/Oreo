@@ -193,6 +193,7 @@ fn hut_cursor_covers_navigation_and_archive_without_visiting_other_categories() 
         hut.next(&mut index, &mut stores.entities, &stores.spawn_managers),
         None
     );
+    assert_eq!(hut.rebuilds, 2);
 }
 
 #[test]
@@ -343,4 +344,47 @@ fn churn_keeps_the_live_reverse_view_in_step_with_both_full_roster_oracles() {
     assert!(index.entities.every.is_empty());
     assert!(index.entities.named_by.is_empty());
     assert!(index.targets.is_empty());
+}
+
+#[test]
+fn hut_callbacks_only_rebuild_when_their_own_membership_grows() {
+    use crate::map::entities::EntityCategory;
+    let mut stores = Stores::default();
+    let mut index = ExpiryListeners::default();
+    for id in 10..=266 {
+        let mut actor = GameEntity::test_default_of_category(
+            id,
+            "TEST",
+            "Americans",
+            10,
+            10,
+            EntityCategory::Infantry,
+        );
+        actor.store_attack_target(Some(TargetKind::Entity(if id == 10 { 8 } else { 7 })));
+        stores.entities.insert(actor);
+    }
+    let mut hut = HutListeners::new(7);
+    for expected in (11..=266).rev() {
+        assert_eq!(
+            hut.next(&mut index, &mut stores.entities, &stores.spawn_managers),
+            Some(expected)
+        );
+        // Simulate a callback which releases this edge and creates an
+        // unrelated new target. No newly eligible listener for hut 7.
+        retarget(&mut stores.entities, expected, expected + 1000);
+    }
+    assert_eq!(
+        hut.next(&mut index, &mut stores.entities, &stores.spawn_managers),
+        None
+    );
+    // Once for the initial list, at most once when its last entry vanishes.
+    assert!(hut.rebuilds <= 2);
+    let unrelated = hut.rebuilds;
+    retarget(&mut stores.entities, 10, 7);
+    assert_eq!(
+        hut.next(&mut index, &mut stores.entities, &stores.spawn_managers),
+        Some(10)
+    );
+    assert_eq!(hut.rebuilds, unrelated + 1);
+    eprintln!("HUT_SWEEP callbacks=256 rebuilds={unrelated} related_rebuilds=1");
 }

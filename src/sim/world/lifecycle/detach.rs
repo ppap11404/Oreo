@@ -9,7 +9,7 @@ use crate::sim::world::{FrameEffects, Simulation};
 
 #[cfg(any(test, feature = "test-support"))]
 use super::LifecycleTestEvent;
-use super::{LifecycleOutput, UninitContext};
+use super::{FullExpiry, LifecycleOutput, UninitContext};
 use crate::sim::movement::assign_null_destination;
 use crate::sim::movement::infantry_stop_driver;
 use crate::sim::movement::navcom::locomotor_stop_moving;
@@ -236,7 +236,7 @@ impl Simulation {
             LifecycleTestEvent::DestroyNotifyBoundary { stable_id },
         );
         if all {
-            self.notify_pointer_expired(stable_id, context);
+            self.notify_pointer_expired(stable_id, FullExpiry::Detach, context);
         } else {
             announce_detach_all(
                 &self.substrate.entities,

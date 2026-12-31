@@ -2088,6 +2088,9 @@ impl Simulation {
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> Option<u64> {
+        if self.substrate.entities.get(stable_id)?.uninit_complete() {
+            return None;
+        }
         let entity = self.substrate.entities.get_mut(stable_id)?;
         entity.on_bridge.store(on_bridge);
         if let Some(locomotor) = entity.locomotor.as_mut() {
@@ -2144,6 +2147,13 @@ impl Simulation {
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> Option<u64> {
+        // An upgrade, wall or delivery can change other objects before
+        // ordinary Reveal runs. Reject retired rows before those branches.
+        let entity = self.substrate.entities.get(stable_id)?;
+        if entity.uninit_complete() {
+            return None;
+        }
+        let is_infantry = entity.category() == EntityCategory::Infantry;
         if let Some(host) = constructed_upgrade_host(
             self.playfield_bounds(),
             &self.substrate.occupancy,
@@ -2212,11 +2222,6 @@ impl Simulation {
         ) {
             return (outcome == RevealOutcome::Consumed).then_some(stable_id);
         }
-        let is_infantry = self
-            .substrate
-            .entities
-            .get(stable_id)
-            .is_some_and(|entity| entity.category() == EntityCategory::Infantry);
         let (requested_position, placement) = unlimbo_class_entry(
             self.playfield_bounds(),
             self.object_placement_scope_depth(),
@@ -2301,7 +2306,7 @@ impl Simulation {
     ) -> Option<u64> {
         use crate::map::cell_index::NativeCellIdentity;
         let building = self.substrate.entities.get(stable_id)?;
-        if building.category() != EntityCategory::Structure {
+        if building.uninit_complete() || building.category() != EntityCategory::Structure {
             return None;
         }
         //458A92 reads Object5F5B90 -> Type45EC20's sentinel list once. The
@@ -2392,10 +2397,12 @@ impl Simulation {
         frame_effects: &mut FrameEffects<'_>,
     ) -> Option<u64> {
         let foot = self.substrate.entities.get(stable_id)?;
-        if !matches!(
-            foot.category(),
-            EntityCategory::Infantry | EntityCategory::Unit | EntityCategory::Aircraft
-        ) {
+        if foot.uninit_complete()
+            || !matches!(
+                foot.category(),
+                EntityCategory::Infantry | EntityCategory::Unit | EntityCategory::Aircraft
+            )
+        {
             return None;
         }
         let at = (

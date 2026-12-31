@@ -48,8 +48,10 @@ use crate::sim::world::{
 pub(crate) enum GarrisonEjectMode {
     /// SellBuilding(0,1): an interior fallback is allowed.
     PlayerSell,
-    /// SellBuilding(0,0): remove occupants when no exit is available.
+    /// Unload or low health. A blocked building may retain its garrison.
     Release,
+    /// The host is dying. An occupant without an exit must retire.
+    Destroyed,
     /// SellBuilding(1,0): Scatter, leave the team and queue Hunt.
     Hunt,
 }
@@ -347,142 +349,23 @@ fn place_garrison_passenger_at_cell(
 /// slot after earlier callbacks. The enclosing callback retains the building;
 /// native out-of-count stale reads are outside represented safe references.
 fn live_occupant_at(entities: &EntityStore, building_id: u64, index: usize) -> Option<u64> {
-    entities
+    let id = *entities
         .get(building_id)?
         .passenger_role()
         .occupants()
         .ids()
-        .get(index)
-        .copied()
-}
-
-/// SellBuilding's exit probe and ejection loop. `None` when no exit cell
-/// was found and the occupants went through KillOccupants instead.
-fn eject_garrison_passengers_at_edges(
-    sim: &mut Simulation,
-    rules: &RuleSet,
-    building_id: u64,
-    rx: u16,
-    ry: u16,
-    width: u16,
-    height: u16,
-    mode: GarrisonEjectMode,
-    mut uninit_context: UninitContext<'_>,
-) -> Option<usize> {
-    if width == 0 || height == 0 {
-        return Some(0);
-    }
-    let Some(building) = sim.substrate.entities.get(building_id) else {
-        return Some(0);
-    };
-    let occupants = building.passenger_role().occupants();
-    let Some(&first_occupant_id) = occupants.ids().first() else {
-        return Some(0);
-    };
-    let initial_count = occupants.ids().len();
-
-    let exit_cell = choose_garrison_exit_cell(
-        sim.playfield_bounds(),
-        sim.object_placement_scope_depth(),
-        &sim.substrate.occupancy,
-        &sim.substrate.raw_cell_occupation,
-        &sim.substrate.entities,
-        &sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.debug_tools,
-        &sim.fog,
-        &sim.house_alliances,
-        &sim.team_script_vm,
-        &sim.houses,
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.overlay_grid.as_ref(),
-        &sim.ares_firestorm,
-        rules,
-        rx,
-        ry,
-        width,
-        height,
-        first_occupant_id,
-    )
-    .or_else(|| match mode {
-        GarrisonEjectMode::PlayerSell => {
-            Some(garrison_inside_foundation_fallback(rx, ry, width, height))
-        }
-        GarrisonEjectMode::Release | GarrisonEjectMode::Hunt => None,
-    });
-    let mut ejected: usize = 0;
-    // The occupants that left, LIFO, with how many stayed inside after each
-    // (Wasm module exit events, raised after the bracket).
-    let mut left: Vec<(u64, i32)> = Vec::new();
-
-    let Some((exit_rx, exit_ry)) = exit_cell else {
-        // NPatch (NPExt item 52, #2967): a manual Release order with no
-        // ring exit leaves the garrison inside instead of silently
-        // UnIniting every occupant without a kill record.
-        if rules.allows(Policy::EntityRelationsGarrisonRelease)
-            && matches!(mode, GarrisonEjectMode::Release)
-        {
-            return Some(0);
-        }
-        // 458180..458190: no exit and not interior -> KillOccupants(NULL),
-        // then return without the placement bracket or the 4581D6 refresh.
-        kill_building_occupants(sim, building_id, None, uninit_context);
-        return None;
-    };
-
-    // `0x0045806A..0x00458078`: the exit Cell's GetCoords, every occupant's
-    // Unlimbo coordinate, read before the bracket.
-    let exit = {
-        let cells = uninit_context
-            .terrain()
-            .or(sim.map.resolved_terrain.as_ref())
-            .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
-        crate::sim::movement::target_cell_coord(exit_rx, exit_ry, cells.as_ref())
-    };
-    // 458092..4581B2 brackets the entire LIFO loop, including Scatter and
-    // its live cell callbacks; no-exit removal above does not enter it.
-    let bracket = sim.object_placement_scope.open();
-    {
-        for index in (0..initial_count).rev() {
-            let Some(pax_id) = live_occupant_at(&sim.substrate.entities, building_id, index) else {
-                continue;
-            };
-            if place_garrison_passenger_at_cell(
-                sim,
-                rules,
-                pax_id,
-                exit,
-                building_id,
-                mode,
-                uninit_context.reborrow(),
-            ) {
-                ejected += 1;
-                left.push((pax_id, index as i32));
-            } else {
-                for event in ModuleEvent::garrison_left(building_id, pax_id, index as i32) {
-                    sim.raise_module_event(rules, uninit_context.effects(), event);
-                }
-                //458193..458197: failed Unlimbo is followed by UnInit.
-                uninit_garrison_passenger_without_exit(
-                    &mut sim.substrate.entities,
-                    &mut sim.substrate.call_follow_ups,
-                    pax_id,
-                );
-                sim.apply_call_follow_ups(rules, uninit_context.effects());
-            }
-        }
-    }
-    sim.object_placement_scope.close(bracket);
-    // Wasm module `TransportExited` and `PassengerRemoved` (garrison form)
-    // for each placed occupant, outside the placement bracket.
-    for (pax_id, inside) in left {
-        for event in ModuleEvent::garrison_left(building_id, pax_id, inside) {
-            sim.raise_module_event(rules, uninit_context.effects(), event);
-        }
-    }
-
-    Some(ejected)
+        .get(index)?;
+    // A death notification may already have cleared the back-link. Do not
+    // take a rider now attached elsewhere, on the map, or already retired.
+    let rider = entities.get(id)?;
+    (id != building_id
+        && rider.lifecycle.object_alive()
+        && rider.lifecycle.in_limbo()
+        && rider
+            .passenger_role()
+            .inside_transport_id()
+            .is_none_or(|host| host == building_id))
+    .then_some(id)
 }
 
 /// `BuildingClass::KillOccupants @ 0x004585C0`: reset +69C, UnInit the live
@@ -583,11 +466,17 @@ pub(crate) fn kill_building_occupants(
         );
         sim.apply_call_follow_ups(context.rules(), context.effects());
     }
-    if let Some(building) = sim.substrate.entities.get_mut(building_id) {
-        building.passenger_role_mut().occupants.clear();
-    }
-    // Ares 3.0 100136C0 (hook 0x458729): an emptied raided building goes back.
-    if ares {
+    finish_garrison_release(sim, building_id, context);
+}
+
+/// Both the edge and trapped paths clear the vector, reconcile a raid and
+/// refresh the host exactly once, after their own occupant callbacks.
+fn finish_garrison_release(sim: &mut Simulation, building_id: u64, mut context: UninitContext<'_>) {
+    let Some(building) = sim.substrate.entities.get_mut(building_id) else {
+        return;
+    };
+    building.passenger_role_mut().occupants.clear();
+    if context.rules().allows(Policy::EntityRelationsGarrisonRaid) {
         ares_eval_raid_status(
             &sim.substrate.entities,
             &mut sim.substrate.call_follow_ups,
@@ -611,8 +500,8 @@ pub(crate) fn kill_building_occupants(
 /// The one SellBuilding457DE0 owner: sale (0,1), red-health/Unload/Action111
 /// (0,0), AllToHunt (1,0), and a destroyed `CanBeOccupied` building's
 /// Building44263B (0,0), after Techno's death weapon and before
-/// DestructionEffects. It never transfers passenger ownership; if no edge
-/// cell is accepted, an occupant is removed rather than placed inside.
+/// DestructionEffects. A sale alone permits an interior exit. When the
+/// building is destroyed, trapped occupants are always retired.
 /// Empty-garrison ownership reconciliation stays with its callers.
 pub(crate) fn sell_building_occupants(
     sim: &mut Simulation,
@@ -625,7 +514,7 @@ pub(crate) fn sell_building_occupants(
         let Some(entity) = sim.substrate.entities.get(building_id) else {
             return 0;
         };
-        let Some(obj) = sim.object_type(entity.type_ref(), rules) else {
+        let Some(obj) = crate::sim::world::entity_object_type(&sim.interner, entity, rules) else {
             return 0;
         };
         let (fw, fh) = obj.foundation.dimensions();
@@ -634,59 +523,122 @@ pub(crate) fn sell_building_occupants(
 
     // SellBuilding457DEB clears CurrentFireIdx before testing Occupants.Count,
     // including CheckAutoSellOrCivilian's red-health call on an empty building.
-    if let Some(building) = sim.substrate.entities.get_mut(building_id) {
-        building.passenger_role_mut().occupants.reset_fire_index();
-        if building.passenger_role().occupants().is_empty() {
-            return 0;
-        }
+    let Some(building) = sim.substrate.entities.get_mut(building_id) else {
+        return 0;
+    };
+    building.passenger_role_mut().occupants.reset_fire_index();
+    let initial_count = building.passenger_role().occupants().ids().len();
+    if initial_count == 0 {
+        return 0;
     }
-    let Some(ejected) = eject_garrison_passengers_at_edges(
-        sim,
+    let mut uninit_context = UninitContext::new(rules).with_effects(frame_effects);
+    let Some(first_occupant_id) = (0..initial_count)
+        .find_map(|index| live_occupant_at(&sim.substrate.entities, building_id, index))
+    else {
+        finish_garrison_release(sim, building_id, uninit_context);
+        return 0;
+    };
+
+    let exit_cell = choose_garrison_exit_cell(
+        sim.playfield_bounds(),
+        sim.object_placement_scope_depth(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.debug_tools,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.team_script_vm,
+        &sim.houses,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        &sim.ares_firestorm,
         rules,
-        building_id,
         rx,
         ry,
         width,
         height,
-        mode,
-        UninitContext::new(rules).with_effects(frame_effects),
-    ) else {
+        first_occupant_id,
+    )
+    .or_else(|| {
+        // An empty foundation has neither edges nor an interior.
+        (mode == GarrisonEjectMode::PlayerSell && width > 0 && height > 0)
+            .then(|| garrison_inside_foundation_fallback(rx, ry, width, height))
+    });
+    let mut ejected: usize = 0;
+    // The occupants that left, LIFO, with how many stayed inside after each
+    // (Wasm module exit events, raised after the bracket).
+    let mut left: Vec<(u64, i32)> = Vec::new();
+
+    let Some((exit_rx, exit_ry)) = exit_cell else {
+        // Only a surviving host can retry an unsuccessful release. Do not
+        // infer this from how many riders eventually managed to unlimbo.
+        if mode == GarrisonEjectMode::Release
+            && rules.allows(Policy::EntityRelationsGarrisonRelease)
+        {
+            return 0;
+        }
+        // 458180..458190: no exit and not interior -> KillOccupants(NULL),
+        // then return without the placement bracket or the 4581D6 refresh.
+        kill_building_occupants(sim, building_id, None, uninit_context);
         return 0;
     };
-    // NPatch (NPExt item 52, #2967): the Release arm's no-exit path is a
-    // no-op, so the wrapper must not clear the occupant vector.
-    if rules.allows(Policy::EntityRelationsGarrisonRelease)
-        && matches!(mode, GarrisonEjectMode::Release)
-        && ejected == 0
+
+    // `0x0045806A..0x00458078`: the exit Cell's GetCoords, every occupant's
+    // Unlimbo coordinate, read before the bracket.
+    let exit = {
+        let cells = uninit_context
+            .terrain()
+            .or(sim.map.resolved_terrain.as_ref())
+            .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
+        crate::sim::movement::target_cell_coord(exit_rx, exit_ry, cells.as_ref())
+    };
+    // 458092..4581B2 brackets the entire LIFO loop, including Scatter and
+    // its live cell callbacks; no-exit removal above does not enter it.
+    let bracket = sim.object_placement_scope.open();
     {
-        return 0;
+        for index in (0..initial_count).rev() {
+            let Some(pax_id) = live_occupant_at(&sim.substrate.entities, building_id, index) else {
+                continue;
+            };
+            if place_garrison_passenger_at_cell(
+                sim,
+                rules,
+                pax_id,
+                exit,
+                building_id,
+                mode,
+                uninit_context.reborrow(),
+            ) {
+                ejected += 1;
+                left.push((pax_id, index as i32));
+            } else {
+                for event in ModuleEvent::garrison_left(building_id, pax_id, index as i32) {
+                    sim.raise_module_event(rules, uninit_context.effects(), event);
+                }
+                //458193..458197: failed Unlimbo is followed by UnInit.
+                uninit_garrison_passenger_without_exit(
+                    &mut sim.substrate.entities,
+                    &mut sim.substrate.call_follow_ups,
+                    pax_id,
+                );
+                sim.apply_call_follow_ups(rules, uninit_context.effects());
+            }
+        }
     }
-    if let Some(building) = sim.substrate.entities.get_mut(building_id) {
-        building.passenger_role_mut().occupants.clear();
-    }
-    // Ares 3.0 100136C0 (hook 0x4581CD): an emptied raided building goes back.
-    if rules.allows(Policy::EntityRelationsGarrisonRaid) {
-        ares_eval_raid_status(
-            &sim.substrate.entities,
-            &mut sim.substrate.call_follow_ups,
-            &sim.houses,
-            building_id,
-        );
-        sim.apply_call_follow_ups(rules, frame_effects);
+    sim.object_placement_scope.close(bracket);
+    // Wasm module `TransportExited` and `PassengerRemoved` (garrison form)
+    // for each placed occupant, outside the placement bracket.
+    for (pax_id, inside) in left {
+        for event in ModuleEvent::garrison_left(building_id, pax_id, inside) {
+            sim.raise_module_event(rules, uninit_context.effects(), event);
+        }
     }
 
-    //SellBuilding4581D6 refreshes after its complete occupant ejection.
-    refresh_spatial_threat(
-        &mut sim.substrate,
-        &sim.interner,
-        &sim.house_alliances,
-        &mut sim.houses,
-        sim.map.resolved_terrain.as_ref(),
-        building_id,
-        rules,
-        None,
-    );
-
+    finish_garrison_release(sim, building_id, uninit_context);
     ejected
 }
 
@@ -713,6 +665,10 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn garrison_rules(type_id: &str, strength: i32) -> RuleSet {
+        garrison_fixture(type_id, strength, "2x2", "")
+    }
+
+    fn garrison_fixture(type_id: &str, strength: i32, foundation: &str, extra: &str) -> RuleSet {
         let ini = IniFile::from_str(&format!(
             "[InfantryTypes]\n\
              0=E1\n\
@@ -741,12 +697,12 @@ pub(crate) mod tests {
              Cost=400\n\
              Strength={strength}\n\
              Armor=wood\n\
-             Foundation=2x2\n\
+             Foundation={foundation}\n\
              CanBeOccupied=yes\n\
              CanOccupyFire=yes\n\
-             MaxNumberOccupants=5\n",
+             MaxNumberOccupants=5\n{extra}",
         ));
-        let art = IniFile::from_str(&format!("[{type_id}]\nFoundation=2x2\n"));
+        let art = IniFile::from_str(&format!("[{type_id}]\nFoundation={foundation}\n"));
         RuleSet::from_ini_with_fixed_art_for_test(&ini, &art)
             .expect("garrison edge rules and ART should parse")
     }
@@ -1154,4 +1110,447 @@ pub(crate) mod tests {
         }
     }
 
+    fn deletion_order(sim: &Simulation) -> Vec<u64> {
+        sim.lifecycle_test_events_for_test()
+            .iter()
+            .filter_map(|event| match event {
+                crate::sim::world::LifecycleTestEvent::PendingDeleteQueued { stable_id } => {
+                    Some(*stable_id)
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn fatal_stage(sim: &mut Simulation, rules: &RuleSet, building: u64) {
+        sim.apply_fatal_lifecycle_stage(
+            rules,
+            crate::sim::combat::FatalLifecycleStage::BeforeBuildingDestruction,
+            building,
+            EntityCategory::Structure,
+            UninitContext::new(rules).with_effects(&mut FrameEffects::default()),
+        );
+    }
+
+    #[test]
+    fn garrison_blocked_unload_red_health_and_sale_keep_distinct_policies() {
+        for retain in [false, true] {
+            let mut rules = garrison_fixture("CAGAS01", 400, "2x2", "TechLevel=-1\n");
+            rules.set_npatch_fixes_for_test(retain);
+            assert_eq!(rules.allows(Policy::EntityRelationsGarrisonRelease), retain);
+            rules.general.condition_red = 0.25;
+            assert_eq!(rules.object("CAGAS01").unwrap().tech_level, -1);
+            let blocked = || {
+                let mut sim = garrison_map(&rules);
+                insert_captured_player_owned_garrison(&mut sim, &rules, 20, 21);
+                block_all_garrison_exit_cells(&mut sim, &rules, 10, 10, 2, 2);
+                sim.clear_lifecycle_test_events_for_test();
+                sim
+            };
+            for red in [false, true] {
+                let mut sim = blocked();
+                let mut effects = FrameEffects::default();
+                if red {
+                    sim.substrate
+                        .entities
+                        .get_mut(20)
+                        .unwrap()
+                        .health
+                        .set_for_test(1);
+                    crate::sim::passenger::reconcile_civilian_garrison_owner_for_building(
+                        &mut sim,
+                        &rules,
+                        None,
+                        20,
+                        &mut effects,
+                    );
+                } else {
+                    assert_eq!(
+                        sell_building_occupants(
+                            &mut sim,
+                            &rules,
+                            20,
+                            GarrisonEjectMode::Release,
+                            &mut effects,
+                        ),
+                        0
+                    );
+                }
+                let occupants = sim.entities().get(20).unwrap().passenger_role().occupants();
+                if retain {
+                    assert_eq!(occupants.ids(), [21]);
+                    let gi = sim.entities().get(21).unwrap();
+                    assert!(gi.lifecycle.object_alive() && gi.lifecycle.in_limbo());
+                    assert_eq!(gi.passenger_role().inside_transport_id(), Some(20));
+                    assert!(deletion_order(&sim).is_empty());
+                } else {
+                    assert!(occupants.is_empty());
+                    assert_eq!(deletion_order(&sim), [21]);
+                }
+                // The same building can die before the next frame. Neither a
+                // blocked release nor a previous retirement may strand or
+                // double-release a rider.
+                fatal_stage(&mut sim, &rules, 20);
+                fatal_stage(&mut sim, &rules, 20);
+                assert_eq!(deletion_order(&sim), [21]);
+                assert!(
+                    sim.entities()
+                        .get(20)
+                        .unwrap()
+                        .passenger_role()
+                        .occupants()
+                        .is_empty()
+                );
+                sim.flush_pending_delete();
+                assert!(!sim.entities().contains(21));
+            }
+
+            let mut sim = blocked();
+            assert_eq!(
+                sell_building_occupants(
+                    &mut sim,
+                    &rules,
+                    20,
+                    GarrisonEjectMode::PlayerSell,
+                    &mut FrameEffects::default(),
+                ),
+                1
+            );
+            let gi = sim.entities().get(21).unwrap();
+            assert!(gi.lifecycle.object_alive() && !gi.lifecycle.in_limbo());
+            assert!(!gi.passenger_role().is_inside_transport());
+            assert_eq!((gi.position.rx(), gi.position.ry()), (11, 11));
+            assert!(sim.occupancy().contains_entity(11, 11, 21));
+            fatal_stage(&mut sim, &rules, 20);
+            assert!(deletion_order(&sim).is_empty());
+            assert!(sim.occupancy().contains_entity(11, 11, 21));
+        }
+    }
+
+    #[test]
+    fn garrison_fatal_stage_handles_empty_foundations_and_stale_slots_once() {
+        let mut rules = garrison_fixture("CAGAS01", 400, "0x0", "TechLevel=-1\n");
+        rules.set_npatch_fixes_for_test(true);
+        let object = rules.object("CAGAS01").unwrap();
+        assert_eq!(object.foundation.dimensions(), (0, 0));
+        let mut sim = garrison_map(&rules);
+        insert_captured_player_owned_garrison(&mut sim, &rules, 20, 21);
+        insert_hidden_passenger(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            22,
+            20,
+            "Americans",
+        );
+        // The first ID is gone. Another slot has already moved to a
+        // different carrier. A duplicate must not enqueue a second UnInit.
+        insert_garrison_building(&mut sim.substrate.entities, &mut sim.interner, 42);
+        insert_hidden_passenger(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            23,
+            42,
+            "Americans",
+        );
+        sim.substrate
+            .entities
+            .get_mut(20)
+            .unwrap()
+            .passenger_role_mut_for_test()
+            .set_occupants_for_test(vec![999, 21, 22, 22, 23], 0);
+        sim.clear_lifecycle_test_events_for_test();
+        fatal_stage(&mut sim, &rules, 20);
+        fatal_stage(&mut sim, &rules, 20);
+        assert_eq!(deletion_order(&sim), [22, 21]);
+        assert!(
+            sim.entities()
+                .get(20)
+                .unwrap()
+                .passenger_role()
+                .occupants()
+                .is_empty()
+        );
+        sim.flush_pending_delete();
+        assert!(!sim.entities().contains(21) && !sim.entities().contains(22));
+        assert_eq!(
+            sim.entities()
+                .get(23)
+                .unwrap()
+                .passenger_role()
+                .inside_transport_id(),
+            Some(42)
+        );
+        assert_eq!(
+            sim.entities()
+                .get(42)
+                .unwrap()
+                .passenger_role()
+                .occupants()
+                .ids(),
+            [23]
+        );
+        sim.occupancy()
+            .validate_memberships(sim.entities())
+            .unwrap();
+    }
+
+    // A complete, local fixture exercises the receiver, the build limit and
+    // actual occupancy without requiring an optional retail installation.
+    fn destruction_rules() -> RuleSet {
+        let ini = crate::sim::arena_fixture::clear_ground_ini(
+            "[General]\nThreatPerOccupant=10\n\
+             [CombatDamage]\nC4Warhead=Super\n[Warheads]\n0=Super\n\
+             [Super]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+             [InfantryTypes]\n0=E1\n[VehicleTypes]\n0=BLOCKER\n\
+             [BuildingTypes]\n0=BUNKER\n\
+             [E1]\nStrength=100\nSpeed=4\nSize=1\nTechLevel=1\nOwner=Americans\n\
+             Occupier=yes\nThreatPosed=0\nBuildLimit=2\nLocomotor={4A582744-9839-11D1-B709-00A024DDAFD1}\n\
+             [BLOCKER]\nStrength=300\nSpeed=4\nSpeedType=Track\nMovementZone=Normal\n\
+             Locomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
+             [BUNKER]\nTechLevel=1\nOwner=Americans\nStrength=400\nCanBeOccupied=yes\n\
+             MaxNumberOccupants=2\nCanOccupyFire=yes\nThreatPosed=0\n",
+        );
+        RuleSet::from_ini_with_fixed_art_for_test(
+            &ini,
+            &IniFile::from_str("[BUNKER]\nFoundation=2x2\n"),
+        )
+        .unwrap()
+    }
+
+    fn crowded_bunker(rules: &RuleSet, blocked: bool) -> (Simulation, u64, [u64; 2]) {
+        let mut sim = crate::sim::arena_fixture::rival_arena(rules, 65);
+        sim.intern_rule_type_ids(rules);
+        sim.resolve_type_handles(rules);
+        let host = sim
+            .spawn_object("BUNKER", "Americans", 10, 10, 0, rules)
+            .unwrap();
+        let soldiers = [10, 11].map(|y| {
+            let id = sim.spawn_object("E1", "Americans", 7, y, 0, rules).unwrap();
+            assert!(
+                crate::sim::passenger::add_garrison_occupant(
+                    &mut sim,
+                    rules,
+                    id,
+                    host,
+                    None,
+                    &mut FrameEffects::default(),
+                )
+                .unwrap()
+            );
+            id
+        });
+        if blocked {
+            for x in 9..=12 {
+                for y in 9..=12 {
+                    if x == 9 || x == 12 || y == 9 || y == 12 {
+                        sim.spawn_object("BLOCKER", "Russians", x, y, 0, rules)
+                            .unwrap();
+                    }
+                }
+            }
+        }
+        assert_eq!(sim.entities().cached_spatial_threat(host), Some(20));
+        assert_eq!(
+            sim.entities()
+                .get(host)
+                .unwrap()
+                .passenger_role()
+                .occupants()
+                .ids(),
+            soldiers
+        );
+        sim.clear_lifecycle_test_events_for_test();
+        (sim, host, soldiers)
+    }
+
+    fn replacement_available(
+        sim: &Simulation,
+        rules: &RuleSet,
+    ) -> crate::sim::production::CanBuild {
+        crate::sim::production::can_build(
+            sim.entities(),
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            rules,
+            sim.interner.get("Americans").unwrap(),
+            rules.object("E1").unwrap(),
+            true,
+            false,
+        )
+    }
+
+    fn destroy_bunker(sim: &mut Simulation, rules: &RuleSet, host: u64) {
+        use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
+        let hit = EntityDamageEvent::direct_receiver(
+            host,
+            rules.object("BUNKER").unwrap().strength,
+            0,
+            RAD_NO_ATTACKER,
+            None,
+            sim.interner.intern(&rules.bridge_warheads.c4_name),
+            ReceiverCallFlags {
+                ignore_defenses: true,
+                arg6: false,
+            },
+        );
+        sim.commit_direct_damage_receiver(rules, None, hit, &mut FrameEffects::default());
+    }
+
+    #[test]
+    fn garrison_lethal_hit_reclaims_blocked_slots_and_keeps_survivors_once() {
+        use crate::sim::production::CanBuild;
+        use crate::sim::world::LifecycleTestEvent;
+
+        let mut rules = destruction_rules();
+        for retain in [false, true] {
+            rules.set_npatch_fixes_for_test(retain);
+            for blocked in [false, true] {
+                let (mut sim, host, soldiers) = crowded_bunker(&rules, blocked);
+                let owner = sim.interner.get("Americans").unwrap();
+                let enemy = sim.interner.get("Russians").unwrap();
+                let gi = sim.interner.get("E1").unwrap();
+                assert_eq!(replacement_available(&sim, &rules), CanBuild::AtLimit);
+                assert_eq!(
+                    sim.houses[&enemy].spatial_threat_values().iter().max(),
+                    Some(&20)
+                );
+                let depth = sim.object_placement_scope_depth();
+                destroy_bunker(&mut sim, &rules, host);
+                let order = deletion_order(&sim);
+                let retired: Vec<_> = order
+                    .iter()
+                    .copied()
+                    .filter(|id| soldiers.contains(id))
+                    .collect();
+                assert_eq!(
+                    retired,
+                    if blocked {
+                        vec![soldiers[1], soldiers[0]]
+                    } else {
+                        vec![]
+                    }
+                );
+                // A duplicate stage before deferred deletion must be inert.
+                let rng = sim.scenario_rng.logical_state();
+                fatal_stage(&mut sim, &rules, host);
+                assert_eq!(sim.scenario_rng.logical_state(), rng);
+                assert_eq!(sim.object_placement_scope_depth(), depth);
+                assert_eq!(deletion_order(&sim), order);
+                for id in soldiers {
+                    assert_eq!(sim.substrate.pending_delete.contains_object(&id), blocked);
+                }
+                sim.flush_pending_delete();
+                assert!(!sim.entities().contains(host));
+                assert!(
+                    sim.houses[&enemy]
+                        .spatial_threat_values()
+                        .iter()
+                        .all(|&value| value == 0)
+                );
+                for id in soldiers {
+                    let finalizations = sim.lifecycle_test_events_for_test().iter().filter(|event| {
+                        matches!(event, LifecycleTestEvent::FinalizedCommon { stable_id } if *stable_id == id)
+                    }).count();
+                    assert_eq!(finalizations, usize::from(blocked));
+                    if blocked {
+                        assert!(!sim.entities().contains(id));
+                    } else {
+                        let actor = sim.entities().get(id).unwrap();
+                        assert!(actor.lifecycle.object_alive() && !actor.lifecycle.in_limbo());
+                        assert!(!actor.passenger_role().is_inside_transport());
+                        assert!(sim.occupancy().contains_entity(
+                            actor.position.rx(),
+                            actor.position.ry(),
+                            id
+                        ));
+                    }
+                }
+                sim.occupancy()
+                    .validate_memberships(sim.entities())
+                    .unwrap();
+                let tracking = sim.houses[&owner].tracking();
+                let expected = if blocked { 0 } else { 2 };
+                assert_eq!(tracking.owned_count(EntityCategory::Infantry, gi), expected);
+                assert_eq!(
+                    tracking.active_count(EntityCategory::Infantry, gi),
+                    expected
+                );
+                assert_eq!(
+                    replacement_available(&sim, &rules),
+                    if blocked {
+                        CanBuild::Yes
+                    } else {
+                        CanBuild::AtLimit
+                    }
+                );
+                // Verify that the old footprint can be occupied again.
+                let rebuilt = sim
+                    .spawn_object("BUNKER", "Americans", 10, 10, 0, &rules)
+                    .unwrap();
+                assert_ne!(host, rebuilt);
+                for x in 10..=11 {
+                    for y in 10..=11 {
+                        assert!(sim.occupancy().contains_entity(x, y, rebuilt));
+                        assert!(!sim.occupancy().contains_entity(x, y, host));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "measurement: run optimized and with --nocapture"]
+    fn measure_garrison_fatal_release_work() {
+        use std::time::Instant;
+
+        let mut rules = destruction_rules();
+        rules.set_npatch_fixes_for_test(true);
+        for blocked in [false, true] {
+            let mut samples = [0_u128; 101];
+            let mut reads = 0;
+            let mut retired = 0;
+            let mut observed = 0;
+            let mut duplicates = 0;
+            for sample in &mut samples {
+                let (mut sim, host, occupants) = crowded_bunker(&rules, blocked);
+                let before = sim.entities().lookups().0;
+                let start = Instant::now();
+                destroy_bunker(&mut sim, &rules, host);
+                sim.flush_pending_delete();
+                *sample = start.elapsed().as_nanos();
+                reads += sim.entities().lookups().0 - before;
+                let queued = deletion_order(&sim);
+                for id in occupants {
+                    let times = queued.iter().filter(|&&target| target == id).count();
+                    observed += 1;
+                    retired += times;
+                    duplicates += times.saturating_sub(1);
+                    assert_eq!(times, usize::from(blocked));
+                    assert_eq!(sim.entities().contains(id), !blocked);
+                }
+                assert!(!sim.entities().contains(host));
+                sim.occupancy()
+                    .validate_memberships(sim.entities())
+                    .unwrap();
+            }
+            samples.sort_unstable();
+            eprintln!(
+                "GARRISON_CLEANUP blocked={blocked} n={} retained={} retired={} duplicate_releases={} \
+                 mean_id_reads={} median_ns={} p99_ns={}",
+                samples.len(),
+                observed - retired,
+                retired,
+                duplicates,
+                reads / samples.len() as u64,
+                samples[50],
+                samples[99]
+            );
+        }
+    }
 }

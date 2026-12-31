@@ -359,9 +359,11 @@ fn distributed_list_only_expiry_uses_common_broadcast_and_first_removal() {
         [23, 29]
     );
     assert_eq!(source.distributed_fire_history(), [Some(shot.target)]);
-    scene
-        .sim
-        .notify_pointer_expired(target, super::UninitContext::new(&scene.rules));
+    scene.sim.notify_pointer_expired(
+        target,
+        crate::sim::world::lifecycle::FullExpiry::Retire,
+        super::UninitContext::new(&scene.rules),
+    );
     let source = scene.sim.substrate.entities.get(scene.aegis).unwrap();
     assert_eq!(
         source.distributed_fire_candidates(),

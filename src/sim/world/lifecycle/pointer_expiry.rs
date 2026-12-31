@@ -21,8 +21,8 @@ use crate::sim::world::{FrameEffects, Simulation};
 #[cfg(any(test, feature = "test-support"))]
 use super::LifecycleTestEvent;
 use super::{
-    LifecycleOutput, NULL_TARGET_CELL_SENTINEL, PointerExpiryControl, TargetingSweepReceipt,
-    UninitContext, object_get_coords_cell,
+    FullExpiry, LifecycleOutput, NULL_TARGET_CELL_SENTINEL, PointerExpiryControl,
+    TargetingSweepReceipt, UninitContext, object_get_coords_cell,
 };
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::airstrike::airstrike_detach_preserves_target;
@@ -626,11 +626,10 @@ impl Simulation {
         // handed out mutably only when something changes: every hand-out
         // enters the store's touch logs, and most listeners hold no
         // reference to the expiring object.
-        let drops_contact =
-            control == PointerExpiryControl::Uninit && listener.has_live_contact_with(expired_id);
+        let drops_contact = control.is_full() && listener.has_live_contact_with(expired_id);
         // `0x007077D8..0x007077E9`: CargoClass::Remove runs only when the
         // `removed` argument is set, so a cloaking rider stays aboard.
-        let drops_passenger = control == PointerExpiryControl::Uninit
+        let drops_passenger = control.is_full()
             && listener
                 .passenger_role()
                 .cargo()
@@ -651,7 +650,7 @@ impl Simulation {
         // Target (`+0x2B4`) clear at `0x007079AD` and the `+0x2B8` clear at
         // `0x00707A7A`.
         let allow_clear = match control {
-            PointerExpiryControl::Uninit => true,
+            PointerExpiryControl::Full(_) => true,
             PointerExpiryControl::DetachAll => {
                 !self.substrate.entities.contains(expired_id)
                     || !expired_get_coords_cell.is_some_and(|(rx, ry)| {
@@ -771,7 +770,7 @@ impl Simulation {
             listener.category(),
             EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
         );
-        let clear_archive_target = (control == PointerExpiryControl::Uninit || foot_receiver)
+        let clear_archive_target = (control.is_full() || foot_receiver)
             && listener.archive_target() == Some(TargetKind::Entity(expired_id));
 
         // FootClass clears SuspendedNavCom first, then its current/aux target,
@@ -800,10 +799,10 @@ impl Simulation {
         //4D9A0F gates the pair on current NavCom identity;4D9ABD then
         //clears both fields, irrespective of the auxiliary pointer's value.
         let clear_nav_com = current_nav_matches && !retain_capture_nav && allow_clear;
-        // The auxiliary may independently name an object even when the
-        // primary is a different destination. A live detach keeps that
-        // relationship. Destruction must not leave a dangling stable id.
-        let clear_aux_nav = control == PointerExpiryControl::Uninit
+        // The pair above still clears on a primary match. An independent
+        // auxiliary survives even control 1 when the object merely leaves
+        // the map. Both broadcasts can see a live, still-placed object.
+        let clear_aux_nav = control == PointerExpiryControl::Full(FullExpiry::Retire)
             && listener.navigation.nav_com_aux() == Some(expired_nav);
         let prune_nav_queue = listener.navigation.nav_queue().contains(&expired_nav);
         // `0x004D9B43..0x004D9B95`: every navigation list entry naming the
@@ -813,8 +812,7 @@ impl Simulation {
         // Techno707AE7..707AF5 clears private pending+500 only on control1.
         // Non-destructive DetachAll(false) retains this independent entry;
         // radio contact expiry owns the admitted visit.
-        let clear_dock =
-            control == PointerExpiryControl::Uninit && listener.pending_entry() == Some(expired_id);
+        let clear_dock = control.is_full() && listener.pending_entry() == Some(expired_id);
         // Aircraft PointerExpired clears its dock (`+0x6CC`) for either
         // control (`0x0041B673..0x0041B67F`).
         let clear_airfield = listener
@@ -991,7 +989,12 @@ impl Simulation {
     /// Every listener uses the live MapClass authority, including when a receiver
     /// has temporarily lent that grid through UninitContext. The remaining arms
     /// read the object's liveness, health and mission from the same world.
-    pub(crate) fn notify_pointer_expired(&mut self, expired_id: u64, context: UninitContext<'_>) {
+    pub(crate) fn notify_pointer_expired(
+        &mut self,
+        expired_id: u64,
+        cause: FullExpiry,
+        context: UninitContext<'_>,
+    ) {
         // A VoxelAnim (WhatAmI 0x29, `0x0074AB20`) takes the generic arm at
         // `0x00725925` too, which reaches every particle system, so an
         // AttachedSystem's owner hears of the anim's death.
@@ -1038,7 +1041,7 @@ impl Simulation {
         // death arm of `ReceiveDamage @ 0x0070206A`): both halves of a drain
         // link drop when either object expires.
         self.clear_drain_links_on_expiry(expired_id, context.rules);
-        self.broadcast_pointer_expired(expired_id, PointerExpiryControl::Uninit, context);
+        self.broadcast_pointer_expired(expired_id, PointerExpiryControl::Full(cause), context);
     }
 
     /// For a test: the control-0 announcement ([`announce_detach_all`]) as
@@ -1358,8 +1361,8 @@ impl Simulation {
         // so running it first changes nothing. Ares
         // AnnounceInvalidPointer_BombCloak (10056750, hook 0x725961) skips it
         // unless the object is removed: a cloaking planter keeps its credit.
-        let announce_to_bombs = !context.rules.allows(Policy::CombatAttachedBombExpiry)
-            || control == PointerExpiryControl::Uninit;
+        let announce_to_bombs =
+            !context.rules.allows(Policy::CombatAttachedBombExpiry) || control.is_full();
         if announce_to_bombs {
             Self::bomb_planter_expired(&mut self.bombs, expired_id);
         }
@@ -1382,7 +1385,7 @@ impl Simulation {
         if team_object || checked {
             let named = self
                 .team_script_vm
-                .pointer_expired(expired_id, control == PointerExpiryControl::Uninit);
+                .pointer_expired(expired_id, control.is_full());
             debug_assert!(
                 team_object || !named,
                 "a team named {expired_id}, which is neither a Techno nor a Terrain object"
@@ -1400,8 +1403,8 @@ impl Simulation {
             // every house's `HouseExt::OnDetach` / `InvalidatePointer` (Ares
             // `100052B0`), which clear the AI factory slots naming it; no
             // other listener reads them.
-            let slot_detach = context.rules.allows(Policy::GameplayAiParallelFactories)
-                && control == PointerExpiryControl::Uninit;
+            let slot_detach =
+                context.rules.allows(Policy::GameplayAiParallelFactories) && control.is_full();
             for house in self.houses.values_mut() {
                 named |= house.forget_lost_building(expired_id);
                 if slot_detach {
@@ -1517,7 +1520,7 @@ impl Simulation {
         // link on control0, while the target clear remains unconditional.
         self.substrate.spotlights_pointer_expired(
             expired_id,
-            control == PointerExpiryControl::Uninit,
+            control.is_full(),
             context.rules.allows(Policy::WorldVisibilitySpotlight),
         );
 
@@ -1609,7 +1612,7 @@ impl Simulation {
         // Bullet subscriber removes one enrolled duplicate, so production
         // builds then visit every Bullet, not only those the index finds.
         // Then retain the proven lack of further matches.
-        let mut scalable_expiry_pending = control == PointerExpiryControl::Uninit
+        let mut scalable_expiry_pending = control.is_full()
             && self
                 .projectiles
                 .get(expired_id)
@@ -1699,7 +1702,7 @@ impl Simulation {
             );
 
             #[cfg(any(test, feature = "test-support"))]
-            if control == PointerExpiryControl::Uninit {
+            if control.is_full() {
                 let (target_alive, target_in_limbo) = self
                     .substrate
                     .entities
@@ -1820,7 +1823,7 @@ impl Simulation {
                 // `0x00707AE7`, so a dive leaves mind-control links alone while
                 // a death drops them. It changes nothing unless a node names
                 // the expiring object, so only then is the listener handed out.
-                if control == PointerExpiryControl::Uninit
+                if control.is_full()
                     && self
                         .substrate
                         .capture_manager(listener_id)
@@ -1833,7 +1836,7 @@ impl Simulation {
                 }
                 // The TemporalClass forward (`0x00707B34` -> `0x0071AB60`)
                 // follows, outside the control test like the SpawnManager's.
-                if control == PointerExpiryControl::Uninit
+                if control.is_full()
                     && self
                         .substrate
                         .entities
@@ -1904,7 +1907,7 @@ impl Simulation {
                 self.foot_parasite_pointer_expired(
                     listener_id,
                     expired_id,
-                    control == PointerExpiryControl::Uninit,
+                    control.is_full(),
                     context.rules(),
                     context.effects(),
                 );
@@ -2020,7 +2023,7 @@ impl Simulation {
                 let changed = self.terrain_objects.pointer_expired(
                     listener_id,
                     expired_id,
-                    control == PointerExpiryControl::Uninit,
+                    control.is_full(),
                 );
                 debug_assert!(
                     found || !changed,

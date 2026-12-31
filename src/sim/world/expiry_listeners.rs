@@ -104,6 +104,14 @@ pub(crate) struct ExpiryListeners {
     detached: bool,
 }
 
+/// Removal can be checked against the current owner. Only a new edge
+/// to the cursor's own subject can require it to discover another owner.
+#[derive(Debug, Clone, Default)]
+struct Listeners {
+    members: SmallIds<2>,
+    added_at: u64,
+}
+
 /// The listeners of one store.
 #[derive(Debug, Clone, Default)]
 struct StoreIndex {
@@ -111,14 +119,15 @@ struct StoreIndex {
     /// up; the one walk over it sorts what it finds.
     holds: LookupMap<u64, Holds>,
     /// The listeners naming each id, in no order: most ids are named by one
-    /// or two, and a listener that stops naming one leaves in one step. Only
+    /// or two. High fan-in uses a tree with logarithmic removal. Only
     /// looked up; [`Self::reaching`] sorts what it finds.
-    named_by: LookupMap<u64, SmallIds<2>>,
+    named_by: LookupMap<u64, Listeners>,
     /// The listeners an expiry of anything reaches.
     every: BTreeSet<u64>,
     /// Invalidate live typed sweeps when a callback adds a relationship.
     /// Removals only need a live check at the candidate's own turn.
     additions: u64,
+    every_added_at: u64,
     /// Whether every listener has been read.
     built: bool,
     /// Scratch for the ids a re-read listener names, kept from one refresh
@@ -132,7 +141,9 @@ struct StoreIndex {
 pub(in crate::sim::world) struct HutListeners {
     hut: u64,
     below: Option<u64>,
-    additions: Option<u64>,
+    additions: Option<(u64, u64)>,
+    #[cfg(test)]
+    rebuilds: usize,
     pending: Vec<u64>,
 }
 
@@ -142,6 +153,8 @@ impl HutListeners {
             hut,
             below: None,
             additions: None,
+            #[cfg(test)]
+            rebuilds: 0,
             pending: Vec::new(),
         }
     }
@@ -155,8 +168,16 @@ impl HutListeners {
         index.check_attached();
         index.refresh_entities(entities, managers);
         let links = &index.entities;
-        if self.additions != Some(links.additions) {
-            self.additions = Some(links.additions);
+        let generation = (
+            links.every_added_at,
+            links.named_by.get(&self.hut).map_or(0, |row| row.added_at),
+        );
+        if self.additions != Some(generation) {
+            self.additions = Some(generation);
+            #[cfg(test)]
+            {
+                self.rebuilds += 1;
+            }
             self.pending = links.reaching(self.hut);
             self.pending.push(self.hut);
             self.pending
@@ -579,7 +600,7 @@ impl StoreIndex {
         let mut reaching: Vec<u64> = self.every.iter().copied().collect();
         let every = reaching.len();
         if let Some(named) = self.named_by.get(&expired) {
-            reaching.extend(named.iter());
+            reaching.extend(named.members.iter());
         }
         reaching[every..].sort_unstable();
         reaching
@@ -596,17 +617,17 @@ impl StoreIndex {
         reached.extend(self.every.iter().map(|&id| (id, kind)));
         if let Some(named) = self.named_by.get(&expired) {
             let every = reached.len();
-            reached.extend(named.iter().map(|id| (id, kind)));
+            reached.extend(named.members.iter().map(|id| (id, kind)));
             reached[every..].sort_unstable_by_key(|&(id, _)| id);
         }
     }
 
     /// Listener `listener` no longer names `named` in `named_by`.
-    fn unname(named_by: &mut LookupMap<u64, SmallIds<2>>, named: u64, listener: u64) {
+    fn unname(named_by: &mut LookupMap<u64, Listeners>, named: u64, listener: u64) {
         let listed = match named_by.entry(named) {
             Entry::Occupied(mut by) => {
-                let listed = by.get_mut().remove(listener);
-                if by.get().is_empty() {
+                let listed = by.get_mut().members.remove(listener);
+                if by.get().members.is_empty() {
                     by.remove();
                 }
                 listed
@@ -643,8 +664,10 @@ impl StoreIndex {
                     left = &left[1..];
                 }
                 (_, Some(&is)) => {
-                    self.named_by.entry(is).or_default().add(id);
                     self.additions = self.additions.wrapping_add(1);
+                    let row = self.named_by.entry(is).or_default();
+                    row.members.add(id);
+                    row.added_at = self.additions;
                     came = &came[1..];
                 }
             }
@@ -656,6 +679,7 @@ impl StoreIndex {
             (false, true) => {
                 self.every.insert(id);
                 self.additions = self.additions.wrapping_add(1);
+                self.every_added_at = self.additions;
             }
             _ => {}
         }
@@ -928,7 +952,7 @@ mod tests {
             let mut pairs: Vec<(u64, u64)> = index
                 .named_by
                 .iter()
-                .flat_map(|(&named, by)| by.iter().map(move |listener| (named, listener)))
+                .flat_map(|(&named, by)| by.members.iter().map(move |listener| (named, listener)))
                 .collect();
             pairs.sort_unstable();
             pairs

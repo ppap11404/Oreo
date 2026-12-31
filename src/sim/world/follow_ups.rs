@@ -2194,6 +2194,7 @@ impl Simulation {
                     if expire {
                         self.notify_pointer_expired(
                             id,
+                            crate::sim::world::lifecycle::FullExpiry::Retire,
                             super::UninitContext::new(rules).with_effects(frame_effects),
                         );
                     }

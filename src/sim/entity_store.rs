@@ -889,9 +889,8 @@ impl EntityStore {
     /// still matches its live generation. Leaves `written` untouched.
     #[inline]
     pub(crate) fn owe_visit_at_slot(&mut self, slot: EntitySlot, stable_id: u64) {
-        if self.slot_matches(slot) {
+        if self.slot_names(slot, stable_id) {
             let idx = slot.index();
-            debug_assert_eq!(self.cols.ids[idx], stable_id);
             let cell = &mut self.cols.sleep[idx];
             cell.owed = cell.owed.wrapping_add(1);
             return;
@@ -930,9 +929,8 @@ impl EntityStore {
         frame: u32,
         sleep: Option<(u32, u8)>,
     ) {
-        if self.slot_matches(slot) {
+        if self.slot_names(slot, stable_id) {
             let idx = slot.index();
-            debug_assert_eq!(self.cols.ids[idx], stable_id);
             let cell = &mut self.cols.sleep[idx];
             cell.written = self.pass;
             match sleep {
@@ -1083,7 +1081,7 @@ impl EntityStore {
             return;
         }
         if let Some(slot) = hint
-            && self.slot_matches(slot)
+            && self.slot_names(slot, stable_id)
         {
             let idx = slot.index();
             if self.cols.sleep[idx].wake_at == 0
@@ -1177,8 +1175,7 @@ impl EntityStore {
         if bits == 0 {
             return;
         }
-        let idx = if self.slot_matches(slot) {
-            debug_assert_eq!(self.cols.ids[slot.index()], stable_id);
+        let idx = if self.slot_names(slot, stable_id) {
             slot.index()
         } else if let Some(idx) = self.slot(stable_id) {
             idx as usize
@@ -1403,6 +1400,15 @@ impl EntityStore {
     fn slot_matches(&self, slot: EntitySlot) -> bool {
         self.check_attached();
         self.cols.generations.get(slot.index()).copied().flatten() == Some(slot.generation())
+    }
+
+    /// Generations belong to a single store layout. A restored store can
+    /// issue the same slot and generation to another stable id. Whenever
+    /// the caller has an id, a hit must match both before any read or write.
+    /// Valid hints still touch only the dense columns, never the id map.
+    #[inline]
+    fn slot_names(&self, slot: EntitySlot, stable_id: u64) -> bool {
+        self.slot_matches(slot) && self.cols.ids[slot.index()] == stable_id
     }
 
     /// Insert an entity with default hot SoA components seeded from its
@@ -1696,7 +1702,7 @@ impl EntityStore {
     }
 
     /// Resolve `stable_id`'s live generational [`EntitySlot`], accepting an
-    /// optional cached slot hint when its generation still matches so hot grid
+    /// optional slot hint when its generation and id still match so hot grid
     /// walks avoid hashing `stable_id`.
     #[inline]
     pub(crate) fn resolve_slot(
@@ -1706,9 +1712,8 @@ impl EntityStore {
     ) -> Option<EntitySlot> {
         self.check_attached();
         if let Some(slot) = hint
-            && self.slot_matches(slot)
+            && self.slot_names(slot, stable_id)
         {
-            debug_assert_eq!(self.cols.ids[slot.index()], stable_id);
             return Some(slot);
         }
         self.slot_entry(stable_id)
@@ -1722,21 +1727,14 @@ impl EntityStore {
         hint: Option<EntitySlot>,
         stable_id: u64,
     ) -> Option<InternedId> {
-        self.check_attached();
-        if let Some(slot) = hint
-            && self.slot_matches(slot)
-        {
-            let idx = slot.index();
-            debug_assert_eq!(self.cols.ids[idx], stable_id);
-            let owner = self.cols.owners[idx];
-            debug_assert!(
-                !crate::sim::touch_log::live_read_check_enabled()
-                    || self.cols.entities[idx].as_deref().map(GameEntity::owner) == Some(owner),
-                "the owner column disagrees with entity {stable_id}"
-            );
-            return Some(owner);
-        }
-        self.owner_of(stable_id)
+        let idx = self.resolve_slot(hint, stable_id)?.index();
+        let owner = self.cols.owners[idx];
+        debug_assert!(
+            !crate::sim::touch_log::live_read_check_enabled()
+                || self.cols.entities[idx].as_deref().map(GameEntity::owner) == Some(owner),
+            "the owner column disagrees with entity {stable_id}"
+        );
+        Some(owner)
     }
 
     /// Look up `stable_id`'s slot and cold entity using a generational slot
@@ -1747,11 +1745,8 @@ impl EntityStore {
         hint: Option<EntitySlot>,
         stable_id: u64,
     ) -> Option<(EntitySlot, &GameEntity)> {
-        if let Some(slot) = hint
-            && let Some(entity) = self.get_slot(slot)
-        {
-            debug_assert_eq!(self.cols.ids[slot.index()], stable_id);
-            return Some((slot, entity));
+        if let Some(slot) = hint {
+            return self.get_at_slot(slot, stable_id);
         }
         self.get_in_hot_slot(stable_id)
     }
@@ -1803,14 +1798,13 @@ impl EntityStore {
     }
 
     /// Focus `stable_id` at a known `slot`, skipping the id-index hash lookup
-    /// when `slot` still matches its live generation.
+    /// when the generation and stable id still match.
     #[inline]
     pub(crate) fn focus_slot(&mut self, slot: EntitySlot, stable_id: u64) {
         if self.focus.0 == stable_id {
             return;
         }
-        if self.slot_matches(slot) {
-            debug_assert_eq!(self.cols.ids[slot.index()], stable_id);
+        if self.slot_names(slot, stable_id) {
             self.focus = (stable_id, Some(slot));
             return;
         }
@@ -1818,16 +1812,15 @@ impl EntityStore {
     }
 
     /// Direct-slot immutable lookup of `stable_id`, skipping the id-index hash
-    /// lookup when `slot` still matches its live generation.
+    /// lookup when the generation and stable id still match.
     #[inline]
     pub(crate) fn get_at_slot(
         &self,
         slot: EntitySlot,
         stable_id: u64,
     ) -> Option<(EntitySlot, &GameEntity)> {
-        if let Some(entity) = self.get_slot(slot) {
-            debug_assert_eq!(self.cols.ids[slot.index()], stable_id);
-            return Some((slot, entity));
+        if self.slot_names(slot, stable_id) {
+            return Some((slot, self.cols.entities[slot.index()].as_deref()?));
         }
         self.get_in_hot_slot(stable_id)
     }
@@ -2247,16 +2240,15 @@ impl EntityStore {
     }
 
     /// Direct-slot `BodyFrameCounter` mutator avoiding the id index and cold
-    /// `GameEntity` loads when `slot` still matches its live generation.
+    /// `GameEntity` loads when the generation and stable id still match.
     #[inline]
     pub(super) fn body_frame_counter_mut_at_slot(
         &mut self,
         slot: EntitySlot,
         stable_id: u64,
     ) -> Option<&mut BodyFrameCounter> {
-        if self.slot_matches(slot) {
+        if self.slot_names(slot, stable_id) {
             let idx = slot.index();
-            debug_assert_eq!(self.cols.ids[idx], stable_id);
             self.cols.sleep[idx].wake_quiet_only(self.pass);
             return Some(self.cols.hot.body_frame_counter_mut(idx));
         }
@@ -2264,16 +2256,15 @@ impl EntityStore {
     }
 
     /// Direct-slot `MoveSoundState` mutator avoiding the id index and cold
-    /// `GameEntity` loads when `slot` still matches its live generation.
+    /// `GameEntity` loads when the generation and stable id still match.
     #[inline]
     pub(super) fn move_sound_mut_at_slot(
         &mut self,
         slot: EntitySlot,
         stable_id: u64,
     ) -> Option<&mut MoveSoundState> {
-        if self.slot_matches(slot) {
+        if self.slot_names(slot, stable_id) {
             let idx = slot.index();
-            debug_assert_eq!(self.cols.ids[idx], stable_id);
             self.cols.sleep[idx].wake_quiet_only(self.pass);
             return Some(self.cols.hot.move_sound_mut(idx));
         }
@@ -2329,9 +2320,8 @@ impl EntityStore {
         actual_health: i32,
         binary_frame: u32,
     ) -> bool {
-        if self.slot_matches(slot) {
+        if self.slot_names(slot, stable_id) {
             let idx = slot.index();
-            debug_assert_eq!(self.cols.ids[idx], stable_id);
             debug_assert_eq!(
                 self.cols.entities[idx]
                     .as_deref()
@@ -2516,9 +2506,8 @@ impl EntityStore {
     /// Direct-slot variant of [`Self::suspend_foot_occupation`] avoiding id hashing.
     #[inline]
     pub(crate) fn suspend_foot_occupation_at_slot(&mut self, slot: EntitySlot, stable_id: u64) {
-        if self.slot_matches(slot) {
+        if self.slot_names(slot, stable_id) {
             let idx = slot.index();
-            debug_assert_eq!(self.cols.ids[idx], stable_id);
             self.note_entry_blocker_at(stable_id, idx);
             self.cols.sleep[idx].wake_quiet_only(self.pass);
             self.cols.hot.foot_occupation_enabled_mut(idx).suspend();
@@ -2568,9 +2557,8 @@ impl EntityStore {
     /// and cold entity loads.
     #[inline]
     pub(crate) fn clear_ion_blast_lift_at_slot(&mut self, slot: EntitySlot, stable_id: u64) {
-        if self.slot_matches(slot) {
+        if self.slot_names(slot, stable_id) {
             let idx = slot.index();
-            debug_assert_eq!(self.cols.ids[idx], stable_id);
             if self.cols.hot.ion_blast_lift(idx) != 0 {
                 self.cols.sleep[idx].wake_quiet_only(self.pass);
                 self.cols.hot.clear_ion_blast_lift(idx);
@@ -2583,9 +2571,8 @@ impl EntityStore {
     /// Direct-slot `+0x148` turret animation counter advance (`0x007370D5`).
     #[inline]
     pub(crate) fn advance_turret_anim_frame_at_slot(&mut self, slot: EntitySlot, stable_id: u64) {
-        if self.slot_matches(slot) {
+        if self.slot_names(slot, stable_id) {
             let idx = slot.index();
-            debug_assert_eq!(self.cols.ids[idx], stable_id);
             self.cols.sleep[idx].wake_quiet_only(self.pass);
             self.cols.hot.turret_anim_frame_mut(idx).advance();
             return;
@@ -2606,9 +2593,8 @@ impl EntityStore {
         stable_id: u64,
         write: crate::sim::world::unit_post::PureFacingWrite,
     ) {
-        if self.slot_matches(slot) {
+        if self.slot_names(slot, stable_id) {
             let idx = slot.index();
-            debug_assert_eq!(self.cols.ids[idx], stable_id);
             if write.facing_changed() {
                 self.note_hand_out_without_expiry(stable_id, idx);
                 self.wake_slot_preserving_steady(idx);
@@ -2658,8 +2644,7 @@ impl EntityStore {
         if !decrement_fear && !clear_firing_latch && snap_facing.is_none() && action.is_none() {
             return;
         }
-        let idx = if self.slot_matches(slot) {
-            debug_assert_eq!(self.cols.ids[slot.index()], stable_id);
+        let idx = if self.slot_names(slot, stable_id) {
             slot.index()
         } else {
             let Some(found) = self.slot(stable_id) else {
@@ -3075,8 +3060,7 @@ impl EntityStore {
         terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
         f: impl FnOnce(&mut GameEntity) -> R,
     ) -> Option<R> {
-        let idx = if self.slot_matches(slot) {
-            debug_assert_eq!(self.cols.ids[slot.index()], stable_id);
+        let idx = if self.slot_names(slot, stable_id) {
             slot.index()
         } else {
             self.slot(stable_id)? as usize
@@ -3135,8 +3119,7 @@ impl EntityStore {
         now: i32,
         delay: i32,
     ) {
-        let idx = if self.slot_matches(slot) {
-            debug_assert_eq!(self.cols.ids[slot.index()], stable_id);
+        let idx = if self.slot_names(slot, stable_id) {
             slot.index()
         } else {
             let Some(found) = self.slot(stable_id) else {
@@ -3173,8 +3156,7 @@ impl EntityStore {
         stable_id: u64,
         f: impl FnOnce(&mut GameEntity) -> R,
     ) -> Option<R> {
-        let idx = if self.slot_matches(slot) {
-            debug_assert_eq!(self.cols.ids[slot.index()], stable_id);
+        let idx = if self.slot_names(slot, stable_id) {
             slot.index()
         } else {
             self.slot(stable_id)? as usize
@@ -3296,9 +3278,8 @@ impl EntityStore {
     #[cfg(test)]
     #[inline]
     pub(crate) fn count_mission_ai_visit_at_slot(&mut self, slot: EntitySlot, stable_id: u64) {
-        if self.slot_matches(slot) {
+        if self.slot_names(slot, stable_id) {
             let idx = slot.index();
-            debug_assert_eq!(self.cols.ids[idx], stable_id);
             let cell = &mut self.cols.sleep[idx];
             cell.owed = cell.owed.wrapping_add(1);
             return;

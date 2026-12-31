@@ -49,6 +49,8 @@ mod authority_order_tests;
 mod base_reservation_tests;
 mod detach_and_ownership_tests;
 mod display_and_layers_tests;
+#[cfg(all(test, tests_sim_world_c_o))]
+mod lifecycle_roundtrip_tests;
 mod pointer_expiry_tests;
 mod projectile_logic_tests;
 mod raw_occupation_tests;

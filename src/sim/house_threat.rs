@@ -193,14 +193,15 @@ impl HouseSpatialThreat {
     /// kernel and Ares's rows past 508, whose scaled index runs off the
     /// grid, are skipped too. A crash guard, not a rule change: a normal
     /// game never reaches it.
-    pub(super) fn adjust(&mut self, cell: (i16, i16), delta: i32, ares: bool) {
+    /// Returns true only when at least one retained value actually changed.
+    pub(super) fn adjust(&mut self, cell: (i16, i16), delta: i32, ares: bool) -> bool {
         let base = Self::caller_index(self.grid(), cell, ares);
         // Validate every slot before the first write, so a skipped kernel
         // leaves the grid as it was.
         let first = base - (i32::from(self.grid().side()) / 4 + 3);
         let last = base + (i32::from(self.grid().side()) / 4 + 3);
         if first < 0 || last >= self.0.len() as i32 {
-            return;
+            return false;
         }
         // 4FA2E7 tests sign BEFORE NEG. MIN remains negative after wrapped NEG;
         // each SAR and ADD/SUB is signed32, followed by its own zero clamp.
@@ -217,16 +218,20 @@ impl HouseSpatialThreat {
             side,
             side + 1,
         ];
+        let mut changed = false;
         for (offset, shift) in offsets.into_iter().zip(SHIFTS) {
             let value = &mut self.0[(base + offset) as usize];
             let part = magnitude >> shift;
+            let previous = *value;
             *value = if delta < 0 {
                 value.wrapping_sub(part)
             } else {
                 value.wrapping_add(part)
             }
             .max(0);
+            changed |= previous != *value;
         }
+        changed
     }
 }
 
@@ -556,6 +561,12 @@ pub(crate) fn refresh_spatial_threat(
     rules: &RuleSet,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
 ) {
+    // Discovery can open an initial garrison while the foundation is
+    // being placed. Only Reveal may publish the first contribution, after
+    // placement succeeds. A published zero is a valid value to replace.
+    if substrate.entities.cached_spatial_threat(id).is_none() {
+        return;
+    }
     if let Some(cell) =
         spatial_threat_current_cell(&substrate.entities, resolved_terrain_grid, id, terrain)
     {
