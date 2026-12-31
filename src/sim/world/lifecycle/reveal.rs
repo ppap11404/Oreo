@@ -437,8 +437,14 @@ impl Simulation {
             return RevealOutcome::Failed(RevealFailure::MarkFailed);
         }
 
-        if !self.mark_entity_put(stable_id, context.reborrow()) {
-            if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
+        if !self.mark_entity_put(stable_id, super::CellPut::Reveal, context.reborrow()) {
+            // A synchronous discovery can have completed Limbo, UnInit or
+            // even another Reveal. Its placement belongs to the nested call.
+            if let Some(entity) = self.substrate.entities.get_mut(stable_id)
+                && !entity.lifecycle.in_limbo
+                && !entity.lifecycle.cell_marked
+                && !entity.uninit_complete()
+            {
                 entity.lifecycle.in_limbo = true;
             }
             return RevealOutcome::Failed(RevealFailure::MarkFailed);
@@ -1293,3 +1299,7 @@ fn light_building_at_unlimbo(
         );
     }
 }
+
+#[cfg(all(test, tests_sim_world_c_o))]
+#[path = "reveal_discovery_tests.rs"]
+mod reveal_discovery_tests;

@@ -837,6 +837,14 @@ impl Simulation {
             rules,
             "BEFORE",
         );
+        // UnInit retires the object before the slot disappears. Each
+        // synchronous callback can also transfer the same object. In both
+        // cases the old house is no longer entitled to finish this capture.
+        let lost = |entities: &EntityStore| {
+            entities
+                .get(stable_id)
+                .is_none_or(|entity| entity.uninit_complete() || entity.owner() != old_owner)
+        };
         // FootChangeOwner4DBEFB removes at the current cell before its
         // Techno delegate, including the same-owner refusal at7014A0.
         remove_unit_sensors_at_current(
@@ -853,6 +861,9 @@ impl Simulation {
             registry,
         );
         self.apply_call_follow_ups(rules, effects);
+        if lost(&self.substrate.entities) {
+            return;
+        }
         if old_owner == new_owner {
             // Foot4DBFB7 restores the current owner's circle on failure;
             // it does not replace LastMapCoords in this arm.
@@ -887,6 +898,9 @@ impl Simulation {
                 rules,
             );
             self.apply_call_follow_ups(rules, effects);
+            if lost(&self.substrate.entities) {
+                return;
+            }
         }
         // It then takes the building out of its Prism network unless it is
         // a `ToAllies` supporter whose network stays allied, and then
@@ -941,6 +955,9 @@ impl Simulation {
                 registry,
             );
             self.apply_call_follow_ups(rules, effects);
+            if lost(&self.substrate.entities) {
+                return;
+            }
         }
         if category == EntityCategory::Structure {
             //448260: gap removal precedes ordinary sight release and owner
@@ -1019,6 +1036,9 @@ impl Simulation {
             rules,
         );
         self.apply_call_follow_ups(rules, effects);
+        if lost(&self.substrate.entities) {
+            return;
+        }
         // `0x00448559..0x004486C8`: the objects docked at a building go along
         // with it or are sent off.
         let taken_along = if category == EntityCategory::Structure {
@@ -1026,6 +1046,9 @@ impl Simulation {
         } else {
             Vec::new()
         };
+        if lost(&self.substrate.entities) {
+            return;
+        }
         // `0x004486DF..0x00448701`: the building's own factory is abandoned
         // for its old owner.
         if category == EntityCategory::Structure {
@@ -1035,6 +1058,9 @@ impl Simulation {
                 stable_id,
             );
             self.apply_call_follow_ups(rules, effects);
+            if lost(&self.substrate.entities) {
+                return;
+            }
         }
         // gamemd-derived: `BuildingClass::ChangeOwner @ 0x00448260` removes
         // this pointer from the old House BuildConst vector before delegating
@@ -1109,6 +1135,9 @@ impl Simulation {
                 .object_type(entity.type_ref(), rules)
                 .is_some_and(|object| object.is_simple_deployer);
         let _ = self.assign_target_represented(stable_id, None, rules, effects);
+        if lost(&self.substrate.entities) {
+            return;
+        }
         assign_null_destination(
             self.playfield_bounds(),
             self.playfield_size_height(),
@@ -1137,6 +1166,9 @@ impl Simulation {
             rules,
         );
         self.apply_call_follow_ups(rules, effects);
+        if lost(&self.substrate.entities) {
+            return;
+        }
         if !unit_deploying && let Some(entity) = self.substrate.entities.get_mut(stable_id) {
             entity.set_archive_target(None);
         }
@@ -1180,6 +1212,9 @@ impl Simulation {
                 UninitContext::new(rules).with_effects(effects),
             );
         }
+        if lost(&self.substrate.entities) {
+            return;
+        }
         // Techno701585 -> Planning638840 removes this actor's path before
         // the house swap. Already generated command events remain queued.
         planning_change_owner(
@@ -1196,8 +1231,43 @@ impl Simulation {
             .entities
             .get(stable_id)
             .is_some_and(|entity| !entity.lifecycle.in_limbo());
-        if on_map {
+        // A nested Limbo during the synchronous destruction tag owns the
+        // exit, but must not charge the same old house twice. The outermost
+        // placement/transfer owns the matching publication.
+        let withdraw = on_map && !self.substrate.house_entry_pending(stable_id);
+        if withdraw {
+            self.substrate.begin_house_withdrawal(stable_id);
             self.house_removed_from_game(stable_id, rules, effects);
+        }
+        let cancelled = |sim: &mut Self| {
+            let concealed = sim.substrate.house_entry_interrupted(stable_id);
+            if !concealed && !lost(&sim.substrate.entities) {
+                return false;
+            }
+            if withdraw {
+                // A nested transfer may have won the owner write. It used
+                // our withdrawal and therefore did not publish active counts.
+                // A nested Limbo, in contrast, owns the entire remaining exit.
+                if !concealed
+                    && sim.substrate.entities.get(stable_id).is_some_and(|e| {
+                        !e.uninit_complete() && !e.lifecycle.in_limbo() && e.owner() != old_owner
+                    })
+                {
+                    house_added_to_game(
+                        &mut sim.substrate.entities,
+                        &sim.interner,
+                        &mut sim.houses,
+                        &mut sim.power_states,
+                        stable_id,
+                        rules,
+                    );
+                }
+                sim.substrate.finish_house_withdrawal(stable_id);
+            }
+            true
+        };
+        if cancelled(self) {
+            return;
         }
         //7015A8 calls RecordTheKill(NULL) while the old owner is still
         //installed, then7015D2 adds CostOf(oldHouse) to the new owner's
@@ -1208,6 +1278,100 @@ impl Simulation {
             crate::sim::combat::KillCallback::OwnerChange,
             UninitContext::new(rules).with_effects(effects),
         );
+        if cancelled(self) {
+            return;
+        }
+        //701674 Mark(UP),70D4A0 detach and701691 Mark(DOWN) all precede
+        //the owner store. PlaceDown's Cell discovery therefore observes the
+        //old House and can dirty its radar as well as its power.
+        let mut mark_context = UninitContext::new(rules).with_effects(effects);
+        if on_map {
+            unmark_entity_remove(
+                self.playfield_bounds(),
+                &mut self.substrate,
+                &self.interner,
+                &self.session,
+                &mut self.lifecycle_test_events,
+                &mut self.map.zone_grid,
+                &mut self.map.path_grid,
+                &mut self.map.structure_navigation_cells,
+                &mut self.map.resolved_terrain,
+                self.map.bridge_state.as_ref(),
+                &mut self.map.overlay_grid,
+                stable_id,
+                mark_context.reborrow(),
+            );
+        }
+        // `TechnoClass::ChangeOwner` runs the live-detach targeting sweep next,
+        // before the house swap: everything shooting at this object is released
+        // while the object still belongs to its old house. Engineer capture and
+        // garrison transfer both come through here, so a squad that was firing
+        // at a building stops the instant the building changes hands instead of
+        // shooting at what is now its own structure.
+        self.stop_all_targeting_target(
+            TargetKind::Entity(stable_id),
+            rules,
+            mark_context.effects(),
+        );
+        if cancelled(self) {
+            return;
+        }
+        if on_map {
+            self.mark_entity_put(
+                stable_id,
+                crate::sim::world::lifecycle::CellPut::Relink,
+                mark_context,
+            );
+        }
+        if cancelled(self) {
+            return;
+        }
+        //Techno701701..719 removes from the old owner using the retained
+        //Cell. The same Cell survives the owner write for701774..780.
+        let spatial_threat_cell = if self.substrate.spatial_entry_pending(stable_id) {
+            None
+        } else {
+            spatial_threat_before_owner_change(
+                &mut self.substrate,
+                &self.interner,
+                &self.house_alliances,
+                &mut self.houses,
+                self.map.resolved_terrain.as_ref(),
+                stable_id,
+                rules,
+            )
+        };
+        // Techno70172F: `ReReveal(0, 0, 0, 0)` before the owner store takes
+        // the sight off every map the old owner's reveal wrote. A building
+        // released it at 448BD9 and an object in limbo at its Limbo, so for
+        // them the cleared latch makes it a no-op.
+        release_object_sight_with_context(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &mut self.substrate.discovery_follow_ups,
+            &self.interner,
+            &self.session,
+            &mut self.fog,
+            &self.house_alliances,
+            &mut self.houses,
+            &self.reveal_viewers,
+            &self.map.path_grid,
+            self.map.resolved_terrain.as_ref(),
+            &mut self.dirty_cells,
+            &mut self.power_states,
+            &self.trigger_runtime,
+            stable_id,
+            UninitContext::new(rules).with_effects(effects),
+        );
+        if cancelled(self) {
+            return;
+        }
+        // Commit the score, registration and owner together. A callback
+        // from detaching targets or rediscovering this actor may have
+        // removed it while all registrations still named the old house.
         let cost = self
             .substrate
             .entities
@@ -1283,77 +1447,6 @@ impl Simulation {
                 house.stats_mut().record_kill(category);
             }
         }
-        //701674 Mark(UP),70D4A0 detach and701691 Mark(DOWN) all precede
-        //the owner store. PlaceDown's Cell discovery therefore observes the
-        //old House and can dirty its radar as well as its power.
-        let mut mark_context = UninitContext::new(rules).with_effects(effects);
-        if on_map {
-            unmark_entity_remove(
-                self.playfield_bounds(),
-                &mut self.substrate,
-                &self.interner,
-                &self.session,
-                &mut self.lifecycle_test_events,
-                &mut self.map.zone_grid,
-                &mut self.map.path_grid,
-                &mut self.map.structure_navigation_cells,
-                &mut self.map.resolved_terrain,
-                self.map.bridge_state.as_ref(),
-                &mut self.map.overlay_grid,
-                stable_id,
-                mark_context.reborrow(),
-            );
-        }
-        // `TechnoClass::ChangeOwner` runs the live-detach targeting sweep next,
-        // before the house swap: everything shooting at this object is released
-        // while the object still belongs to its old house. Engineer capture and
-        // garrison transfer both come through here, so a squad that was firing
-        // at a building stops the instant the building changes hands instead of
-        // shooting at what is now its own structure.
-        self.stop_all_targeting_target(
-            TargetKind::Entity(stable_id),
-            rules,
-            mark_context.effects(),
-        );
-        if on_map {
-            self.mark_entity_put(stable_id, mark_context);
-        }
-        //Techno701701..719 removes from the old owner using the retained
-        //Cell. The same Cell survives the owner write for701774..780.
-        let spatial_threat_cell = spatial_threat_before_owner_change(
-            &mut self.substrate,
-            &self.interner,
-            &self.house_alliances,
-            &mut self.houses,
-            self.map.resolved_terrain.as_ref(),
-            stable_id,
-            rules,
-        );
-        // Techno70172F: `ReReveal(0, 0, 0, 0)` before the owner store takes
-        // the sight off every map the old owner's reveal wrote. A building
-        // released it at 448BD9 and an object in limbo at its Limbo, so for
-        // them the cleared latch makes it a no-op.
-        release_object_sight_with_context(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            self.object_placement_scope_depth(),
-            &self.substrate.occupancy,
-            &mut self.substrate.entities,
-            &mut self.substrate.discovery_follow_ups,
-            &self.interner,
-            &self.session,
-            &mut self.fog,
-            &self.house_alliances,
-            &mut self.houses,
-            &self.reveal_viewers,
-            &self.map.path_grid,
-            self.map.resolved_terrain.as_ref(),
-            &mut self.dirty_cells,
-            &mut self.power_states,
-            &self.trigger_runtime,
-            stable_id,
-            UninitContext::new(rules).with_effects(effects),
-        );
         self.substrate.entities.change_owner(stable_id, new_owner);
         #[cfg(feature = "phobos")]
         phobos_attach_effects_on_owner_change(
@@ -1461,7 +1554,7 @@ impl Simulation {
                 .classify_owner(self.session.current_house() == Some(new_owner));
         }
         // Techno701757..70178E: Added_To_Game on the new house (not in limbo).
-        if on_map {
+        if withdraw {
             house_added_to_game(
                 &mut self.substrate.entities,
                 &self.interner,
@@ -1470,6 +1563,7 @@ impl Simulation {
                 stable_id,
                 rules,
             );
+            self.substrate.finish_house_withdrawal(stable_id);
         }
         // TechnoChangeOwner7017A0 clears only the trigger-held original
         // House; the controlling House+2CC survives an ordinary capture.

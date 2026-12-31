@@ -384,6 +384,10 @@ impl PassengerCargo {
 pub struct BuildingOccupants {
     ids: Vec<u64>,
     fire_index: i32,
+    /// Sell/Kill owns this vector across synchronous exit callbacks.
+    /// Cleared with it before the release returns.
+    #[serde(skip)]
+    releasing: bool,
 }
 
 impl BuildingOccupants {
@@ -427,6 +431,7 @@ impl BuildingOccupants {
     fn clear(&mut self) {
         self.ids.clear();
         self.reset_fire_index();
+        self.releasing = false;
     }
     /// Ares 3.0 doTraverseTo (`100130E0`): `Occupants.RemoveItem(0)`, the
     /// head shifted out without changing +69C.

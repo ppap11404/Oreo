@@ -812,7 +812,11 @@ fn exit_land(
             rules,
             &sim.interner,
         );
-        sim.mark_entity_put(spawned, context);
+        sim.mark_entity_put(
+            spawned,
+            crate::sim::world::lifecycle::CellPut::Relink,
+            context,
+        );
         mark_war_factory_spawn_contact(
             &mut sim.substrate,
             &sim.interner,

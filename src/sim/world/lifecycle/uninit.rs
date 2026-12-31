@@ -33,6 +33,7 @@ use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::ore_growth::OreGrowthConfig;
 use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::particles::ParticleSystemStore;
+use crate::sim::passenger::garrison_eject::{settle_garrison_exit, GarrisonExit};
 use crate::sim::passenger::pop_cargo_head;
 use crate::sim::power_system::PowerStates;
 use crate::sim::production::ProductionState;
@@ -118,6 +119,9 @@ impl Simulation {
             return;
         };
         if kind == ObjectKind::Entity {
+            if !self.substrate.pending_delete.enter_retirement(stable_id) {
+                return;
+            }
             self.run_entity_uninit_pre_hook(stable_id, &mut context);
         }
         // ObjectClass::UnInit's first statement (`0x005F65F3`) defuses a
@@ -137,6 +141,9 @@ impl Simulation {
             stable_id,
             kind,
         );
+        if kind == ObjectKind::Entity {
+            self.substrate.pending_delete.leave_retirement(stable_id);
+        }
     }
 }
 
@@ -182,6 +189,7 @@ impl Simulation {
             entity.category(),
             EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
         );
+        let garrison = GarrisonExit::pending(entity);
         if foot && entity.capture_manager().is_some() {
             self.free_all_captures(
                 stable_id,
@@ -222,6 +230,9 @@ impl Simulation {
             self.apply_call_follow_ups(context.rules(), context.effects());
         }
 
+        if let Some(garrison) = garrison {
+            settle_garrison_exit(self, garrison, context.reborrow());
+        }
         run_represented_uninit_pre_hook(
             &mut self.substrate,
             &mut self.lifecycle_test_events,
@@ -602,6 +613,11 @@ impl Simulation {
             }
             return;
         }
+        if kind == Some(ObjectKind::Entity)
+            && !self.substrate.pending_delete.enter_retirement(stable_id)
+        {
+            return;
+        }
         let (foot, infantry) =
             self.run_common_destructor_pre_tracking(stable_id, &mut context, game_state, kind);
         self.run_building_destructor_hooks(stable_id, &mut context, game_state);
@@ -635,6 +651,9 @@ impl Simulation {
             kind,
             removed,
         );
+        if kind == Some(ObjectKind::Entity) {
+            self.substrate.pending_delete.leave_retirement(stable_id);
+        }
     }
 
     fn run_common_destructor_pre_tracking(
@@ -660,16 +679,22 @@ impl Simulation {
         context: &mut UninitContext<'_>,
         game_state: i32,
     ) -> (bool, bool) {
-        let foot = self
-            .substrate
-            .entities
-            .get(stable_id)
-            .is_some_and(|entity| entity.category() != EntityCategory::Structure);
-        let infantry = self
-            .substrate
-            .entities
-            .get(stable_id)
-            .is_some_and(|entity| entity.category() == EntityCategory::Infantry);
+        let (foot, infantry, garrison) =
+            self.substrate
+                .entities
+                .get(stable_id)
+                .map_or((false, false, None), |entity| {
+                    (
+                        entity.category() != EntityCategory::Structure,
+                        entity.category() == EntityCategory::Infantry,
+                        GarrisonExit::pending(entity),
+                    )
+                });
+        // A direct scalar destructor may bypass UnInit. A deferred drain
+        // normally finds both ends already detached.
+        if let Some(garrison) = garrison {
+            settle_garrison_exit(self, garrison, context.reborrow());
+        }
         // Unit7357D6..7357EF, Infantry517DDB..517DEB and Aircraft
         // 4140C3..4140DC ask the existing House CanBuild4F7870 before
         // Team/Slave/Tracking removal. AtLimit(-1) requests the child's

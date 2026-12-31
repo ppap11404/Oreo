@@ -11,6 +11,13 @@ pub(crate) struct PhobosPlacement {
     has_been_placed: bool,
 }
 
+impl PhobosPlacement {
+    /// Distinguish a concealed building from an abandoned constructor.
+    pub(crate) fn has_been_placed(self) -> bool {
+        self.has_been_placed
+    }
+}
+
 /// Hooks.cpp's Enabled/IsBeingDeleted controls. Only synchronous loading and
 /// UnInit change these; stable save/tick boundaries are enabled at depth zero.
 #[derive(Debug, Clone)]

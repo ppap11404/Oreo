@@ -96,12 +96,19 @@ impl Simulation {
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
     ) {
+        // Discovery can resume GrandOpening after a synchronous Tag has
+        // already retired its host. The body still exists until the drain.
+        // InLimbo alone is not a veto: an unplaced live host may open here.
+        if self.substrate.pending_delete.retirement_in_progress(id) {
+            return;
+        }
         // Native always has the type; a call without its rules (a fixture's
         // empty set) leaves the payload pending rather than spend it.
         let Some(object) = self
             .substrate
             .entities
             .get(id)
+            .filter(|entity| entity.is_object_alive())
             .and_then(|entity| entity_object_type(&self.interner, entity, rules))
         else {
             return;

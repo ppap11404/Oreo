@@ -50,9 +50,32 @@ pub struct DeferredDeleteQueue {
     /// compaction/load; no family-specific queue or queue shadow exists.
     prefix_counts: Vec<usize>,
     live_count: usize,
+    /// Synchronous UnInit/destructor call chain. Completed calls leave
+    /// no entry here. Only the ticket sequence belongs to a snapshot.
+    retiring: Vec<u64>,
 }
 
 impl DeferredDeleteQueue {
+    pub(crate) fn retirement_in_progress(&self, id: u64) -> bool {
+        self.retiring.contains(&id)
+    }
+
+    /// A callback may retire another entity, including an enclosing
+    /// carrier, but must not start a second teardown of the same body.
+    /// This does not coalesce sequential UnInit calls or their tickets.
+    pub(super) fn enter_retirement(&mut self, id: u64) -> bool {
+        if self.retirement_in_progress(id) {
+            return false;
+        }
+        self.retiring.push(id);
+        true
+    }
+
+    pub(super) fn leave_retirement(&mut self, id: u64) {
+        let finished = self.retiring.pop();
+        debug_assert_eq!(finished, Some(id));
+    }
+
     pub(crate) fn queue_object(&mut self, id: u64) {
         self.append(DeferredDeleteTicket::Object(id));
     }
@@ -437,6 +460,125 @@ impl ObjectKind {
     }
 }
 
+/// A callback can run Limbo while CellPUT has linked only part of a
+/// foundation, or while a transfer has already debited the old House.
+/// These frames describe synchronous calls only. No entry survives its
+/// caller or belongs in a snapshot, a hash or an entity slot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EntryCall {
+    /// Reveal has not reached Added_To_Game or its first threat write.
+    RevealPut,
+    /// A fresh Mark on an object already in play, e.g. during capture.
+    RelinkPut,
+    /// The old House has been debited but threat may still be published.
+    Withdraw,
+}
+
+impl EntryCall {
+    fn cell_put(revealing: bool) -> Self {
+        if revealing {
+            Self::RevealPut
+        } else {
+            Self::RelinkPut
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum EntryResume {
+    Continue,
+    /// A nested Mark(REMOVE) owns the partial links. A new Mark can
+    /// replace them without going through Limbo.
+    Unmarked,
+    /// Even a successful re-Reveal cannot resume this caller's old work.
+    Concealed,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct PendingEntry {
+    id: u64,
+    call: EntryCall,
+    resume: EntryResume,
+}
+
+impl ObjectSubstrate {
+    fn begin_entry(&mut self, id: u64, call: EntryCall) {
+        self.pending_entries.push(PendingEntry {
+            id,
+            call,
+            resume: EntryResume::Continue,
+        });
+    }
+
+    fn finish_entry(&mut self, id: u64, call: EntryCall) -> EntryResume {
+        let entry = self.pending_entries.pop().expect("paired entry callback");
+        assert_eq!((entry.id, entry.call), (id, call));
+        entry.resume
+    }
+
+    pub(super) fn begin_house_withdrawal(&mut self, id: u64) {
+        self.begin_entry(id, EntryCall::Withdraw);
+    }
+
+    pub(super) fn finish_house_withdrawal(&mut self, id: u64) {
+        self.finish_entry(id, EntryCall::Withdraw);
+    }
+
+    pub(super) fn house_entry_pending(&self, id: u64) -> bool {
+        self.pending_entries.iter().rev().any(|entry| {
+            entry.id == id
+                && entry.call != EntryCall::RelinkPut
+                && entry.resume != EntryResume::Concealed
+        })
+    }
+
+    pub(super) fn spatial_entry_pending(&self, id: u64) -> bool {
+        self.pending_entries.iter().rev().any(|entry| {
+            entry.id == id
+                && entry.call == EntryCall::RevealPut
+                && entry.resume != EntryResume::Concealed
+        })
+    }
+
+    pub(super) fn house_entry_interrupted(&self, id: u64) -> bool {
+        self.pending_entries
+            .iter()
+            .rev()
+            .find(|entry| entry.id == id && entry.call != EntryCall::RelinkPut)
+            .is_some_and(|entry| entry.resume == EntryResume::Concealed)
+    }
+
+    pub(super) fn note_entry_concealed(&mut self, id: u64) {
+        for entry in &mut self.pending_entries {
+            if entry.id == id {
+                entry.resume = EntryResume::Concealed;
+            }
+        }
+    }
+
+    pub(super) fn begin_cell_discovery(&mut self, id: u64, revealing: bool) {
+        self.begin_entry(id, EntryCall::cell_put(revealing));
+    }
+
+    pub(super) fn finish_cell_discovery(&mut self, id: u64, revealing: bool) -> EntryResume {
+        self.finish_entry(id, EntryCall::cell_put(revealing))
+    }
+
+    /// True only for the removal which consumes an unfinished CellPUT.
+    /// Hidden counters and raw ground bits have not been written yet.
+    pub(super) fn take_partial_cell_put(&mut self, id: u64) -> bool {
+        let Some(entry) = self.pending_entries.iter_mut().rev().find(|entry| {
+            entry.id == id
+                && entry.call != EntryCall::Withdraw
+                && entry.resume == EntryResume::Continue
+        }) else {
+            return false;
+        };
+        entry.resume = EntryResume::Unmarked;
+        true
+    }
+}
+
 /// Owns the active-object order and the substrate's monotonic counters. Field
 /// paths are `Simulation.substrate.*`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -516,6 +658,9 @@ pub struct ObjectSubstrate {
     /// caller that called into the chain applies them before it goes on.
     #[serde(skip)]
     pub(crate) call_follow_ups: crate::sim::world::CallFollowUps,
+    /// Paired synchronous placement and House callbacks. Empty between calls.
+    #[serde(skip)]
+    pending_entries: Vec<PendingEntry>,
     /// `VoxelAnimClass` registry — the flying VXL debris a death throws. Shares
     /// the global object-ID namespace and the LogicVector with entities and
     /// anims, exactly as native's `VoxelAnimClass::Constructor` does through
@@ -585,6 +730,7 @@ impl ObjectSubstrate {
             anims: AnimStore::default(),
             discovery_follow_ups: Default::default(),
             call_follow_ups: Default::default(),
+            pending_entries: Vec::new(),
             voxel_anims: VoxelAnimStore::default(),
             spotlights: Default::default(),
             particle_systems: ParticleSystemStore::default(),

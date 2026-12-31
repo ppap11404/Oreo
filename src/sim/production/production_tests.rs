@@ -432,7 +432,11 @@ pub(super) fn spawn_structure(
     stamp_type_foundation(sim, rules, sid);
     // Use the lifecycle boundary so the fixture is a placed (not factory-held)
     // structure and raw-store consumers see the same Mark state as gameplay.
-    let _ = sim.mark_entity_put(sid, crate::sim::world::UninitContext::new(rules));
+    let _ = sim.mark_entity_put(
+        sid,
+        crate::sim::world::lifecycle::CellPut::Relink,
+        crate::sim::world::UninitContext::new(rules),
+    );
     append_house_base_building_for_test(&sim.substrate, &mut sim.houses, sid);
     // Its house counts it as tracked and on the map, as CanBuild's
     // prerequisites read them.

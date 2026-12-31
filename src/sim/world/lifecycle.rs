@@ -80,6 +80,15 @@ mod fly_phase;
 mod limbo;
 pub(crate) mod logic_objects;
 mod placement;
+
+/// Initial Reveal has not published house counts or spatial threat yet.
+/// A later Mark on the same object replaces links that were already live.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CellPut {
+    Reveal,
+    Relink,
+}
+
 mod pointer_expiry;
 pub(crate) mod reveal;
 mod uninit;

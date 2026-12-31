@@ -754,7 +754,11 @@ fn building_mark_skips_missing_cells_and_blocks_real_foundation_aliases() {
         .type_facts
         .set_foundation_for_test(rules.object("HELD").unwrap().foundation.clone().into());
     sim.substrate.entities.insert(building);
-    assert!(sim.mark_entity_put(9, super::UninitContext::new(&rules)));
+    assert!(sim.mark_entity_put(
+        9,
+        crate::sim::world::lifecycle::CellPut::Relink,
+        super::UninitContext::new(&rules)
+    ));
 
     for (x, y) in real_cells {
         assert!(!sim.path_grid().unwrap().is_walkable(x, y), "{x},{y}");
@@ -810,7 +814,11 @@ fn structure_mark_publishes_presence_and_preserves_other_marked_blockers() {
             .type_facts
             .set_foundation_for_test(rules.object("YARD").unwrap().foundation.clone().into());
         sim.substrate.entities.insert(structure);
-        assert!(sim.mark_entity_put(id, context.reborrow()));
+        assert!(sim.mark_entity_put(
+            id,
+            crate::sim::world::lifecycle::CellPut::Relink,
+            context.reborrow()
+        ));
         assert_only_marked_foundation(&sim);
     }
     let placed = path_grid_snapshot(&sim.map.path_grid).unwrap();

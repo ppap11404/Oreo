@@ -174,8 +174,13 @@ pub(crate) fn uninit_garrison_passenger_without_exit(
     call_follow_ups: &mut CallFollowUps,
     passenger_id: u64,
 ) {
-    if let Some(pax) = entities.get_mut(passenger_id) {
-        pax.passenger_role_mut().clear_carrier_relation();
+    let Some(pax) = entities.get_mut(passenger_id) else {
+        return;
+    };
+    pax.passenger_role_mut().clear_carrier_relation();
+    // A synchronous exit action may just have retired this occupant.
+    if !pax.lifecycle.object_alive() {
+        return;
     }
     call_follow_ups.push(CallFollowUp::Teardown(Teardown::UnInit {
         id: passenger_id,
@@ -393,6 +398,9 @@ pub(crate) fn kill_building_occupants(
         return;
     };
     let occupants = &mut building.passenger_role_mut().occupants;
+    if std::mem::replace(&mut occupants.releasing, true) {
+        return;
+    }
     occupants.reset_fire_index();
     let initial_count = occupants.ids().len();
     for index in (0..initial_count).rev() {
@@ -466,16 +474,97 @@ pub(crate) fn kill_building_occupants(
         );
         sim.apply_call_follow_ups(context.rules(), context.effects());
     }
-    finish_garrison_release(sim, building_id, context);
+    settle_garrison_exit(sim, GarrisonExit::Released(building_id), context);
 }
 
-/// Both the edge and trapped paths clear the vector, reconcile a raid and
-/// refresh the host exactly once, after their own occupant callbacks.
-fn finish_garrison_release(sim: &mut Simulation, building_id: u64, mut context: UninitContext<'_>) {
-    let Some(building) = sim.substrate.entities.get_mut(building_id) else {
-        return;
+/// Work still owned by a retiring object. Normal damage, sale and assault
+/// already emptied the vector or detached the rider before calling UnInit.
+/// A temporary Limbo is not a retirement.
+pub(crate) enum GarrisonExit {
+    Evacuate(u64),
+    Leave(u64),
+    Released(u64),
+}
+
+impl GarrisonExit {
+    pub(crate) fn pending(entity: &crate::sim::game_entity::GameEntity) -> Option<Self> {
+        match entity.category() {
+            EntityCategory::Structure if !entity.passenger_role().occupants().is_empty() => {
+                Some(Self::Evacuate(entity.stable_id()))
+            }
+            EntityCategory::Infantry if entity.passenger_role().is_inside_transport() => {
+                Some(Self::Leave(entity.stable_id()))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Only a reciprocal link is a departure. A cargo passenger has no slot here.
+/// An enclosing Sell/Kill loop clears the rider's link *before* nested UnInit
+/// and owns its own exit events, live reverse traversal and final refresh.
+fn detach_retiring_member(entities: &mut EntityStore, rider: u64) -> Option<(u64, i32)> {
+    let building_id = entities
+        .get(rider)?
+        .passenger_role()
+        .inside_transport_id()?;
+    let host = entities.get_mut(building_id)?;
+    if host.category() != EntityCategory::Structure
+        || host.passenger_role().occupants().releasing
+        || !host.passenger_role().occupants().ids().contains(&rider)
+    {
+        return None;
+    }
+    let slots = host.passenger_role_mut().occupants_mut();
+    // Keep the admission order of all other riders. Duplicate references
+    // name one departing unit and therefore emit one pair of exit events.
+    slots.ids.retain(|&id| id != rider);
+    slots.repair_fire_index();
+    let inside = slots.count();
+    if let Some(actor) = entities.get_mut(rider) {
+        actor.passenger_role_mut().clear_carrier_relation();
+    }
+    Some((building_id, inside))
+}
+
+/// Resolve uninit and the two bulk-release paths in one place. The entity
+/// store owns membership, while scripts and changes of owner can re-enter
+/// the simulation. Never keep a store borrow across those callbacks.
+pub(crate) fn settle_garrison_exit(
+    sim: &mut Simulation,
+    exit: GarrisonExit,
+    mut context: UninitContext<'_>,
+) {
+    let (building_id, last_member) = match exit {
+        GarrisonExit::Evacuate(id) => {
+            // The evacuation owns the final membership refresh.
+            sell_building_occupants(
+                sim,
+                context.rules(),
+                id,
+                GarrisonEjectMode::Destroyed,
+                context.effects(),
+            );
+            return;
+        }
+        GarrisonExit::Leave(rider) => {
+            let Some((host, inside)) = detach_retiring_member(&mut sim.substrate.entities, rider)
+            else {
+                return;
+            };
+            for event in ModuleEvent::garrison_left(host, rider, inside) {
+                sim.raise_module_event(context.rules(), context.effects(), event);
+            }
+            (host, inside == 0)
+        }
+        GarrisonExit::Released(id) => {
+            let Some(host) = sim.substrate.entities.get_mut(id) else {
+                return;
+            };
+            host.passenger_role_mut().occupants.clear();
+            (id, false)
+        }
     };
-    building.passenger_role_mut().occupants.clear();
     if context.rules().allows(Policy::EntityRelationsGarrisonRaid) {
         ares_eval_raid_status(
             &sim.substrate.entities,
@@ -484,6 +573,17 @@ fn finish_garrison_release(sim: &mut Simulation, building_id: u64, mut context: 
             building_id,
         );
         sim.apply_call_follow_ups(context.rules(), context.effects());
+    }
+    // Vanish already withdrew the building's contribution in Limbo.
+    // Some(0) is also a valid *published* value, so check map presence
+    // explicitly before replacing the old threat with the empty type's.
+    if sim
+        .substrate
+        .entities
+        .get(building_id)
+        .is_none_or(|host| host.in_limbo())
+    {
+        return;
     }
     refresh_spatial_threat(
         &mut sim.substrate,
@@ -495,6 +595,19 @@ fn finish_garrison_release(sim: &mut Simulation, building_id: u64, mut context: 
         context.rules(),
         context.terrain(),
     );
+    if last_member
+        && sim.substrate.entities.get(building_id).is_some_and(|host| {
+            host.is_live_on_map() && host.passenger_role().occupants().is_empty()
+        })
+    {
+        super::reconcile_civilian_garrison_owner_for_building(
+            sim,
+            context.rules(),
+            context.registry(),
+            building_id,
+            context.effects(),
+        );
+    }
 }
 
 /// The one SellBuilding457DE0 owner: sale (0,1), red-health/Unload/Action111
@@ -515,6 +628,17 @@ pub(crate) fn sell_building_occupants(
             return 0;
         };
         let Some(obj) = crate::sim::world::entity_object_type(&sim.interner, entity, rules) else {
+            // A terminal host with no usable foundation cannot retry.
+            if mode == GarrisonEjectMode::Destroyed
+                && !entity.passenger_role().occupants().is_empty()
+            {
+                kill_building_occupants(
+                    sim,
+                    building_id,
+                    None,
+                    UninitContext::new(rules).with_effects(frame_effects),
+                );
+            }
             return 0;
         };
         let (fw, fh) = obj.foundation.dimensions();
@@ -526,16 +650,26 @@ pub(crate) fn sell_building_occupants(
     let Some(building) = sim.substrate.entities.get_mut(building_id) else {
         return 0;
     };
+    if building.passenger_role().occupants().releasing {
+        return 0;
+    }
     building.passenger_role_mut().occupants.reset_fire_index();
     let initial_count = building.passenger_role().occupants().ids().len();
     if initial_count == 0 {
         return 0;
     }
     let mut uninit_context = UninitContext::new(rules).with_effects(frame_effects);
+    // Reveal clears InLimbo *before* the first footprint callback. Only
+    // completed placement grants an exit to a terminal host. This also
+    // distinguishes a cancelled constructor from Vanish after placement.
+    if mode == GarrisonEjectMode::Destroyed && !building.seldom.phobos_placement.has_been_placed() {
+        kill_building_occupants(sim, building_id, None, uninit_context);
+        return 0;
+    }
     let Some(first_occupant_id) = (0..initial_count)
         .find_map(|index| live_occupant_at(&sim.substrate.entities, building_id, index))
     else {
-        finish_garrison_release(sim, building_id, uninit_context);
+        settle_garrison_exit(sim, GarrisonExit::Released(building_id), uninit_context);
         return 0;
     };
 
@@ -596,6 +730,12 @@ pub(crate) fn sell_building_occupants(
             .map(crate::map::resolved_terrain::NativeCellQuery::canonical);
         crate::sim::movement::target_cell_coord(exit_rx, exit_ry, cells.as_ref())
     };
+    // A failed release may have retained everyone above. Mark only
+    // the actual handoff, through the final pair of exit callbacks.
+    let Some(building) = sim.substrate.entities.get_mut(building_id) else {
+        return 0;
+    };
+    building.passenger_role_mut().occupants.releasing = true;
     // 458092..4581B2 brackets the entire LIFO loop, including Scatter and
     // its live cell callbacks; no-exit removal above does not enter it.
     let bracket = sim.object_placement_scope.open();
@@ -638,7 +778,7 @@ pub(crate) fn sell_building_occupants(
         }
     }
 
-    finish_garrison_release(sim, building_id, uninit_context);
+    settle_garrison_exit(sim, GarrisonExit::Released(building_id), uninit_context);
     ejected
 }
 
@@ -1297,7 +1437,11 @@ pub(crate) mod tests {
     // A complete, local fixture exercises the receiver, the build limit and
     // actual occupancy without requiring an optional retail installation.
     fn destruction_rules() -> RuleSet {
-        let ini = crate::sim::arena_fixture::clear_ground_ini(
+        retirement_rules("")
+    }
+
+    fn retirement_rules(extra: &str) -> RuleSet {
+        let mut ini = crate::sim::arena_fixture::clear_ground_ini(
             "[General]\nThreatPerOccupant=10\n\
              [CombatDamage]\nC4Warhead=Super\n[Warheads]\n0=Super\n\
              [Super]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
@@ -1310,6 +1454,7 @@ pub(crate) mod tests {
              [BUNKER]\nTechLevel=1\nOwner=Americans\nStrength=400\nCanBeOccupied=yes\n\
              MaxNumberOccupants=2\nCanOccupyFire=yes\nThreatPosed=0\n",
         );
+        ini.merge(&IniFile::from_str(extra));
         RuleSet::from_ini_with_fixed_art_for_test(
             &ini,
             &IniFile::from_str("[BUNKER]\nFoundation=2x2\n"),
@@ -1552,5 +1697,590 @@ pub(crate) mod tests {
                 samples[99]
             );
         }
+    }
+
+    fn drain_retirements(sim: &mut Simulation, rules: &RuleSet) {
+        let started = sim.session.started();
+        sim.process_pending_delete_with(rules, &mut FrameEffects::default(), 1, started);
+    }
+
+    fn rider_slots(sim: &Simulation, host: u64) -> &[u64] {
+        sim.entities()
+            .get(host)
+            .unwrap()
+            .passenger_role()
+            .occupants()
+            .ids()
+    }
+
+    fn finalized(sim: &Simulation, id: u64) -> usize {
+        use crate::sim::world::LifecycleTestEvent;
+        sim.lifecycle_test_events_for_test().iter().filter(|event| {
+            matches!(event, LifecycleTestEvent::FinalizedCommon { stable_id } if *stable_id == id)
+        }).count()
+    }
+
+    fn host_retirement_rules(vanish: bool) -> RuleSet {
+        retirement_rules(if vanish {
+            "[BUNKER]\nThreatPosed=7\nAutoDeath.Behavior=vanish\nAutoDeath.AfterDelay=1\n"
+        } else {
+            "[BUNKER]\nThreatPosed=7\n"
+        })
+    }
+
+    fn retire_host(
+        sim: &mut Simulation,
+        host: u64,
+        rules: &RuleSet,
+        vanish: bool,
+        effects: &mut FrameEffects<'_>,
+    ) {
+        if vanish {
+            sim.session.set_binary_frame_for_test(10);
+            assert!(!sim.check_auto_death(host, rules, effects));
+            sim.session.set_binary_frame_for_test(11);
+            assert!(sim.check_auto_death(host, rules, effects));
+        } else {
+            sim.uninit_with_context(host, UninitContext::new(rules).with_effects(effects));
+        }
+        assert!(sim.object_is_pending_delete(host));
+        assert_eq!(sim.entities().cached_spatial_threat(host), Some(0));
+    }
+
+    #[test]
+    fn garrison_retirement_empty_bunker_withdraws_its_type_threat() {
+        for vanish in [false, true] {
+            let rules = host_retirement_rules(vanish);
+            let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 65);
+            sim.intern_rule_type_ids(&rules);
+            sim.resolve_type_handles(&rules);
+            let host = sim
+                .spawn_object("BUNKER", "Americans", 10, 10, 0, &rules)
+                .unwrap();
+            let enemy = sim.interner.get("Russians").unwrap();
+            assert_eq!(sim.entities().cached_spatial_threat(host), Some(7));
+            assert_eq!(
+                sim.houses[&enemy].spatial_threat_values().iter().max(),
+                Some(&7)
+            );
+            retire_host(&mut sim, host, &rules, vanish, &mut FrameEffects::default());
+            drain_retirements(&mut sim, &rules);
+            assert!(!sim.entities().contains(host));
+            assert!(
+                sim.houses[&enemy]
+                    .spatial_threat_values()
+                    .iter()
+                    .all(|&v| v == 0)
+            );
+        }
+    }
+
+    fn retire_bunker(blocked: bool, vanish: bool) {
+        use crate::sim::production::CanBuild;
+
+        let mut rules = host_retirement_rules(vanish);
+        // A live bunker may keep blocked occupants. A retired one cannot.
+        rules.set_npatch_fixes_for_test(true);
+        let (mut sim, host, riders) = crowded_bunker(&rules, blocked);
+        let owner = sim.interner.get("Americans").unwrap();
+        let enemy = sim.interner.get("Russians").unwrap();
+        let gi = sim.interner.get("E1").unwrap();
+        let mut effects = FrameEffects::default();
+        let depth = sim.object_placement_scope_depth();
+        assert_eq!(replacement_available(&sim, &rules), CanBuild::AtLimit);
+        retire_host(&mut sim, host, &rules, vanish, &mut effects);
+        // A repeated retirement before the queue drains must not eject or
+        // retire a passenger twice. Existing host ticket coalescing is separate.
+        let state = sim.rng_state();
+        sim.uninit_with_context(host, UninitContext::new(&rules).with_effects(&mut effects));
+        assert_eq!(sim.rng_state(), state);
+        assert_eq!(sim.object_placement_scope_depth(), depth);
+        let retired: Vec<_> = deletion_order(&sim)
+            .into_iter()
+            .filter(|id| riders.contains(id))
+            .collect();
+        drain_retirements(&mut sim, &rules);
+        assert!(!sim.entities().contains(host));
+        assert_eq!(finalized(&sim, host), 1);
+        let expected = if blocked { 0 } else { 2 };
+        let tracking = sim.houses[&owner].tracking();
+        assert_eq!(
+            (
+                tracking.owned_count(EntityCategory::Infantry, gi),
+                tracking.active_count(EntityCategory::Infantry, gi),
+                replacement_available(&sim, &rules)
+            ),
+            (
+                expected,
+                expected,
+                if blocked {
+                    CanBuild::Yes
+                } else {
+                    CanBuild::AtLimit
+                }
+            ),
+            "host vanished={vanish}, blocked={blocked}"
+        );
+        assert_eq!(
+            retired,
+            if blocked {
+                vec![riders[1], riders[0]]
+            } else {
+                vec![]
+            }
+        );
+        for id in riders {
+            assert_eq!(finalized(&sim, id), usize::from(blocked));
+            if blocked {
+                assert!(!sim.entities().contains(id));
+            } else {
+                let actor = sim.entities().get(id).unwrap();
+                assert!(actor.is_live_on_map());
+                assert_eq!(actor.passenger_role().inside_transport_id(), None);
+                assert!(sim.occupancy().contains_entity(
+                    actor.position.rx(),
+                    actor.position.ry(),
+                    id
+                ));
+            }
+        }
+        assert!(
+            sim.houses[&enemy]
+                .spatial_threat_values()
+                .iter()
+                .all(|&v| v == 0)
+        );
+        sim.occupancy()
+            .validate_memberships(sim.entities())
+            .unwrap();
+    }
+
+    #[test]
+    fn garrison_retirement_direct_uninit_releases_through_an_open_exit() {
+        retire_bunker(false, false);
+    }
+
+    #[test]
+    fn garrison_retirement_direct_uninit_clears_trapped_infantry_build_limit() {
+        retire_bunker(true, false);
+    }
+
+    #[test]
+    fn garrison_retirement_vanish_preserves_survivors_with_an_exit() {
+        retire_bunker(false, true);
+    }
+
+    #[test]
+    fn garrison_retirement_vanish_reclaims_blocked_build_limit() {
+        retire_bunker(true, true);
+    }
+
+    #[test]
+    fn garrison_retirement_ordinary_limbo_does_not_eject_the_live_hosts_occupants() {
+        let rules = destruction_rules();
+        let (mut sim, host, riders) = crowded_bunker(&rules, false);
+        let _ = sim.techno_limbo_with_context(host, UninitContext::new(&rules));
+        assert!(sim.entities().get(host).unwrap().in_limbo());
+        drain_retirements(&mut sim, &rules);
+        assert_eq!(rider_slots(&sim, host), riders);
+        for id in riders {
+            let actor = sim.entities().get(id).unwrap();
+            assert!(actor.lifecycle.object_alive() && actor.in_limbo());
+            assert_eq!(actor.passenger_role().inside_transport_id(), Some(host));
+        }
+        assert!(deletion_order(&sim).is_empty());
+    }
+
+    #[test]
+    fn garrison_retirement_honours_reassigned_links_and_unlinked_limbo_members() {
+        for blocked in [false, true] {
+            let rules = destruction_rules();
+            let (mut sim, host, [moved, orphan]) = crowded_bunker(&rules, blocked);
+            let other = sim
+                .spawn_object("BUNKER", "Americans", 16, 16, 0, &rules)
+                .unwrap();
+            assert!(sim.substrate.transfer_garrison_head(host, other));
+            sim.substrate
+                .entities
+                .get_mut(orphan)
+                .unwrap()
+                .passenger_role_mut_for_test()
+                .clear_carrier_relation();
+            let outside = sim
+                .spawn_object("BLOCKER", "Russians", 20, 18, 0, &rules)
+                .unwrap();
+            // Live old owner, expired back-link, duplicate, on-map and missing IDs.
+            sim.substrate
+                .entities
+                .get_mut(host)
+                .unwrap()
+                .passenger_role_mut_for_test()
+                .set_occupants_for_test(vec![moved, orphan, orphan, outside, 999], 3);
+            sim.uninit_with_context(host, UninitContext::new(&rules));
+            drain_retirements(&mut sim, &rules);
+            assert_eq!(rider_slots(&sim, other), [moved]);
+            assert_eq!(
+                sim.entities()
+                    .get(moved)
+                    .unwrap()
+                    .passenger_role()
+                    .inside_transport_id(),
+                Some(other)
+            );
+            assert!(sim.entities().get(outside).unwrap().is_live_on_map());
+            assert_eq!(finalized(&sim, orphan), usize::from(blocked));
+            if blocked {
+                assert!(!sim.entities().contains(orphan));
+            } else {
+                assert!(sim.entities().get(orphan).unwrap().is_live_on_map());
+            }
+            sim.occupancy()
+                .validate_memberships(sim.entities())
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn garrison_retirement_limbo_auto_death_reopens_a_slot_and_updates_threat() {
+        use crate::sim::production::CanBuild;
+        let rules = retirement_rules(
+            "[E1]\nAutoDeath.Behavior=vanish\nAutoDeath.AfterDelay=1\nAutoDeath.AllowLimboed=yes\n",
+        );
+        let (mut sim, host, [expired, remaining]) = crowded_bunker(&rules, false);
+        let enemy = sim.interner.get("Russians").unwrap();
+        sim.substrate
+            .entities
+            .get_mut(host)
+            .unwrap()
+            .passenger_role_mut_for_test()
+            .occupants_mut()
+            .set_fire_index_for_test(1);
+        // Both were registered on first placement. Stagger their timers:
+        // only the first is due when the scenario sweeps the limbo roster.
+        assert_eq!(sim.auto_death_objects.registered(), [expired, remaining]);
+        let mut effects = FrameEffects::default();
+        sim.session.set_binary_frame_for_test(20);
+        assert!(!sim.check_auto_death(expired, &rules, &mut effects));
+        sim.session.set_binary_frame_for_test(21);
+        sim.update_auto_death_objects_in_limbo(&rules, &mut effects);
+        assert!(!sim.object_is_pending_delete(remaining));
+        assert!(sim.object_is_pending_delete(expired));
+        drain_retirements(&mut sim, &rules);
+        assert_eq!(finalized(&sim, expired), 1);
+        assert_eq!(rider_slots(&sim, host), [remaining]);
+        let building = sim.entities().get(host).unwrap();
+        assert_eq!(building.passenger_role().occupants().fire_index(), 0);
+        assert_eq!(sim.entities().cached_spatial_threat(host), Some(10));
+        assert_eq!(
+            sim.houses[&enemy].spatial_threat_values().iter().max(),
+            Some(&10)
+        );
+        assert_eq!(replacement_available(&sim, &rules), CanBuild::Yes);
+        let replacement = sim
+            .spawn_object("E1", "Americans", 7, 10, 0, &rules)
+            .unwrap();
+        let building = sim.entities().get(host).unwrap();
+        assert!(sim.can_dock_occupier_garrison(
+            sim.entities().get(replacement).unwrap(),
+            building,
+            rules.object("E1").unwrap(),
+            rules.object("BUNKER").unwrap(),
+            building.passenger_role().occupants(),
+            &rules
+        ));
+        assert!(
+            crate::sim::passenger::add_garrison_occupant(
+                &mut sim,
+                &rules,
+                replacement,
+                host,
+                None,
+                &mut effects
+            )
+            .unwrap()
+        );
+        assert_eq!(rider_slots(&sim, host), [remaining, replacement]);
+        assert_eq!(sim.entities().cached_spatial_threat(host), Some(20));
+        assert_eq!(replacement_available(&sim, &rules), CanBuild::AtLimit);
+    }
+
+    #[test]
+    fn garrison_retirement_only_the_last_independent_exit_returns_a_raided_host() {
+        let _mode = crate::rules::ares_switch::read_ares_way(true);
+        let rules = retirement_rules("[BUNKER]\nBunker.Raidable=yes\n");
+        assert!(rules.allows(Policy::EntityRelationsGarrison));
+        assert!(rules.allows(Policy::EntityRelationsGarrisonRaid));
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 65);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        let host = sim
+            .spawn_object("BUNKER", "Russians", 10, 10, 0, &rules)
+            .unwrap();
+        let original = sim.interner.get("Russians").unwrap();
+        let attacker = sim.interner.get("Americans").unwrap();
+        let mut effects = FrameEffects::default();
+        let [first, second] = [10, 11].map(|y| {
+            let id = sim
+                .spawn_object("E1", "Americans", 7, y, 0, &rules)
+                .unwrap();
+            assert!(
+                crate::sim::passenger::add_garrison_occupant(
+                    &mut sim,
+                    &rules,
+                    id,
+                    host,
+                    None,
+                    &mut effects
+                )
+                .unwrap()
+            );
+            id
+        });
+        assert_eq!(sim.entities().get(host).unwrap().owner(), attacker);
+        for (id, expected, threat) in [(first, attacker, 10), (second, original, 0)] {
+            sim.uninit_with_context(id, UninitContext::new(&rules).with_effects(&mut effects));
+            drain_retirements(&mut sim, &rules);
+            assert_eq!(sim.entities().get(host).unwrap().owner(), expected);
+            assert_eq!(sim.entities().cached_spatial_threat(host), Some(threat));
+        }
+        assert!(rider_slots(&sim, host).is_empty());
+        assert!(
+            !sim.entities()
+                .get(host)
+                .unwrap()
+                .seldom
+                .ares
+                .ares_raid
+                .raided()
+        );
+    }
+
+    #[test]
+    fn garrison_retirement_never_places_a_cancelled_constructors_initial_payload() {
+        let _mode = crate::rules::ares_switch::read_ares_way(true);
+        let rules = retirement_rules(
+            "[BUNKER]\nThreatPosed=7\nInitialPayload.Types=E1\nInitialPayload.Nums=2\n",
+        );
+        for scalar in [true, false] {
+            let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 65);
+            sim.intern_rule_type_ids(&rules);
+            sim.resolve_type_handles(&rules);
+            let mut effects = FrameEffects::default();
+            let host = sim
+                .construct_object_limbo_at_height(
+                    "BUNKER",
+                    "Americans",
+                    10,
+                    10,
+                    0,
+                    0,
+                    &rules,
+                    &mut effects,
+                )
+                .unwrap();
+            let enemy = sim.interner.get("Russians").unwrap();
+            let generation = sim.houses[&enemy].spatial_threat_generation();
+            sim.create_ares_initial_payload(host, &rules, &mut effects);
+            let occupants = rider_slots(&sim, host).to_vec();
+            assert_eq!(occupants.len(), 2);
+            assert_eq!(sim.entities().cached_spatial_threat(host), None);
+            if scalar {
+                assert!(sim.discard_constructed_limbo(host, &rules, &mut effects));
+            } else {
+                sim.uninit_with_context(
+                    host,
+                    UninitContext::new(&rules).with_effects(&mut effects),
+                );
+            }
+            drain_retirements(&mut sim, &rules);
+            assert!(!sim.entities().contains(host));
+            for id in occupants {
+                assert!(!sim.entities().contains(id));
+                assert_eq!(finalized(&sim, id), 1);
+            }
+            assert_eq!(sim.houses[&enemy].spatial_threat_generation(), generation);
+        }
+    }
+
+    #[test]
+    fn garrison_retirement_reports_one_pair_per_rider_in_the_owners_order() {
+        use crate::sim::world::ObservedEvent;
+        let rules = destruction_rules();
+        // Sale with an exit, destruction with no exit, and a single rider
+        // retiring first. Each survivor is then handled by host retirement.
+        for (sale, independent) in [(true, false), (false, false), (false, true)] {
+            let (mut sim, host, [a, b]) = crowded_bunker(&rules, !sale);
+            let kinds = ModuleEvent::garrison_left(host, a, 0).map(|e| e.kind);
+            let mut exits = Vec::new();
+            {
+                let mut record = |e: ObservedEvent| {
+                    if kinds.contains(&e.kind) {
+                        exits.push((e.kind, e.subject, e.other, e.value, e.value2));
+                    }
+                };
+                let mut effects = FrameEffects::default().with_event_observer(&mut record);
+                if sale {
+                    sell_building_occupants(
+                        &mut sim,
+                        &rules,
+                        host,
+                        GarrisonEjectMode::PlayerSell,
+                        &mut effects,
+                    );
+                } else if independent {
+                    sim.uninit_with_context(
+                        a,
+                        UninitContext::new(&rules).with_effects(&mut effects),
+                    );
+                    assert_eq!(rider_slots(&sim, host), [b]);
+                }
+                sim.uninit_with_context(
+                    host,
+                    UninitContext::new(&rules).with_effects(&mut effects),
+                );
+                let started = sim.session.started();
+                sim.process_pending_delete_with(&rules, &mut effects, 1, started);
+            }
+            let [first, last] = if independent { [a, b] } else { [b, a] };
+            assert_eq!(
+                exits,
+                [
+                    (kinds[0], first, host, 1, 1),
+                    (kinds[1], host, first, 1, 1),
+                    (kinds[0], last, host, 0, 1),
+                    (kinds[1], host, last, 0, 1),
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn garrison_retirement_remove_callback_cannot_reenter_the_current_host_or_member() {
+        use crate::sim::ext_modules::PreparedExtModules;
+        use crate::sim::world::ObservedEvent;
+        // The real synchronous Remove action (1004), not a queued module
+        // script. Other is the outgoing rider, Subject is its building.
+        for (bulk, target) in [
+            (true, "Other"),
+            (true, "Subject"),
+            (false, "Other"),
+            (false, "Subject"),
+        ] {
+            let rules = destruction_rules();
+            let (mut sim, host, [a, b]) = crowded_bunker(&rules, true);
+            let ini = IniFile::from_str(&format!(
+                "[BUNKER]\nWasm.Tags=ExitTag\n[ExitTag]\nTrigger=Exit\n\
+                 [Exit]\nEvent=PassengerRemoved\nRepeat=OneTimeOr\n\
+                 Action1=SetLocal(,9)\nAction2=Remove({target})\n"
+            ));
+            let modules = PreparedExtModules::load(&ini, None, &IniFile::empty(), 0, 0).unwrap();
+            sim.install_scenario_ext_modules(&rules, modules, ini)
+                .unwrap();
+            let kinds = ModuleEvent::garrison_left(host, a, 0).map(|event| event.kind);
+            let mut exits = Vec::new();
+            let initial = if bulk { host } else { b };
+            {
+                let mut observe = |event: ObservedEvent| {
+                    if kinds.contains(&event.kind) {
+                        exits.push((
+                            event.kind,
+                            event.subject,
+                            event.other,
+                            event.value,
+                            event.value2,
+                        ));
+                    }
+                };
+                let mut effects = FrameEffects::default().with_event_observer(&mut observe);
+                sim.uninit_with_context(
+                    initial,
+                    UninitContext::new(&rules).with_effects(&mut effects),
+                );
+                assert!(
+                    sim.trigger_runtime.local_variable_is_set(9),
+                    "callback must fire"
+                );
+                if !bulk && target == "Other" {
+                    assert_eq!(rider_slots(&sim, host), [a]);
+                    assert_eq!(sim.entities().cached_spatial_threat(host), Some(10));
+                    sim.uninit_with_context(
+                        host,
+                        UninitContext::new(&rules).with_effects(&mut effects),
+                    );
+                }
+                assert!(rider_slots(&sim, host).is_empty());
+                let started = sim.session.started();
+                sim.process_pending_delete_with(&rules, &mut effects, 1, started);
+            }
+            assert_eq!(
+                exits,
+                [
+                    (kinds[0], b, host, 1, 1),
+                    (kinds[1], host, b, 1, 1),
+                    (kinds[0], a, host, 0, 1),
+                    (kinds[1], host, a, 0, 1),
+                ],
+                "bulk={bulk} target={target}"
+            );
+            for id in [a, b, host] {
+                assert_eq!(
+                    deletion_order(&sim)
+                        .iter()
+                        .filter(|&&entry| entry == id)
+                        .count(),
+                    1,
+                    "duplicate UnInit {id} bulk={bulk} target={target}"
+                );
+                assert_eq!(finalized(&sim, id), 1);
+                assert!(!sim.entities().contains(id));
+            }
+            assert_eq!(
+                replacement_available(&sim, &rules),
+                crate::sim::production::CanBuild::Yes
+            );
+        }
+    }
+
+    #[test]
+    fn garrison_retirement_late_opening_cannot_attach_new_payload_to_a_retired_host() {
+        let _mode = crate::rules::ares_switch::read_ares_way(true);
+        let rules = retirement_rules(
+            "[BUNKER]\nThreatPosed=7\nInitialPayload.Types=E1\nInitialPayload.Nums=2\n",
+        );
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 65);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        let mut effects = FrameEffects::default();
+        let host = sim
+            .construct_object_limbo_at_height(
+                "BUNKER",
+                "Americans",
+                10,
+                10,
+                0,
+                0,
+                &rules,
+                &mut effects,
+            )
+            .unwrap();
+        let before = sim.entities().len();
+        assert!(rider_slots(&sim, host).is_empty());
+        sim.uninit_with_context(host, UninitContext::new(&rules).with_effects(&mut effects));
+        assert!(sim.object_is_pending_delete(host));
+        assert!(!sim.entities().get(host).unwrap().is_object_alive());
+        // A Tag callback can leave this discovery tail to run synchronously.
+        sim.grand_opening(
+            host,
+            false,
+            false,
+            &rules,
+            Some(rules.overlay_registry()),
+            &mut effects,
+        );
+        sim.create_ares_initial_payload(host, &rules, &mut effects);
+        assert!(rider_slots(&sim, host).is_empty());
+        assert_eq!(sim.entities().len(), before);
+        drain_retirements(&mut sim, &rules);
+        assert_eq!(sim.entities().len(), before - 1);
     }
 }

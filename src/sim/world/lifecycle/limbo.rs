@@ -370,6 +370,7 @@ impl Simulation {
         );
         if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
             entity.lifecycle.in_limbo = true;
+            self.substrate.note_entry_concealed(stable_id);
         } else if let Some(piece) = self.substrate.voxel_anims.get_mut(stable_id) {
             piece.lifecycle_mut().in_limbo = true;
         } else {
@@ -883,14 +884,21 @@ impl Simulation {
                 context.rules(),
             );
             self.apply_call_follow_ups(context.rules(), context.effects());
+            // CellPUT can run before Phobos tracking and Added_To_Game.
+            // A transfer has already debited its House, but *does* own a
+            // normal Phobos Limbo visit and the published threat below.
+            if !self.substrate.spatial_entry_pending(stable_id) {
+                phobos_tracking_before_limbo(
+                    &self.substrate.entities,
+                    &self.substrate.phobos_limbo_control,
+                    &mut self.houses,
+                    stable_id,
+                );
+            }
             // 6F6BD1: Removed_From_Game, also only on the first Limbo.
-            phobos_tracking_before_limbo(
-                &self.substrate.entities,
-                &self.substrate.phobos_limbo_control,
-                &mut self.houses,
-                stable_id,
-            );
-            self.house_removed_from_game(stable_id, context.rules(), context.effects());
+            if !self.substrate.house_entry_pending(stable_id) {
+                self.house_removed_from_game(stable_id, context.rules(), context.effects());
+            }
             // Ares BuildingClass_Remove_Academy (hook 0x00445905 ->
             // 10023690) precedes them: a marked academy leaves its owner's list.
             if context.rules.allows(Policy::GameplayEconomyAcademy) {
@@ -920,16 +928,18 @@ impl Simulation {
         }
         //6F6C2A/2F removes the retained contribution and clears+508 before
         //ObjectConceal; its result cannot roll these Techno writes back.
-        spatial_threat_before_limbo(
-            &mut self.substrate,
-            &self.interner,
-            &self.house_alliances,
-            &mut self.houses,
-            self.map.resolved_terrain.as_ref(),
-            stable_id,
-            context.rules(),
-            context.terrain(),
-        );
+        if !self.substrate.spatial_entry_pending(stable_id) {
+            spatial_threat_before_limbo(
+                &mut self.substrate,
+                &self.interner,
+                &self.house_alliances,
+                &mut self.houses,
+                self.map.resolved_terrain.as_ref(),
+                stable_id,
+                context.rules(),
+                context.terrain(),
+            );
+        }
         // BuildingClass owns this pass before the common TechnoClass Limbo can
         // clear committed type/cell facts or broadcast another expiry callback.
         Self::invalidate_base_plan_from_building_limbo(
