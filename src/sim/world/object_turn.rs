@@ -728,6 +728,7 @@ impl Simulation {
                 &sim.terrain_objects,
                 sim.object_placement_scope.depth(),
                 &mut sim.projectiles,
+                &mut sim.expiry_listeners,
                 sim.map.resolved_terrain.as_ref(),
                 sim.map.smudge_grid.as_ref(),
                 stable_id,

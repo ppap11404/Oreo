@@ -585,8 +585,10 @@ fn owner_cloak_field_bit(
 }
 
 fn sensor_targeters_in_native_dispatch_order(
-    entities: &EntityStore,
+    entities: &mut EntityStore,
     fog: &FogState,
+    listeners: &mut super::ExpiryListeners,
+    managers: &crate::sim::spawn_manager::SpawnManagerStore,
     cloaker_id: u64,
 ) -> Vec<u64> {
     let Some(cloaker) = entities.get(cloaker_id) else {
@@ -598,20 +600,36 @@ fn sensor_targeters_in_native_dispatch_order(
     // TechnoClass+0x420 @ 0x006F4EB0 reverse-scans g_TechnoClass_Array,
     // appends admitted targeters, then reverse-dispatches the saved vector.
     // The two reversals produce forward Techno construction order. VERA's
-    // stable object IDs are monotonic construction IDs, so the EntityStore's
-    // ordered Techno walk is the same order without copying the native arrays.
-    entities
-        .iter_sorted()
-        .filter_map(|(targeter_id, targeter)| {
+    // current-target index has the same order. Keep this snapshot
+    // separate from the detach pass, which can run nested callbacks.
+    let mut ids = listeners.targeters(entities, managers, cloaker_id);
+    ids.retain(|&targeter_id| {
+        entities.get(targeter_id).is_some_and(|targeter| {
             let targets_cloaker = targeter
                 .attack_target
                 .target()
                 .is_some_and(|target| target == TargetKind::Entity(cloaker_id));
             let admitted = targeter.owner() == cloaker_owner
                 || fog.has_sensor_for_house(targeter.owner(), cloaker_cell.0, cloaker_cell.1);
-            (targets_cloaker && admitted).then_some(targeter_id)
+            targets_cloaker && admitted
         })
-        .collect()
+    });
+    #[cfg(test)]
+    {
+        // Independent full-roster oracle. It observes the pre-detach
+        // state once and never dispatches the setters a second time.
+        let slow: Vec<_> = entities
+            .iter_sorted()
+            .filter_map(|(id, actor)| {
+                (actor.attack_target.target() == Some(TargetKind::Entity(cloaker_id))
+                    && (actor.owner() == cloaker_owner
+                        || fog.has_sensor_for_house(actor.owner(), cloaker_cell.0, cloaker_cell.1)))
+                .then_some(id)
+            })
+            .collect();
+        assert_eq!(ids, slow, "cloak targeters in dispatch order");
+    }
+    ids
 }
 
 /// `TechnoClass` vtable `+0x420 @ 0x006F4EB0`, the callback every sensor
@@ -743,8 +761,13 @@ pub(super) fn cloak_field_entry(
     }
     // Snapshot before StartCloaking, its positional sound, or any targeter
     // mutation. This is the DynamicVector transaction in 0x006F4EB0.
-    let reassigned_targeters =
-        sensor_targeters_in_native_dispatch_order(&sim.substrate.entities, &sim.fog, id);
+    let reassigned_targeters = sensor_targeters_in_native_dispatch_order(
+        &mut sim.substrate.entities,
+        &sim.fog,
+        &mut sim.expiry_listeners,
+        &sim.substrate.spawn_managers,
+        id,
+    );
     let start = sim.substrate.update_cloak(id, |cloak| {
         // Virtual `StartCloaking +0x460 @ 0x00703770` from the active
         // sensor-count resident callback `0x006F4EB0`, argument zero.
@@ -1179,8 +1202,13 @@ pub(super) fn tick_stock_cloak_producer(
         // 0x006FCDB0` returns early on an unchanged target — but it still clears
         // each receiver's passive-acquire provenance byte `+0x50C` first, which
         // `represented_assign_target_admitted` reproduces.
-        let retained =
-            sensor_targeters_in_native_dispatch_order(&sim.substrate.entities, &sim.fog, id);
+        let retained = sensor_targeters_in_native_dispatch_order(
+            &mut sim.substrate.entities,
+            &sim.fog,
+            &mut sim.expiry_listeners,
+            &sim.substrate.spawn_managers,
+            id,
+        );
         sim.detach_all(id, false, UninitContext::new(rules).with_effects(effects));
         for targeter_id in retained {
             let _ = sim.assign_target_represented(

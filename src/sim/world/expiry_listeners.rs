@@ -16,6 +16,12 @@
 //! A fresh, cloned or restored store triggers a full rebuild
 //! ([`ExpiryListeners::asked_of_every`]). The index is excluded from saves and
 //! from the simulation hash.
+//!
+//! One entity read updates both broad expiry and current attack pointers.
+//! Cloaking takes a frozen list, whereas stop-fire and bridge repair
+//! recheck a descending cursor between callbacks.
+
+mod active_targets;
 
 use std::collections::BTreeSet;
 use std::collections::hash_map::Entry;
@@ -23,6 +29,7 @@ use std::collections::hash_map::Entry;
 use super::Simulation;
 use super::substrate::ObjectKind;
 use crate::sim::anim_class::{AnimStore, AnimTouchReader, is_local_anim_id};
+use crate::sim::combat::TargetKind;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::particles::{ParticleSystemStore, ParticleTouchReader};
 use crate::sim::projectile::ProjectileStore;
@@ -79,6 +86,10 @@ fn named(names: &mut Vec<u64>, held: impl IntoIterator<Item = Option<u64>>) -> b
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ExpiryListeners {
     entities: StoreIndex,
+    targets: active_targets::ActiveTargets,
+    /// Work observed by the test harness, never serialized or hashed.
+    #[cfg(test)]
+    pub(in crate::sim::world) entity_rows_read: usize,
     anims: StoreIndex,
     particle_systems: StoreIndex,
     projectiles: StoreIndex,
@@ -105,12 +116,65 @@ struct StoreIndex {
     named_by: LookupMap<u64, SmallIds<2>>,
     /// The listeners an expiry of anything reaches.
     every: BTreeSet<u64>,
+    /// Invalidate live typed sweeps when a callback adds a relationship.
+    /// Removals only need a live check at the candidate's own turn.
+    additions: u64,
     /// Whether every listener has been read.
     built: bool,
     /// Scratch for the ids a re-read listener names, kept from one refresh
     /// to the next so only a listener whose holdings changed allocates.
     /// Empty between refreshes.
     names: Vec<u64>,
+}
+
+/// A bridge repair uses the full expiry relationship, but only infantry
+/// receive the callback. The cursor owns ids, never borrows across a call.
+pub(in crate::sim::world) struct HutListeners {
+    hut: u64,
+    below: Option<u64>,
+    additions: Option<u64>,
+    pending: Vec<u64>,
+}
+
+impl HutListeners {
+    pub(in crate::sim::world) fn new(hut: u64) -> Self {
+        Self {
+            hut,
+            below: None,
+            additions: None,
+            pending: Vec::new(),
+        }
+    }
+
+    pub(in crate::sim::world) fn next(
+        &mut self,
+        index: &mut ExpiryListeners,
+        entities: &mut EntityStore,
+        managers: &SpawnManagerStore,
+    ) -> Option<u64> {
+        index.check_attached();
+        index.refresh_entities(entities, managers);
+        let links = &index.entities;
+        if self.additions != Some(links.additions) {
+            self.additions = Some(links.additions);
+            self.pending = links.reaching(self.hut);
+            self.pending.push(self.hut);
+            self.pending
+                .retain(|&id| self.below.is_none_or(|below| id < below));
+            self.pending.sort_unstable();
+            self.pending.dedup();
+        }
+        while let Some(id) = self.pending.pop() {
+            if entities.get(id).is_some_and(|e| {
+                e.category() == crate::map::entities::EntityCategory::Infantry
+                    && Simulation::entity_expiry_listener_acts(e, id, self.hut, managers)
+            }) {
+                self.below = Some(id);
+                return Some(id);
+            }
+        }
+        None
+    }
 }
 
 impl ExpiryListeners {
@@ -309,13 +373,24 @@ impl ExpiryListeners {
         let ids = self
             .entities
             .rereads(unread, entities.len(), PARALLEL_FROM, || {
-                entities.keys_sorted()
+                let live = entities.keys_sorted();
+                self.targets.forget_missing(&live);
+                live
             });
-        self.entities.reread_pooled(&ids, |id, names| {
-            entities.get(id).map(|entity| {
-                Simulation::entity_expiry_holds(entity, id, spawn_managers, |name| names.push(name))
-            })
-        });
+        #[cfg(test)]
+        {
+            self.entity_rows_read += ids.len();
+        }
+        self.entities
+            .reread_pooled(&ids, &mut self.targets, |id, names| {
+                entities.get(id).map(|entity| {
+                    let every =
+                        Simulation::entity_expiry_holds(entity, id, spawn_managers, |name| {
+                            names.push(name)
+                        });
+                    (every, entity.attack_target.target())
+                })
+            });
     }
 
     /// Test builds: every entity once a fixture took a note since the last
@@ -414,31 +489,56 @@ impl StoreIndex {
         self.names = names;
     }
 
-    /// [`Self::reread`], on the worker pool when there are many.
+    /// One entity lookup per noted id. The narrow TarCom projection
+    /// must still change when current and archived pointers swap, even
+    /// though that leaves the set of names for broad expiry unchanged.
     fn reread_pooled(
         &mut self,
         ids: &[u64],
-        read: impl Fn(u64, &mut Vec<u64>) -> Option<bool> + Sync,
+        targets: &mut active_targets::ActiveTargets,
+        read: impl Fn(u64, &mut Vec<u64>) -> Option<(bool, Option<TargetKind>)> + Sync,
     ) {
+        let diff =
+            |index: &Self, targets: &active_targets::ActiveTargets, id, names: &mut Vec<u64>| {
+                let mut current = None;
+                let changed = index.change(id, names, |names| {
+                    read(id, names).map(|(every, held)| {
+                        current = held;
+                        every
+                    })
+                });
+                (changed.is_some() || targets.held(id) != current).then_some((id, changed, current))
+            };
         // Handing a few ids to the worker pool costs more than reading them.
         if ids.len() < PARALLEL_FROM {
-            return self.reread(ids, read);
+            let mut names = std::mem::take(&mut self.names);
+            for &id in ids {
+                if let Some((_, changed, current)) = diff(self, targets, id, &mut names) {
+                    if let Some(now) = changed {
+                        self.replace(id, now);
+                    }
+                    targets.replace(id, current);
+                }
+            }
+            names.clear();
+            self.names = names;
+            return;
         }
         let index = &*self;
+        let previous = &*targets;
         let tasks: Vec<&[u64]> = ids.chunks(POOLED_TASK).collect();
-        // Each worker names into its own scratch, and each task answers only
-        // the listeners whose holdings changed, in the order of its ids.
+        // Workers only read the previous views. Commit both deltas in
+        // input order after the barrier, including duplicate log entries.
         let changes = crate::sim::parallel::map_with(&tasks, Vec::new(), |names, task| {
             task.iter()
-                .filter_map(|&id| {
-                    index
-                        .change(id, names, |names| read(id, names))
-                        .map(|now| (id, now))
-                })
+                .filter_map(|&id| diff(index, previous, id, names))
                 .collect::<Vec<_>>()
         });
-        for (id, now) in changes.into_iter().flatten() {
-            self.replace(id, now);
+        for (id, changed, current) in changes.into_iter().flatten() {
+            if let Some(now) = changed {
+                self.replace(id, now);
+            }
+            targets.replace(id, current);
         }
     }
 
@@ -544,6 +644,7 @@ impl StoreIndex {
                 }
                 (_, Some(&is)) => {
                     self.named_by.entry(is).or_default().add(id);
+                    self.additions = self.additions.wrapping_add(1);
                     came = &came[1..];
                 }
             }
@@ -554,6 +655,7 @@ impl StoreIndex {
             }
             (false, true) => {
                 self.every.insert(id);
+                self.additions = self.additions.wrapping_add(1);
             }
             _ => {}
         }
@@ -573,7 +675,7 @@ mod tests {
     use super::*;
     use crate::sim::anim_class::{AnimObject, AnimRuntime, AnimWorldCoord};
     use crate::sim::capture_manager::CaptureManagerState;
-    use crate::sim::combat::{RAD_NO_ATTACKER, TargetKind};
+    use crate::sim::combat::RAD_NO_ATTACKER;
     use crate::sim::components::NavTargetRef;
     use crate::sim::game_entity::GameEntity;
     use crate::sim::intern::InternedId;
@@ -661,10 +763,7 @@ mod tests {
     /// Retarget a stored entity through the class setter's store.
     fn retarget(entities: &mut EntityStore, id: u64, target: u64) {
         let entity = entities.get_mut(id).unwrap();
-        let note = entity.note_names();
-        entity
-            .attack_target
-            .set(Some(TargetKind::Entity(target)), note);
+        entity.store_attack_target(Some(TargetKind::Entity(target)));
     }
 
     fn attacker(id: u64, target: u64) -> GameEntity {
@@ -674,6 +773,8 @@ mod tests {
             .set_for_test(Some(TargetKind::Entity(target)));
         entity
     }
+
+    mod active_targets_tests;
 
     #[test]
     fn the_index_reaches_what_asking_every_entity_reaches() {

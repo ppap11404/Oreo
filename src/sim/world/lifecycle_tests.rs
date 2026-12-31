@@ -389,6 +389,7 @@ fn npatch_a_downed_landing_aircraft_does_not_repair_to_the_pad() {
         &sim.terrain_objects,
         sim.object_placement_scope.depth(),
         &mut sim.projectiles,
+        &mut sim.expiry_listeners,
         sim.map.resolved_terrain.as_ref(),
         sim.map.smudge_grid.as_ref(),
         aircraft,

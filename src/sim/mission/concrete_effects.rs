@@ -979,7 +979,6 @@ pub(crate) fn represented_assign_target_admitted(
         stored
     };
 
-    let note = entity.note_names();
     if requested.is_none() {
         // Keeping the index prevents a stop from buying a fresh burst
         // during the shorter per-shot rearm interval.
@@ -988,7 +987,7 @@ pub(crate) fn represented_assign_target_admitted(
         }
     }
     // The store (`0x006FCF3E`).
-    entity.attack_target.set(requested, note);
+    entity.store_attack_target(requested);
     // `0x006FCF61..0x006FCF86`: InRange refuses a NULL target (`0x006F7237`).
     if requested.is_none() {
         entity.release_fire_particle_system();

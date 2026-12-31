@@ -87,6 +87,41 @@ fn lifecycle_authority_transport_uninits_passengers_in_cargo_order_before_carrie
 }
 
 #[test]
+fn auxiliary_navigation_survives_live_detach_but_not_destination_destruction() {
+    let mut sim = Simulation::new();
+    for id in [1, 2, 3] {
+        insert_entity(&mut sim, id, EntityCategory::Unit);
+    }
+    let _ = sim.try_reveal_entity(2, request(9, 11, PlacementEvidence::MarkSucceeded));
+    let primary = NavTargetRef::Object { id: 3 };
+    let auxiliary = NavTargetRef::Object { id: 2 };
+    let listener = sim.substrate.entities.get_mut(1).unwrap();
+    listener.navigation.set_nav_com_for_test(Some(primary));
+    // Build before publishing the auxiliary so the incremental path must
+    // report its new object even though the primary destination is unchanged.
+    assert!(
+        sim.expiry_listeners
+            .targeters(
+                &mut sim.substrate.entities,
+                &sim.substrate.spawn_managers,
+                2,
+            )
+            .is_empty()
+    );
+    let listener = sim.substrate.entities.get_mut(1).unwrap();
+    let note = listener.note_names();
+    listener.navigation.set_nav_com_aux(Some(auxiliary), note);
+    sim.detach_all(2, false, UninitContext::default());
+    let nav = &sim.substrate.entities.get(1).unwrap().navigation;
+    assert_eq!(nav.nav_com(), Some(primary));
+    assert_eq!(nav.nav_com_aux(), Some(auxiliary));
+    sim.uninit(2);
+    let nav = &sim.substrate.entities.get(1).unwrap().navigation;
+    assert_eq!(nav.nav_com(), Some(primary));
+    assert_eq!(nav.nav_com_aux(), None);
+}
+
+#[test]
 fn pointer_expiry_clears_live_target_and_navigation_refs() {
     let mut sim = Simulation::new();
     insert_entity(&mut sim, 1, EntityCategory::Unit);

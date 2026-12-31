@@ -3019,7 +3019,10 @@ impl Simulation {
                 auxiliary,
             );
             if let Some(actor) = self.substrate.entities.get_mut(entity_id) {
-                actor.navigation.set_nav_com_aux(auxiliary.map(Into::into));
+                let note = actor.note_names();
+                actor
+                    .navigation
+                    .set_nav_com_aux(auxiliary.map(Into::into), note);
             }
         }
         MegaMissionExecution::Executed

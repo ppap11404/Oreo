@@ -321,7 +321,7 @@ impl NavigationState {
 
     /// FootClass::Set_NavComAux 0x004D94A0 stores the pointer at +0x5A0.
     /// EventClass::Execute calls it after Set_Destination (0x004C74BA).
-    pub(crate) fn set_nav_com_aux(&mut self, target: Option<NavTargetRef>) {
+    pub(crate) fn set_nav_com_aux(&mut self, target: Option<NavTargetRef>, _: NameNote) {
         if target.is_some() || self.overflow.is_stored() {
             self.overflow.nav_com_aux = target;
         }
@@ -362,9 +362,7 @@ impl NavigationState {
     /// A fixture's NavComAux.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn set_nav_com_aux_for_test(&mut self, nav_com_aux: Option<NavTargetRef>) {
-        if nav_com_aux.is_some() || self.overflow.is_stored() {
-            self.overflow.nav_com_aux = nav_com_aux;
-        }
+        self.set_nav_com_aux(nav_com_aux, NameNote::fixture());
     }
 
     /// A fixture's SuspendedNavCom.

@@ -2065,12 +2065,21 @@ impl ProjectileStore {
         self.touched.take(0)
     }
 
-    /// BulletClass::LoseTarget468430 changes only +10C. Its world query is
-    /// shared with PointerExpired468517..46859C; neither resets flight state.
-    pub(crate) fn lose_targets(&mut self, target_id: u64, replacement: ProjectileTarget) {
+    /// BulletClass::LoseTarget468430 changes only the retained target. The
+    /// caller supplies the matching ids in descending construction order.
+    /// Keep source, awaited animation, scalable membership and flight state.
+    pub(crate) fn lose_targets(
+        &mut self,
+        target_id: u64,
+        replacement: ProjectileTarget,
+        matching: &[u64],
+    ) {
+        debug_assert!(matching.windows(2).all(|ids| ids[0] > ids[1]));
         let stored = self.projectiles.len();
-        for (&id, projectile) in self.projectiles.iter_mut().rev() {
-            if projectile.target.object_id() == Some(target_id) {
+        for &id in matching {
+            if let Some(projectile) = self.projectiles.get_mut(&id)
+                && projectile.target.object_id() == Some(target_id)
+            {
                 projectile.target = replacement;
                 self.touched.note(id, stored);
             }

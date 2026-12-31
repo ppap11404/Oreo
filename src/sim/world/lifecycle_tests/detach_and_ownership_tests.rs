@@ -197,6 +197,91 @@ fn detach_sweep_never_matches_a_cell_target() {
     );
 }
 
+/// Time the actual release path, including restore and setter callbacks.
+/// The invariant is proportional work, never a machine-specific time limit.
+#[test]
+fn sparse_stop_fire_cleanup_costs_and_unique_releases() {
+    const COUNT: u64 = 2048;
+    const SAMPLES: usize = 128;
+    const HOLDERS: [u64; 3] = [1, 300, 1999];
+    let mut sim = Simulation::new();
+    for id in 1..=COUNT {
+        let category = if id == COUNT {
+            EntityCategory::Structure
+        } else if HOLDERS.contains(&id) {
+            EntityCategory::Infantry
+        } else {
+            EntityCategory::Unit
+        };
+        insert_entity(&mut sim, id, category);
+    }
+    let rules = crate::rules::ruleset::RuleSet::empty_for_test();
+    let mut micros = Vec::with_capacity(SAMPLES);
+    let mut references_visited = 0;
+    let mut stale_handles = 0;
+    let mut duplicate_releases = 0;
+    // Prime the reverse index. The timed runs must only re-read the
+    // changed holders, including the clears that their own callbacks do.
+    sim.stop_all_targeting_on_detach(COUNT, rules, &mut FrameEffects::default());
+    let before = sim.expiry_listeners.entity_rows_read;
+    for _ in 0..SAMPLES {
+        for id in HOLDERS {
+            let actor = sim.substrate.entities.get_mut(id).unwrap();
+            actor.store_attack_target(Some(TargetKind::Entity(COUNT)));
+            actor
+                .mission
+                .apply_test_fixture(attack_fixture(MissionType::Attack, MissionId::NONE));
+        }
+        sim.lifecycle_test_events.clear();
+        let start = std::time::Instant::now();
+        sim.stop_all_targeting_on_detach(COUNT, rules, &mut FrameEffects::default());
+        micros.push(start.elapsed().as_secs_f64() * 1_000_000.0);
+        let visits: Vec<_> = sim
+            .lifecycle_test_events
+            .iter()
+            .filter_map(|event| match event {
+                LifecycleTestEvent::DetachTargetingSweepVisited {
+                    detach_id: COUNT,
+                    listener_id,
+                    target_cleared: true,
+                    ..
+                } => Some(*listener_id),
+                _ => None,
+            })
+            .collect();
+        references_visited += visits.len();
+        duplicate_releases += visits.len()
+            - visits
+                .iter()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len();
+        stale_handles += HOLDERS
+            .iter()
+            .filter(|&&id| {
+                sim.substrate
+                    .entities
+                    .get(id)
+                    .is_none_or(|e| e.attack_target.target().is_some())
+            })
+            .count();
+        assert_eq!(visits, [1999, 300, 1]);
+    }
+    let refreshed = sim.expiry_listeners.entity_rows_read - before;
+    micros.sort_by(f64::total_cmp);
+    let cleanup_p99_us = micros[(99 * SAMPLES).div_ceil(100) - 1];
+    eprintln!(
+        "P03.2 stop_fire roster={COUNT} samples={SAMPLES} references_visited={references_visited} \
+         entity_rows_refreshed={refreshed} stale_handles={stale_handles} \
+         duplicate_releases={duplicate_releases} cleanup_p99_us={cleanup_p99_us:.3}"
+    );
+    assert_eq!(references_visited, SAMPLES * HOLDERS.len());
+    assert_eq!((stale_handles, duplicate_releases), (0, 0));
+    assert!(
+        refreshed <= 2 * references_visited,
+        "unexpected roster rescan: {refreshed}"
+    );
+}
+
 #[test]
 fn bridge_cell_success_restores_before_conditional_target_clear() {
     let rules = receiver_authority_rules();

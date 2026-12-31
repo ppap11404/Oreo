@@ -110,9 +110,9 @@ pub(crate) struct ObjectGroupCopy {
 /// the entities that may have come to name an object and no others
 /// ([`EntityStore::take_unread_names`]). Every writer outside a field's own
 /// module that can store such an id takes one, from the entity it writes;
-/// the module's own stores note their entity. A clear needs none: the index
-/// asks each entity it finds before it answers. A move between two of one
-/// entity's fields names nothing new and needs none either.
+/// the module's own stores note their entity. Broad expiry can recheck
+/// dropped or moved names. The active attack pointer also has a narrow
+/// view, so its store notes even a clear or a swap with an archived id.
 ///
 /// [`EntityStore::take_unread_names`]: crate::sim::entity_store::EntityStore::take_unread_names
 #[derive(Clone, Copy)]
@@ -3047,6 +3047,15 @@ impl GameEntity {
         if self.fall.parachute_animation() == Some(animation) {
             self.fall.parachute_animation_expired(animation);
         }
+    }
+
+    /// Commit only the active attack pointer. The admitting class setter
+    /// and arrival's bare writes have different effects and own their own
+    /// callbacks. Both must publish the new holder before a callback can
+    /// start a nested expiry, cloak or stop-fire sweep.
+    pub(crate) fn store_attack_target(&mut self, target: Option<crate::sim::combat::TargetKind>) {
+        let note = self.note_names();
+        self.attack_target.set(target, note);
     }
 
     /// Note that this entity may come to name another object in a field

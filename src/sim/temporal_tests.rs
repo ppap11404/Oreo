@@ -1,7 +1,4 @@
-//! Tests for the Temporal owner. `native_update_corpus` compares against
-//! `tools/spatial_oracle/temporal_update.json`, produced by running the
-//! original `TemporalClass::Update` under Unicorn; the rest are Rust
-//! regression tests of the chain, the releases and the production paths.
+//! Chain, release and production behavior, with a bounded reference walk for short graphs.
 
 use super::*;
 use crate::rules::ini_parser::IniFile;
@@ -498,6 +495,184 @@ fn a_chain_release_walks_past_links_whose_target_is_gone() {
     }
 }
 
+/// The previous recursive semantics are safe as an independent oracle only
+/// on the tiny graphs built below. Record the idles without sharing the
+/// iterative traversal, following the original next/prev read points.
+fn release_reference(
+    substrate: &mut ObjectSubstrate,
+    id: u64,
+    idle: bool,
+    visited: &mut Vec<u64>,
+    callbacks: &mut Vec<u64>,
+) {
+    if visited.contains(&id) {
+        return;
+    }
+    assert!(visited.len() < 12);
+    visited.push(id);
+    let Some(before) = Simulation::temporal_link(substrate, id).copied() else {
+        return;
+    };
+    if let Some(victim) = before.target {
+        substrate.clear_temporal_target(victim);
+        substrate.temporal_link_mut(id).unwrap().target = None;
+    }
+    if let Some(next) = Simulation::temporal_link(substrate, id).and_then(|link| link.next) {
+        if let Some(peer) = substrate.temporal_link_mut(next)
+            && peer.prev == Some(id)
+        {
+            peer.prev = None;
+        }
+        release_reference(substrate, next, true, visited, callbacks);
+    }
+    if let Some(prev) = Simulation::temporal_link(substrate, id).and_then(|link| link.prev) {
+        if let Some(peer) = substrate.temporal_link_mut(prev)
+            && peer.next == Some(id)
+        {
+            peer.next = None;
+        }
+        release_reference(substrate, prev, true, visited, callbacks);
+    }
+    substrate.temporal_clear_fields(id);
+    if idle && before.target.is_some() {
+        callbacks.push(id);
+    }
+}
+
+#[test]
+fn release_order_matches_recursive_reference_for_partial_and_cross_linked_chains() {
+    let rules = RuleSet::empty_for_test();
+    // Empty intermediates, self-links, one-way branches, missing neighbours,
+    // a cycle whose forward walk changes the head's prev, and a missing head.
+    for case in 0..7 {
+        for idle_head in [false, true] {
+            let mut sim = Simulation::with_seed(6);
+            for id in 1..=6 {
+                sim.substrate.entities.insert(GameEntity::test_default(
+                    id,
+                    "LINK",
+                    "Americans",
+                    2,
+                    3,
+                ));
+            }
+            chain(&mut sim, rules, 6, &[1, 2, 3, 4, 5], 41);
+            let substrate = &mut sim.substrate;
+            let head = match case {
+                0 => 3,
+                1 => {
+                    substrate.temporal_link_mut(2).unwrap().target = None;
+                    substrate.temporal_link_mut(4).unwrap().target = None;
+                    1
+                }
+                2 => {
+                    substrate.temporal_link_mut(2).unwrap().next = Some(2);
+                    substrate.temporal_link_mut(2).unwrap().prev = Some(2);
+                    2
+                }
+                3 => {
+                    substrate.temporal_link_mut(3).unwrap().next = Some(99);
+                    substrate.temporal_link_mut(1).unwrap().prev = Some(98);
+                    3
+                }
+                4 => {
+                    substrate.temporal_link_mut(2).unwrap().next = Some(4);
+                    substrate.temporal_link_mut(4).unwrap().prev = Some(5);
+                    2
+                }
+                5 => {
+                    substrate.temporal_link_mut(5).unwrap().next = Some(1);
+                    substrate.temporal_link_mut(1).unwrap().prev = Some(5);
+                    substrate.temporal_link_mut(1).unwrap().target = None;
+                    1
+                }
+                _ => 99,
+            };
+            let mut expected = substrate.clone();
+            let mut calls = Vec::new();
+            release_reference(&mut expected, head, idle_head, &mut Vec::new(), &mut calls);
+            let _ = take_idle_trace();
+            if idle_head {
+                temporal_clear_linked_list(substrate, head, rules, &mut FrameEffects::default());
+            } else {
+                temporal_release_chain_no_idle(
+                    substrate,
+                    head,
+                    rules,
+                    &mut FrameEffects::default(),
+                );
+            }
+            assert_eq!(
+                take_idle_trace(),
+                calls,
+                "case={case} idle_head={idle_head}"
+            );
+            for id in 1..=6 {
+                assert_eq!(
+                    substrate.entities.get(id).unwrap().temporal,
+                    expected.entities.get(id).unwrap().temporal,
+                    "case={case} id={id}",
+                );
+                assert_eq!(
+                    substrate.entities.get(id).unwrap().is_warped_out(),
+                    expected.entities.get(id).unwrap().is_warped_out(),
+                );
+            }
+            // A second notification cannot fire an idle for a released link.
+            temporal_clear_linked_list(substrate, head, rules, &mut FrameEffects::default());
+            assert!(take_idle_trace().is_empty());
+        }
+    }
+}
+
+#[test]
+fn long_temporal_cycle_releases_on_a_small_stack_in_unwind_order() {
+    std::thread::Builder::new()
+        .stack_size(2 * 1024 * 1024)
+        .spawn(|| {
+            let mut sim = Simulation::with_seed(5);
+            let count = 8192;
+            let target = count + 1;
+            for id in 1..=target {
+                sim.substrate.entities.insert(GameEntity::test_default(
+                    id,
+                    "FIRER",
+                    "Americans",
+                    3,
+                    4,
+                ));
+            }
+            let attackers: Vec<_> = (1..=count).collect();
+            let rules = RuleSet::empty_for_test();
+            chain(&mut sim, rules, target, &attackers, 10);
+            sim.substrate.temporal_link_mut(count).unwrap().next = Some(1);
+            sim.substrate.temporal_link_mut(1).unwrap().prev = Some(count);
+            sim.substrate.temporal_link_mut(2).unwrap().target = None;
+
+            let _ = take_idle_trace();
+            let started = std::time::Instant::now();
+            temporal_clear_linked_list(&mut sim.substrate, 1, rules, &mut FrameEffects::default());
+
+            eprintln!(
+                "temporal cycle nodes={count} cleanup_us={}",
+                started.elapsed().as_micros()
+            );
+            assert_eq!(head_of(&sim, target), None);
+            assert!(!entity(&sim, target).is_warped_out());
+            for &id in &attackers {
+                assert!(entity(&sim, id).temporal.references().next().is_none());
+            }
+            assert!(
+                take_idle_trace()
+                    .into_iter()
+                    .eq((1..=count).rev().filter(|&id| id != 2))
+            );
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
 #[test]
 fn trigger_online_is_independent_of_temporal_and_corrupt_chain_clear_does_not_restore_it() {
     let rules = rules();
@@ -886,4 +1061,58 @@ fn arena(seed: u64, rules: &RuleSet) -> (Simulation, crate::sim::pathfinding::Pa
     }
     let grid = crate::sim::arena_fixture::flat_arena(&mut sim, rules);
     (sim, grid)
+}
+
+#[test]
+#[ignore = "exhaustive differential over three directed links, target presence and head policy"]
+fn each_short_temporal_graph_has_the_same_unwind_and_remaining_links() {
+    let rules = RuleSet::empty_for_test();
+    let mut seed = Simulation::with_seed(89);
+    for id in 1..=4 {
+        seed.substrate
+            .entities
+            .insert(GameEntity::test_default(id, "LINK", "Americans", 2, 3));
+    }
+    chain(&mut seed, rules, 4, &[1, 2, 3], 41);
+    // Relabel the initial node to 1. Every directed edge may point at
+    // any of 1..=3, including itself, or be absent. The seven examples
+    // above separately cover pointers to non-existent objects.
+    let mut events = 0usize;
+    for encoding in 0..65536u32 {
+        let mut actual = seed.substrate.clone();
+        let mut bits = encoding;
+        let mut edge = || {
+            let value = bits & 3;
+            bits >>= 2;
+            (value != 0).then_some(u64::from(value))
+        };
+        for id in 1..=3 {
+            let link = actual.temporal_link_mut(id).unwrap();
+            link.prev = edge();
+            link.next = edge();
+            if encoding & (1u32 << (11 + id)) == 0 {
+                link.target = None;
+            }
+        }
+        let idle = encoding & 0x8000 != 0;
+        let mut expected = actual.clone();
+        let mut calls = Vec::new();
+        release_reference(&mut expected, 1, idle, &mut Vec::new(), &mut calls);
+        events += calls.len();
+        let _ = take_idle_trace();
+        clear_linked_list_walk(&mut actual, 1, idle);
+        assert_eq!(take_idle_trace(), calls, "encoding={encoding}");
+        for id in 1..=4 {
+            let left = actual.entities.get(id).unwrap();
+            let right = expected.entities.get(id).unwrap();
+            assert_eq!(left.temporal, right.temporal, "encoding={encoding} id={id}");
+            assert_eq!(
+                left.is_warped_out(),
+                right.is_warped_out(),
+                "encoding={encoding} id={id}"
+            );
+        }
+    }
+    assert!(events > 0);
+    eprintln!("TEMPORAL_DIFFERENTIAL encodings=65536 callbacks={events}");
 }

@@ -118,6 +118,7 @@ impl Simulation {
             .suspended_nav_com()
             .iter()
             .chain(navigation.nav_com().iter())
+            .chain(navigation.nav_com_aux().iter())
             .chain(navigation.nav_queue().iter())
             .chain(navigation.nav_list().iter())
             .filter_map(|target| target.object_id())
@@ -330,8 +331,18 @@ impl Simulation {
         }
         #[cfg(any(test, feature = "test-support"))]
         let mut cell_detaches = Vec::new();
-        let mut listeners = EntityStore::descending_ids(|_| true);
-        while let Some(listener_id) = listeners.next(&self.substrate.entities) {
+        // Read a live descending cursor. A callback may transfer the
+        // target to a lower, as yet unvisited id. Do not replay a stale
+        // list or call the class setter twice to update a reverse view.
+        let mut below = None;
+        while let Some(listener_id) = self.expiry_listeners.next_targeter(
+            &mut self.substrate.entities,
+            &self.substrate.spawn_managers,
+            target,
+            self.map.resolved_terrain.as_ref(),
+            below,
+        ) {
+            below = Some(listener_id);
             if let TargetKind::Entity(target_id) = target
                 && airstrike_detach_preserves_target(&self.substrate, listener_id, target_id)
             {
@@ -468,9 +479,12 @@ impl Simulation {
         // Infantry ctor517B34 appends to its type registry. Represented
         // PointerExpired receivers do not construct/delete registry entries;
         // stable construction IDs therefore preserve its descending cursor.
-        let mut listeners =
-            EntityStore::descending_ids(|category| category == EntityCategory::Infantry);
-        while let Some(listener_id) = listeners.next(&self.substrate.entities) {
+        let mut listeners = crate::sim::world::expiry_listeners::HutListeners::new(hut_id);
+        while let Some(listener_id) = listeners.next(
+            &mut self.expiry_listeners,
+            &mut self.substrate.entities,
+            &self.substrate.spawn_managers,
+        ) {
             let Some(hut) = self.substrate.entities.get(hut_id) else {
                 return;
             };
@@ -786,6 +800,11 @@ impl Simulation {
         //4D9A0F gates the pair on current NavCom identity;4D9ABD then
         //clears both fields, irrespective of the auxiliary pointer's value.
         let clear_nav_com = current_nav_matches && !retain_capture_nav && allow_clear;
+        // The auxiliary may independently name an object even when the
+        // primary is a different destination. A live detach keeps that
+        // relationship. Destruction must not leave a dangling stable id.
+        let clear_aux_nav = control == PointerExpiryControl::Uninit
+            && listener.navigation.nav_com_aux() == Some(expired_nav);
         let prune_nav_queue = listener.navigation.nav_queue().contains(&expired_nav);
         // `0x004D9B43..0x004D9B95`: every navigation list entry naming the
         // expiring object goes, before the NavQueue's.
@@ -855,6 +874,7 @@ impl Simulation {
             || clear_archive_target
             || clear_suspended_nav_com
             || clear_nav_com
+            || clear_aux_nav
             || prune_nav_list
             || prune_nav_queue
             || clear_dock
@@ -904,6 +924,8 @@ impl Simulation {
         }
         if clear_nav_com {
             listener.navigation.expire_nav_com();
+        } else if clear_aux_nav {
+            listener.navigation.clear_nav_com_aux();
         }
         if prune_nav_list {
             listener
@@ -1096,15 +1118,14 @@ pub(crate) fn lose_projectile_targets(
     terrain_objects: &TerrainObjectStore,
     object_placement_scope_depth: u32,
     projectiles: &mut ProjectileStore,
+    expiry_listeners: &mut ExpiryListeners,
     terrain: Option<&ResolvedTerrainGrid>,
     smudge_grid: Option<&SmudgeGrid>,
     target_id: u64,
     rules: &RuleSet,
 ) {
-    if !projectiles
-        .iter()
-        .any(|(_, bullet)| bullet.target().object_id() == Some(target_id))
-    {
+    let matching = expiry_listeners.projectiles_targeting(projectiles, target_id);
+    if matching.is_empty() {
         return;
     }
     // Every matching Bullet queries the same unchanged object. Resolve
@@ -1121,7 +1142,7 @@ pub(crate) fn lose_projectile_targets(
         target_id,
         UninitContext::new(rules),
     );
-    projectiles.lose_targets(target_id, replacement);
+    projectiles.lose_targets(target_id, replacement, &matching);
 }
 
 /// Shared target repair in LoseTarget468430 and PointerExpired468517.
