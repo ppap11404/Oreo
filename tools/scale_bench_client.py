@@ -72,13 +72,12 @@ def launch_folder(folder: Path, map_path: Path, *, computers: int = COMPUTERS, s
     (folder / 'config.toml').write_text(
         f'[paths]\nra2_dir = {json.dumps(os.environ["RA2_DIR"])}\nsettings_dir = "."\n',
         encoding='utf-8', newline='\n')
-    # An empty profile, so every option is its default: with none, the game
-    # would import the retail folder's RA2MD.INI (`profile_file::import_legacy`).
-    # The picture is the hidden window's, 1024x768 at the default zoom: the
-    # window opens at VERA's launch size (`VERA_LAUNCH_WINDOW_SIZE`) and a match
-    # draws at its window's size. `[Video]` `ScreenWidth` and `ScreenHeight` do
-    # not size the window.
-    (folder / 'VERA.INI').write_bytes(b'')
+    # Pin the match resolution separately from the shell and mute every
+    # audio channel. Without a local profile the launch imports user settings.
+    for filename in ('VERA.INI', 'RA2MD.ini'):
+        (folder / filename).write_text(
+            '[Video]\nScreenWidth=1920\nScreenHeight=1080\nWindowed=yes\n[VERA]\nGameResolution=1920x1080\nFullScreen=no\n[Audio]\nSoundVolume=0\nVoiceVolume=0\nScoreVolume=0\nMusicVolume=0\n',
+            encoding='ascii', newline='\n')
     return folder
 
 
@@ -114,6 +113,8 @@ def client_run(binary: Path, folder: Path, frames: tuple[int, int], timeout: flo
         raise scale_bench.BenchError(
             f'the match ended early ({report.get("result")}, frame {cost.get("last_frame")} of {last}): '
             f'{report.get("reason")}')
+    if 'draw_size' in cost and (cost['draw_size'] != [1920, 1080] or cost.get('size_changes', 0)):
+        raise scale_bench.BenchError(f"unexpected or changing benchmark surface: {cost['draw_size']}")
     cost['seconds'] = round(time.monotonic() - started, 1)
     return cost
 
@@ -132,5 +133,6 @@ def time_client(map_path: Path, args, quiet_machine: Callable, summarize: Callab
             # until the goal is met, so the bound is generous.
             runs.append(client_run(binary, folder, frames, timeout=1800.0))
         scale_bench.note_run('client frame', runs[-1])
-    keys: Sequence[str] = ('frame_ms', 'draw_ms', 'service_ms', 'tick_ms')
+    keys: Sequence[str] = ('frame_ms', 'draw_ms', 'service_ms', 'tick_ms',
+                           'draw_p95_ms', 'draw_p99_ms', 'tick_p95_ms', 'tick_p99_ms')
     return {'frame': summarize('client frame', runs, keys, args.spread)}

@@ -381,6 +381,7 @@ impl AppAudioRuntime {
         catalog: Option<&crate::app::process_assets::ProcessAudioCatalog>,
         main: &mut crate::sim::rng::MainRngDraws,
     ) {
+        let _activity = crate::util::heartbeat::Phase::Audio.enter();
         self.service_audio_outputs(wall_ms, paused);
         let retained = main.clone();
         let mut draw_main =
@@ -407,6 +408,7 @@ impl AppAudioRuntime {
     /// The part of a service pass that is not the rated pump: master fades,
     /// the pause state and the device queues.
     pub(crate) fn service_audio_outputs(&mut self, wall_ms: u64, paused: bool) {
+        let _activity = crate::util::heartbeat::Phase::Audio.enter();
         self.service_master_groups(wall_ms);
         if let Some(sfx) = self.sfx_player.as_mut() {
             sfx.set_paused(paused, wall_ms);

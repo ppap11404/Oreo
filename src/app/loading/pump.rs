@@ -1795,6 +1795,7 @@ fn loading_failure_policy(loading: &LoadingScreen) -> LoadingFailurePolicy {
 }
 
 fn pump_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<LoadingPump> {
+    let _activity = crate::util::heartbeat::Phase::Loading.enter();
     let Some(session) = state.loading.take_attempt() else {
         return Ok(LoadingPump::Pending);
     };

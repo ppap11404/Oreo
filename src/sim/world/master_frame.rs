@@ -247,6 +247,7 @@ impl Simulation {
 fn enter_frame_step(revision: &mut u64, frame_step_trace: &mut FrameStepTrace, step: FrameStep) {
     #[cfg(not(any(test, feature = "test-support")))]
     let _ = frame_step_trace;
+    crate::util::heartbeat::Phase::Simulation.progress();
     note_revision(revision);
     #[cfg(any(test, feature = "test-support"))]
     frame_step_trace.push(step);

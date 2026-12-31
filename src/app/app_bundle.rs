@@ -167,6 +167,7 @@ mod first_launch {
     /// Call it on the main thread from the event loop.
     pub fn ensure_game_folder() -> bool {
         let asked = (|| -> Result<bool> {
+            let _activity = crate::util::heartbeat::Phase::UserModal.enter();
             let data_folder = std::env::current_dir()?;
             let executable = std::env::current_exe()?;
             let home = PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?);

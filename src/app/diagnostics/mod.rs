@@ -13,3 +13,5 @@ pub(crate) mod shell_capture;
 pub(crate) mod state;
 pub(crate) mod tactical_capture;
 pub(crate) mod thread_load;
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+pub(crate) mod watchdog;

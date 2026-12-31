@@ -58,6 +58,18 @@ class ScaleBenchTests(unittest.TestCase):
         self.assertTrue(steady['repeatable'])
         self.assertEqual((noisy['spread_percent'], noisy['repeatable']), (20.0, False))
 
+    def test_stable_mean_does_not_hide_a_regression_in_the_tail(self):
+        runs = [{'mean_ms': 2.0, 'p95_ms': 0.0, 'p99_ms': p} for p in (100.0, 100.0, 105.001)]
+        with mock.patch('builtins.print'):
+            report = scale_bench.summarize('tick', runs, tuple(runs[0]), 5.0)
+            self.assertFalse(report['repeatable'])
+            self.assertEqual(report['unstable_metrics'], ['p99_ms'])
+            self.assertEqual(report['spread_by_metric']['p95_ms'], 0.0)
+            runs[1]['p95_ms'] = 0.1
+            report = scale_bench.summarize('tick', runs, tuple(runs[0]), 5.0)
+            self.assertIsNone(report['spread_by_metric']['p95_ms'])
+            self.assertIn('p95_ms', report['unstable_metrics'])
+
     def test_pools_reads_every_thread_and_counts(self):
         self.assertEqual(scale_bench.pools('all,4'), (None, 4))
         self.assertEqual(scale_bench.pools('4'), (4,))
@@ -74,7 +86,11 @@ class ScaleBenchTests(unittest.TestCase):
             spawn = (folder / 'spawn.ini').read_text(encoding='ascii')
             self.assertEqual((folder / 'spawnmap.ini').read_text(encoding='ascii'), '[Basic]\nName=Battle\n')
             self.assertIn('ra2_dir = "/retail \\"yr\\""', (folder / 'config.toml').read_text(encoding='utf-8'))
-            self.assertEqual((folder / 'VERA.INI').read_bytes(), b'')
+            for name in ('VERA.INI', 'RA2MD.ini'):
+                text = (folder / name).read_text(encoding='ascii')
+                self.assertIn('GameResolution=1920x1080', text)
+                for channel in ('Voice', 'Sound', 'Score', 'Music'):
+                    self.assertIn(f'{channel}Volume=0\n', text)
         self.assertIn('PlayerCount=1\nAIPlayers=29\n', spawn)
         self.assertIn('Scenario=spawnmap.ini\n', spawn)
         for section in ('[HouseHandicaps]', '[HouseCountries]', '[HouseColors]'):
@@ -99,6 +115,10 @@ class ScaleBenchTests(unittest.TestCase):
 
             cost = play('{"result":"quit","exit_code":0,"frame_cost":{"frame_ms":12.5,"last_frame":903}}')
             self.assertEqual((cost['frame_ms'], cost['last_frame']), (12.5, 903))
+            with self.assertRaisesRegex(scale_bench.BenchError, 'surface'):
+                play('{"result":"quit","exit_code":0,"frame_cost":{"draw_size":[1024,768],"last_frame":900}}')
+            with self.assertRaisesRegex(scale_bench.BenchError, 'surface'):
+                play('{"result":"quit","exit_code":0,"frame_cost":{"draw_size":[1920,1080],"size_changes":1,"last_frame":900}}')
             winner = '{"result":"won","exit_code":10,"frame_cost":{"last_frame":900}}'
             self.assertEqual(play(winner, exit_code=10)['last_frame'], 900)
             with self.assertRaisesRegex(scale_bench.BenchError, 'exited with -6'):

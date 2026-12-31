@@ -2710,6 +2710,7 @@ fn pump_android_pointer(app: &mut App, event_loop: &ActiveEventLoop) {
 
 impl ApplicationHandler for App {
     fn new_events(&mut self, _event_loop: &ActiveEventLoop, _cause: winit::event::StartCause) {
+        let _activity = crate::util::heartbeat::Phase::Main.enter();
         if let Some(job) = self.pending_initialization.as_mut() {
             job.admit_event_loop_turn();
         }
@@ -2726,6 +2727,7 @@ impl ApplicationHandler for App {
     /// run here or a BACK press waits for unrelated input.
     #[cfg(target_os = "android")]
     fn user_event(&mut self, event_loop: &ActiveEventLoop, (): ()) {
+        let _activity = crate::util::heartbeat::Phase::Main.enter();
         pump_android_pointer(self, event_loop);
         if let Some(state) = self.state.as_ref() {
             state.platform.window.request_redraw();
@@ -2736,6 +2738,7 @@ impl ApplicationHandler for App {
     fn user_event(&mut self, _event_loop: &ActiveEventLoop, (): ()) {}
 
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        let _activity = crate::util::heartbeat::Phase::Loading.enter();
         if self.pending_initialization.is_some() {
             return;
         }
@@ -2828,6 +2831,7 @@ impl ApplicationHandler for App {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        let _activity = crate::util::heartbeat::Phase::Main.enter();
         // Android may deliver a queued redraw after suspension. Keep focus and
         // input-release events flowing, but never render on a destroyed surface.
         #[cfg(target_os = "android")]
@@ -3881,6 +3885,7 @@ impl ApplicationHandler for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        let _activity = crate::util::heartbeat::Phase::Main.enter();
         // `resumed` and `about_to_wait` may share the first event-loop turn.
         // A newly created continuation must wait for new_events, otherwise
         // its work is joined to the preceding slice without servicing input.
@@ -3893,6 +3898,7 @@ impl ApplicationHandler for App {
             return;
         }
         if let Some(job) = self.pending_initialization.take() {
+            let _activity = crate::util::heartbeat::Phase::Loading.enter();
             self.accept_initialization_step(event_loop, job.advance());
             // One completed startup slice per event-loop pass, including the
             // final admission. Ordinary input starts only with the full state.

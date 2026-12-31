@@ -386,6 +386,76 @@ fn production_files_in(roots: &[&str]) -> Vec<(&'static str, &'static str)> {
         .collect()
 }
 
+/// Runtime policy belongs to the typed rules projection. Keep the transition
+/// ledger local to tests: removing a caller in combat cannot excuse adding a
+/// different source switch in the renderer. Lexing here uses the same comment,
+/// literal and test-item handling as the dependency guards.
+#[test]
+fn gameplay_policy_reads_do_not_expand_import_dispatch() {
+    let mut actual = BTreeMap::new();
+    for (path, text) in production_files_in(&[
+        "sim/",
+        "app/",
+        "render/",
+        "ui/",
+        "net/",
+        "map/",
+        "rules/ruleset/",
+    ]) {
+        let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+        for key in [
+            "ares",
+            "phobos",
+            "kratos",
+            "npatch",
+            "npatch_fixes",
+            "kratos_ae_enabled",
+            "ares_kept_off",
+            "reads_ares_way",
+            "ares_form",
+        ] {
+            // Also count function items (Option::is_some_and(RuleSet::...)).
+            // Do not count a longer semantic method like npatch_fixes twice.
+            let item = format!("RuleSet::{key}");
+            let count = compact.matches(&format!(".{key}()")).count()
+                + compact
+                    .match_indices(&item)
+                    .filter(|(at, _)| {
+                        !compact[at + item.len()..]
+                            .as_bytes()
+                            .first()
+                            .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
+                    })
+                    .count();
+            if count > 0 {
+                actual.insert(format!("{path} {key}"), count);
+            }
+        }
+    }
+    let baseline = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("src/architecture_imports.txt"),
+    )
+    .expect("read the decreasing import budget");
+    let budget: BTreeMap<_, _> = baseline
+        .lines()
+        .map(|line| {
+            let (site, n) = line.rsplit_once(' ').unwrap();
+            (site, n.parse::<usize>().unwrap())
+        })
+        .collect();
+    let mut issues = Vec::new();
+    for (site, count) in actual {
+        if count > budget.get(site.as_str()).copied().unwrap_or(0) {
+            issues.push(format!("{site} {count}"));
+        }
+    }
+    assert!(
+        issues.is_empty(),
+        "New runtime import dispatch. Use feature semantics in RuleSet:\n{}",
+        issues.join("\n")
+    );
+}
+
 /// Float functions whose last bits differ by platform, since Rust calls the
 /// host's libm for them. Arithmetic and `sqrt` round exactly everywhere, and
 /// the `libm` crate is the portable replacement.

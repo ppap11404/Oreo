@@ -2491,6 +2491,7 @@ impl FrameResume {
         tick_lane: TickLane,
         effects: &mut FrameEffects<'_>,
     ) -> Result<SimFrameOutput, crate::sim::world::FrameAdvanceError> {
+        let _activity = crate::util::heartbeat::Phase::Simulation.enter();
         match self {
             Self::Client(InterruptedFrame::ChecksumModal) => {
                 rt.resume_after_network_failure(effects)

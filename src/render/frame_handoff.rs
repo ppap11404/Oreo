@@ -84,6 +84,7 @@ impl HandoffWaiter {
     /// continues here.
     pub(crate) fn wait(&self) {
         if self.0.outstanding.load(Ordering::Acquire) {
+            let _activity = crate::util::heartbeat::Phase::GpuWait.enter();
             self.0.block();
         }
     }
@@ -178,6 +179,11 @@ impl FrameHandoff {
     /// Run `job` on the hand-off thread, after any job before it.
     pub(crate) fn send(&self, job: impl FnOnce() + wgpu::WasmNotSend + 'static) {
         self.waiter().wait();
+        let queued = crate::util::heartbeat::Phase::GpuQueue.enter();
+        let job = move || {
+            drop(queued);
+            job();
+        };
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         if let Some(worker) = &self.worker {
             self.shared.outstanding.store(true, Ordering::Release);

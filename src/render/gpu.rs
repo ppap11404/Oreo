@@ -859,7 +859,11 @@ impl GpuContext {
         let index = Arc::new(std::sync::OnceLock::new());
         let submitted = Arc::clone(&index);
         self.handoff.send(move || {
-            let _ = submitted.set(queue.submit(std::iter::once(encoder.finish())));
+            {
+                let _submit = crate::util::heartbeat::Phase::GpuSubmit.enter();
+                let _ = submitted.set(queue.submit(std::iter::once(encoder.finish())));
+            }
+            let _present = crate::util::heartbeat::Phase::GpuPresent.enter();
             frame.present(&queue);
         });
         super::frame_handoff::FrameSubmission::new(index, self.handoff.waiter())
@@ -1107,6 +1111,7 @@ impl GpuContext {
         // A surface gives out one frame at a time, and drawing keeps plain
         // queue clones that do not wait for themselves (`HandoffQueue`).
         self.handoff.waiter().wait();
+        let _acquire = crate::util::heartbeat::Phase::GpuAcquire.enter();
         let mut surface = self.surface.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(target) = &self.capture_target {
             return Ok(Some(target.frame()));

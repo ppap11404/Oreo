@@ -129,15 +129,24 @@ def sim_run(binary: Path, map_path: Path, threads: int | None, extra: Sequence[s
 
 
 def spread_percent(values: Sequence[float]) -> float:
+    if max(values) == min(values):
+        return 0.0
     return 100.0 * (max(values) - min(values)) / min(values) if min(values) > 0 else float('inf')
 
 
 def summarize(name: str, runs: Sequence[dict], keys: Sequence[str], spread_limit: float) -> dict:
-    """The median of each figure over the runs, and the mean's spread."""
+    """Report all medians. Gate the mean and tails separately, before rounding."""
     summary = {key: statistics.median(run[key] for run in runs) for key in keys}
-    summary['spread_percent'] = round(spread_percent([run[keys[0]] for run in runs]), 1)
+    spreads = {key: spread_percent([run[key] for run in runs])
+               for key in keys if key == keys[0] or key.endswith(('p95_ms', 'p99_ms'))}
+    # A zero baseline and a positive sample do not have a finite percentage.
+    # Keep the JSON portable and explicitly fail that comparison.
+    summary['spread_by_metric'] = {k: round(v, 2) if v != float('inf') else None
+                                   for k, v in spreads.items()}
+    summary['spread_percent'] = round(spreads[keys[0]], 1) if spreads[keys[0]] != float('inf') else None
     summary['runs'] = list(runs)
-    summary['repeatable'] = len(runs) < 2 or summary['spread_percent'] <= spread_limit
+    summary['unstable_metrics'] = [k for k, v in spreads.items() if v > spread_limit]
+    summary['repeatable'] = not summary['unstable_metrics']
     figures = ' '.join(f'{key}={summary[key]:.2f}' for key in keys)
     each = ', '.join(f'{run[keys[0]]:.2f}' for run in runs)
     print(f'{name}: {figures}  (runs: {each}; spread {summary["spread_percent"]}%)', flush=True)
@@ -169,7 +178,7 @@ def time_sim(binary: Path, map_path: Path, args: argparse.Namespace) -> dict:
         if len(hashes) != 1:
             raise BenchError(f'{pool_name(threads)}: runs ended in different states: {sorted(hashes)}')
         report[pool_name(threads)] = summarize(
-            f'sim tick, {pool_name(threads)}', runs, ('mean_ms', 'p50_ms', 'p99_ms', 'max_ms'), args.spread)
+            f'sim tick, {pool_name(threads)}', runs, ('mean_ms', 'p50_ms', 'p95_ms', 'p99_ms', 'max_ms'), args.spread)
     states = {pool: summary['runs'][0]['final_hash'] for pool, summary in report.items()}
     if len(set(states.values())) != 1:
         raise BenchError(f'the battle ended in different states by thread count: {states}')
@@ -231,6 +240,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument('--wait-seconds', type=float, default=3600.0,
                         help='longest wait for a quiet machine before a run (default 3600)')
     args = parser.parse_args(argv)
+    if not 0.0 <= args.spread < float("inf"):
+        parser.error('--spread must be finite and nonnegative')
     if args.runs < 1:
         parser.error('--runs must be at least 1')
     if not os.environ.get('RA2_DIR'):

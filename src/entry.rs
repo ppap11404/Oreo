@@ -437,6 +437,7 @@ fn run_with(
     // their callbacks; elsewhere it unwinds straight out), with `app` intact.
     // Save the replay, then let the panic end the process as before.
     let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _watchdog = crate::app::diagnostics::watchdog::Watchdog::start();
         event_loop.run_app(&mut app)
     }));
     match ran {

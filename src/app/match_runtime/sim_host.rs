@@ -820,6 +820,7 @@ impl SimWorker {
 
     /// Wait for the lent runtime to come back.
     fn wait(&self) -> Returned {
+        let _activity = crate::util::heartbeat::Phase::SimulationWait.enter();
         // A wait on another thread traps on the browser's main thread, so
         // the rare write that takes a tick back there spins until it ends.
         #[cfg(all(
@@ -854,7 +855,10 @@ type LentJob = (SimRuntime, SimJob, Option<SimWake>);
 /// The simulation thread's loop.
 fn run_jobs(jobs: &Handoff<Option<LentJob>>, returned: &Handoff<Returned>) {
     while let Some((mut runtime, job, wake)) = jobs.wait() {
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(&mut runtime)));
+        let result = {
+            let _activity = crate::util::heartbeat::Phase::Simulation.enter();
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(&mut runtime)))
+        };
         // For the performance panel's Threads row: this thread's clock, read
         // here, goes back with the job.
         let cpu = crate::app::diagnostics::thread_load::calling_thread_cpu();

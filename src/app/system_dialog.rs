@@ -195,7 +195,6 @@ pub(crate) struct GraphicsLost {
     pub(crate) error: String,
     /// The description the single-player match was saved under.
     pub(crate) saved: Option<String>,
-
 }
 
 /// Tell the player that the graphics driver stopped, what was saved and
@@ -240,6 +239,7 @@ fn show_fatal(title: &str, message: &str) {
     if !FATAL_MESSAGES.load(Ordering::Acquire) || FATAL_MESSAGE_SHOWN.swap(true, Ordering::AcqRel) {
         return;
     }
+    let _activity = crate::util::heartbeat::Phase::UserModal.enter();
     show_error(title, message);
 }
 
@@ -307,6 +307,7 @@ pub(crate) fn alert(
     for button in buttons {
         alert.addButtonWithTitle(&NSString::from_str(button));
     }
+    let _activity = crate::util::heartbeat::Phase::UserModal.enter();
     alert.runModal()
 }
 
