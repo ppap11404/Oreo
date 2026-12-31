@@ -397,6 +397,40 @@ fn returning_visible_cell_seeded_passenger_consumes_its_claim_on_first_placement
 }
 
 #[test]
+fn direct_cargo_disposal_only_releases_the_discarded_seeded_passenger() {
+    let (mut sim, rules, owner) = one_house();
+    let mut effects = crate::sim::world::FrameEffects::default();
+    let [first, second] = [14, 16].map(|x| {
+        sim.spawn_object_limbo_at_height("TANK", "Americans", x, 10, 0, 0, &rules)
+            .unwrap()
+    });
+    let ty = sim.entities().get(first).unwrap().type_ref();
+    let count = |s: &Simulation| {
+        s.houses[&owner]
+            .tracking()
+            .count_owned_present_and_limboed(EntityCategory::Unit, ty)
+    };
+    crate::sim::house_tracking::finish_map_tracking(
+        &sim.substrate.entities,
+        &mut sim.substrate.off_map_tracking,
+        &mut sim.houses,
+        true,
+    );
+    sim.auto_death_objects.register(first);
+    sim.auto_death_objects.register(second);
+    assert_eq!(count(&sim), 2);
+    assert!(sim.discard_constructed_limbo(first, &rules, &mut effects));
+    assert!(!sim.entities().contains(first));
+    assert_eq!(count(&sim), 1);
+    assert_eq!(sim.auto_death_objects.registered(), &[second]);
+    assert!(!sim.discard_constructed_limbo(first, &rules, &mut effects));
+    assert_eq!(count(&sim), 1);
+    sim.uninit_with_rules(second, &rules);
+    assert_eq!(count(&sim), 0);
+    assert!(sim.auto_death_objects.is_empty());
+}
+
+#[test]
 fn off_map_digest_distinguishes_equal_counts_with_different_claims() {
     let (mut sim, rules, _) = one_house();
     let mut spawn = |x| {

@@ -604,10 +604,27 @@ impl Simulation {
             }
             return;
         }
-        if kind == Some(ObjectKind::Entity)
-            && !self.substrate.pending_delete.enter_retirement(stable_id)
-        {
-            return;
+        if kind == Some(ObjectKind::Entity) {
+            if !self.substrate.pending_delete.enter_retirement(stable_id) {
+                return;
+            }
+            // Temporal cargo erasure and rejected construction can bypass
+            // UnInit. Consume the actual claim once, before any callback can
+            // consult the house or assign this passenger to a different owner.
+            retire_off_map(
+                &mut self.substrate.off_map_tracking,
+                &mut self.houses,
+                stable_id,
+            );
+            if !self.auto_death_objects.is_empty()
+                && self
+                    .substrate
+                    .entities
+                    .get(stable_id)
+                    .is_some_and(|e| e.is_object_alive())
+            {
+                self.auto_death_objects.unregister(stable_id);
+            }
         }
         let (foot, infantry) =
             self.run_common_destructor_pre_tracking(stable_id, &mut context, game_state, kind);
