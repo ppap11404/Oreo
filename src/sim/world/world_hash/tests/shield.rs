@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 fn digest(shield: Option<ShieldState>) -> (u64, u64) {
     let mut sim = Simulation::with_seed(1);
     let mut entity = GameEntity::test_default(1, "TEST", "Neutral", 10, 10);
-    entity.seldom.shield = shield;
+    entity.seldom.shield = shield.map(Box::new);
     sim.substrate.entities.insert(entity);
     let owner = sim
         .state_hash_owners()
@@ -26,7 +26,7 @@ fn assert_changed(before: (u64, u64), after: (u64, u64), field: &str) {
 
 #[test]
 fn shield_presence_and_type_identity_reach_both_folds() {
-    let make = |name: &str| Some(ShieldState::new(name.to_owned(), 0, 100));
+    let make = |name: &str| Some(ShieldState::new(name, 0, 100));
     let broken = digest(make("TestShield"));
     assert_changed(digest(None), broken, "zero-HP shield");
     assert_eq!(broken, digest(make("TESTshield")));
@@ -35,7 +35,7 @@ fn shield_presence_and_type_identity_reach_both_folds() {
 
 #[test]
 fn every_shield_state_field_changes_the_entity_and_world_digests() {
-    let shield = ShieldState::new("TestShield".to_owned(), 100, 100);
+    let shield = ShieldState::new("TestShield", 100, 100);
     let expected = digest(Some(shield.clone()));
     // Mutate only the current in-memory data. No old save formats or test-only
     // setters exposing the private accumulator and cooldown fields are needed.

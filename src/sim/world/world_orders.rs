@@ -3618,6 +3618,8 @@ impl Simulation {
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> Result<(), super::FrameAdvanceError> {
+        #[cfg(all(test, tests_sim_c_g))]
+        let _scope = crate::sim::rng::TraceScope::enter("scatter_from_building");
         let Some(coord) = self.substrate.entities.get(building_id).map(|building| {
             crate::sim::movement::ground_pose::object_get_coords(
                 building,

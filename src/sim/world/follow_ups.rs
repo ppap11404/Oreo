@@ -1458,6 +1458,8 @@ impl Simulation {
                     );
                 }
                 CallFollowUp::Scatter { id, source, flags } => {
+                    #[cfg(all(test, tests_sim_world_techno))]
+                    let _scope = crate::sim::rng::TraceScope::enter("scatter_follow_up");
                     match self.scatter(
                         id,
                         source,

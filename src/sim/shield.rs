@@ -11,7 +11,7 @@ use crate::rules::phobos_shields::ShieldType;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::EntityDamageEvent;
 use crate::sim::combat::damage::DefenceDivisors;
-use crate::sim::entity_store::EntityStore;
+use crate::sim::entity_store::{EntitySlot, EntityStore};
 use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
@@ -79,11 +79,27 @@ pub(crate) struct ShieldTimers {
     pub(crate) respawn: ShieldTimer,
 }
 
+// Damage is staged against an immutable snapshot before commit. Share the
+// immutable name across that short-lived clone and keep the wire field a string.
+mod shield_name {
+    use serde::{Deserialize, Deserializer, Serializer};
+    use std::sync::Arc;
+
+    pub(super) fn serialize<S: Serializer>(name: &str, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(name)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(reader: D) -> Result<Arc<str>, D::Error> {
+        String::deserialize(reader).map(Arc::from)
+    }
+}
+
 /// One object's shield. `type_name` is the bound `[ShieldTypes]` entry; a
 /// shield whose entry disappeared from the catalog keeps no behaviour.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct ShieldState {
-    type_name: String,
+    #[serde(with = "shield_name")]
+    type_name: std::sync::Arc<str>,
     hp: i32,
     online: bool,
     temporal: bool,
@@ -97,9 +113,9 @@ pub struct ShieldState {
 impl ShieldState {
     /// `ShieldClass`'s constructor: `SetHP(InitialStrength.Get(Strength))`,
     /// `Online=true`, no timer started.
-    pub(crate) fn new(type_name: String, initial_strength: i32, strength: i32) -> Self {
+    pub(crate) fn new(type_name: &str, initial_strength: i32, strength: i32) -> Self {
         Self {
-            type_name,
+            type_name: type_name.into(),
             hp: initial_strength.min(strength),
             online: true,
             temporal: false,
@@ -303,7 +319,12 @@ pub(crate) fn pre_receive_damage(
         receiver_input,
         divisors,
     )?;
-    entities.get_mut(event.target_id)?.seldom.shield = Some(result.state);
+    let slot = &mut entities.get_mut(event.target_id)?.seldom.shield;
+    if let Some(state) = slot.as_deref_mut() {
+        *state = result.state;
+    } else {
+        *slot = Some(Box::new(result.state));
+    }
     Some(result.receipt)
 }
 
@@ -329,7 +350,7 @@ fn shield_stage(
 
     // A warhead replaces only a spent, non-respawning shield. The new
     // shield participates in this same damage packet, including zero HP loss.
-    let mut current = target.seldom.shield.clone();
+    let mut current = target.shield().cloned();
     let mut broken = None;
     let effect = &warhead.shield;
     if (effect.break_active || effect.attach.is_some())
@@ -369,7 +390,7 @@ fn shield_stage(
             })
         {
             current = Some(ShieldState::new(
-                name.clone(),
+                name,
                 added.initial_strength(),
                 added.strength(),
             ));
@@ -605,7 +626,7 @@ pub(crate) fn warhead_armor_for_target(
     let Some(object) = interner.object_type(entity.type_ref(), rules) else {
         return crate::rules::armor::ArmorId::NONE;
     };
-    let Some(state) = entity.seldom.shield.as_ref() else {
+    let Some(state) = entity.shield() else {
         return object.armor_id();
     };
     let Some(ty) = rules.shield_type(state.type_name()) else {
@@ -769,7 +790,7 @@ pub(crate) fn enter_temporal(
                 .as_ref()
                 .is_some_and(|shield| !shield.temporal)
         })
-        .and_then(|entity| entity.seldom.shield.as_mut())
+        .and_then(|entity| entity.seldom.shield.as_deref_mut())
     else {
         return;
     };
@@ -788,13 +809,13 @@ pub(crate) fn tick(
     interner: &StringInterner,
     power_states: &PowerStates,
     binary_frame: u32,
-    id: u64,
+    slot: EntitySlot,
     rules: &RuleSet,
 ) -> Option<ModuleEvent> {
     let frame = binary_frame as i32;
-    let entity = entities.get(id)?;
-    let state = entity.seldom.shield.as_ref()?;
-    let ty = rules.shield_type(state.type_name())?;
+    let entity = entities.get_slot(slot)?;
+    let state = entity.shield()?;
+    let id = entity.stable_id();
     if entity.lifecycle.in_limbo() || entity.chrono_warp_latch() {
         return None;
     }
@@ -807,6 +828,8 @@ pub(crate) fn tick(
         return None;
     }
 
+    // A removed catalog entry stops recovery, but never prevents cleanup.
+    let ty = rules.shield_type(state.type_name())?;
     let powered = ty.powered().then(|| {
         !entity.deactivated.is_offline()
             && crate::sim::power_system::is_building_powered(
@@ -819,7 +842,7 @@ pub(crate) fn tick(
 
     // All reads of the parent are done. Mutate the owned state in place
     // without allocating a fresh type name on every single AI visit.
-    let state = entities.get_mut(id)?.seldom.shield.as_mut()?;
+    let state = entities.get_mut(id)?.seldom.shield.as_deref_mut()?;
     state.temporal = false;
     if let Some(active) = powered {
         state.online = active;

@@ -647,6 +647,78 @@ fn later_include_can_replace_a_root_value_with_a_header_copy() {
 }
 
 #[test]
+fn header_overrides_a_same_file_write_for_all_capacity_spellings_and_descendants() {
+    let _scope = crate::rules::ares_switch::read_ares_way(true);
+    for old in ["Strength", "Shield.Capacity"] {
+        for new in ["Strength", "Shield.Capacity"] {
+            let root = format!(
+                "[ShieldTypes]\n0=Barrier\n1=Grand\n[Base]\n{new}=25\n[$Include]\n0=Sub.INI\n"
+            );
+            for (override_line, expected) in [("", 25), ("Shield.Capacity=38\n", 38)] {
+                let patch = format!(
+                    "[Barrier]\n{old}=10\n[Barrier]:[Base]\n{override_line}[Grand]:[Barrier]\n"
+                );
+                let ini = with_inheritance(&root, Some(&patch));
+                let report = inspect_ini_layers(&[("root.ini", &ini)]);
+                assert_eq!(report["valid"], true, "{old} {new} {report}");
+                let defs = report["definitions"].as_array().unwrap();
+                assert_eq!(defs.len(), 2);
+                let game = RulesLayerStack::new(ini).process().unwrap();
+                for (row, key) in defs.iter().zip(["Barrier", "Grand"]) {
+                    assert_eq!(row["value"], expected, "{report}");
+                    let source = row["sources"].as_array().unwrap().last().unwrap();
+                    if expected == 25 {
+                        assert_eq!(source["section"], "Base");
+                        assert_eq!(source["path"], "root.ini");
+                        assert_eq!(source["line"], 5);
+                    } else {
+                        assert_eq!(source["section"], "Barrier");
+                        assert_eq!(source["path"], "Sub.INI");
+                        assert_eq!(source["line"], 4);
+                    }
+                    assert_eq!(
+                        game.shield_types().unwrap().entry(key).unwrap().strength(),
+                        expected
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_header_starts_a_new_layer_only_for_the_fields_that_it_overwrites() {
+    let _scope = crate::rules::ares_switch::read_ares_way(true);
+    let root = "[ShieldTypes]\n0=Barrier\n[Base]\nStrength=25\n[Other]\nExtra=3\n[Switch]\ncombat.shield=yes\n[$Include]\n0=Sub.INI\n";
+    for patch in [
+        "[Barrier]\nStrength=10\n[Stranger]:[Base]\n[Barrier]\nShield.Capacity=11\n",
+        "[Barrier]\nStrength=10\n[Barrier]:[Other]\nShield.Capacity=11\n",
+        "[Barrier]:[Base]\nStrength=10\n[Other]:[Base]\n[Barrier]\nShield.Capacity=11\n",
+        "[Barrier]:[Base]\nStrength=31\nStrength=32\n",
+        "[Capabilities]\ncombat.shield=yes\n[Capabilities]:[Other]\ncombat.shield=no\n",
+    ] {
+        let ini = with_inheritance(root, Some(patch));
+        let report = inspect_ini_layers(&[("root.ini", &ini)]);
+        assert_eq!(report["valid"], false, "{patch} {report}");
+        assert!(
+            report["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|d| d["code"] == "same-layer-conflict"),
+            "{patch} {report}"
+        );
+    }
+    for (suffix, expected) in [("", true), ("combat.shield=no\n", false)] {
+        let patch = format!("[Capabilities]\nCOMBAT.SHIELD=no\n[Capabilities]:[Switch]\n{suffix}");
+        let ini = with_inheritance(root, Some(&patch));
+        let report = inspect_ini_layers(&[("root.ini", &ini)]);
+        assert_eq!(report["valid"], true, "{patch} {report}");
+        assert_eq!(report["definitions"][0]["value"], expected, "{report}");
+    }
+}
+
+#[test]
 fn inherited_capacity_defaults_prefer_the_first_parent_even_when_it_inherited_the_value() {
     for mode in [false, true] {
         let _scope = crate::rules::ares_switch::read_ares_way(mode);

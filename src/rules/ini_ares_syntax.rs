@@ -74,7 +74,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 
 use super::ini_value::truncate_native_bytes;
-use super::provenance::{SourceKind, StoredIniValue};
+use super::provenance::{HeaderWrites, SourceKind, StoredIniValue};
 use super::{
     IniFile, IniSection, NativeLine, find_crc_index_slot, ini_name_crc, lex_line, read_lines,
 };
@@ -312,10 +312,12 @@ fn copy_section(
     written: &mut WrittenSections,
     base: usize,
     name: &str,
+    layers: &mut HeaderWrites,
 ) {
     let Some(entries) = section_to_copy(ini, base, name) else {
         return;
     };
+    layers.copied(&mut ini.import_sources, name, &entries);
     for (key, value) in entries {
         put_string(ini, index, written, name, &key, value);
     }
@@ -335,7 +337,7 @@ fn iterator_key<'a>(key: &'a str, counter: &mut i32) -> Cow<'a, str> {
 /// `LoadFromStraw`'s fresh arm with Ares's hooks.
 pub(super) fn load_fresh(text: &str) -> IniFile {
     let mut ini = IniFile::empty();
-    let source = ini.import_sources.physical(None);
+    let mut layers = HeaderWrites::new(&mut ini.import_sources, None);
     ini.ares_copies.load(text.len());
     let mut index = LiveSectionIndex::new();
     // The section being read, linked only once it ends.
@@ -349,6 +351,7 @@ pub(super) fn load_fresh(text: &str) -> IniFile {
                 if let Some(base) = pre_process(&mut index, tail)
                     && let Some(entries) = section_to_copy(&mut ini, base, name)
                 {
+                    layers.copied(&mut ini.import_sources, name, &entries);
                     for (key, value) in entries {
                         replace_entry(&mut section, &mut by_crc, &key, value);
                     }
@@ -357,6 +360,7 @@ pub(super) fn load_fresh(text: &str) -> IniFile {
             }
             Some(NativeLine::Entry { key, value }) => {
                 if let Some((section, by_crc)) = &mut current {
+                    let source = layers.at(&section.name, key);
                     ini.import_sources
                         .note(source, &section.name, key, value, index_in_file + 1);
                     if key.is_empty() || value.is_empty() {
@@ -406,7 +410,7 @@ fn link(
 /// `LoadFromStraw`'s merge arm with Ares's hooks, into `ini`. Returns the
 /// entries this file put under `list`, a later key replacing an earlier one.
 pub(super) fn load_into(ini: &mut IniFile, data: &[u8], list: &str, source: &str) -> IniSection {
-    let source = ini.import_sources.physical(Some(source));
+    let mut layers = HeaderWrites::new(&mut ini.import_sources, Some(source));
     let mut line_number = 0usize;
     // This arm puts the entry an unterminated last line holds before it
     // tests the end flag (`0x00525D33`, `0x00525D40`).
@@ -442,7 +446,7 @@ pub(super) fn load_into(ini: &mut IniFile, data: &[u8], list: &str, source: &str
                     }
                     // `_CopySection1`, before the name is copied for PutString.
                     if let Some(base) = base {
-                        copy_section(ini, &mut index, &mut written, base, name);
+                        copy_section(ini, &mut index, &mut written, base, name, &mut layers);
                     }
                     section = Some(name.to_owned());
                 }
@@ -450,6 +454,7 @@ pub(super) fn load_into(ini: &mut IniFile, data: &[u8], list: &str, source: &str
                     let Some(name) = &section else {
                         continue;
                     };
+                    let source = layers.at(name, key);
                     ini.import_sources
                         .note(source, name, key, value, line_number);
                     if key.is_empty() || value.is_empty() {

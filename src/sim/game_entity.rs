@@ -709,9 +709,9 @@ pub struct Seldom {
     /// Derived by the Kratos decision pass for combat, movement and presentation.
     #[serde(default)]
     pub(crate) kratos_terms: Option<Box<crate::sim::kratos::Terms>>,
-    /// Phobos ShieldClass state: shield points and their recovery timers.
+    /// Shield points and recovery timers. Only bound shields occupy storage.
     #[serde(default)]
-    pub(super) shield: Option<crate::sim::shield::ShieldState>,
+    pub(super) shield: Option<Box<crate::sim::shield::ShieldState>>,
     /// Phobos `TechnoExt::AutoDeathTimer` (`Ext/Techno/Body.h:43`), a
     /// `CDTimerClass` whose constructor leaves StartTime -1 / TimeLeft 0.
     /// `sim::auto_death` starts it with `AutoDeath.AfterDelay=`;
@@ -877,7 +877,7 @@ pub struct Seldom {
     ///
     /// [`DropCredit`]: crate::sim::locomotor_lift::DropCredit
     #[serde(default)]
-    pub(crate) drop_credit: crate::sim::locomotor_lift::DropCredit,
+    pub(crate) drop_credit: Sparse<crate::sim::locomotor_lift::DropCredit>,
     /// Techno+0x1F8, a [`SetterForceReassign`] that `movement::track_path`
     /// owns.
     ///
@@ -1292,7 +1292,7 @@ impl GameEntity {
     /// Read-only Phobos shield state for presentation. Construction and the
     /// shield owner retain simulation-side mutation authority.
     pub fn shield(&self) -> Option<&crate::sim::shield::ShieldState> {
-        self.seldom.shield.as_ref()
+        self.seldom.shield.as_deref()
     }
 
     /// Phobos `TechnoExt::AutoDeathTimer`; an unstarted clock reads as

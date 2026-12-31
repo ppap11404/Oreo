@@ -1977,6 +1977,23 @@ pub(crate) fn greatest_threat(
             }
         }
     };
+    // Skipping a friendly list must also be free of visible zone-query
+    // side effects. Resolving high bridges can touch a shared map dummy.
+    let filter = if rings > 1
+        && dense_filled.is_some()
+        && interior_cells.is_some()
+        && ctx.offers_first_non_ally()
+        && (ctx.attacker.owner.index() as usize) < ctx.interner.len()
+        && (scanner_zone.is_none() || ctx.zone_grid.is_none_or(|z| z.bridge_records().is_empty()))
+    {
+        ctx.cells.scan_filter(entities, |owner| {
+            owner == ctx.attacker.owner
+                || ((owner.index() as usize) < ctx.interner.len()
+                    && is_ally_by_object(ctx.alliances(), ctx.interner, ctx.attacker.owner, owner))
+        })
+    } else {
+        None
+    };
     for ring in 0..rings {
         if ring >= 1
             && let Some(interior) = interior_cells
@@ -1993,37 +2010,51 @@ pub(crate) fn greatest_threat(
             if interior.row_all_allocated(y_n, x_w, x_e)
                 && interior.row_all_allocated(y_s, x_w, x_e)
             {
-                let y_n_usize = usize::from(y_n);
-                let y_s_usize = usize::from(y_s);
-                for rx in usize::from(x_w)..=usize::from(x_e) {
-                    let col_base = rx << shift;
-                    let sn = col_base | y_n_usize;
-                    if filled[sn >> 6] & (1u64 << (sn & 63)) != 0
-                        && let Some(occ) = ctx.cells.get_dense_slot(sn)
-                    {
+                if let Some(filter) = &filter {
+                    filter.rows([x_w, x_e], [y_n, y_s], |rx, ry, occ| {
                         visit_occupied(
-                            rx as u16,
-                            y_n,
+                            rx,
+                            ry,
                             occ,
                             &mut state,
                             &mut best,
                             &mut best_score,
                             &mut collected,
                         );
-                    }
-                    let ss = col_base | y_s_usize;
-                    if filled[ss >> 6] & (1u64 << (ss & 63)) != 0
-                        && let Some(occ) = ctx.cells.get_dense_slot(ss)
-                    {
-                        visit_occupied(
-                            rx as u16,
-                            y_s,
-                            occ,
-                            &mut state,
-                            &mut best,
-                            &mut best_score,
-                            &mut collected,
-                        );
+                    });
+                } else {
+                    let y_n_usize = usize::from(y_n);
+                    let y_s_usize = usize::from(y_s);
+                    for rx in usize::from(x_w)..=usize::from(x_e) {
+                        let col_base = rx << shift;
+                        let sn = col_base | y_n_usize;
+                        if filled[sn >> 6] & (1u64 << (sn & 63)) != 0
+                            && let Some(occ) = ctx.cells.get_dense_slot(sn)
+                        {
+                            visit_occupied(
+                                rx as u16,
+                                y_n,
+                                occ,
+                                &mut state,
+                                &mut best,
+                                &mut best_score,
+                                &mut collected,
+                            );
+                        }
+                        let ss = col_base | y_s_usize;
+                        if filled[ss >> 6] & (1u64 << (ss & 63)) != 0
+                            && let Some(occ) = ctx.cells.get_dense_slot(ss)
+                        {
+                            visit_occupied(
+                                rx as u16,
+                                y_s,
+                                occ,
+                                &mut state,
+                                &mut best,
+                                &mut best_score,
+                                &mut collected,
+                            );
+                        }
                     }
                 }
             } else {
@@ -2063,6 +2094,13 @@ pub(crate) fn greatest_threat(
                     {
                         let ww = filled[w_word_base + rel_word] & mask;
                         let we = filled[e_word_base + rel_word] & mask;
+                        let (ww, we) = match &filter {
+                            Some(filter) => (
+                                filter.column(x_w, rel_word, ww),
+                                filter.column(x_e, rel_word, we),
+                            ),
+                            None => (ww, we),
+                        };
                         let mut both = ww | we;
                         while both != 0 {
                             let bit = both.trailing_zeros() as usize;

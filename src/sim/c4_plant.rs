@@ -312,6 +312,8 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> Result<C4Arrival, FrameAdvanceError> {
+        #[cfg(all(test, tests_sim_c_g))]
+        let _scope = crate::sim::rng::TraceScope::enter("infantry_per_cell_c4");
         let Some(infantry) = self.substrate.entities.get(id) else {
             return Ok(C4Arrival::default());
         };
@@ -830,6 +832,8 @@ impl Simulation {
         building: u64,
         rules: &RuleSet,
     ) {
+        #[cfg(all(test, tests_sim_c_g))]
+        let _scope = crate::sim::rng::TraceScope::enter("rearm_c4_planter");
         let Some(planter) = substrate.entities.get(id) else {
             return;
         };

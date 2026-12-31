@@ -85,6 +85,45 @@ pub fn traced_draw_count() -> Option<usize> {
     DRAW_TRACE.with_borrow(|trace| trace.as_ref().map(Vec::len))
 }
 
+/// Label the exact draws consumed by a test scope. Optimized test binaries
+/// may inline an entire handler or omit its name in a backtrace. Overlapping
+/// scopes keep both labels, including on return through an error path.
+#[cfg(test)]
+pub(crate) struct TraceScope(&'static str, Option<usize>);
+
+#[cfg(test)]
+impl TraceScope {
+    #[must_use]
+    pub(crate) fn enter(site: &'static str) -> Self {
+        Self(site, traced_draw_count())
+    }
+
+    pub(crate) fn contains(draw: &serde_json::Value, site: &str) -> bool {
+        draw["test_scopes"]
+            .as_array()
+            .is_some_and(|scopes| scopes.iter().any(|scope| scope == site))
+    }
+}
+
+#[cfg(test)]
+impl Drop for TraceScope {
+    fn drop(&mut self) {
+        if let Some(start) = self.1 {
+            DRAW_TRACE.with_borrow_mut(|trace| {
+                if let Some(draws) = trace {
+                    for draw in &mut draws[start..] {
+                        let labels = &mut draw["test_scopes"];
+                        if labels.is_null() {
+                            *labels = serde_json::Value::Array(Vec::new());
+                        }
+                        labels.as_array_mut().unwrap().push(self.0.into());
+                    }
+                }
+            });
+        }
+    }
+}
+
 /// Keeps this thread's draws out of a running [`trace_draws`] until it drops
 /// ([`untraced_draws`]).
 #[cfg(any(test, feature = "test-support"))]

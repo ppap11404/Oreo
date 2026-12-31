@@ -1690,7 +1690,7 @@ impl SimHost for Host<'_, '_> {
     }
 
     fn find(&mut self, query: &Query, cap: usize) -> Result<(FindPage, Status), Invalid> {
-        if let Some((ids, work)) = self.spatial.select(&self.sim.substrate.entities, query) {
+        if let Some((ids, work)) = self.spatial.select(&mut self.sim.substrate.entities, query) {
             let (mut page, rc) = self.reader().find_objects(query, cap, Some(&ids))?;
             page.skipped += work;
             return Ok((page, rc));

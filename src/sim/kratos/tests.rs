@@ -37,14 +37,32 @@ fn patched_mod(
         .to_vec();
     let mut ini = vec![];
     let mut present = vec![false; edits.len()];
+    // Fixture edits replace a field. Prepending a second copy instead of
+    // replacing the original silently keeps the stock value in last-wins
+    // readers (notably the AP Verses table in the prevention test).
+    let mut replaced: Vec<&[u8]> = Vec::new();
     for line in rules.split_inclusive(|&b| b == b'\n') {
-        ini.extend_from_slice(line);
         let key = line.split(|&b| b == b';').next().unwrap().trim_ascii();
-        for (idx, (section, values)) in edits.iter().enumerate() {
-            if !present[idx] && key.eq_ignore_ascii_case(section.as_bytes()) {
-                ini.extend_from_slice(values.as_bytes());
-                ini.extend_from_slice(b"\r\n");
-                present[idx] = true;
+        if key.starts_with(b"[") {
+            ini.extend_from_slice(line);
+            replaced.clear();
+            for (idx, (section, values)) in edits.iter().enumerate() {
+                if !present[idx] && key.eq_ignore_ascii_case(section.as_bytes()) {
+                    ini.extend_from_slice(values.as_bytes());
+                    ini.extend_from_slice(b"\r\n");
+                    replaced.extend(values.lines().filter_map(|row| {
+                        row.split_once('=').map(|(name, _)| name.trim().as_bytes())
+                    }));
+                    present[idx] = true;
+                }
+            }
+        } else {
+            let name = key.split(|&b| b == b'=').next().unwrap().trim_ascii();
+            if !replaced
+                .iter()
+                .any(|field| name.eq_ignore_ascii_case(field))
+            {
+                ini.extend_from_slice(line);
             }
         }
     }
@@ -1655,6 +1673,12 @@ fn kratos_native_real_prevent_after_verses_and_live_money_threshold() {
     assert_eq!(t.entity(a).kratos_money_gate(0), 10);
     assert_eq!(t.entity(a).kratos_money_gate(-5), -5);
     let hp = t.entity(a).health.current();
+    let ap = t.world.runtime.resources.rules.warhead("AP").unwrap();
+    // The resolved armor relation may live outside the inline fallback array.
+    for index in 0..11 {
+        let armor = crate::rules::armor::ArmorId::from_index(index);
+        assert_eq!(ap.interaction(armor).multiplier().bits(), 2.0f64.to_bits());
+    }
     // The tank's SA armor makes this ostensibly lethal hit nonfatal.
     t.damage(a, b, i64::from(hp + 1), "SA");
     let left = t.entity(a).health.current();

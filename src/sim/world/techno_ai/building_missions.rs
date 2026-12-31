@@ -1139,6 +1139,8 @@ pub(crate) fn queue_and_commence(
 /// being the MissionControl entry of the building's current mission
 /// (`0x005B3A00`).
 fn rate_delay(scenario_rng: &mut SimRng, frames: i32, multiplier: i32) -> i32 {
+    #[cfg(all(test, tests_sim_world_techno))]
+    let _scope = crate::sim::rng::TraceScope::enter("rate_delay");
     let base = frames;
     let jitter = scenario_rng.next_range_u32_inclusive(0, 2) as i32;
     base.wrapping_mul(multiplier).wrapping_add(jitter)

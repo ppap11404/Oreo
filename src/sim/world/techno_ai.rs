@@ -1501,14 +1501,17 @@ fn techno_ai_shell(
     // common Techno body's estimated-health recover.
     // OnEarlyUpdate runs UpdateShield first, after the leaf's freeze and
     // death returns. A thawed object can reach it with an erase head.
-    if let Some(notification) = crate::sim::shield::tick(
-        &mut sim.substrate.entities,
-        &sim.interner,
-        &sim.power_states,
-        sim.session.binary_frame(),
-        id,
-        rules,
-    ) {
+    let actor_slot = sim.substrate.entities.slot_of(id);
+    if let Some(slot) = actor_slot
+        && let Some(notification) = crate::sim::shield::tick(
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.power_states,
+            sim.session.binary_frame(),
+            slot,
+            rules,
+        )
+    {
         sim.raise_module_event(rules, &mut ctx.effects, notification);
     }
     // Phobos `TechnoExt::OnEarlyUpdate -> EatPassengers`
@@ -1527,7 +1530,9 @@ fn techno_ai_shell(
     // Techno category. object_ai_visit_one excludes the entry-active Tube leaf
     // before this common owner. Actual health and this retained estimate differ.
     let frame = sim.session.binary_frame();
-    if let Some((slot, entity)) = sim.substrate.entities.get_in_hot_slot(id) {
+    // Callbacks may have removed the actor or recycled its slot. Validate
+    // the generation and fall back to its stable ID if the hint is stale.
+    if let Some((slot, entity)) = sim.substrate.entities.get_with_slot_hint(actor_slot, id) {
         let actual_health = entity.health.current();
         if sim
             .substrate

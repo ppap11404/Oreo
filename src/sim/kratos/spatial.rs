@@ -457,8 +457,21 @@ impl Apply<'_, '_> {
         let mut targets = vec![];
         let direct = self.sim.projectiles.get(c.id).is_some();
         let frame = self.sim.session.binary_frame();
-        for (&id, bullet) in self.sim.projectiles.iter() {
-            if direct && id != c.id || self.sim.object_is_pending_delete(id) {
+        // A specific projectile is an exact lookup, even outside the radius.
+        // Local scans read the committed position index, then reapply the
+        // exact range, expiry, filter and ownership checks below.
+        let nearby;
+        let ids = if direct {
+            Some(std::slice::from_ref(&c.id))
+        } else {
+            nearby = self
+                .sim
+                .projectiles
+                .local_projectiles(center(c.cell), e.range[1]);
+            nearby.as_deref()
+        };
+        for (id, bullet) in self.sim.projectiles.projectile_candidates(ids) {
+            if self.sim.object_is_pending_delete(id) {
                 continue;
             }
             let source = bullet.source_id();

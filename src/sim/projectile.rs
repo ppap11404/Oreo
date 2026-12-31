@@ -50,6 +50,7 @@
 //! remains open.
 
 pub(crate) mod flight;
+mod buckets;
 mod homing;
 pub mod launch;
 pub(crate) mod native_math;
@@ -1869,11 +1870,12 @@ pub struct ProjectileStore {
     /// BulletType+2E8 runtime values, keyed by the retained type identity.
     /// Missing is constructor zero; zero writes remove the redundant entry.
     scaled_spawn_delays: BTreeMap<InternedId, i32>,
-    /// Which bullets may have changed since [`Self::take_touched`]. One
-    /// reader: the pointer-expiry listener index. Transient: never saved,
-    /// compared or hashed.
+    /// Reader 0 serves reference expiry. Position reads have an independent
+    /// cursor, so neither consumer can hide an outstanding write from the other.
     #[serde(skip)]
-    touched: TouchLogs<1>,
+    touched: TouchLogs<2>,
+    #[serde(skip)]
+    spatial: buckets::Cache,
 }
 
 impl ProjectileStore {
@@ -2015,17 +2017,18 @@ impl ProjectileStore {
         })
     }
 
-    /// Store a flight a worker computed. The log's one reader reads only
-    /// [`Projectile::expiry_names`], so a flight that keeps them is not
-    /// logged.
+    /// Publish a worker's flight. Position changes alone do not dirty the
+    /// pointer-expiry reader. Altitude and exact XY are read from the record
+    /// even when movement stays in the same bucket.
     pub(crate) fn commit_pure_flight(&mut self, id: u64, updated: Projectile) {
         let stored = self.projectiles.len();
         if let Some(slot) = self.projectiles.get_mut(&id) {
-            let renamed = slot.expiry_names() != updated.expiry_names();
-            *slot = updated;
-            if renamed {
+            if slot.expiry_names() != updated.expiry_names() {
                 self.touched.note(id, stored);
+            } else if self.spatial.active() && buckets::key(slot) != buckets::key(&updated) {
+                self.touched.note_reader(buckets::SPATIAL, id, stored);
             }
+            *slot = updated;
         }
     }
 
@@ -2049,6 +2052,10 @@ impl ProjectileStore {
         let removed = self.projectiles.remove(&id);
         if removed.is_some() {
             self.touched.note(id, self.projectiles.len());
+            if self.projectiles.is_empty() && self.spatial.active() {
+                self.spatial = buckets::Cache::default();
+                self.touched.reset_reader(buckets::SPATIAL);
+            }
         }
         removed
     }

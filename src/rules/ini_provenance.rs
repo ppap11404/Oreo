@@ -73,9 +73,6 @@ struct Origin {
 #[derive(Debug, Clone, Default)]
 pub(super) struct ImportSources {
     origins: Vec<Origin>,
-    // Zero-based start of each physical load in origins. Header copies
-    // belong to the file doing the copy, not the field's diagnostic path.
-    files: Vec<usize>,
     sections: HashMap<Box<str>, Vec<ImportAssignment>>,
 }
 
@@ -87,9 +84,77 @@ struct ImportAssignment {
     line: u32,
 }
 
+/// During one load a header can replace a value the same file already
+/// wrote. The next explicit assignment to that field overrides the copy.
+/// Unrelated headers and keys cannot mask conflicting physical duplicates.
+pub(super) struct HeaderWrites {
+    file: u32,
+    overrides: HashMap<Box<str>, HashMap<LogicalKey, u32>>,
+}
+
+#[derive(Debug, Clone, Copy, Eq, Hash, PartialEq)]
+enum LogicalKey {
+    Capacity,
+    Setting(crate::rules::capability::Capability),
+}
+
+impl LogicalKey {
+    // Parent sections need not be declared yet. Keep the same key identity
+    // when their entries are later copied into a registered section.
+    fn parse(field: &str) -> Option<Self> {
+        use crate::rules::capability::import::{SHIELD_CAPACITY, SHIELD_STRENGTH_ALIAS};
+        if field.eq_ignore_ascii_case(SHIELD_CAPACITY)
+            || field.eq_ignore_ascii_case(SHIELD_STRENGTH_ALIAS)
+        {
+            Some(Self::Capacity)
+        } else {
+            crate::rules::capability::Capability::parse(field).map(Self::Setting)
+        }
+    }
+}
+
+impl HeaderWrites {
+    pub(super) fn new(sources: &mut ImportSources, path: Option<&str>) -> Self {
+        Self {
+            file: sources.physical(path),
+            overrides: HashMap::new(),
+        }
+    }
+
+    pub(super) fn copied(
+        &mut self,
+        sources: &mut ImportSources,
+        section: &str,
+        entries: &[(String, StoredIniValue)],
+    ) {
+        let mut fields = entries
+            .iter()
+            .filter_map(|(key, _)| LogicalKey::parse(key))
+            .peekable();
+        if fields.peek().is_none() {
+            return;
+        }
+        let Some(next) = sources.origin(self.file).cloned() else {
+            return;
+        };
+        sources.origins.push(next);
+        let source = u32::try_from(sources.origins.len()).unwrap_or(0);
+        let writes = self.overrides.entry(section.into()).or_default();
+        for field in fields {
+            writes.insert(field, source);
+        }
+    }
+
+    pub(super) fn at(&self, section: &str, key: &str) -> u32 {
+        self.overrides
+            .get(section)
+            .and_then(|fields| fields.get(&LogicalKey::parse(key)?).copied())
+            .unwrap_or(self.file)
+    }
+}
+
 impl ImportSources {
     pub(super) fn physical(&mut self, path: Option<&str>) -> u32 {
-        self.files.push(self.origins.len());
         self.origins.push(Origin {
             path: path.map(Into::into),
             inherited_from: None,
@@ -121,22 +186,15 @@ impl ImportSources {
         self.origins.get(id.checked_sub(1)? as usize)
     }
 
-    /// A later include overrides earlier files, including with a header
-    /// copy. Within a physical file, leave the final slot to explicit
-    /// writes, with header copies below them in copy order. The separate
-    /// $Inherits pass only fills gaps, preferring its first parent.
+    /// Physical writes and header copies interleave in application order.
+    /// A header opens a new explicit layer only for fields it copied.
+    /// The separate $Inherits pass fills gaps, preferring its first parent.
     fn rank(&self, id: u32) -> usize {
         let count = self.origins.len();
-        let Some(origin) = self.origin(id) else {
-            return 0;
-        };
-        match origin.kind {
-            SourceKind::Physical => {
-                let next = self.files.partition_point(|&start| start < id as usize);
-                count + self.files.get(next).copied().unwrap_or(count)
-            }
-            SourceKind::Header => count + id as usize - 1,
-            SourceKind::Defaults => count + 1 - id as usize,
+        match self.origin(id).map(|origin| origin.kind) {
+            None => 0,
+            Some(SourceKind::Defaults) => count + 1 - id as usize,
+            Some(SourceKind::Physical | SourceKind::Header) => count + id as usize,
         }
     }
 
@@ -256,13 +314,6 @@ impl super::IniFile {
     /// sparse history and ordinary values by the same offset when merging.
     pub(super) fn append_sources(&mut self, patch: &Self, add_sections: bool) -> usize {
         let offset = self.import_sources.origins.len();
-        self.import_sources.files.extend(
-            patch
-                .import_sources
-                .files
-                .iter()
-                .map(|&start| start + offset),
-        );
         self.import_sources
             .origins
             .extend(patch.import_sources.origins.iter().cloned());

@@ -37,6 +37,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
 mod components;
+mod spatial;
 
 pub(crate) use components::EntitySlot;
 use components::HotComponents;
@@ -110,6 +111,9 @@ pub struct EntityStore {
     /// and the name note the pointer-expiry index alone reads and forgets
     /// ([`Self::take_unread_names`]).
     touched: TouchLogs<{ TouchReader::COUNT }>,
+    /// Created on the first local stored-pose query. Derived only from stored
+    /// ids and positions, never copied into a save, clone or state hash.
+    spatial: Option<Box<spatial::StoredPoseIndex>>,
     /// Which entities may draw differently since the presentation last took
     /// the log ([`Self::take_looks`]): stored, or given a new owner, type or
     /// disguise. [`Self::insert`] and [`Self::change_owner`] note it, and the
@@ -653,10 +657,12 @@ pub(crate) enum TouchReader {
     ExpiryListeners = 1,
     /// `EntryFacts::blockers` incremental invalidation across phases and ticks.
     EntryBlockers = 2,
+    /// The stored-pose index alone drains this log, at the next local query.
+    Spatial = 3,
 }
 
 impl TouchReader {
-    const COUNT: usize = 3;
+    const COUNT: usize = 4;
 }
 
 impl Clone for EntityStore {
@@ -674,6 +680,7 @@ impl Clone for EntityStore {
             #[cfg(any(test, feature = "test-support"))]
             lookups: Default::default(),
             touched: TouchLogs::everything(),
+            spatial: None,
             looks: TouchLogs::everything(),
             detached: self.detached,
             pass: 0,
@@ -729,6 +736,17 @@ impl EntityStore {
             broad,
             stored,
         );
+        // Ground commits can cross a logical or world bucket without writing
+        // a pointer. Before first use the spatial log already reports All.
+        if self.spatial.is_some() {
+            self.touched.note_reader_kind_at_unmetered(
+                TouchReader::Spatial as usize,
+                stable_id,
+                slot,
+                broad,
+                stored,
+            );
+        }
     }
 
     /// Note a mutable write to `stable_id` at `slot` for `TouchReader::EntryBlockers`
@@ -1338,6 +1356,7 @@ impl EntityStore {
             #[cfg(any(test, feature = "test-support"))]
             lookups: Default::default(),
             touched: TouchLogs::everything(),
+            spatial: None,
             looks: TouchLogs::everything(),
             detached: false,
             pass: 0,
@@ -1573,6 +1592,10 @@ impl EntityStore {
             }
         }
         self.touched.note(stable_id, self.len());
+        if self.is_empty() && self.spatial.is_some() {
+            self.spatial = None;
+            self.touched.reset_reader(TouchReader::Spatial as usize);
+        }
         if removed_cat == Some(EntityCategory::Infantry) {
             self.remove_infantry_index(stable_id);
         }
