@@ -21,6 +21,7 @@
 //!   House constructor writes them (zero; operand census of each offset,
 //!   2026-10-12), so it admits the house's own country only, as VERA does.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::rules::object_type::{FactoryType, ObjectCategory, ObjectType, TechnoTypeCategory};
 use crate::rules::prerequisite::{Prerequisite, PrerequisiteGroup};
@@ -203,7 +204,7 @@ pub(crate) fn can_build(
         return CanBuild::No;
     };
     let player_rules = house.uses_player_rules(session.rule_policy());
-    let ares = rules.ares_form();
+    let ares = rules.allows(Policy::GameplayEconomyBuildAdmission);
     let status = requirements_met(
         entities,
         interner,
@@ -237,7 +238,7 @@ pub(crate) fn can_build(
     if status < RequirementStatus::Complete {
         return CanBuild::No;
     }
-    if !rules.ares_form() && !player_rules {
+    if !rules.allows(Policy::GameplayAiTechLevel) && !player_rules {
         return CanBuild::Yes;
     }
     if !bypass_prerequisites
@@ -451,7 +452,7 @@ pub(crate) fn requirements_met(
     let _ = owner;
     let player_rules = house.uses_player_rules(session.rule_policy());
     let override_on_map = obj.prerequisite_override.iter().any(|&entry| {
-        if rules.ares_form() {
+        if rules.defines(Policy::GameplayEconomyPrerequisites) {
             // Ares3.0 qualification10021FF0 calls
             // HouseOwnsAny100081E0 at100220C0, before its human/AI split.
             prerequisite_on_map(entities, interner, rules, house, entry)
@@ -474,7 +475,7 @@ pub(crate) fn requirements_met(
     // Prerequisite.Negative list (Forbidden), the house's ReverseEngineered
     // list (`sim::reverse_engineering`, Overridden) and the HouseExt
     // StolenTech bits (+0x40) Prerequisite.StolenTechs needs (Incomplete).
-    let ares = rules.ares_form();
+    let ares = rules.defines(Policy::GameplayEconomyProductionOwners);
     if ares {
         let prerequisites = obj.techno_combat().prerequisites();
         if !prerequisites.admits_theater(session.theater()) {
@@ -504,7 +505,7 @@ pub(crate) fn requirements_met(
     let type_tech_level = type_tech_levels.get(obj);
     // Installed qualification100220FE calls10020AD0, the same session-
     //aware human predicate; only its human arm rejects TechLevel=-1.
-    if (type_tech_level == -1 && (!rules.ares_form() || player_rules))
+    if (type_tech_level == -1 && (!rules.allows(Policy::GameplayAiTechLevel) || player_rules))
         || !house.has_stolen_tech_for(obj)
     {
         return RequirementStatus::Incomplete;
@@ -526,7 +527,8 @@ pub(crate) fn requirements_met(
     }
     // Ares disabled-shell predicate10021A00..10021A6A bypasses this
     // skirmish-shell restriction in mode0, before inspecting the Type.
-    if (!rules.ares_form() || session.rule_policy().uses_room_options())
+    if (!rules.allows(Policy::GameplaySuperweaponRoomOption)
+        || session.rule_policy().uses_room_options())
         && !session.game_options().super_weapons
         && obj.category == ObjectCategory::Building
         && let Some(super_weapon) = obj.super_weapon.as_deref()
@@ -566,7 +568,7 @@ pub(crate) fn owns_prerequisites(
         list.iter()
             .all(|&entry| prerequisite_on_map(entities, interner, rules, house, entry))
     };
-    if rules.ares_form() {
+    if rules.defines(Policy::GameplayEconomyPrerequisites) {
         obj.ares_prerequisite_lists().any(on_map)
     } else {
         on_map(obj.prerequisite.as_slice())
@@ -609,7 +611,7 @@ fn prerequisite_on_map(
     house: &HouseState,
     entry: Prerequisite,
 ) -> bool {
-    if rules.ares_form()
+    if rules.defines(Policy::GameplayEconomyPrerequisites)
         && let Some(group) = rules.ares_prerequisite_group(entry)
     {
         // Ares3.0 HouseOwnsAll10008110/Any100081E0 call Specific100082B0
@@ -669,18 +671,18 @@ fn specific_prerequisite_on_map(
         return false;
     };
     let count = buildings_on_map(interner, rules, house, index);
-    if rules.ares_form() && count > 0 {
+    if rules.defines(Policy::GameplayEconomyPrerequisites) && count > 0 {
         // Ares HouseOwnsSpecific100082B0 accepts a positive direct/member
         // count before PowersUpBuilding, including a separately on-map upgrade.
         return true;
     }
     if building_type.building_upgrade().host().is_none() {
-        return !rules.ares_form() && count != 0;
+        return !rules.defines(Policy::GameplayEconomyPrerequisites) && count != 0;
     }
     let Some(type_id) = interner.get(&building_type.id) else {
         return false;
     };
-    if rules.ares_form() {
+    if rules.defines(Policy::GameplayEconomyPrerequisites) {
         // Ares HouseOwnsSpecific100082B0 resolves the declared host, requires
         // its active count>0, then scans every House+6C building of that type. It reads
         // all three installed slots and no HP/limbo/online/Selling/count gate.
@@ -859,7 +861,7 @@ fn build_limit(
     count_in_production: bool,
 ) -> CanBuild {
     let limit = obj.build_limit;
-    let ares = rules.ares_form();
+    let ares = rules.allows(Policy::GameplayEconomyBuildLimit);
     if ares
         && houses.get(&owner).is_some_and(|house| {
             !house.uses_player_rules(session.rule_policy())
@@ -961,7 +963,7 @@ pub(crate) fn check_build_limit(
     owner: InternedId,
     obj: &ObjectType,
 ) -> bool {
-    if rules.ares_form() {
+    if rules.allows(Policy::GameplayEconomyBuildLimit) {
         ares_check_build_limit(
             entities,
             interner,
@@ -1391,7 +1393,7 @@ fn ready_product_factory(
     rules: &RuleSet,
     held: u64,
 ) -> Option<Option<u64>> {
-    if !rules.ares_form() {
+    if !rules.allows(Policy::GameplayEconomyReadyFactory) {
         return Some(object_find_factory(
             entities,
             interner,
@@ -1660,7 +1662,7 @@ fn scan_factories<'a>(
     //10020D43..10020D7A asks the limit-only CanBuild once, before scanning.
     // The first flag bypasses qualification and this factory query, so this
     // does not recurse through either admission gate.
-    let ares = rules.ares_form();
+    let ares = rules.allows(Policy::GameplayEconomyFactorySelection);
     if ares
         && require_can_build
         && can_build(
@@ -1695,8 +1697,10 @@ fn scan_factories<'a>(
     } in candidates
     {
         if building_factory_type == factory_type
-            && (rules.ares_form() || !require_online || building.building_online())
-            && (rules.ares_form()
+            && (rules.allows(Policy::GameplayEconomyFactorySelection)
+                || !require_online
+                || building.building_online())
+            && (rules.allows(Policy::GameplayEconomyFactorySelection)
                 || !require_can_build
                 || can_build(
                     entities,
@@ -1754,7 +1758,7 @@ fn scan_factories<'a>(
             } else {
                 FactorySearch::Online(id)
             };
-            if primary || (rules.ares_form() && stop_first) {
+            if primary || (rules.allows(Policy::GameplayEconomyFactorySelection) && stop_first) {
                 break;
             }
         }

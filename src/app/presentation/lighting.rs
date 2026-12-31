@@ -1,6 +1,7 @@
 //! Per-match lighting lifetime and ordered publication before drawing.
 //! Simulation supplies source/global events; this owner retains cell sampling
 //! history and publishes each affected area across install, restore and refresh.
+use crate::rules::capability::Capability as Policy;
 use crate::map::lighting::{
     self, CellLightGrid, CellRelightProfile, LightingConfig, LightingProfileUnits, PointLight,
 };
@@ -88,7 +89,8 @@ pub(crate) fn body_extra_light_at(
             use crate::sim::movement::{air_movement, ground_pose};
 
             let extra = rules.general.extra_unit_light;
-            if rules.phobos() && is_jumpjet_locomotor(entity) {
+            if rules.allows(Policy::PresentationAssetsJumpjetLight) && is_jumpjet_locomotor(entity)
+            {
                 // Hooks.Tint.cpp UnitClass_DrawIt_LevelIntensity 0x73CFA7:
                 // replace the stock bridge/side/height arm with
                 // GetJumpjetIntensity, then resume at 0x73D0C3, where the
@@ -171,7 +173,8 @@ pub(crate) fn body_extra_light_at(
             use crate::sim::movement::ground_pose;
 
             let extra = rules.general.extra_infantry_light;
-            if rules.phobos() && is_jumpjet_locomotor(entity) {
+            if rules.allows(Policy::PresentationAssetsJumpjetLight) && is_jumpjet_locomotor(entity)
+            {
                 // Hooks.Tint.cpp InfantryClass_DrawIt_LevelIntensity 0x51933B:
                 // the Jumpjet arm skips the side-cell subtraction and replaces
                 // the stock height arm with GetLevelIntensity; 0x51944D still
@@ -223,7 +226,7 @@ pub(crate) fn body_extra_light_at(
                 extra
             }
         }
-        EntityCategory::Aircraft if rules.phobos() => {
+        EntityCategory::Aircraft if rules.allows(Policy::PresentationAssetsAircraftLight) => {
             // Hooks.Tint.cpp AircraftClass_DrawIt_LevelIntensity 0x4148F4:
             // GetLevelIntensity replaces the stock height/(2 * LevelHeight)
             // term with level * height/LevelHeight * AircraftMultiplier,
@@ -291,7 +294,7 @@ pub(crate) fn phobos_jumpjet_level_light(
     entity: &crate::app::presentation::frame::ObjectRecord,
     rules: &RuleSet,
 ) -> bool {
-    rules.phobos() && is_jumpjet_locomotor(entity)
+    rules.allows(Policy::PresentationAssetsJumpjetLight) && is_jumpjet_locomotor(entity)
 }
 
 /// `GetLevelIntensity` (`Hooks.Tint.cpp` 20-27): the level term truncates
@@ -752,7 +755,7 @@ pub(crate) fn phobos_deploying_anim_unit<'a>(
     sim: &Simulation,
     rules: &RuleSet,
 ) -> Option<&'a crate::app::presentation::frame::ObjectRecord> {
-    if !rules.phobos() {
+    if !rules.allows(Policy::PresentationAssetsDeployLight) {
         return None;
     }
     let owner = anim.owner_entity()?;
@@ -780,7 +783,7 @@ pub(crate) fn unit_deploy_anim_effect_light(
     cells: Option<&NativeCellQuery<'_>>,
     rules: &RuleSet,
 ) -> ([f32; 3], crate::render::palette_light::PaletteLight) {
-    if !rules.phobos() {
+    if !rules.allows(Policy::PresentationAssetsDeployLight) {
         return (tint, light);
     }
     let custom = custom_tint(unit, sim, rules).1;
@@ -1095,7 +1098,7 @@ pub(crate) fn unit_voxel_effect_light(
         // stock Unit arm keeps the native IronCurtainColor word.
         let word = rules.map_or(0, |rules| {
             let custom = custom_tint(entity, sim, rules).0;
-            if rules.phobos() {
+            if rules.allows(Policy::PresentationAssetsTechnoTint) {
                 phobos_techno_colour_word(
                     entity,
                     rules,
@@ -1130,7 +1133,7 @@ pub(crate) fn unit_voxel_effect_light(
         light = light.with_colour_word(light.colour_word() | word);
     }
     if category == crate::map::entities::EntityCategory::Unit
-        && rules.is_some_and(|rules| rules.ares())
+        && rules.is_some_and(|rules| rules.allows(Policy::PresentationAssetsInactiveDimming))
     {
         use crate::rules::ares_cloak_power::DeactivateDim;
         let kind = if entity.emp_remaining() > 0 {
@@ -1287,7 +1290,7 @@ pub(crate) fn shp_colour_word(
     let airstrike_word = airstrike_colour_word(entity, rules);
     match entity.category() {
         crate::map::entities::EntityCategory::Infantry => {
-            let class_word = if rules.phobos() {
+            let class_word = if rules.allows(Policy::PresentationAssetsTechnoTint) {
                 phobos_techno_colour_word(
                     entity,
                     rules,
@@ -1307,7 +1310,7 @@ pub(crate) fn shp_colour_word(
         }
         crate::map::entities::EntityCategory::Structure => {}
         _ => {
-            let class_word = if rules.phobos() {
+            let class_word = if rules.allows(Policy::PresentationAssetsTechnoTint) {
                 phobos_techno_colour_word(
                     entity,
                     rules,
@@ -1328,14 +1331,14 @@ pub(crate) fn shp_colour_word(
     let marked = entity.place.airstrike_tint_active;
     // Native reads only ForceShieldColor into this word; Phobos's hook also
     // reads IronCurtainColor for an Iron Curtain that is still active.
-    let iron_curtained = rules.phobos()
+    let iron_curtained = rules.allows(Policy::PresentationAssetsCurtainTint)
         && curtain.is_some_and(|curtain| {
             curtain.kind() == crate::sim::superweapon::invulnerability::InvulnKind::IronCurtain
         });
     if !(force_shielded || iron_curtained || marked) {
         return custom_word;
     }
-    let curtain_word = if rules.phobos() {
+    let curtain_word = if rules.allows(Policy::PresentationAssetsCurtainTint) {
         curtain.map_or(0, |curtain| {
             use crate::sim::superweapon::invulnerability::InvulnKind;
             let index = match curtain.kind() {
@@ -1369,7 +1372,7 @@ fn airstrike_colour_word(
     if !entity.place.airstrike_tint_active {
         return 0;
     }
-    if rules.phobos() {
+    if rules.allows(Policy::PresentationAssetsAirstrikeColor) {
         rules.color_add.phobos_word(
             entity.place.airstrike_laser_target_color,
             rules.general.color_add_use_8bit_rgb,

@@ -12,6 +12,7 @@
 //! The same charger-prune/latch body also exists out of line at450590;
 //! the active Building update reaches the inline44010D body.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
@@ -134,7 +135,7 @@ impl Simulation {
         // stock sample below and for every building: a `Battery.Overpower`
         // type of an active battery is overpowered. Nothing clears it again
         // for a type that is not Overpowerable.
-        let battery = rules.ares_form()
+        let battery = rules.defines(Policy::GameplayEconomyBattery)
             && power_states
                 .get(&building.owner())
                 .is_some_and(|state| state.overpowers(&object.id));

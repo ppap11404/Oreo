@@ -53,6 +53,7 @@
 //!   `Exit_Object` arms a human's placement takes, including the Infantry
 //!   arm's Cloning Vat copies. Its residual: the refinery arm's Unit exit.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::rules::object_type::ObjectCategory;
 use crate::rules::object_type::ObjectType;
@@ -448,7 +449,12 @@ fn start_factory(
             object,
         );
         if producer.is_none() {
-            clear_rejected_choice(&mut sim.houses, owner, object, rules.npatch());
+            clear_rejected_choice(
+                &mut sim.houses,
+                owner,
+                object,
+                rules.allows(Policy::GameplayAiNavalQueue),
+            );
         } else if producer == Some(building)
             && let Some(selection) = ProductionSelection::for_type(rules, object)
         {
@@ -456,9 +462,11 @@ fn start_factory(
                 sim.production
                     .edit_factories()
                     .mark_commander_order(owner, category);
-            } else if let Some(kind) =
-                UnitChoiceKind::of(object.category, object.naval, rules.npatch())
-            {
+            } else if let Some(kind) = UnitChoiceKind::of(
+                object.category,
+                object.naval,
+                rules.allows(Policy::GameplayAiNavalQueue),
+            ) {
                 crate::sim::ai_unit_choice::advance_refused_choice(
                     &sim.substrate.entities,
                     &sim.interner,
@@ -500,7 +508,12 @@ fn start_factory(
     if super::can_build::brutal_vera_bans_civilian(&sim.houses, owner, object)
         || npatch_ai_limit_reached(&sim.interner, &sim.houses, rules, owner, object)
     {
-        clear_rejected_choice(&mut sim.houses, owner, object, rules.npatch());
+        clear_rejected_choice(
+            &mut sim.houses,
+            owner,
+            object,
+            rules.allows(Policy::GameplayAiNavalQueue),
+        );
         return;
     }
     // NPSE 2.0 Factory_AI C2F07C..C2F11F reserves the fetched type's
@@ -621,8 +634,11 @@ fn parallel_start_allowed(
         AiFactorySlot::Infantry => choice_product(&*houses, rules, owner, UnitChoiceKind::Infantry),
         AiFactorySlot::Aircraft => choice_product(&*houses, rules, owner, UnitChoiceKind::Aircraft),
         AiFactorySlot::Vehicle | AiFactorySlot::Navy => {
-            let Some(kind) = UnitChoiceKind::of(ObjectCategory::Vehicle, naval, rules.npatch())
-            else {
+            let Some(kind) = UnitChoiceKind::of(
+                ObjectCategory::Vehicle,
+                naval,
+                rules.allows(Policy::GameplayAiNavalQueue),
+            ) else {
                 return true;
             };
             choice_product(&*houses, rules, owner, kind)
@@ -660,7 +676,7 @@ pub(crate) fn npatch_ai_limit_reached(
     owner: InternedId,
     object: &ObjectType,
 ) -> bool {
-    rules.npatch()
+    rules.allows(Policy::GameplayAiProductionLimits)
         && (ai_build_limit_blocks(interner, houses, rules, owner, object, object.aibuild_limit)
             || rules.general.enable_ai_build_limitation
                 && ai_build_limit_blocks(

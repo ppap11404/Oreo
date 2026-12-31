@@ -2,6 +2,7 @@
 //! voxel, terrain, buildup, rubble and alpha-image assets, and their test
 //! setters.
 
+use crate::rules::capability::Capability as Policy;
 use std::collections::BTreeMap;
 
 use crate::rules::object_type::{ObjectCategory, ObjectType};
@@ -114,7 +115,7 @@ impl RuleSet {
     /// Keep the type identity: its existing image owner resolves retained load
     /// requests, Image aliases and theater filenames.
     pub fn harvest_overlay_anim_types(&self) -> Vec<&str> {
-        if !self.phobos() {
+        if !self.allows(Policy::PresentationAssetsGather) {
             return Vec::new();
         }
         let mut anims = Vec::new();

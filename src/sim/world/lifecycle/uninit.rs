@@ -2,6 +2,7 @@
 //! retirement, building cargo deletion, `finalize_and_remove_common` and the
 //! pending-delete drain.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::house_tracking::HouseTracking;
@@ -737,7 +738,7 @@ impl Simulation {
             // before LeaveTeam/RemoveTracking. Every declared alternate
             // requests a pass, even while another copy remains tracked.
             let rules = context.rules();
-            if context.rules.ares()
+            if context.rules.allows(Policy::GameplayEconomyPrerequisites)
                 && let Some(owner) = self.substrate.entities.get(stable_id).and_then(|entity| {
                     rules
                         .is_ares_prerequisite_alternate(
@@ -1239,7 +1240,7 @@ fn release_common_destructor_runtime_state(
         stable_id,
         context.rules(),
     );
-    if context.rules.ares() {
+    if context.rules.allows(Policy::EffectsStatsLifecycle) {
         destroy_ares_attach_effects(
             object_placement_scope_depth,
             &mut *substrate,
@@ -1377,7 +1378,7 @@ fn release_object_registrations(
     drop_object_custom_sound(&mut *object_custom_sounds, stable_id);
     // Ares TunnelData::InvalidatePointer (100091E0): a Foot leaving play
     // inside a tunnel drops out of its network.
-    if context.rules.ares() && kind == Some(ObjectKind::Entity) {
+    if context.rules.allows(Policy::EntityRelationsTunnel) && kind == Some(ObjectKind::Entity) {
         ares_tunnels.forget(stable_id);
     }
     // `ObjectClass::~ObjectClass @ 0x005F3B80` ends by testing the Logic

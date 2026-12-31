@@ -2,6 +2,7 @@
 //! Logic register/unregister, anim, particle, terrain, projectile and wave
 //! registration and retirement.
 
+use crate::rules::capability::Capability as Policy;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::terrain_object::TerrainObjectStore;
@@ -771,7 +772,11 @@ pub(crate) fn register_terrain_object(
     let joins_logic = rules
         .terrain_object_type_case_insensitive(interner.resolve(terrain.type_ref()))
         .is_some_and(|terrain_type| {
-            terrain.joins_logic_on_unlimbo(terrain_type, session.rule_policy(), rules.ares_form())
+            terrain.joins_logic_on_unlimbo(
+                terrain_type,
+                session.rule_policy(),
+                rules.allows(Policy::WorldTerrainLogic),
+            )
         });
     // Terrain ctor71BC76 reveals at the retained type-adjusted coordinate;
     // Object5F4260 selects Ground even on elevated cells.

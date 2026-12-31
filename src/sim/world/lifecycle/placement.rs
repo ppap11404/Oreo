@@ -2,6 +2,7 @@
 //! `unmark_entity_remove`), building base-reservation rects and their
 //! perimeter repair, BasePlan fill/invalidate, and drop-as-bomb.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::rule_policy::AiBasePolicy;
@@ -399,7 +400,7 @@ fn finish_building_put(
                     &foundation,
                     profile,
                     Some((session.map_width(), session.map_height())),
-                    context.rules.ares_form(),
+                    context.rules.allows(Policy::WorldSpatialHiddenOccupation),
                 )
             })
         {
@@ -920,7 +921,7 @@ pub(crate) fn unmark_entity_remove(
                     &foundation,
                     profile,
                     Some((session.map_width(), session.map_height())),
-                    context.rules.ares_form(),
+                    context.rules.allows(Policy::WorldSpatialHiddenOccupation),
                 )
             })
         {
@@ -1142,7 +1143,7 @@ pub(crate) fn drop_as_bomb(
                 &*resolved_terrain,
                 stable_id,
                 false,
-                rules.ares_form(),
+                rules.allows(Policy::WorldSpatialOccupationPlane),
             );
         } else {
             Simulation::object_raw_receiver_at(
@@ -1152,7 +1153,7 @@ pub(crate) fn drop_as_bomb(
                 stable_id,
                 coord,
                 false,
-                rules.ares_form(),
+                rules.allows(Policy::WorldSpatialOccupationPlane),
             );
         }
     }

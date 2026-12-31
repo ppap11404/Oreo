@@ -2,6 +2,7 @@
 //! Destroy callbacks. Techno then reads their live consequences before its
 //! anger, delay-kill and survivor/death continuations.
 
+use crate::rules::capability::Capability as Policy;
 use super::receiver_call::ReceiverDamage;
 use super::*;
 use crate::sim::world::{FrameEffects, Simulation, UninitContext};
@@ -84,8 +85,8 @@ impl ReceiverHealthHost<'_, '_, '_> {
 }
 
 impl super::object_health::ObjectHealthHost for ReceiverHealthHost<'_, '_, '_> {
-    fn npatch_fixes(&self) -> bool {
-        self.rules.npatch_fixes()
+    fn yellow_includes_boundary(&self) -> bool {
+        self.rules.allows(Policy::CombatHealthYellowThreshold)
     }
     fn object(&self) -> Option<&GameEntity> {
         self.world.substrate.entities.get(self.event.target_id)
@@ -123,7 +124,7 @@ impl super::object_health::ObjectHealthHost for ReceiverHealthHost<'_, '_, '_> {
     /// Ares, which never culls: the switch is asked before the warhead.
     fn culls(&mut self) -> bool {
         let event = self.event;
-        if !self.rules.ares()
+        if !self.rules.allows(Policy::CombatVeterancyCull)
             || !self.execute_world_callbacks
             || event.receiver_flags.ignore_defenses
             || event.attacker_id == RAD_NO_ATTACKER
@@ -450,7 +451,7 @@ pub(super) fn commit_receiver_health(
         building_no_c4,
         rules.general.condition_red,
         attacker_id != RAD_NO_ATTACKER,
-        rules.ares(),
+        rules.allows(Policy::GameplayTriggerDamaged),
     );
     let overkill = host.overkill;
     #[cfg(any(test, feature = "test-support"))]
@@ -495,7 +496,7 @@ pub(super) fn commit_receiver_health(
                 source_owner,
                 delta,
                 world.session.rule_policy(),
-                rules.ares_form(),
+                rules.allows(Policy::GameplayAiNearestEnemy),
                 crate::sim::house_strategy::NearestEnemy::of(
                     rules,
                     world.map.resolved_terrain.as_ref(),

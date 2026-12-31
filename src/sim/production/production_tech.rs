@@ -1,6 +1,7 @@
 //! The player's build options and production checks, asked of the one
 //! CanBuild owner ([`super::can_build`]), and factory matching.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::rules::object_type::{BuildCategory, FactoryType, ObjectCategory, ObjectType};
 use crate::rules::ruleset::RuleSet;
@@ -120,7 +121,8 @@ fn append_construction_options(
     // Ares 3.0 BuildingClass_UpdateConstructionOptions_ExcludeDisabled
     // (10053D80, hook 0x4456E5) adds IsUnderEMP (vt+0x37C, Building's is
     // Techno 0x0070EFD0: +0x504 > 0) to the limbo test.
-    let disabled = rules.ares_form() && building.emp_remaining() > 0;
+    let disabled =
+        rules.allows(Policy::GameplayEconomyProductionEmp) && building.emp_remaining() > 0;
     if session.current_house() != Some(building.owner())
         || building.lifecycle.in_limbo()
         || disabled

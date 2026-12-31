@@ -3,6 +3,7 @@
 //! ChronoSphere NoMoney/source-settings substitution defines settlement; the
 //! sequence guard is VERA's deterministic command/replay safety, not a native ABI.
 
+use crate::rules::capability::Capability as Policy;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_type::SuperWeaponType;
 use crate::sim::entity_store::EntityStore;
@@ -143,7 +144,7 @@ pub fn next_paid_super_weapon_selection(
     owner: InternedId,
     source: InternedId,
 ) -> Option<PaidSuperWeaponSelection> {
-    if !rules.ares_form() {
+    if !rules.allows(Policy::GameplaySuperweaponPairedSelection) {
         return None;
     }
     let sw = rules.super_weapon(interner.resolve(source))?;
@@ -169,7 +170,7 @@ impl Simulation {
         owner: InternedId,
         selection: PaidSuperWeaponSelection,
     ) -> bool {
-        if !rules.ares_form() {
+        if !rules.allows(Policy::GameplaySuperweaponPairedSelection) {
             return false;
         }
         let Some(instance) = super_weapons.instance_mut(&owner, &selection.source) else {
@@ -258,7 +259,7 @@ pub(super) fn source_available(
             providers.provided.contains(&source),
             !low_power && providers.online.contains(&source),
             providers.charging.contains(&source),
-            rules.ares_form(),
+            rules.allows(Policy::GameplaySuperweaponProvider),
         ),
         super::SuperHold::Unchanged | super::SuperHold::Suspend(false)
     )

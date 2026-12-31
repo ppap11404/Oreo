@@ -62,6 +62,7 @@
 //!   later, or unset `[General]` plants) stops the game (`0x1001DEF6`, "did
 //!   not find any powerplants it could construct"); VERA splices nothing.
 
+use crate::rules::capability::Capability as Policy;
 use std::hash::{Hash, Hasher};
 
 use crate::map::entities::EntityCategory;
@@ -500,7 +501,7 @@ pub(crate) fn update_production_choices(
             // NPSE 2.0 House::Update's C33AB0 wrapper (4F90F2/4F9252)
             // always asks land, then naval. Mode-2 admission below still
             // reads the original three choices only.
-            if rules.npatch() && kind == UnitChoiceKind::Unit {
+            if rules.allows(Policy::GameplayAiNavalQueue) && kind == UnitChoiceKind::Unit {
                 ai_unit_choice::choose(
                     entities,
                     interner,
@@ -1409,7 +1410,7 @@ fn power_plant_to_splice(
     {
         return None;
     }
-    if rules.ares_form() {
+    if rules.allows(Policy::GameplayAiPowerPlants) {
         ares_power_plant(
             entities,
             interner,
@@ -2044,7 +2045,7 @@ fn place_building(
         }
         // NPSE 2.0 building Exit_Object C2F1A3 releases only after
         // Unlimbo succeeds, including a wall that deleted its own object.
-        if rules.npatch()
+        if rules.allows(Policy::GameplayAiSeparateNavalQueues)
             && let Some(house) = sim.houses.get_mut(&owner)
         {
             house
@@ -2072,7 +2073,7 @@ fn place_building(
     }
     // NPSE 2.0 building Exit_Object C2F1A3 precedes slave handoff and
     // mission callbacks after successful Unlimbo; failed placement retains it.
-    if rules.npatch()
+    if rules.allows(Policy::GameplayAiSeparateNavalQueues)
         && let Some(house) = sim.houses.get_mut(&owner)
     {
         house
@@ -2093,7 +2094,7 @@ fn place_building(
     }
     // Ares BuildingClass_KickOutUnit_Firewall (10014A50, hook 0x445355):
     // a firestorm wall section fills the gaps to the sections it links to.
-    if rules.ares_form() {
+    if rules.allows(Policy::GameplayEconomyWallLines) {
         sim.ares_build_lines(product, (rx, ry), owner, rules, registry, effects);
     }
     true
@@ -2226,7 +2227,7 @@ pub(crate) fn suggest_new_object<'r>(
         FactoryType::UnitType => unit_choice(UnitChoiceKind::of(
             ObjectCategory::Vehicle,
             producer_naval,
-            rules.npatch(),
+            rules.allows(Policy::GameplayAiNavalQueue),
         )?),
         FactoryType::InfantryType => unit_choice(UnitChoiceKind::Infantry),
         FactoryType::AircraftType => unit_choice(UnitChoiceKind::Aircraft),

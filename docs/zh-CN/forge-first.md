@@ -25,6 +25,40 @@ python -m tools.forge_first "map.decorate" --sdk-dir "$Game/Forge/docs"
 {"jsonrpc":"2.0","id":1,"method":"engine.describe","params":{"section":"events","key":"OnSuperWeapon"}}
 ```
 
+## 查对局定义和覆盖顺序
+
+先用 `engine.describe` 的 `capabilities` 区段查稳定 ID。`owner` 是负责实现的模块，`authoritative` 表示该策略可能影响对局。`access=definition` 的布尔开关可在项目规则或指定地图的 `[Capabilities]` 中设置。`access=read-only` 表示不能直接写开关，查看 `fields` 了解相应的输入。不要将编译选项或查询结果中的枚举序号写入项目。
+
+```powershell
+python -m tools.forge_first "护盾 Shield.Capacity" --studio "$Game/OreoStudio.exe" --project "$Game/Mods/AegisLab" --map "project/range.map" --json
+```
+
+需要原始定义和诊断时，用同一工坊进程查询。用 `project.index` 取得当前项目支持的地图 ID。`mode` 可指定项目内的模式 INI，未选的模式和地图不参与预检。
+
+```jsonl
+{"jsonrpc":"2.0","id":1,"method":"engine.describe","params":{"section":"capabilities","key":"combat.shield"}}
+{"jsonrpc":"2.0","id":2,"method":"project.index","params":{"map":"project/range.map","capability":"combat.shield"}}
+```
+
+如果用 `mod.ini` 指定了自定义规则名，还要把该文件、包含文件和模式文件列入插件数据的 `files` 数组。这样工坊才能把它们纳入项目版本、预检和导出。未声明的文件会在覆盖报告中标为 `outside-managed-image`。只声明交付所需的项目文件。
+
+例如在项目根规则中写入以下片段。`Barrier` 是项目自定的护盾名，在单位定义里用 `ShieldType=Barrier` 绑定。`Strength` 只有在已注册的护盾类型节中才是容量别名，普通单位的生命值不变。
+
+```ini
+[ShieldTypes]
+0=Barrier
+[Barrier]
+Shield.Capacity=100
+
+[Capabilities]
+combat.shield=yes
+combat.burst.retain_on_clear=no
+```
+
+在选中的地图里写 `[Barrier]` 和 `Shield.Capacity=125` 后，检查 `capabilityReport.definitions` 的最终值和 `sources`。同一层重复写入等价值只结算一次，冲突会拒绝该层并在 `diagnostics` 中返回字段、来源和值。文件行号从 1 开始，合成脚本写入的行号为 0。未设置的开关沿用规则读入得到的默认值。
+
+先检查 `valid`，再检查 `coverage.complete` 和 `coverage.gaps`。限定查询 ID 只筛选返回项，其他 ID 的错误也会令该次预检失败。预检只读取工坊管理的静态规则和所选地图，不会运行项目脚本，也不会查找安装目录里的额外文件。要验证实际对局还应使用同一项目和地图运行模拟，核对脚本和对局资源生效后的结果。
+
 ## 选实现层
 
 | 需求 | 优先落点 | 验证 |

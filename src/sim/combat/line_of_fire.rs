@@ -37,6 +37,7 @@
 //! (overlay grid, bridge topology; Ares: cell occupancy and entities). Does
 //! NOT depend on render/ui/audio/net.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::projectile_type::ProjectileType;
@@ -254,7 +255,7 @@ pub(crate) fn cell_blocks_line_of_fire<'a>(
         (probe.sample.y / LEPTONS_PER_CELL) as i16,
     );
     let cell = lookup(packed);
-    if rules.ares() {
+    if rules.allows(Policy::CombatLineOfFireObstacles) {
         ares_obstacle(&probe, cell, interner, rules, los, terrain)
     } else {
         native_obstacle(probe, cell, packed, interner, rules, los, terrain, lookup)
@@ -498,7 +499,7 @@ pub(crate) fn walk_line_for_blocking_cell<'a>(
     //4CC20D/222 happen even for a same-cell shot, retaining their Dummy writes.
     // FindFirstObstacle 1006E2DB looks the target up first, so the retained
     // Dummy ends on the source cell instead.
-    let (source, target) = if rules.ares() {
+    let (source, target) = if rules.allows(Policy::CombatLineOfFireLookupOrder) {
         let target = lookup((tx, ty));
         (lookup((sx, sy)), target)
     } else {
@@ -578,7 +579,11 @@ pub(crate) fn line_of_fire_blocking_cell<'a>(
     let hit = walk_line_for_blocking_cell(
         src,
         tgt,
-        LineOfFireShot::of(projectile, parties, rules.ares()),
+        LineOfFireShot::of(
+            projectile,
+            parties,
+            rules.allows(Policy::CombatProjectileSolid),
+        ),
         rules,
         cells,
         interner,
@@ -590,8 +595,10 @@ pub(crate) fn line_of_fire_blocking_cell<'a>(
             overlay(&hit, los).0.map_or(-1, i32::from),
             -1,
             los.overlay_registry,
-            rules.ares_form(),
-            rules.npatch().then_some(&rules.general.building_types),
+            rules.allows(Policy::WorldSpatialWallOverlay),
+            rules
+                .allows(Policy::WorldSpatialWallList)
+                .then_some(&rules.general.building_types),
         ),
         crate::sim::cell_kernel::WallConnectionStep::Return(true)
     ) {
@@ -601,7 +608,7 @@ pub(crate) fn line_of_fire_blocking_cell<'a>(
         return (!warhead_breaks_walls).then_some(hit);
     }
 
-    if rules.ares()
+    if rules.allows(Policy::CombatProjectileSolid)
         && let Some(building) = los.buildings.and_then(|buildings| buildings.building(&hit))
     {
         // The firer's house is the receiver (1006E860..1006E87D).

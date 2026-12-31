@@ -3,6 +3,7 @@
 //!
 //! Split from `loading::init` for file-size limits.
 
+use crate::rules::capability::Capability as Policy;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -784,7 +785,7 @@ pub(crate) fn finish_presentation_assets(
         crate::app::presentation::sidebar_render::project_sidebar_side(
             Some(simulation),
             crate::app::match_runtime::state::scenario_local_owner(simulation),
-            rules.ares(),
+            rules.allows(Policy::PresentationAssetsSidebarSide),
         ),
         match_layout_ini.as_ref(),
     )?;
@@ -794,7 +795,7 @@ pub(crate) fn finish_presentation_assets(
     // first. Only a side that names one of the two keys differs from the
     // process InitGame art, so the override atlas belongs to this world.
     // Only when Ares plays in the game (`RuleSet::ares`).
-    let outcome_banner_side_art = if rules.ares() {
+    let outcome_banner_side_art = if rules.allows(Policy::PresentationAssetsOutcomeBanner) {
         let (image, palette) = rules
             .side_graphical_text(simulation.session().scenario_side())
             .unwrap_or((None, None));

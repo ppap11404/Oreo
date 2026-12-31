@@ -2,6 +2,7 @@
 //! disarming and Crazy Ivan bombs, plus the cursor owner and object-click release
 //! the click shares with the cursor.
 
+use crate::rules::capability::Capability as Policy;
 use super::{
     AttackAction, LeftRelease, OrderModifier, attack_action, attack_action_with,
     infantry_arm_attacks_with, left_release, target_is_immune,
@@ -118,7 +119,7 @@ pub(super) fn infantry_attack_action_with(
                 .object_type(target.type_ref(), rules)
                 .is_some_and(|object| {
                     let building = target.category() == EntityCategory::Structure;
-                    if rules.phobos() {
+                    if rules.allows(Policy::CombatAirstrike) {
                         object.allows_airstrike(building) && !(building && object.invisible_in_game)
                     } else {
                         building && object.can_c4 && !object.invisible_in_game
@@ -458,7 +459,7 @@ pub(in crate::app::input) fn ares_ivan_grinds(
     target_id: u64,
     force_fire_key: bool,
 ) -> bool {
-    if !rules.ares() || force_fire_key {
+    if !rules.allows(Policy::EntityRelationsGrinderIvan) || force_fire_key {
         return false;
     }
     let (Some(ivan), Some(target)) = (sim.entities().get(ivan_id), sim.entities().get(target_id))
@@ -578,7 +579,7 @@ pub(super) fn shot_is_illegal(
         .is_some_and(|(infantry, building)| {
             // Ares 3.0 100261F0 (hook 0x007004AD): any action of the shared
             // classification keeps the rung.
-            if rules.ares() {
+            if rules.allows(Policy::EntityRelationsInfiltration) {
                 sim.infiltrate_action(actor_id, target_id, rules)
                     != crate::sim::world::InfiltrateAction::None
             } else {

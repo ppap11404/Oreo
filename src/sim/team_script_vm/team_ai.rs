@@ -17,6 +17,7 @@
 //!   written by shared reinforcement creation (`0x0065DD64`) and read by
 //!   formation and recruitment in this owner.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
@@ -1014,7 +1015,7 @@ pub(super) fn compute_team_center_readonly(
     match center_of(
         samples,
         focus,
-        rules.ares(),
+        rules.allows(Policy::WorldSpatialLargeMapDistance),
         session.map_exceeds_original_size(),
     ) {
         None => (None, None),
@@ -1555,7 +1556,7 @@ pub(crate) fn team_took_damage(
     rules: &RuleSet,
     registry: Option<&OverlayTypeRegistry>,
 ) {
-    let ares = rules.ares_form();
+    let ares = rules.allows(Policy::GameplayAiTeamRetaliation);
     let Some(source) = source else {
         return;
     };

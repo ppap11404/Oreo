@@ -55,6 +55,9 @@ pub struct WarheadType {
     /// `0x00847ea0`), widened exactly to f64. Its splash scan reads are in
     /// `sim::combat::cell_spread`.
     pub cell_spread_f64: f64,
+    /// Maximum records per affected object when the policy is enabled.
+    /// Projected from the pass registry alongside Verses. None is unlimited.
+    pub(crate) cell_spread_max_affect: Option<i32>,
     /// Native binary32 `CellInset=` at `WarheadTypeClass+0x128`, read by
     /// `WarheadTypeClass::ReadINI @ 0x0075D3A0` after `CellSpread` and defaulted
     /// to the constructor's zero. Kept as f32 because the native field is a
@@ -720,6 +723,7 @@ impl WarheadType {
             ares_verses: crate::rules::ares_switch::ares_way().then(AresWarheadVerses::default),
             ares: None,
             cell_spread_f64,
+            cell_spread_max_affect: None,
             cell_inset_f32,
             percent_at_max_f64,
             causes_delay_kill: section.read_bool("CausesDelayKill", false),

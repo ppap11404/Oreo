@@ -72,6 +72,7 @@
 //! - Part of sim/ — depends on rules/ (ObjectType), sim/game_entity, sim/entity_store.
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
+use crate::rules::capability::Capability as Policy;
 mod departure;
 pub(crate) mod garrison_eject;
 pub(crate) use departure::{DepartureFailure, release_unloading_passenger};
@@ -1232,7 +1233,7 @@ pub(crate) fn can_dock_occupier_garrison(
             occupants,
             interner,
             alliances,
-            rules.ares_form(),
+            rules.allows(Policy::EntityRelationsGarrisonAssault),
         );
     }
     let passive = owner_is_multiplay_passive(building.owner(), houses);
@@ -1242,7 +1243,7 @@ pub(crate) fn can_dock_occupier_garrison(
         rules.general.condition_red,
     );
     // Ares 3.0 10017060 (hook 0x457D58) replaces the occupier arm.
-    if rules.ares_form() {
+    if rules.allows(Policy::EntityRelationsGarrison) {
         crate::sim::ares_garrison::occupier_admitted(
             type_tech_levels,
             passenger,
@@ -1268,7 +1269,7 @@ pub(crate) fn can_dock_occupier_garrison(
         // let drop to red could never re-enter it. Under NPatch the
         // building's own house is exempt; every other house keeps the
         // refusal.
-        if red_health && !(rules.npatch_fixes() && same_owner) {
+        if red_health && !(rules.allows(Policy::EntityRelationsGarrisonRed) && same_owner) {
             return false;
         }
         // `0x00457D98`: `TechnoClass::IsMindControlled`.
@@ -1737,7 +1738,7 @@ pub fn add_garrison_occupant(
     };
     // Ares 3.0 10017240 (hook 0x52297F): an occupier of another house
     // raids the building (sim::ares_garrison).
-    if rules.ares_form() {
+    if rules.allows(Policy::EntityRelationsGarrison) {
         ares_occupier_entered(
             &mut sim.substrate.entities,
             &mut sim.substrate.call_follow_ups,
@@ -1812,7 +1813,9 @@ pub(crate) fn receive_gunner(
     if transport.category() != crate::map::entities::EntityCategory::Unit || !object.gunner {
         return;
     }
-    if rules.ares() && transport.temporal.borrowed_gunner().is_some() {
+    if rules.allows(Policy::CombatWeaponTemporalGunner)
+        && transport.temporal.borrowed_gunner().is_some()
+    {
         // A failed departure may re-enter this callback with the device
         // already on the vehicle. Keep that gunner and its current mode.
         return;
@@ -1830,7 +1833,7 @@ pub(crate) fn receive_gunner(
     let mode = interner
         .object_type(passenger.type_ref(), rules)
         .map_or(0, |passenger| passenger.ifv_mode);
-    let ares = rules.ares();
+    let ares = rules.allows(Policy::CombatWeaponTemporalGunner);
     let moved = if ares {
         Simulation::temporal_receive_ares_gunner(
             substrate,
@@ -2000,7 +2003,7 @@ pub(crate) fn remove_gunner(
         .rearm_timer
         .remaining(session.binary_frame() as i32)
         != 0;
-    let ares = rules.ares();
+    let ares = rules.allows(Policy::CombatWeaponTemporalGunner);
     if ares
         && let (Some(borrower), Some(departing)) = (transport.temporal.borrowed_gunner(), pax_id)
         && borrower != departing
@@ -2029,7 +2032,7 @@ pub(crate) fn remove_gunner(
         &mut *power_states,
         transport_id,
         pax_id,
-        rules.ares_form(),
+        rules.defines(Policy::EntityRelationsTemporalRelease),
         legacy_transfer,
     );
     if moved
@@ -2056,7 +2059,7 @@ pub(crate) fn remove_gunner(
         );
     }
     if let Some(transport) = substrate.entities.get_mut(transport_id) {
-        transport.set_gunner_weapon(0, object, rules.ares());
+        transport.set_gunner_weapon(0, object, rules.allows(Policy::CombatWeaponGunnerMode));
     }
 }
 

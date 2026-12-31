@@ -1,6 +1,7 @@
 //! Fly landing4CE840 and changed-layer suffix4CD380..4CD4DE.
 //! The surrounding Mark/Display pair belongs to lifecycle::complete_fly_phase.
 //! Native executable corpus: tools/spatial_oracle/fly_landing_phase.*.
+use crate::rules::capability::Capability as Policy;
 use super::{Simulation, display_layers::DisplayLayer};
 use crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL;
 use crate::map::entities::EntityCategory;
@@ -256,7 +257,7 @@ impl Simulation {
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
     ) {
-        if rules.ares()
+        if rules.allows(Policy::MotionNavigationHunterSeeker)
             && self
                 .substrate
                 .entities

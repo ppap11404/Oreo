@@ -39,6 +39,7 @@
 //! util/native_ballistics.
 //! Does NOT depend on render/ui/audio/net.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::cell_index::NativeCellIdentity;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
@@ -862,7 +863,7 @@ fn evaluate_range(
             // shells, not the V3's InvisibleHigh) may shell a deck three or more
             // levels up; native (0x006F74D7..0x006F7504) refuses regardless of
             // any flag.
-            if !(rules.npatch_fixes() && !projectile.subject_to_cliffs)
+            if !(rules.allows(Policy::CombatRangeCliffs) && !projectile.subject_to_cliffs)
                 && flags & 0x100 != 0
                 && i64::from(rise) >= 3 * LEPTONS_PER_LEVEL
             {
@@ -894,7 +895,7 @@ fn evaluate_range(
             src,
             (tx, ty, tz),
             max_range_lep,
-            direct_reach_is_planar(attacker, rules.ares()),
+            direct_reach_is_planar(attacker, rules.allows(Policy::CombatRangePlanar)),
         ) {
             return false;
         }
@@ -1549,7 +1550,7 @@ pub fn mapless_in_range(
         src,
         target,
         range + foundation,
-        direct_reach_is_planar(attacker, rules.ares()),
+        direct_reach_is_planar(attacker, rules.allows(Policy::CombatRangePlanar)),
     )
 }
 

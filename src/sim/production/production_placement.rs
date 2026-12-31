@@ -3,6 +3,7 @@
 //! Handles placement preview, build area checks, sell refunds with crew ejection,
 //! repair tick, and producer cycling.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::map::houses::is_allied_with;
 use crate::rules::object_type::{ObjectCategory, ObjectType};
@@ -204,36 +205,37 @@ pub fn placement_preview_for_owner_with_overlays(
     // Ares sub_6D5030 (10015140, hook 0x6D5455): a non-LaserFencePost
     // linkable type (a firestorm wall or a trench, IsLinkable 1000D770)
     // draws the firestorm shadow in place of the wall's.
-    let firestorm_shadow: Option<Vec<(u16, u16)>> = if rules.ares_form() {
-        (!obj.laser_fence_post && obj.building_type_ext().is_linkable())
-            .then(|| owner_id.zip(native_cells.as_ref()))
-            .flatten()
-            .filter(|_| foundation_allows_connections())
-            .map(|(owner_id, query)| {
-                ares_firestorm_placement_shadow(
-                    sim.playfield_bounds(),
-                    sim.object_placement_scope_depth(),
-                    &sim.substrate.occupancy,
-                    &sim.substrate.raw_cell_occupation,
-                    &sim.substrate.entities,
-                    &sim.interner,
-                    &sim.terrain_objects,
-                    &sim.session,
-                    &sim.debug_tools,
-                    &sim.houses,
-                    sim.map.resolved_terrain.as_ref(),
-                    sim.map.overlay_grid.as_ref(),
-                    obj,
-                    (rx, ry),
-                    owner_id,
-                    rules,
-                    overlay_registry,
-                    query,
-                )
-            })
-    } else {
-        None
-    };
+    let firestorm_shadow: Option<Vec<(u16, u16)>> =
+        if rules.allows(Policy::GameplayEconomyWallLines) {
+            (!obj.laser_fence_post && obj.building_type_ext().is_linkable())
+                .then(|| owner_id.zip(native_cells.as_ref()))
+                .flatten()
+                .filter(|_| foundation_allows_connections())
+                .map(|(owner_id, query)| {
+                    ares_firestorm_placement_shadow(
+                        sim.playfield_bounds(),
+                        sim.object_placement_scope_depth(),
+                        &sim.substrate.occupancy,
+                        &sim.substrate.raw_cell_occupation,
+                        &sim.substrate.entities,
+                        &sim.interner,
+                        &sim.terrain_objects,
+                        &sim.session,
+                        &sim.debug_tools,
+                        &sim.houses,
+                        sim.map.resolved_terrain.as_ref(),
+                        sim.map.overlay_grid.as_ref(),
+                        obj,
+                        (rx, ry),
+                        owner_id,
+                        rules,
+                        overlay_registry,
+                        query,
+                    )
+                })
+        } else {
+            None
+        };
     let wall_coords = if let Some(cells) = firestorm_shadow {
         cells
     } else {
@@ -843,7 +845,7 @@ pub(crate) fn place_production_with_overlays<'k>(
     sim.apply_call_follow_ups(rules, effects);
     // Ares HouseClass_UnitFromFactory_Firewall (10014D50, hook 0x4FB257):
     // a firestorm wall section fills the gaps to the sections it links to.
-    if rules.ares_form() {
+    if rules.allows(Policy::GameplayEconomyWallLines) {
         sim.ares_build_lines(
             new_sid,
             (rx, ry),
@@ -1279,7 +1281,7 @@ pub fn is_within_build_area(
     if placed_adjacent < 0 {
         return false;
     }
-    let ares = rules.ares_form();
+    let ares = rules.allows(Policy::GameplayEconomyBaseSpace);
     for e in entities.values() {
         // A dying structure provides no build-area adjacency during its window.
         if e.death.is_dying() || e.lifecycle.in_limbo() {

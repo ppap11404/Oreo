@@ -70,6 +70,7 @@
 //!   0x00670509`); VERA parses to the nearest `f32`. Equal for stock `.25`;
 //!   an authored mark can differ by one ulp.
 
+use crate::rules::capability::Capability as Policy;
 use std::collections::BTreeMap;
 
 use crate::sim::world::CallFollowUp;
@@ -557,7 +558,7 @@ pub fn selected_capture_link_coordinates(
         rules,
         false,
     );
-    if !rules.npatch_fixes() {
+    if !rules.allows(Policy::PresentationAssetsPassengerCaptureLinks) {
         return links;
     }
     let Some(entity) = entities.get(id) else {
@@ -610,7 +611,7 @@ fn capture_link_coordinates_inner(
     let selected = force_selected || controller.seldom.selection.is_selected();
     // A controller riding in a hull keeps a stale position. NPExt draws
     // from the outermost transport instead.
-    let origin = if rules.npatch_fixes() {
+    let origin = if rules.allows(Policy::PresentationAssetsPassengerCaptureLinks) {
         outermost_transporter(entities, id).unwrap_or(id)
     } else {
         id
@@ -989,7 +990,7 @@ pub(crate) fn init_capture_manager(
 ) -> Option<CaptureManagerState> {
     use crate::sim::combat::combat_weapon::{ares_special_weapon, weapon_for_index};
 
-    let weapon = if rules.ares() {
+    let weapon = if rules.allows(Policy::CombatWeaponSelection) {
         ares_special_weapon(object_type, rules, |warhead| warhead.mind_control)?.1
     } else {
         let weapon = weapon_for_index(object_type, 0, 0)?.weapon(rules)?;
@@ -1315,7 +1316,12 @@ pub(crate) fn can_capture(
     };
     can_capture_facts(
         controller,
-        CaptureVictimFacts::of(target, target_obj, binary_frame, rules.ares_form()),
+        CaptureVictimFacts::of(
+            target,
+            target_obj,
+            binary_frame,
+            rules.allows(Policy::EntityRelationsControlDriverless),
+        ),
     )
 }
 
@@ -1623,7 +1629,7 @@ pub(crate) fn can_be_perma_mind_controlled(
         return false;
     };
     // Ares CanBePermaMindControlled10049E54 shares the driverless refusal.
-    if rules.ares_form() && object.driver_killed() {
+    if rules.allows(Policy::EntityRelationsControlDriverless) && object.driver_killed() {
         return false;
     }
     if object.category() == EntityCategory::Structure {
@@ -2384,7 +2390,7 @@ impl Simulation {
             &mut self.houses,
             &mut self.power_states,
             target_id,
-            rules.ares_form(),
+            rules.defines(Policy::EntityRelationsTemporalRelease),
         );
         true
     }
@@ -2505,7 +2511,7 @@ impl Simulation {
                     // victim returns to. Native plays it through a plain
                     // `VocClass::PlayAt`, so every player heard it.
                     let audience = controller_owner
-                        .filter(|_| rules.npatch_fixes())
+                        .filter(|_| rules.allows(Policy::PresentationAudioControlRelease))
                         .map(|controller| [controller, original_owner]);
                     let event = SimSoundEvent::voc_at_for(
                         rules.sound_name(sound),
@@ -2776,7 +2782,7 @@ pub(crate) fn decide_unit_fate_tail(
         &mut *houses,
         &mut *power_states,
         unit_id,
-        rules.ares_form(),
+        rules.defines(Policy::EntityRelationsTemporalRelease),
     );
     let Some(unit) = substrate.entities.get(unit_id) else {
         return;
@@ -2813,7 +2819,7 @@ pub(crate) fn decide_unit_fate_tail(
     // Ares 3.0 CaptureManagerClass_DecideUnitFate_BuildingFate
     // (1005C680, hook 0x47243F): a building queues Guard, with no roll;
     // the other fates do nothing for a building.
-    if rules.ares_form() && !unit_is_foot {
+    if rules.allows(Policy::EntityRelationsControlBuilding) && !unit_is_foot {
         let now = session.binary_frame();
         let _ = mission_queue_exact(
             &substrate.occupancy,

@@ -1,6 +1,7 @@
 //! Country (HouseType) and side queries on a `RuleSet`, the Ares side
 //! extensions, and the per-type Phobos rule switches.
 
+use crate::rules::capability::Capability as Policy;
 use crate::rules::native_processing::house_type_index_of_name;
 use crate::rules::object_type::{BuildCategory, ObjectCategory, ObjectType};
 use crate::rules::warhead_type::WarheadType;
@@ -45,7 +46,7 @@ impl RuleSet {
     /// Ares `File.Flag=` (stock/unknown defaults included). None in a stock
     /// game, where the shell keeps its fixed flag table.
     pub fn country_flag(&self, id: &str) -> Option<&str> {
-        if self.ares {
+        if self.allows(Policy::PresentationAssetsCountryFlag) {
             self.country_rules(id)
                 .and_then(|country| country.presentation.flag.as_deref())
         } else {
@@ -59,7 +60,7 @@ impl RuleSet {
     /// when that file is cleared. `None` in a stock game, where each shell
     /// keeps its fixed country table.
     pub fn country_flag_surface(&self, id: &str) -> Option<String> {
-        if self.ares {
+        if self.allows(Policy::PresentationAssetsCountryFlag) {
             self.country_rules(id).map(|country| {
                 country
                     .presentation
@@ -82,7 +83,7 @@ impl RuleSet {
 
     /// Ares `MenuText.Status=` CSF key (stock/unknown defaults included).
     pub fn country_status_key(&self, id: &str) -> Option<&str> {
-        if self.ares {
+        if self.allows(Policy::GameplayUiCountryStatus) {
             self.country_rules(id)
                 .and_then(|country| country.presentation.status.as_deref())
         } else {
@@ -93,7 +94,7 @@ impl RuleSet {
     /// Ares `File.Taunt=` pattern; `~~` or the stock `%02i` receives the
     /// taunt number elsewhere. None in a stock game.
     pub fn country_taunt_pattern(&self, id: &str) -> Option<&str> {
-        if self.ares {
+        if self.allows(Policy::PresentationAudioCountryTaunt) {
             self.country_rules(id)
                 .and_then(|country| country.presentation.taunt.as_deref())
         } else {
@@ -110,7 +111,7 @@ impl RuleSet {
     /// Ares `ListIndex=`; negative hides the country. A stock game returns
     /// the common 100, preserving registry order.
     pub fn country_list_index(&self, id: &str) -> i32 {
-        if self.ares {
+        if self.allows(Policy::GameplayUiCountryListOrder) {
             self.country_rules(id)
                 .map_or(100, |country| country.presentation.list_index)
         } else {
@@ -120,7 +121,7 @@ impl RuleSet {
 
     /// Ares `RandomSelectionWeight=`, default 1.
     pub fn country_random_weight(&self, id: &str) -> i32 {
-        if self.ares {
+        if self.allows(Policy::GameplayScenarioCountryWeight) {
             self.country_rules(id)
                 .map_or(1, |country| country.presentation.random_weight)
         } else {
@@ -131,7 +132,7 @@ impl RuleSet {
     /// Ares `AIRandomSelectionWeight=` once set, else the human weight
     /// (`0x1001CA11..0x1001CA1A`).
     pub fn country_ai_random_weight(&self, id: &str) -> i32 {
-        if self.ares {
+        if self.allows(Policy::GameplayAiCountryWeight) {
             self.country_rules(id)
                 .map_or(1, |country| country.presentation.ai_weight())
         } else {
@@ -173,7 +174,7 @@ impl RuleSet {
     /// `ParaDrop.Types`/`.Num` while the type list is non-empty, else `None`,
     /// which defers to the side layer (also the answer in a stock game).
     pub fn country_paradrop_lists(&self, id: &str) -> Option<(&[String], &[i32])> {
-        if self.ares {
+        if self.allows(Policy::GameplaySuperweaponParadropComposition) {
             self.country_rules(id)?.paradrop.lists()
         } else {
             None
@@ -185,7 +186,7 @@ impl RuleSet {
     /// never-set or `none` index is `-1` there, so this answers `None` and the
     /// caller keeps the side layer.
     pub fn country_paradrop_aircraft(&self, id: &str) -> Option<&str> {
-        if self.ares {
+        if self.allows(Policy::GameplaySuperweaponParadropAircraft) {
             self.country_rules(id)?.paradrop.aircraft.as_deref()
         } else {
             None
@@ -197,7 +198,7 @@ impl RuleSet {
     /// rules default. The canopy hook reaches it only when the type names no
     /// parachute of its own.
     pub fn country_parachute_anim(&self, id: &str) -> Option<&str> {
-        if self.ares {
+        if self.allows(Policy::MotionNavigationParachuteHouse) {
             self.country_rules(id)?.paradrop.parachute_anim.as_deref()
         } else {
             None
@@ -555,7 +556,7 @@ impl RuleSet {
     /// type's `Crawls=` selects. `None` while the Phobos switch is off, so a
     /// game without any key keeps the retail integer arms.
     pub fn prone_speed_for(&self, ty: &ObjectType) -> Option<f64> {
-        self.phobos().then(|| {
+        self.allows(Policy::MotionNavigationProneSpeed).then(|| {
             ty.prone_speed().unwrap_or(if ty.crawls {
                 self.general.prone_speed_crawls
             } else {
@@ -571,7 +572,7 @@ impl RuleSet {
     /// `false` keeps the retail YR behaviour of playing the land sequence
     /// above water. The whole feature stays off while Phobos is off.
     pub fn secondary_fire_sequence_land_only_for(&self, ty: &ObjectType) -> bool {
-        self.phobos()
+        self.allows(Policy::CombatFireSecondaryLandFire)
             && ty.category == crate::rules::object_type::ObjectCategory::Infantry
             && ty
                 .secondary_fire_sequence_land_only()
@@ -620,7 +621,9 @@ impl RuleSet {
     pub fn structure_type_selectable(&self, id: &str) -> bool {
         #[cfg(feature = "phobos")]
         {
-            if self.ares && self.general.building_type_selectable {
+            if self.allows(Policy::GameplayUiBuildingTypeSelection)
+                && self.general.building_type_selectable
+            {
                 return true;
             }
         }
@@ -691,7 +694,7 @@ impl RuleSet {
     /// A stock three-side game has no SideExt configuration; sides 3 and later
     /// get the initialized extra-side defaults without Ares.
     pub fn side_sidebar_mix_file_index(&self, index: SideIdx) -> Option<i32> {
-        if self.ares || index.0 >= 3 {
+        if self.allows(Policy::PresentationAssetsSidebarTheme) || index.0 >= 3 {
             self.side_extension(i32::from(index.0))
                 .map(|extension| extension.sidebar_mix_file_index)
         } else {
@@ -702,7 +705,7 @@ impl RuleSet {
     /// SideExt+8C selects Yuri-specific sidebar filenames independently of
     /// the Side array index and Sidebar.MixFileIndex.
     pub fn side_sidebar_yuri_file_names(&self, index: SideIdx) -> Option<bool> {
-        if self.ares || index.0 >= 3 {
+        if self.allows(Policy::PresentationAssetsSidebarTheme) || index.0 >= 3 {
             self.side_extension(i32::from(index.0))
                 .map(|extension| extension.sidebar_yuri_file_names)
         } else {
@@ -744,7 +747,7 @@ impl RuleSet {
     /// index. `Some(None)` is an explicit `none` (no crew), distinct from an
     /// unset key (caller falls back as native `SideExt::GetCrew @ 0x1002DE60`).
     pub(crate) fn side_crew(&self, side: i32) -> Option<Option<&str>> {
-        if self.ares || side >= 3 {
+        if self.allows(Policy::EntityLifecycleCrew) || side >= 3 {
             let extension = self.side_extension(side)?;
             Some(match &extension.crew {
                 Some(value) => value.as_deref(),
@@ -772,7 +775,7 @@ impl RuleSet {
     /// `[Side] Technician=` else global `[General] Technician=`
     /// (`SideExt::GetTechnician @ 0x1002E170`).
     pub(crate) fn side_technician(&self, side: i32) -> Option<Option<&str>> {
-        if self.ares || side >= 3 {
+        if self.allows(Policy::EntityLifecycleTechnician) || side >= 3 {
             let extension = self.side_extension(side)?;
             Some(match &extension.technician {
                 Some(value) => value.as_deref(),
@@ -786,7 +789,7 @@ impl RuleSet {
     /// `[Side] DefaultDisguise=` else the stock side disguise by array index
     /// (`SideExt::GetDisguise @ 0x1002DEA0`).
     pub(crate) fn side_disguise(&self, side: i32) -> Option<Option<&str>> {
-        if self.ares || side >= 3 {
+        if self.allows(Policy::EntityRelationsDefaultDisguise) || side >= 3 {
             let extension = self.side_extension(side)?;
             Some(match &extension.default_disguise {
                 Some(value) => value.as_deref(),
@@ -802,7 +805,7 @@ impl RuleSet {
     /// `[Side] SurvivorDivisor=` else `Allied/Soviet/ThirdSurvivorDivisor`
     /// (`SideExt::GetSurvivorDivisor @ 0x1002E130`).
     pub(crate) fn side_survivor_divisor(&self, side: i32) -> Option<i32> {
-        if self.ares || side >= 3 {
+        if self.allows(Policy::EntityLifecycleSurvivorDivisor) || side >= 3 {
             let extension = self.side_extension(side)?;
             Some(extension.survivor_divisor.unwrap_or(match side {
                 1 => self.general.soviet_survivor_divisor,
@@ -834,7 +837,7 @@ impl RuleSet {
     /// a fourth or later side takes the Allied vector
     /// (`SideExt::GetBaseDefenseCounts @ 0x1002DD40`).
     pub(crate) fn side_base_defense_counts(&self, side: i32) -> Option<&[i32]> {
-        if self.ares || side >= 3 {
+        if self.allows(Policy::GameplayAiBaseDefense) || side >= 3 {
             let extension = self.side_extension(side)?;
             Some(
                 extension
@@ -856,7 +859,7 @@ impl RuleSet {
     /// Allied pair (`SideExt::GetParaDropTypes @ 0x1002E060`,
     /// `GetParaDropNum @ 0x1002DFB0`).
     pub(crate) fn side_paradrop(&self, side: i32) -> Option<(&[String], &[i32])> {
-        if self.ares || side >= 3 {
+        if self.allows(Policy::GameplaySuperweaponParadropComposition) || side >= 3 {
             let extension = self.side_extension(side)?;
             if let (Some(types), Some(counts)) =
                 (&extension.paradrop_types, &extension.paradrop_num)
@@ -880,7 +883,7 @@ impl RuleSet {
     /// `HouseTypeExt::GetParadropPlane @ 0x1001BCB0` falls back to
     /// `FindIndex("PDPLANE")` rather than cancelling the drop.
     pub(crate) fn side_paradrop_aircraft(&self, side: i32) -> Option<&str> {
-        if self.ares || side >= 3 {
+        if self.allows(Policy::GameplaySuperweaponParadropAircraft) || side >= 3 {
             self.side_extension(side)?
                 .paradrop_aircraft
                 .as_ref()?
@@ -895,7 +898,7 @@ impl RuleSet {
     /// `Some(None)` is an explicit `none`, which the canopy consumer resolves
     /// to `PARACH` (`HouseTypeExt::GetParachuteAnim @ 0x1001BBC0`).
     pub(crate) fn side_parachute_override(&self, side: i32) -> Option<Option<&str>> {
-        if self.ares || side >= 3 {
+        if self.allows(Policy::MotionNavigationParachuteHouse) || side >= 3 {
             let extension = self.side_extension(side)?;
             extension
                 .parachute_anim
@@ -909,7 +912,7 @@ impl RuleSet {
     /// `[Side] ToolTipColor=` as RGB (initialized 255,255,0 for Nod/ThirdSide,
     /// 164,210,255 otherwise; `SideExt+80`).
     pub fn side_tooltip_color(&self, side: i32) -> Option<[u8; 3]> {
-        if self.ares || side >= 3 {
+        if self.allows(Policy::PresentationAssetsTooltipColor) || side >= 3 {
             self.side_extension(side)
                 .map(|extension| extension.tooltip_color)
         } else {
@@ -921,7 +924,7 @@ impl RuleSet {
     /// (initialized 11 for Nod, 25 for ThirdSide, 21 otherwise) or -1 for an
     /// explicit `none` (`SideExt+84`).
     pub fn side_message_text_color_index(&self, side: i32) -> Option<i32> {
-        if self.ares || side >= 3 {
+        if self.allows(Policy::GameplayUiTriggerMessageSide) || side >= 3 {
             self.side_extension(side)
                 .map(|extension| extension.message_text_color_index)
         } else {
@@ -965,7 +968,7 @@ impl RuleSet {
     /// slot. `None` when the game has no SideExt for this index; a stock
     /// fourth-or-later side returns the initialized default (both unset).
     pub fn side_graphical_text(&self, side: i32) -> Option<(Option<&str>, Option<&str>)> {
-        if !(self.ares || side >= 3) {
+        if !(self.allows(Policy::PresentationAssetsGraphicalText) || side >= 3) {
             return None;
         }
         let extension = self.side_extension(side)?;

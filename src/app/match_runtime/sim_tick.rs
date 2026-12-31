@@ -6,6 +6,7 @@
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
 
+use crate::rules::capability::Capability as Policy;
 #[cfg(feature = "telemetry-dashboard")]
 use crate::util::time::Instant;
 use std::path::Path;
@@ -3280,7 +3281,7 @@ fn frame_hud_messages(
 ) -> Vec<crate::app::input::messages::HudMessage> {
     let events = &output.sound_events;
     let mut messages = super::sound_dispatch::hud_messages(events, sim.interner(), local_owner);
-    if rules.ares_form() {
+    if rules.allows(Policy::GameplayUiSuperweaponMessages) {
         messages.extend(super::sound_dispatch::ares_superweapon_messages(
             events,
             sim,
@@ -3754,7 +3755,7 @@ fn finish_simulation_frame(
             &state.shell_rules,
             &state.match_state.sim_runtime,
         )
-        .is_some_and(crate::rules::ruleset::RuleSet::ares);
+        .is_some_and(|rules| rules.allows(Policy::GameplayUiProductionPrediction));
         for output in drained_lifecycle_outputs {
             if let Some(cursor_clear) = state
                 .match_state

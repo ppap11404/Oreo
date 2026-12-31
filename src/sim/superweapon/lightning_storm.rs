@@ -104,6 +104,7 @@
 //! - Start with the empty cell on a map without a Size loops forever
 //!   natively; VERA keeps the empty cell. Only headless fixtures lack a Size.
 
+use crate::rules::capability::Capability as Policy;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::{AnimId, AnimWorldCoord};
@@ -346,7 +347,7 @@ impl LightningStorm {
     /// stock strike) works on: the Ares current one, else the first that
     /// rages or counts down, else the retail globals.
     fn action_slot(&self, interner: &StringInterner, rules: &RuleSet) -> usize {
-        if rules.ares_form()
+        if rules.allows(Policy::GameplaySuperweaponLightningStorm)
             && let Some((slot, _)) = ares::current_instance(interner, self, rules)
         {
             return slot;
@@ -376,7 +377,8 @@ pub fn visit_storm_front(
         if !storm.occupied() {
             continue;
         }
-        let ares = rules.ares_form() && ares::storm_at(sim.interner(), root, rules, slot).is_some();
+        let ares = rules.allows(Policy::GameplaySuperweaponLightningStorm)
+            && ares::storm_at(sim.interner(), root, rules, slot).is_some();
         let preview = |(x, y): (i16, i16)| {
             if x < 0 || y < 0 {
                 return None;
@@ -536,7 +538,7 @@ pub(crate) fn start(
 ) {
     // The Ares current storm takes the start (a trigger's storm attaches to
     // it); otherwise the first free instance under the cap.
-    let ares_slot = if rules.ares_form() {
+    let ares_slot = if rules.allows(Policy::GameplaySuperweaponLightningStorm) {
         ares::current_instance(interner, &*lightning_storm, rules).map(|(slot, _)| slot)
     } else {
         None
@@ -598,7 +600,7 @@ fn start_on(
     mut cell: (i16, i16),
     owner: Option<InternedId>,
 ) {
-    if rules.ares_form()
+    if rules.allows(Policy::GameplaySuperweaponLightningStorm)
         && let Some(storm) = ares::storm_at(interner, &*lightning_storm, rules, slot)
     {
         ares::start(
@@ -756,13 +758,13 @@ pub(super) fn process(
     // to architecture_guards' KNOT_COUNT.
     let mut slot = 0;
     while slot < sim.lightning_storm.instance_count() {
-        bridge_changed |= if rules.ares_form() {
+        bridge_changed |= if rules.allows(Policy::GameplaySuperweaponLightningStorm) {
             ares::process_lists(sim, rules, slot, overlay_registry, frame_effects)
         } else {
             process_lists(sim, rules, slot, overlay_registry, frame_effects)
         };
         'instance: {
-            if rules.ares_form()
+            if rules.allows(Policy::GameplaySuperweaponLightningStorm)
                 && let Some(storm) =
                     ares::storm_at(&sim.interner, &sim.lightning_storm, rules, slot)
             {
@@ -1261,7 +1263,7 @@ fn create_cloud_bolt_on(
     slot: usize,
     cell: (i16, i16),
 ) {
-    if rules.ares_form()
+    if rules.allows(Policy::GameplaySuperweaponLightningStorm)
         && let Some(storm) = ares::storm_at(&*interner, &*lightning_storm, rules, slot)
     {
         ares::create_cloud_bolt(
@@ -1378,7 +1380,7 @@ pub(super) fn ground_strike(
     [x, y, _]: [i32; 3],
     frame_effects: &mut FrameEffects<'_>,
 ) -> bool {
-    if rules.ares_form()
+    if rules.allows(Policy::GameplaySuperweaponLightningStorm)
         && let Some(storm) = ares::storm_at(&sim.interner, &sim.lightning_storm, rules, slot)
     {
         let origin = sim.lightning_storm.instance(slot).cell;

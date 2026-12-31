@@ -2,6 +2,7 @@
 //! Native owners: 4666E0 (467494..467B7A), 468BB0, 4CC360. World state is
 //! read at each native receiver boundary; collision does not own a second map.
 
+use crate::rules::capability::Capability as Policy;
 use super::*;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::cell_rect::{CellRef, get_cellclass_fallback};
@@ -354,9 +355,9 @@ impl ProjectileCollisionWorld<'_> {
                             self.overlay(&cell).0.map_or(-1, i32::from),
                             -1,
                             Some(self.rules.overlay_registry()),
-                            self.rules.ares_form(),
+                            self.rules.allows(Policy::WorldSpatialWallOverlay),
                             self.rules
-                                .npatch()
+                                .allows(Policy::WorldSpatialWallList)
                                 .then_some(&self.rules.general.building_types),
                         ),
                         crate::sim::cell_kernel::WallConnectionStep::Return(true)
@@ -548,7 +549,8 @@ impl ProjectileCollisionWorld<'_> {
         // Ares BulletClass_ShouldDetonate_Obstacle 1001AB10 (hook 0x468BE2)
         // adds SubjectToBuildings to the gate and passes the bullet's owner
         // and target to GetObstacle 1006E540.
-        let solid = self.rules.ares() && projectile.collision().subject_to_solid;
+        let solid = self.rules.allows(Policy::CombatProjectileSolid)
+            && projectile.collision().subject_to_solid;
         if (projectile.collision().subject_to_cliffs
             || projectile.collision().subject_to_walls
             || solid)

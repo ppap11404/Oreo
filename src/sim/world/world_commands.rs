@@ -10,6 +10,7 @@
 //!
 //! Dependency rules: same as sim/ (depends on rules/, map/; never render/ui/audio/net).
 
+use crate::rules::capability::Capability as Policy;
 use crate::sim::world::FrameEffects;
 
 use super::Simulation;
@@ -695,7 +696,7 @@ impl Simulation {
                         &mut self.planning,
                         entity_id,
                         target,
-                        rules.ares(),
+                        rules.allows(Policy::GameplayEconomySellingRally),
                     ));
                 }
                 if let Some(event) = crate::sim::command::DetonateRecord::decode(record) {
@@ -715,7 +716,7 @@ impl Simulation {
                     }
                     return CommandRefusal::Other.unless(armed);
                 }
-                if rules.ares()
+                if rules.allows(Policy::EntityRelationsTrench)
                     && let Some(event) =
                         crate::sim::command::AresTrenchRedirectRecord::decode(record)
                 {
@@ -948,7 +949,7 @@ impl Simulation {
                 let _ = self.assign_target_represented(*entity_id, None, rules, frame_effects);
                 // NPatch (NPExt item 74, #2962): Stop must drop what this
                 // techno holds aloft, not only its radio and destination.
-                if rules.npatch_fixes()
+                if rules.allows(Policy::EntityRelationsLiftRelease)
                     && self
                         .substrate
                         .entities
@@ -1233,7 +1234,7 @@ impl Simulation {
                 producer_ids,
                 *rx,
                 *ry,
-                rules.ares(),
+                rules.allows(Policy::GameplayEconomySellingRally),
             )),
             Command::ArchiveObject {
                 entity_id,
@@ -1247,7 +1248,7 @@ impl Simulation {
                 &mut self.planning,
                 *entity_id,
                 Some(combat::TargetKind::Entity(*target_id)),
-                rules.ares(),
+                rules.allows(Policy::GameplayEconomySellingRally),
             )),
             // Production events act on the event's own house (the
             // EventClass header's house id); the payload names no owner.
@@ -1418,7 +1419,7 @@ impl Simulation {
                 // without Ares keeps the building-only receiver. VERA also
                 // asks the SellUnit cursor's type test of that Building and
                 // the unit (`production::player_unit_sale_type_admits`).
-                if rules.ares()
+                if rules.allows(Policy::GameplayEconomyUnitSale)
                     && matches!(
                         entity.category(),
                         crate::map::entities::EntityCategory::Unit
@@ -1924,7 +1925,7 @@ impl Simulation {
                     .is_some_and(|object| object.gap_generator);
                 // Ares 3.0 100173A0 (hook 0x44731C): a tunnel entrance
                 // unloads its owner's network (`sim::ares_tunnel`).
-                let has_passengers = if rules.ares() {
+                let has_passengers = if rules.allows(Policy::EntityRelationsTunnel) {
                     has_passengers
                         || ares_tunnel_offers_unload(
                             &self.substrate.entities,

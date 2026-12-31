@@ -4,6 +4,7 @@
 //! supplies the crate center after selection, removal and replacement, and
 //! plays the arm's EVA line and sound.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::sim::components::DriveCoord;
 use crate::sim::houses::Houses;
@@ -22,7 +23,7 @@ pub(crate) fn apply_speed_crate(
     radius: i32,
     multiplier: NativeF64Bits,
 ) -> bool {
-    let ares = rules.ares_form();
+    let ares = rules.allows(Policy::EffectsStatsCrate);
     let mut announce = false;
     // This arm has no callback that changes the display vector. Coordinate
     // getters are retained XYZ; Ares writes the permanent Ext+90 and its
@@ -49,7 +50,9 @@ pub(crate) fn apply_speed_crate(
         // Original vtable+2C: Unit7F5C70->746E20 returns1,
         // Aircraft7E22A4->41C180 returns2, Infantry7EB058->523340 returns15.
         // RTTI3 is AircraftType7E2868->41CFB0, never a GameEntity/Foot.
-        if !rules.ares() && entity.category() == EntityCategory::Aircraft {
+        if !rules.allows(Policy::GameplayCrateAircraftSpeed)
+            && entity.category() == EntityCategory::Aircraft
+        {
             continue;
         }
         if entity.foot_speed.accept_speed_crate(multiplier) {

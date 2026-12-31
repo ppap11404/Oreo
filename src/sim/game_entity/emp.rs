@@ -3,6 +3,7 @@
 //! Installed Bullet46920B ->100536E0/10062320 and AI6FAF0D ->10053DF0.
 //! Evidence/transport bounds: tools/rules_oracle/ares_emp.{py,json,meta.json};
 //! full chain ownership and residuals: docs/en/ares-emp.md.
+use crate::rules::capability::Capability as Policy;
 use super::GameEntity;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
@@ -874,7 +875,7 @@ mod receiver {
                 &mut self.houses,
                 &mut self.power_states,
                 target,
-                rules.ares_form(),
+                rules.defines(Policy::EntityRelationsTemporalRelease),
             );
             if self
                 .substrate

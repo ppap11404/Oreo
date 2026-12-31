@@ -7,6 +7,7 @@
 //! lowering, indexed atlas, palette and packed compositor consume each piece.
 //! Native caller/type/draw evidence: tools/spatial_oracle/damage_smoke.md.
 
+use crate::rules::capability::Capability as Policy;
 use crate::app::presentation::render::draw_plan_lowering::{
     NativeDisplayOrder, ObjectBodyDraw, ObjectPieceInstance, ObjectTexture, PlannedObjects,
 };
@@ -144,7 +145,7 @@ pub(super) fn build_particle_system_instance(
         system,
         kind,
         &mut input.detail.borrow_mut(),
-        input.rules.ares(),
+        input.rules.allows(Policy::EffectsLifecycleParticle),
     );
     if let Some(record) = record {
         objects.object(parent, []).body_draw = Some(ObjectBodyDraw::CombatLight(record));
@@ -301,7 +302,12 @@ pub(super) fn build_particle_instance(
         return;
     };
     let flags = particle_draw_flags(detail_level, particle.translucency());
-    let key = particle_sprite_key(kind, type_id, frame, rules.ares());
+    let key = particle_sprite_key(
+        kind,
+        type_id,
+        frame,
+        rules.allows(Policy::EffectsLifecycleParticle),
+    );
     let Some((piece, page)) =
         particle_shp_piece(atlas, key, coord, point, flags, &mut parent, axis)
     else {
@@ -452,7 +458,7 @@ pub(super) fn build_ares_particle_draws(
 
     // Without the game's Ares switch no system has records, and the hook's
     // Detail query below must not touch the stock Detail latch.
-    if !input.rules.ares() {
+    if !input.rules.allows(Policy::EffectsLifecycleParticle) {
         return;
     }
     let sim = input.sim;

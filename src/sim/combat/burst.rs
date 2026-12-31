@@ -115,50 +115,56 @@ mod tests {
         use crate::sim::pathfinding::PathGrid;
         use crate::sim::world::Simulation;
 
-        let rules = RuleSet::from_ini(&IniFile::from_str(
-            "[Animations]\n0=VEHCHUTE\n\
-             [General]\nNPatch=yes\nVehicleParachute=VEHCHUTE\n\
-             [VehicleTypes]\n0=TANK\n[TANK]\nStrength=200\nSpeed=6\nPrimary=Gun\n\
-             [Gun]\nDamage=10\nROF=100\nRange=8\nBurst=2\n",
-        ))
-        .unwrap();
-        assert!(rules.npatch(), "VehicleParachute turns NPatch on");
-        let grid = PathGrid::new(32, 32);
-        let mut sim = Simulation::with_seed(0);
-        crate::sim::world::install_fixture_path_grid(&mut sim.map.path_grid, Some(&grid));
-        let id = sim
-            .spawn_object("TANK", "Americans", 4, 4, 64, &rules)
-            .unwrap();
-        let (entity, passive_scan) = sim
-            .substrate
-            .entities
-            .get_mut_with_passive_scan(id)
-            .unwrap();
-        represented_assign_target(
-            entity,
-            passive_scan,
-            Some(TargetKind::Cell(5, 4)),
-            rules.ares_form(),
-            rules.npatch_fixes(),
-        );
-        entity.seldom.weapon_burst.complete_shot(2);
-        assert_eq!(entity.seldom.weapon_burst.index(), 1, "mid-burst");
-        assert!(sim.apply_command("Americans", &Command::Stop { entity_id: id }, Some(&rules)));
-        assert_eq!(
-            sim.substrate
+        for (explicit, expected) in [(None, true), (Some(false), false), (Some(true), true)] {
+            let mut source = String::from(
+                "[Animations]\n0=VEHCHUTE\n\
+                 [General]\nNPatch=yes\nVehicleParachute=VEHCHUTE\n\
+                 [VehicleTypes]\n0=TANK\n[TANK]\nStrength=200\nSpeed=6\nPrimary=Gun\n\
+                 [Gun]\nDamage=10\nROF=100\nRange=8\nBurst=2\n",
+            );
+            if let Some(on) = explicit {
+                source.push_str(&format!(
+                    "[Capabilities]\ncombat.burst.retain_on_clear={on}\n"
+                ));
+            }
+            let rules = RuleSet::from_ini(&IniFile::from_str(&source)).unwrap();
+            assert!(rules.npatch(), "VehicleParachute turns NPatch on");
+            let grid = PathGrid::new(32, 32);
+            let mut sim = Simulation::with_seed(0);
+            crate::sim::world::install_fixture_path_grid(&mut sim.map.path_grid, Some(&grid));
+            let id = sim
+                .spawn_object("TANK", "Americans", 4, 4, 64, &rules)
+                .unwrap();
+            let (entity, passive_scan) = sim
+                .substrate
                 .entities
-                .get(id)
-                .unwrap()
-                .seldom
-                .weapon_burst
-                .index(),
-            1,
-            "the interruption keeps the burst slot"
-        );
-        // The resumed burst completes: the next shot wraps back to 0.
-        let entity = sim.substrate.entities.get_mut(id).unwrap();
-        entity.seldom.weapon_burst.complete_shot(2);
-        assert_eq!(entity.seldom.weapon_burst.index(), 0, "the burst wrapped");
+                .get_mut_with_passive_scan(id)
+                .unwrap();
+            represented_assign_target(
+                entity,
+                passive_scan,
+                Some(TargetKind::Cell(5, 4)),
+                rules.allows(crate::rules::capability::Capability::CombatBurstRetainOnClear),
+            );
+            entity.seldom.weapon_burst.complete_shot(2);
+            assert_eq!(entity.seldom.weapon_burst.index(), 1, "mid-burst");
+            assert!(sim.apply_command("Americans", &Command::Stop { entity_id: id }, Some(&rules)));
+            assert_eq!(
+                sim.substrate
+                    .entities
+                    .get(id)
+                    .unwrap()
+                    .seldom
+                    .weapon_burst
+                    .index(),
+                i32::from(expected),
+                "clear-target policy must apply to the stop command"
+            );
+            // The resumed burst completes: the next shot wraps back to 0.
+            let entity = sim.substrate.entities.get_mut(id).unwrap();
+            entity.seldom.weapon_burst.complete_shot(2);
+            assert_eq!(entity.seldom.weapon_burst.index(), i32::from(!expected));
+        }
     }
 
 }

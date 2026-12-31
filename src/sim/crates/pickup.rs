@@ -37,6 +37,7 @@
 //! Original-code comparisons: `tools/spatial_oracle/crate_pickup.json`
 //! (guards, selection, removal and the Speed arm).
 
+use crate::rules::capability::Capability as Policy;
 use super::effects::{self, Multiplier, UnitCrateOutcome};
 use super::runtime::remove_pickup_crate;
 use super::{ForcedPostPrecheckFailure, place_one_random_crate, read_crate_mark_fields};
@@ -293,7 +294,7 @@ pub(crate) fn multiplayer_eligible_slot(
         // `0x00481D3A`: an already cloakable actor (`Techno+0x3D2`, seeded
         // from the type's `Cloakable=` or permanently granted by a crate).
         POWERUP_CLOAK => {
-            if rules.ares_form() {
+            if rules.allows(Policy::GameplayCrateCloak) {
                 // Cloak1@1005F8D0 calls builtin type/rank predicate10043450,
                 // then checks permanent Ext+98 and TypeExt+1FA. Temporary
                 // attachment cloak must not hide an unclaimed crate bonus.
@@ -322,14 +323,14 @@ pub(crate) fn multiplayer_eligible_slot(
             actor.foot_speed.crate_multiplier() == NativeF64Bits::ONE
                 // Ares Speed1@1005F9D0 returns481D52 directly after its
                 // Ext+90 check, bypassing the stock Aircraft(+2C==2) gate.
-                && (rules.ares() || actor.category() != EntityCategory::Aircraft)
+                && (rules.allows(Policy::GameplayCrateAircraftSpeed) || actor.category() != EntityCategory::Aircraft)
         }
         // `0x00481D0B`: an actor already boosted, or unarmed (`Is_Armed`).
         POWERUP_FIREPOWER => {
             actor.seldom.crate_multipliers.crate_firepower() == NativeF64Bits::ONE
                 // Installed Firepower1@1005F940 returns481D52 directly,
                 //bypassing stock Is_Armed just as Speed1 bypasses Aircraft.
-                && (rules.ares() || object.is_some_and(|object| {
+                && (rules.allows(Policy::GameplayCrateUnarmedFirepower) || object.is_some_and(|object| {
                     crate::sim::combat::combat_weapon::is_armed(actor, object, entities, rules, interner)
                 }))
         }

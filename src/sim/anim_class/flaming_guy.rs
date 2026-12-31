@@ -1,6 +1,7 @@
 //! Anim425670, destination425D10 and admission4260F0. This is independent
 //! of BounceClass: the runner uses ObjectClass's retained free-fall state.
 
+use crate::rules::capability::Capability as Policy;
 use super::{AnimId, AnimWorldCoord};
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
@@ -418,7 +419,7 @@ pub(super) fn anim_flaming_guy_ai(
     // `ObjectClass_Update_AlphaLight` (hook `0x005F3E70`,
     // `Ares.dll 10047730`): the glow moves to the runner's spot before the
     // fall below, and before any splash it spawns.
-    if rules.ares() {
+    if rules.allows(Policy::PresentationAssetsAlphaShape) {
         update_alpha_shape(
             &substrate.entities,
             &substrate.anims,
@@ -456,7 +457,7 @@ pub(super) fn anim_flaming_guy_ai(
         state.fall.advance_rate(
             rules.general.parachute_max_fall_rate,
             rules.general.no_parachute_max_fall_rate,
-            rules.ares_form(),
+            rules.allows(Policy::MotionNavigationParachuteFall),
         );
         if let Some(anim) = substrate.anims.get_mut(id) {
             anim.world_coord = coord;

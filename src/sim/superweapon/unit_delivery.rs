@@ -8,6 +8,7 @@
 //! existing Object entry/Unlimbo transactions, and VERA frame/identity-based
 //! deterministic placement seeds. This is not an Ares RNG/order oracle.
 
+use crate::rules::capability::Capability as Policy;
 use super::targeting::on_map;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::object_type::ObjectCategory;
@@ -174,7 +175,7 @@ pub(crate) fn configured(
     owner: InternedId,
     sw: &SuperWeaponType,
 ) -> bool {
-    rules.ares_form()
+    rules.allows(Policy::GameplaySuperweaponUnitDelivery)
         && !sw.pre_click
         && !sw.post_click
         && !sw.use_charge_drain

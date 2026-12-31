@@ -3,6 +3,7 @@
 //! deployment Anim. Jumpjet consumes the same landing-for-deploy byte134.
 //! Evidence and executable boundary controls: tools/spatial_oracle/unit_simple_deploy.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
@@ -124,7 +125,7 @@ impl Simulation {
         // `Convert.Deploy` converts in place (TechnoExt::ConvertToType
         // 10043650) and, converted, is no longer deployed; then the Unload
         // waits (return 1 at 0x73E5B1) while the locomotor is moving.
-        if rules.ares_form() {
+        if rules.allows(Policy::EntityLifecycleDeployConversion) {
             let entity = self
                 .substrate
                 .entities
@@ -222,7 +223,8 @@ pub(crate) fn update_unit_simple_deploy(
     // Ares 3.0 UnitClass_SimpleDeploy_Height (1004C380, hook 0x739ADA)
     // drops the airborne non-DeployToLand refusal: such a deployer
     // deploys where it is.
-    let airborne_refused = !rules.ares() && height > 0 && !object.deploy_to_land;
+    let airborne_refused =
+        !rules.allows(Policy::MotionNavigationAirDeploy) && height > 0 && !object.deploy_to_land;
     if deploying {
         if !object.is_simple_deployer || airborne_refused || leaf.deployed() != 0 {
             return Ok(());
@@ -240,7 +242,10 @@ pub(crate) fn update_unit_simple_deploy(
     } != 0;
     let retained = entity.deploy_anim();
     // The same hook raises InAir only for a `DeployToLand=` type.
-    if deploying && !entity.landing_for_deploy() && height > 0 && (!rules.ares() || deploy_to_land)
+    if deploying
+        && !entity.landing_for_deploy()
+        && height > 0
+        && (!rules.allows(Policy::MotionNavigationAirDeploy) || deploy_to_land)
     {
         substrate
             .entities
@@ -335,8 +340,10 @@ pub(crate) fn update_unit_simple_deploy(
         // A type with `DeployDir=` but no deploying animation still turns
         // before it deploys (Phobos `UnitClass_SimpleDeployer_Deploy`, hook
         // 0x739AC0). Ares only gates types that carry a deploying animation.
-        let turns =
-            deploying && (anim_name.is_some() || (rules.phobos() && object.deploy_dir.is_some()));
+        let turns = deploying
+            && (anim_name.is_some()
+                || (rules.allows(Policy::MotionNavigationDeployFacing)
+                    && object.deploy_dir.is_some()));
         let turning = turns
             && simple_deploy_turning(
                 &mut substrate.entities,
@@ -454,7 +461,9 @@ fn simple_deploy_turning(
     id: u64,
     rules: &RuleSet,
 ) -> bool {
-    if !rules.phobos() && !rules.ares_form() {
+    if !rules.allows(Policy::MotionNavigationDeployFacing)
+        && !rules.defines(Policy::MotionNavigationDeployDefaultFacing)
+    {
         return false;
     }
     let frame = binary_frame;
@@ -464,7 +473,7 @@ fn simple_deploy_turning(
     let Some(object) = interner.object_type(entity.type_ref(), rules) else {
         return false;
     };
-    let dir = if rules.phobos() {
+    let dir = if rules.allows(Policy::MotionNavigationDeployFacing) {
         let has_deploying_anim =
             object.deploying_anim.is_some() || !object.deploying_anims.is_empty();
         match object.deploy_dir {

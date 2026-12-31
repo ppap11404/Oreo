@@ -10,6 +10,7 @@
 //! Steam gamemd controls: trigger_action_values --all-to-hunt;
 //! Unlimbo/Team/UnInit remain declared dependencies in that corpus.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
@@ -419,7 +420,9 @@ fn eject_garrison_passengers_at_edges(
         // NPatch (NPExt item 52, #2967): a manual Release order with no
         // ring exit leaves the garrison inside instead of silently
         // UnIniting every occupant without a kill record.
-        if rules.npatch_fixes() && matches!(mode, GarrisonEjectMode::Release) {
+        if rules.allows(Policy::EntityRelationsGarrisonRelease)
+            && matches!(mode, GarrisonEjectMode::Release)
+        {
             return Some(0);
         }
         // 458180..458190: no exit and not interior -> KillOccupants(NULL),
@@ -502,7 +505,7 @@ pub(crate) fn kill_building_occupants(
     assaulter: Option<u64>,
     mut context: UninitContext<'_>,
 ) {
-    let ares = context.rules().ares_form();
+    let ares = context.rules().allows(Policy::EntityRelationsGarrisonRaid);
     let Some(building) = sim.substrate.entities.get_mut(building_id) else {
         return;
     };
@@ -652,14 +655,17 @@ pub(crate) fn sell_building_occupants(
     };
     // NPatch (NPExt item 52, #2967): the Release arm's no-exit path is a
     // no-op, so the wrapper must not clear the occupant vector.
-    if rules.npatch_fixes() && matches!(mode, GarrisonEjectMode::Release) && ejected == 0 {
+    if rules.allows(Policy::EntityRelationsGarrisonRelease)
+        && matches!(mode, GarrisonEjectMode::Release)
+        && ejected == 0
+    {
         return 0;
     }
     if let Some(building) = sim.substrate.entities.get_mut(building_id) {
         building.passenger_role_mut().occupants.clear();
     }
     // Ares 3.0 100136C0 (hook 0x4581CD): an emptied raided building goes back.
-    if rules.ares_form() {
+    if rules.allows(Policy::EntityRelationsGarrisonRaid) {
         ares_eval_raid_status(
             &sim.substrate.entities,
             &mut sim.substrate.call_follow_ups,

@@ -10,6 +10,7 @@
 //! reads the PassengerDeletion clock; a display whose value is absent draws
 //! nothing, matching Phobos's `value <= -1 || maxValue <= 0` skip.
 
+use crate::rules::capability::Capability as Policy;
 use crate::rules::digital_display::DigitalInfoType;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::capture_manager::capture_effective_count;
@@ -272,7 +273,7 @@ pub fn values_for_display(
             }
             // `SuperWeapons=` is the Ares list; a game Ares does not play
             // has the two stock slots and no additional entries.
-            let additional: &[String] = if rules.ares_form() {
+            let additional: &[String] = if rules.allows(Policy::GameplaySuperweaponAdditional) {
                 object.additional_super_weapons()
             } else {
                 &[]

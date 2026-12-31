@@ -28,6 +28,7 @@
 //! ([`tests`]); `tools/spatial_oracle/jumpjet_infantry_crash.py` runs its kill
 //! and fall (`world::jumpjet_infantry_tests`).
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
@@ -874,7 +875,11 @@ pub(super) fn apply_infantry_do_action(
         if !on_land {
             let land_only =
                 rules.secondary_fire_sequence_land_only_for(rules.object_by_handle(facts.handle));
-            requested = remap_water_action(requested, rules.npatch_fixes(), land_only);
+            requested = remap_water_action(
+                requested,
+                rules.allows(Policy::MotionNavigationInfantryWater),
+                land_only,
+            );
         }
         let old_water_state = actor.mission_leaf.as_infantry().unwrap().water_state();
         let object = rules.object_by_handle(facts.handle);

@@ -7,6 +7,7 @@
 //! tactical pass (`EBoltMgr::UpdateAndDrawAll @ 0x004C2830`) moves the bolt's
 //! source to the owner's current FLH ([`owner_source`]).
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::anim_class::EffectAnims;
@@ -290,7 +291,7 @@ pub(crate) fn create(
         z_adjust,
         weapon,
         owner,
-        rules.ares(),
+        rules.allows(Policy::EffectsLifecycleElectricBolt),
     );
 }
 

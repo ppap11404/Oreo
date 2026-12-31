@@ -3,6 +3,7 @@
 //! prelude and Infantry heads around the shared receiver, and the post-mortem
 //! delay and Iron Curtain isolation facts the world receiver reads from it.
 
+use crate::rules::capability::Capability as Policy;
 use super::*;
 use crate::sim::ext_modules::modifiers::Immunity;
 use crate::sim::voxel_anim::VoxelTypeDamage;
@@ -394,7 +395,7 @@ pub(super) fn prepare_infantry_receiver(
             warhead,
             event.damage,
             event.receiver_flags,
-            rules.ares(),
+            rules.allows(Policy::CombatDamageDeployedInfantry),
         ) {
             damage
         } else {
@@ -538,26 +539,27 @@ pub(super) fn resolve_receive_damage_with_input(
     // 0x701BFE): the rank's RADIMMUNE, PSIONICWEAPONIMMUNE, POISONIMMUNE and
     // PSIONICSIMMUNE join the type flags, and `ImmuneToBerserk` overrides the
     // Psychedelic one.
-    let (rank_rad, rank_psychic, rank_poison, rank_psionics) = if rules.ares() {
-        target_type
-            .and_then(|object| object.promotion_abilities())
-            .map_or((false, false, false, false), |abilities| {
-                let xp = target.veterancy.raw();
-                (
-                    abilities.rad_immune(xp),
-                    abilities.psionic_weapon_immune(xp),
-                    abilities.poison_immune(xp),
-                    abilities.psionics_immune(xp),
-                )
-            })
-    } else {
-        (false, false, false, false)
-    };
+    let (rank_rad, rank_psychic, rank_poison, rank_psionics) =
+        if rules.allows(Policy::CombatVeterancyImmunity) {
+            target_type
+                .and_then(|object| object.promotion_abilities())
+                .map_or((false, false, false, false), |abilities| {
+                    let xp = target.veterancy.raw();
+                    (
+                        abilities.rad_immune(xp),
+                        abilities.psionic_weapon_immune(xp),
+                        abilities.poison_immune(xp),
+                        abilities.psionics_immune(xp),
+                    )
+                })
+        } else {
+            (false, false, false, false)
+        };
     // Installed Ares TechnoClass_ReceiveDamage_Abilities1004A950, at1004AA5F:
     // a live attacker's owner wins over arg7 sourceHouse. CanTargetHouse10051B70
     // replaces the stock ally gate after Poison and before Psychedelic, including
     // ignoreDefenses calls. Reuse the EMP/AttachEffect policy's retained owner.
-    let ares_house_damage_allowed = if rules.ares() {
+    let ares_house_damage_allowed = if rules.allows(Policy::CombatDamageHouseFilter) {
         warhead.and_then(|warhead| {
             let settings = warhead.ares_rules()?;
             let owner = source.map(|entity| entity.owner()).or(event.source_house);
@@ -575,7 +577,7 @@ pub(super) fn resolve_receive_damage_with_input(
     let target_view = damage::TargetDamageView {
         current_hp: target.health.current(),
         object_immune: target_type.is_some_and(|object| object.immune),
-        relative_damage: if rules.ares() {
+        relative_damage: if rules.allows(Policy::CombatDamageRelative) {
             warhead
                 .and_then(|warhead| warhead.ares_combat())
                 .and_then(|combat| {
@@ -660,7 +662,7 @@ pub(super) fn resolve_receive_damage_with_input(
             Immunity::Berserk,
             target_type.is_some_and(|object| {
                 let immune = rank_psionics || object.immune_to_psionics;
-                if rules.ares() {
+                if rules.allows(Policy::CombatImmunityBerserk) {
                     object.techno_combat().combat().immune_to_berserk(immune)
                 } else {
                     immune
@@ -707,7 +709,7 @@ pub(super) fn resolve_receive_damage_with_input(
     // 0x701A5C): `IronCurtain.Flash=` (default `[AudioVisual]
     // IronCurtainFlash=`) off goes to 0x701A98, the zero packet without the
     // flash.
-    let invulnerability_flashes = !rules.ares()
+    let invulnerability_flashes = !rules.allows(Policy::PresentationAssetsInvulnerabilityFlash)
         || warhead
             .and_then(|warhead| warhead.ares_combat())
             .is_none_or(|combat| {

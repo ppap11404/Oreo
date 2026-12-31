@@ -132,6 +132,7 @@
 //! writers clear it when a game ends. Trigger: a building limboed after the
 //! game ended. Effect: none VERA can show; its simulation stops there.
 
+use crate::rules::capability::Capability as Policy;
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -236,7 +237,7 @@ impl TrackingFacts {
         let Some(ty) = ty else {
             return Self::default();
         };
-        let ares = rules.ares_form();
+        let ares = rules.allows(Policy::GameplayEconomyHouseTracking);
         let unit_like_building = category == EntityCategory::Structure
             && (ty.is_1x1_with_undeploy()
                 || ty
@@ -433,7 +434,10 @@ pub(crate) fn retained_plant_multiplier(
     ty: Option<&ObjectType>,
     rules: &RuleSet,
 ) -> Option<crate::util::native_x87::NativeF64Bits> {
-    let ty = ty.filter(|_| rules.ares_form() && category != EntityCategory::Structure)?;
+    let ty = ty.filter(|_| {
+        rules.allows(Policy::GameplayEconomyPlantMultiplier)
+            && category != EntityCategory::Structure
+    })?;
     let multiplier = ty.ares_production().factory_plant_multiplier();
     (multiplier != crate::util::native_x87::NativeF64Bits::ONE).then_some(multiplier)
 }

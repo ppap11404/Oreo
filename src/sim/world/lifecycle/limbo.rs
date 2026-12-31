@@ -1,6 +1,7 @@
 //! Conceal / Limbo: the common Object Conceal transaction, Techno Limbo,
 //! factory-building limbo and kill-record closing.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 #[cfg(any(test, feature = "test-support"))]
 use crate::rules::ruleset::RuleSet;
@@ -555,7 +556,7 @@ impl Simulation {
         // Ares 3.0 InfantryClass_Remove_Teleport (1005CD50, hook 0x51DF27),
         // first: a `Teleporter=` man's Teleport locomotor forgets its Marked
         // coordinate (`+0x28`).
-        if context.rules.ares() {
+        if context.rules.allows(Policy::MotionNavigationTeleportReset) {
             let teleporter = self
                 .substrate
                 .entities
@@ -665,7 +666,7 @@ impl Simulation {
                 &self.map.resolved_terrain,
                 stable_id,
                 false,
-                rules.ares_form(),
+                rules.allows(Policy::WorldSpatialOccupationPlane),
             );
         }
         // FootClass::Limbo (0x004DB260) then Locks the locomotor (+0xB0) on
@@ -716,7 +717,7 @@ impl Simulation {
         // Ares Remove1004B140 frees the jammer (UnjamAll) and the PoweredBy
         // source before the attached effects. Only a held source is cleared,
         // so an object without one keeps no Ares part.
-        if context.rules.ares() {
+        if context.rules.allows(Policy::EntityLifecycleLimboCleanup) {
             remove_radar_jammer(
                 &mut self.substrate.entities,
                 &mut self.power_states,
@@ -770,7 +771,7 @@ impl Simulation {
         );
         // Techno Remove6F6AC9 ->1004B140/1004B1A9 flushes even a repeated
         // Limbo, before the base's alive/InLimbo and sight-release branches.
-        if context.rules.ares() {
+        if context.rules.allows(Policy::GameplayEconomyBountyText) {
             flush_bounty_display(
                 &mut self.substrate.entities,
                 &self.interner,
@@ -892,7 +893,7 @@ impl Simulation {
             self.house_removed_from_game(stable_id, context.rules(), context.effects());
             // Ares BuildingClass_Remove_Academy (hook 0x00445905 ->
             // 10023690) precedes them: a marked academy leaves its owner's list.
-            if context.rules.ares() {
+            if context.rules.allows(Policy::GameplayEconomyAcademy) {
                 update_ares_academy_membership(
                     &self.substrate.entities,
                     &self.interner,
@@ -1047,7 +1048,7 @@ impl Simulation {
         // Ares 3.0 UnitClass_Remove (1005D610, hook 0x7440BD), after a Foot
         // Limbo that removed the Unit: its Tank Bunker lets it go
         // (`BuildingClass::ClearBunker @ 0x00459470`).
-        if context.rules.ares()
+        if context.rules.allows(Policy::EntityRelationsBunker)
             && outcome == ConcealOutcome::Concealed
             && let Some(bunker) = self
                 .substrate
@@ -1093,7 +1094,7 @@ impl Simulation {
         // Ares 3.0 BuildingClass_Remove_FirestormWall (10014A70, hook
         // 0x445DF4) after the base Limbo disconnects a firestorm wall
         // section from its neighbours (`UpdateFirewallLinks`).
-        if context.rules.ares()
+        if context.rules.allows(Policy::CombatFirestormLinks)
             && self
                 .substrate
                 .entities

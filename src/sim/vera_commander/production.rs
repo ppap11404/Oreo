@@ -15,6 +15,7 @@
 //! builds transports for the land army first, and warships only where water
 //! reaches the enemy.
 
+use crate::rules::capability::Capability as Policy;
 use serde::{Deserialize, Serialize};
 
 use super::model::{Force, Kind, Part, Profile, Profiles, edge};
@@ -896,7 +897,7 @@ pub(crate) fn plan(
     // One queue for war factory and naval yard (no NPatch): transports
     // first, then ships while they are short of their share of what the two
     // factories built that still stands.
-    if !rules.npatch() && !plan.naval.is_empty() {
+    if !rules.allows(Policy::GameplayAiNavalQueue) && !plan.naval.is_empty() {
         let (mut naval_value, mut land_value) = (0i64, 0i64);
         for object in view.own.iter().filter(|object| !object.in_team) {
             if !(object.kind.fights() || object.kind == Kind::Transport) {

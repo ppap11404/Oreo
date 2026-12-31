@@ -1,6 +1,7 @@
 //! Control groups and team keys: digit-press resolution, group assignment,
 //! and the recall, add-team and centre-camera team walks.
 
+use crate::rules::capability::Capability as Policy;
 use super::{
     KeyModifiers, ORDINARY_SELECTION_ACTION_LINE_POLICY, TEAM_SELECTION_VOICE_POLICY,
     apply_selection_action_line_policy, apply_selection_mutation, selected_stable_ids_in_order,
@@ -336,7 +337,7 @@ pub(super) fn handle_control_group_command(
             shell_rules,
             &match_state.sim_runtime,
         )
-        .is_some_and(|rules| rules.npatch_fixes())
+        .is_some_and(|rules| rules.allows(Policy::GameplayUiCancelArmedSuperweapon))
             && match_state.input.armed_super_weapon_type().is_some()
         {
             match_state.input.targeting_mode = None;

@@ -102,6 +102,7 @@
 //!   such a Bio Reactor (more infantry than foundation cells) starts Phase B
 //!   past the list (open native question); VERA skips Phase B's cells.
 
+use crate::rules::capability::Capability as Policy;
 mod ares_survivors;
 
 use crate::map::entities::EntityCategory;
@@ -298,7 +299,7 @@ impl Simulation {
     ) -> Option<String> {
         let entity = substrate.entities.get(building_id)?;
         let object = interner.object_type(entity.type_ref(), rules)?;
-        let ares = rules.ares_form();
+        let ares = rules.allows(Policy::EntityLifecycleBuildingCrew);
         if !ares && !object.crewed {
             return None;
         }
@@ -466,7 +467,7 @@ impl Simulation {
         // Ares 3.0 10017350 (hook 0x442DF2), ahead of Phase A: the last
         // entrance of a tunnel kills its owner's network, credited to the C4
         // planter (`sim::ares_tunnel`).
-        if rules.ares_form() {
+        if rules.defines(Policy::EntityRelationsTunnel) {
             self.ares_kill_tunnel_feet_if_last(
                 building_id,
                 c4_source,
@@ -636,8 +637,7 @@ impl Simulation {
                         passive_scan,
                         target,
                         stored,
-                        rules.ares_form(),
-                        rules.npatch_fixes(),
+                        rules.allows(Policy::CombatBurstRetainOnClear),
                     );
                 }
             }
@@ -1559,7 +1559,7 @@ impl Simulation {
             return false;
         };
         let is_engineer = |crew: &str| rules.object(crew).is_some_and(|object| object.engineer);
-        let ares = rules.ares_form();
+        let ares = rules.allows(Policy::EntityLifecycleBuildingCrew);
         let mut engineer_picked = false;
         let mut spawned = false;
         for _ in 0..count {

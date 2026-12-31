@@ -2,6 +2,7 @@
 //! projectiles by name or handle, costs, superweapons, particles, voxel
 //! anims, prerequisites, the extension switches and the type counts.
 
+use crate::rules::capability::Capability as Policy;
 use std::collections::HashMap;
 
 use crate::rules::ares_prerequisites::GenericPrerequisite;
@@ -27,6 +28,19 @@ use super::{
 use super::{NAME_KEY_COPIES, TYPE_NAME_LOOKUPS};
 
 impl RuleSet {
+    /// Runtime semantic policy resolved at load. The call is a single bit test.
+    #[inline]
+    pub fn allows(&self, policy: Policy) -> bool {
+        self.policies.allows(policy)
+    }
+
+    /// Whether the matching typed definition path was compiled. Its metadata
+    /// may exist when the corresponding live behavior is currently inactive.
+    #[inline]
+    pub fn defines(&self, policy: Policy) -> bool {
+        self.policies.defines(policy)
+    }
+
     /// Look up a game object by ID.
     /// Case-insensitive type-name lookup matching the original engine's
     /// find-or-allocate (stricmp-style) name resolution.
@@ -154,7 +168,7 @@ impl RuleSet {
     /// Cameo10034E75/10034F3F and SPECIAL_PLACE10038EB9 use the same
     /// retained flag. Expose the fact without exporting mutable SWExt state.
     pub fn super_weapon_uses_ai_targeting(&self, id: &str) -> bool {
-        if self.ares {
+        if self.allows(Policy::GameplaySuperweaponAiTargeting) {
             self.super_weapon_target_policy(id)
                 .is_some_and(|policy| policy.use_ai_targeting())
         } else {
@@ -196,7 +210,7 @@ impl RuleSet {
         &self,
         type_name: &str,
     ) -> (&crate::rules::missile_spawn::MissileSpawnParams, bool) {
-        if self.ares
+        if self.allows(Policy::CombatProjectileRocketProfile)
             && let Some(block) = self
                 .ares_missile(type_name)
                 .and_then(|missile| missile.custom_block())
@@ -218,7 +232,7 @@ impl RuleSet {
         &self,
         type_name: &str,
     ) -> crate::rules::missile_spawn::RocketTypeExt<'_> {
-        if self.ares
+        if self.allows(Policy::CombatProjectileRocketProfile)
             && let Some(missile) = self.ares_missile(type_name)
         {
             return crate::rules::missile_spawn::RocketTypeExt {
@@ -240,7 +254,7 @@ impl RuleSet {
     /// 10061320, Update_CustomMissile 100613A0, Update_CustomMissile2
     /// 100613C0).
     pub(crate) fn spawn_missile_wait_frames(&self, type_name: &str) -> Option<u32> {
-        if self.ares
+        if self.allows(Policy::CombatProjectileRocketProfile)
             && let Some(block) = self
                 .ares_missile(type_name)
                 .and_then(|missile| missile.custom_block())
@@ -286,7 +300,7 @@ impl RuleSet {
     /// (`HouseTypeClass+0xBC`): Allied for side 0, Soviet for 1, Third for any
     /// other (`0x00507BCA..0x00507BFA`).
     pub(crate) fn base_defense_types(&self, side_index: i32) -> &[String] {
-        if (self.ares || side_index >= 3)
+        if (self.allows(Policy::GameplayAiBaseDefense) || side_index >= 3)
             && let Some(types) = self.side_base_defenses(side_index)
         {
             return types;
@@ -446,13 +460,14 @@ impl RuleSet {
         // NPATCH (#2960): dolphins and squids are Organic VehicleTypes, and
         // an industrial plant no longer discounts them. Keep the country's
         // own Cost*Mult.
-        let organic_vehicle =
-            self.npatch_fixes() && object.category == ObjectCategory::Vehicle && object.organic;
+        let organic_vehicle = self.allows(Policy::GameplayEconomyOrganicVehicleCost)
+            && object.category == ObjectCategory::Vehicle
+            && object.organic;
         if organic_vehicle {
             house.map_or(cost, |house| {
                 house.country_adjust(cost, object.factor_slot())
             })
-        } else if self.ares {
+        } else if self.allows(Policy::GameplayEconomyCostModifiers) {
             house.map_or(cost, |house| {
                 house.ares_adjust(
                     cost,
@@ -914,7 +929,7 @@ impl RuleSet {
 
     /// Phobos' effective vehicle boarding radius, when quick boarding can run.
     pub(crate) fn quick_boarding_distance(&self, carrier: &ObjectType) -> Option<i32> {
-        if !self.phobos()
+        if !self.allows(Policy::EntityRelationsTransportQuickBoarding)
             || carrier.category != ObjectCategory::Vehicle
             || carrier.passengers <= 0
             || !carrier
@@ -935,6 +950,7 @@ impl RuleSet {
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_phobos_for_test(&mut self, on: bool) {
         self.phobos = on;
+        self.policies = self.policies.recompile(self);
     }
 
     /// Whether Kratos plays in this game: its Rules, art, mode or map hold a
@@ -968,6 +984,7 @@ impl RuleSet {
     pub fn set_npatch_for_test(&mut self, npatch: bool) {
         self.npatch = npatch;
         self.npatch_fixes = npatch;
+        self.policies = self.policies.recompile(self);
     }
 
     /// Test hook for the master switch alone, so a fixture can compare games
@@ -975,6 +992,7 @@ impl RuleSet {
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_npatch_fixes_for_test(&mut self, fixes: bool) {
         self.npatch_fixes = fixes;
+        self.policies = self.policies.recompile(self);
     }
 
     /// Playing builds always use Yuri's Revenge.
@@ -1051,7 +1069,7 @@ impl RuleSet {
             crate::assets::pal_file::Palette::from_bytes(assets.get_ref(file)?).ok()
         };
         let load = |name: &'a str| {
-            let palette = if self.ares
+            let palette = if self.allows(Policy::PresentationAssetsBuildingPalette)
                 && name
                     .rsplit_once('.')
                     .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("pal"))
@@ -1067,7 +1085,7 @@ impl RuleSet {
             };
             palette.map(|palette| (name, palette))
         };
-        if self.ares
+        if self.allows(Policy::PresentationAssetsBuildingPalette)
             && let Some(name) = requested_name
         {
             return load(name);
@@ -1188,7 +1206,7 @@ impl RuleSet {
     /// plays ([`Self::phobos`]) and Ares' `AllowParallelAIQueues=` gate is on.
     /// Each hook of that chain does nothing otherwise.
     pub fn parallel_ai_queues_act(&self) -> bool {
-        self.phobos && self.parallel_ai_queues.allows_parallel()
+        self.allows(Policy::GameplayAiParallelQueues) && self.parallel_ai_queues.allows_parallel()
     }
 
     /// Whether Ares' serial AI queues act in this game: Ares plays and
@@ -1198,7 +1216,7 @@ impl RuleSet {
     /// `10024E00`). The one key keeps it apart from the Phobos hooks
     /// ([`Self::parallel_ai_queues_act`]), so the two share the house's slots.
     pub fn serial_ai_queues_act(&self) -> bool {
-        self.ares && !self.parallel_ai_queues.allows_parallel()
+        self.allows(Policy::GameplayAiSerialQueues) && !self.parallel_ai_queues.allows_parallel()
     }
 
     /// A superweapon type's `SuperWeaponTypeClass` array index (its

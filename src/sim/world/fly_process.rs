@@ -27,6 +27,7 @@
 //! Horizontal_Step ends by deselecting another house's object over the
 //! player's shroud ([`Simulation::deselect_over_player_shroud`]).
 
+use crate::rules::capability::Capability as Policy;
 use super::Simulation;
 use crate::map::entities::EntityCategory;
 use crate::rules::object_type::ObjectType;
@@ -225,7 +226,8 @@ impl Simulation {
         // Ares 3.0 FlyLocomotionClass_ILocomotion_Process_HunterSeeker
         // (1004D7A0, hook 0x4CCB84) runs first; a reacquired hunter stops
         // landing.
-        let in_phase = if rules.ares() && self.ares_hunter_seeker_process(id, rules, frame_effects)
+        let in_phase = if rules.allows(Policy::MotionNavigationHunterSeeker)
+            && self.ares_hunter_seeker_process(id, rules, frame_effects)
         {
             self.substrate
                 .entities
@@ -422,7 +424,7 @@ impl Simulation {
         }
         // Ares 3.0 FlyLocomotionClass_sub_4CD600_HunterSeeker_UpdateTarget
         // (1004DA90, hook 0x4CD9C8).
-        if rules.ares() {
+        if rules.allows(Policy::MotionNavigationHunterSeeker) {
             ares_hunter_seeker_update_target(
                 &mut self.substrate.entities,
                 &self.substrate.voxel_anims,
@@ -1049,7 +1051,7 @@ fn fly_horizontal_step(
     // hook 0x4CF3D0) takes the height block of a hunter with a Target.
     // Its detonation leaves the step (0x4CF5F2) with the facings the
     // two blocks above have already set.
-    let ares_level = if rules.ares() {
+    let ares_level = if rules.allows(Policy::MotionNavigationHunterSeeker) {
         match ares_hunter_seeker_height(
             playfield_bounds,
             playfield_size_height,

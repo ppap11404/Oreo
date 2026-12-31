@@ -10,6 +10,7 @@
 //! - Part of sim/ — depends on rules/ (ObjectType, GeneralRules) and sim/ (EntityStore).
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
+use crate::rules::capability::Capability as Policy;
 use std::collections::BTreeMap;
 
 use crate::map::entities::EntityCategory;
@@ -182,7 +183,7 @@ impl PowerState {
     /// above 0, that times the counted drain over the amount.
     pub(crate) fn power_surplus(&self, rules: &RuleSet) -> i32 {
         let general = &rules.general;
-        if !rules.phobos() || !general.enable_power_surplus {
+        if !rules.allows(Policy::GameplayEconomyPowerSurplus) || !general.enable_power_surplus {
             return 0;
         }
         let Some(scale) = surplus_drain_scale(rules) else {
@@ -754,7 +755,7 @@ fn recalculate_power_for_owner(
     // Ares HouseClass_UpdatePower_Auxiliary10024650 (hook 508C7F) starts
     // the counters from HouseExt AuxPower: positive as output, negative as
     // drain (the 32-bit negation wraps).
-    let ares = rules.ares_form();
+    let ares = rules.allows(Policy::GameplayEconomyPowerOutput);
     let (mut produced, mut drained): (i32, i32) = if ares {
         (
             state.ares.aux_power.max(0),
@@ -970,7 +971,8 @@ fn recalculate_power_for_owner(
 fn surplus_drain_scale(rules: &RuleSet) -> Option<i32> {
     let general = &rules.general;
     let scale = general.power_surplus_scale_to_drain_amount;
-    (rules.phobos() && general.enable_power_surplus && scale > 0).then_some(scale)
+    (rules.allows(Policy::GameplayEconomyPowerSurplus) && general.enable_power_surplus && scale > 0)
+        .then_some(scale)
 }
 
 /// Fixture-only assessment of supplied buildings. Production visits each
@@ -1088,7 +1090,7 @@ fn radar_provider_available(
 ) -> bool {
     // Ares HouseClass_UpdateRadar_Battery10024780 (hook 508E66): on low
     // power the radar buildings are checked only while a battery is active.
-    let ares = rules.ares_form();
+    let ares = rules.allows(Policy::GameplayEconomyRadarPower);
     let low_power_blocks = if ares { !state.has_battery() } else { true };
     if state.low_power() && low_power_blocks {
         return false;

@@ -131,6 +131,7 @@
 //!   the modifier events and `ProductionCancelled` (House Abandon 0x004FAA10
 //!   also settles every delivery).
 
+use crate::rules::capability::Capability as Policy;
 use std::collections::BTreeSet;
 
 use vera20k_wasm_ext::triggers::{
@@ -231,7 +232,7 @@ const OBJECT_POLL_PROPERTIES: [&str; 9] = [
 /// The stock events a module trigger takes here: Ares' (62..88) only when
 /// Ares plays (appendix 4.2).
 fn takes_stock(rules: &RuleSet, kind: i32) -> bool {
-    stock_class(kind).is_some() && (kind < 62 || rules.ares_form())
+    stock_class(kind).is_some() && (kind < 62 || rules.allows(Policy::GameplayTriggerEvents))
 }
 
 /// Whether this engine raises event `kind`: `has_kind(0, kind)`.

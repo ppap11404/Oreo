@@ -56,6 +56,7 @@
 //!   recording playback can also convert the departing House to a computer
 //!   and re-form alliances; the EXIT playback gate is unmodeled.
 
+use crate::rules::capability::Capability as Policy;
 use std::collections::BTreeSet;
 use std::sync::{Arc, OnceLock};
 
@@ -1202,7 +1203,7 @@ fn make_ally_with(
         other,
         anger.wrapping_neg(),
         session.rule_policy(),
-        rules.ares_form(),
+        rules.allows(Policy::GameplayAiNearestEnemy),
         crate::sim::house_strategy::NearestEnemy::of(rules, map.resolved_terrain.as_ref()),
     );
     if let Some(house) = houses.get_mut(&owner)
@@ -1492,7 +1493,7 @@ fn make_enemy_with(
         other,
         1,
         session.rule_policy(),
-        rules.ares_form(),
+        rules.allows(Policy::GameplayAiNearestEnemy),
         crate::sim::house_strategy::NearestEnemy::of(rules, resolved_terrain.as_ref()),
     );
     // 0x004F9FE7..0x004FA01A: only an alliance is broken.
@@ -1546,7 +1547,7 @@ fn make_enemy_with(
                 other,
                 1,
                 session.rule_policy(),
-                rules.ares_form(),
+                rules.allows(Policy::GameplayAiNearestEnemy),
                 crate::sim::house_strategy::NearestEnemy::of(rules, resolved_terrain.as_ref()),
             );
         }

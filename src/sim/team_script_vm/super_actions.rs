@@ -40,6 +40,7 @@
 //! [`Simulation::team_assign_mission_target`]'s, and the recharge restarts
 //! and launch effects are Fire_SW's (`superweapon/fire.rs`).
 
+use crate::rules::capability::Capability as Policy;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_type::SuperWeaponKind;
@@ -95,7 +96,7 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) {
-        if rules.ares_form() {
+        if rules.allows(Policy::GameplaySuperweaponTeamIronCurtain) {
             self.team_action_ares_iron_curtain(team_id, argument, rules, registry, frame_effects);
         } else {
             let checked = team_leader(

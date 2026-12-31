@@ -1,6 +1,7 @@
 //! Rally-point admission and object selection: `takes_rally_point`, selection
 //! snapshots and the native Select/Unselect owners.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
@@ -278,7 +279,7 @@ pub fn object_is_selectable(
     // type holds Spawned=yes (TechnoType+0xD54) never joins the selection.
     // Stock's ObjectClass::CanBeSelected reads only Selectable=;
     // TechnoClass::IsControllable already refuses its orders.
-    if rules.npatch_fixes()
+    if rules.allows(Policy::GameplayUiSpawnSelection)
         && entity.category() == crate::map::entities::EntityCategory::Aircraft
         && object.spawned
     {

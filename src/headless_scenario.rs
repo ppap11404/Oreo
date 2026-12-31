@@ -582,10 +582,24 @@ fn load_mod_observed(
 ) -> Result<HeadlessScenario, String> {
     let launch = crate::sim::scenario_bootstrap::MatchLaunchDescriptor::from_resolved(session)
         .map_err(|error| format!("resolve Battle launch: {error}"))?;
-    let mut assets =
-        AssetManager::with_mod(retail_dir, Some(mod_dir), MediaArchiveMode::STOCK_DIGITAL)
-            .and_then(|assets| assets.with_ini_roots(&Default::default()))
-            .map_err(|error| format!("open retail MIX archives with the mod: {error}"))?;
+    // Use the same folder manifest, archive names, INI roots and reader
+    // settings as play. Otherwise an inspected project can simulate a
+    // completely different rules file or silently lose its includes.
+    let resources =
+        crate::util::mod_definition::ModDefinition::read(mod_dir)?.resources(&Default::default());
+    let mut assets = AssetManager::with_mod_and_ares(
+        retail_dir,
+        Some(mod_dir),
+        MediaArchiveMode::STOCK_DIGITAL,
+        resources.effective_ares(crate::util::ares_launch::GAME_ARES_SETTING)?,
+        &resources.archives,
+    )
+    .and_then(|assets| assets.with_resource_config(&resources))
+    .map_err(|error| format!("open retail MIX archives with the mod: {error}"))?;
+    let setting = crate::util::extension_setting::GAME_EXTENSION_SETTING;
+    assets.set_kratos_setting(resources.effective_kratos(setting)?);
+    assets.set_npatch_setting(setting);
+    assets.set_phobos_setting(setting);
     load_with_observation(
         retail_dir,
         map_file_name,
@@ -3607,6 +3621,35 @@ mod retail_construction_tests {
 #[cfg(all(test, tests_scenario))]
 mod launch_special_flags_tests {
     use super::*;
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn forge_scenario_uses_the_manifest_and_included_capability_definitions() {
+        let Some((retail, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
+            return;
+        };
+        let map = "XMP03T4.MAP";
+        let launch = battle_session(
+            map,
+            &[(
+                crate::skirmish_launch::LaunchCountry::Russia,
+                crate::skirmish_launch::AiDifficulty::Easy,
+            )],
+        );
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path();
+        let mut bytes = assets.get_ref("rulesmd.ini").unwrap().to_vec();
+        bytes.extend_from_slice(
+            b"\r\n[ShieldTypes]\r\n0=Barrier\r\n[Barrier]\r\nStrength=50\r\n[#include]\r\n0=Addon.ini\r\n",
+        );
+        std::fs::write(root.join("mod.ini"), b"[Files]\nRules=Project.ini\n").unwrap();
+        std::fs::write(root.join("Project.ini"), bytes).unwrap();
+        std::fs::write(root.join("Addon.ini"), b"[Barrier]\nShield.Capacity=125\n").unwrap();
+        let mut battle = load_with_mod_folder(&retail, map, 1, launch, root).unwrap();
+        battle.tick();
+        let rules = &battle.runtime.resources.rules;
+        assert_eq!(rules.shield_type("Barrier").unwrap().strength(), 125);
+    }
 
     #[test]
     #[ignore = "slow; CI runs it"]

@@ -7,6 +7,7 @@
 //! the dimensions decoded from each selected archive rather than assuming the
 //! Allied layout applies to Soviet or Yuri side-2 art.
 
+use crate::rules::capability::Capability as Policy;
 use crate::assets::asset_manager::AssetManager;
 use crate::assets::mix_archive::MixArchive;
 use crate::assets::mix_hash::mix_hash;
@@ -668,7 +669,7 @@ pub(crate) fn ares_sidebar_config(
     rules: &crate::rules::ruleset::RuleSet,
     side_index: i32,
 ) -> Option<(i32, bool)> {
-    if !rules.ares() && side_index < 3 {
+    if !rules.allows(Policy::PresentationAssetsSidebarTheme) && side_index < 3 {
         return None;
     }
     let side = crate::rules::ruleset::SideIdx(u8::try_from(side_index).ok()?);

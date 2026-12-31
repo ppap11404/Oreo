@@ -3,6 +3,7 @@
 //! attachment, random draw or callback is scheduled without configured effects.
 //! Resolve one generation of commands at a time: a reaction cannot recursively
 //! mutate the list being traversed, even if it creates or destroys its source.
+use crate::rules::capability::Capability as Policy;
 mod actions;
 mod decision;
 mod interception;
@@ -450,7 +451,7 @@ impl GameEntity {
 }
 impl RuleSet {
     pub(crate) fn kratos_ae_enabled(&self) -> bool {
-        self.kratos() && !self.kratos_ae.definitions.is_empty()
+        self.allows(Policy::EffectsLifecycleAttach) && !self.kratos_ae.definitions.is_empty()
     }
 }
 

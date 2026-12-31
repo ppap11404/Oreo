@@ -69,6 +69,7 @@
 //!   sim/team_script_vm (FNPC), sim/world.
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
+use crate::rules::capability::Capability as Policy;
 #[cfg(all(test, tests_sim_superweapon))]
 #[path = "paradrop_tests.rs"]
 mod tests;
@@ -746,8 +747,7 @@ pub(crate) fn send_planes(
         entity,
         passive_scan,
         Some(TargetKind::Cell(target.0, target.1)),
-        rules.ares_form(),
-        rules.npatch_fixes(),
+        rules.allows(Policy::CombatBurstRetainOnClear),
     );
     let facing = if payload.is_ares() {
         (((edge as i32) - 2) & 3) << 6

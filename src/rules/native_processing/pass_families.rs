@@ -377,6 +377,18 @@ impl RulesPassProcessor {
                 if let Some(particle) = particle {
                     self.family_mut(RulesTypeFamily::Warhead)[index].warhead_particle = particle;
                 }
+                // Read once per reached warhead pass, including ordinary loads.
+                // The old integer syntax must not switch on unrelated rules.
+                {
+                    let _ordinary = (!ares_way).then(crate::rules::ares_switch::not_ares_reads);
+                    let member = &mut self.family_mut(RulesTypeFamily::Warhead)[index];
+                    member.cell_spread_max_affect = raw
+                        .read_ares_nullable_int(
+                            "CellSpread.MaxAffect",
+                            member.cell_spread_max_affect,
+                        )
+                        .filter(|limit| *limit >= 0);
+                }
                 // Warhead ctor75CF89/75CFB3 initializes both false. The
                 // original reader uses the live field as its ReadBool default.
                 let current = &mut self.family_mut(RulesTypeFamily::Warhead)[index].warhead_anim;

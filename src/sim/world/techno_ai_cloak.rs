@@ -1,5 +1,6 @@
 //! Stock Techno cloak producer after the Techno AI's managers and healing.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::rules::object_type::Ability;
 use crate::rules::ruleset::RuleSet;
@@ -123,7 +124,8 @@ fn stock_cloak_tick_facts(
     let is_building = entity.category() == EntityCategory::Structure;
     let object = interner.object_type(entity.type_ref(), rules)?;
     let rank_cloak = has_weapon_ability(entity.veterancy.rank_kind(), object, Ability::Cloak);
-    let intrinsic_cloak = has_stealth_ability(entity, object, rules.ares());
+    let intrinsic_cloak =
+        has_stealth_ability(entity, object, rules.allows(Policy::CombatCloakIntrinsic));
     // vt+0x1D4 / vt+0x1D8 (`0x0070C5B0` / `0x0070C5C0`, reading
     // `TechnoClass+0x270`/`+0x271`): a Chrono teleport or a Temporal warp.
     let chrono_active = entity.is_warped_out() || entity.is_warping_in();
@@ -132,11 +134,11 @@ fn stock_cloak_tick_facts(
     // the locomotor's ILocomotion+0x80 at `0x004DBDDD`, asked only under
     // CloakStop.
     // The Building's +288 (`0x0070C5A0`) is the raw +3D2 byte alone.
-    let is_cloakable = if rules.ares() {
+    let is_cloakable = if rules.allows(Policy::CombatCloakIntrinsic) {
         if is_building {
             intrinsic_cloak
         } else {
-            ares_foot_is_cloakable(entity, object, rules.ares())?
+            ares_foot_is_cloakable(entity, object, rules.allows(Policy::CombatCloakIntrinsic))?
         }
     } else {
         intrinsic_cloak
@@ -174,7 +176,7 @@ fn stock_cloak_tick_facts(
     let paralyzed = entity.parasite.is_paralyzed(session.binary_frame());
     // Ares ShouldNotCloak10043A40 applies the same blockers to rank cloak
     // and raw ability, and rejects parachutes and deactivated self-cloakers.
-    let active_cloak = if rules.ares() {
+    let active_cloak = if rules.allows(Policy::CombatCloakIntrinsic) {
         // ShouldNotCloak10043A97 falls back to the generator-cell test at
         //10043B04 when driverless; it does not reject generator cloak.
         (is_cloakable || rank_cloak)
@@ -193,7 +195,7 @@ fn stock_cloak_tick_facts(
         is_cloakable || intrinsic_cloak || rank_cloak
     };
     // CloakDisallowed10043A40 also refuses while the SonarTimer runs.
-    let sonar_active = rules.ares()
+    let sonar_active = rules.allows(Policy::CombatCloakSonar)
         && entity.seldom.ares.sonar_timer.start_frame() != -1
         && entity
             .seldom
@@ -201,14 +203,14 @@ fn stock_cloak_tick_facts(
             .sonar_timer
             .remaining(session.binary_frame() as i32)
             > 0;
-    let ares_admission = !rules.ares()
+    let ares_admission = !rules.allows(Policy::CombatCloakAdmission)
         || (object.cloak_allowed()
             && entity.parachute_animation().is_none()
             && !emp_active
             && !paralyzed
             && !chrono_active
             && !sonar_active);
-    let state_zero_head_allows = if rules.ares() {
+    let state_zero_head_allows = if rules.allows(Policy::CombatCloakAdmission) {
         ares_admission && active_cloak
     } else {
         is_cloakable && !emp_active && !paralyzed && !chrono_active || rank_cloak
@@ -242,7 +244,7 @@ fn stock_cloak_tick_facts(
     // Ares CloakDisallowed10043A40's passive arm: a generator ignores an
     // object above `[General]CloakHeight` (HoverHeight when unset). This
     // replaces stock CanAutoCloak's `GetHeight() < 1` gate below.
-    let cloaked_by_own_house = if rules.ares() {
+    let cloaked_by_own_house = if rules.allows(Policy::CombatCloakFieldHeight) {
         cloaked_by_own_house
             && crate::sim::movement::air_movement::current_fly_height(entity, terrain)
                 <= rules
@@ -262,7 +264,7 @@ fn stock_cloak_tick_facts(
         // 3. ROF rearm countdown at +0x2EC/+0x2F4. Preserve native lazy order:
         // it rejects before the retained-target weapon/range query.
         // Ares CloakAllowed10043990 asks recloak before weapon rearm.
-        && (!rules.ares() || entity.cloak().is_some_and(|cloak| cloak.recloak_delay().expired(current_frame)))
+        && (!rules.allows(Policy::CombatCloakRecloakDelay) || entity.cloak().is_some_and(|cloak| cloak.recloak_delay().expired(current_frame)))
         && entity.seldom.rearm_timer.timer().expired(current_frame)
         // 4. `Target(+0x2B4) != 0 && CanFireAtTarget(vt+0x3AC)`.
         //    6FBEF4..6FBF01 calls the canonical selected-weapon/InRange owner
@@ -285,7 +287,7 @@ fn stock_cloak_tick_facts(
         && !(entity.lift.source().is_some() && entity.lift.swap_active())
         // 8. `GetHeight() < 1`. Ares CloakAllowed10043990 has no height
         //    gate; the passive arm above applies CloakHeight instead.
-        && (rules.ares()
+        && (rules.allows(Policy::CombatCloakAirborne)
             || crate::sim::movement::air_movement::current_fly_height(entity, terrain) < 1)
         // `IsReadyToCloak_Wrapper`: a ready object still refuses while any
         // active effect forces a decloak.
@@ -302,7 +304,7 @@ fn stock_cloak_tick_facts(
     // nor CloakingTick's head reads the Unit deployment flags.
     // The `|| +0x3D2` disjunct is the raw stealth byte;
     // Type seed and crate grant both survive moving with CloakStop.
-    let should_uncloak = if rules.ares() {
+    let should_uncloak = if rules.allows(Policy::CombatCloakAdmission) {
         !ares_admission || !(active_cloak || cloaked_by_own_house)
     } else {
         if ((is_cloakable || intrinsic_cloak) && !emp_active && !paralyzed && !chrono_active)
@@ -1043,7 +1045,7 @@ pub(crate) fn emit_configured_cloak_sound(
     decloak: bool,
 ) {
     let general = rules.general.cloak_sound.as_deref();
-    let general = if rules.ares() {
+    let general = if rules.allows(Policy::PresentationAudioCloak) {
         let fallback = if decloak {
             rules
                 .general
@@ -1129,7 +1131,7 @@ pub(super) fn tick_stock_cloak_producer(
     let Some(object) = sim.interner.object_type(entity.type_ref(), rules) else {
         return;
     };
-    if !cloak_producer_ticks(entity, object, rules.ares()) {
+    if !cloak_producer_ticks(entity, object, rules.allows(Policy::CombatCloakProducer)) {
         return;
     }
 
@@ -1264,7 +1266,7 @@ fn ares_self_cloak_condition_holds(
     object: &crate::rules::object_type::ObjectType,
     rules: &RuleSet,
 ) -> bool {
-    if rules.ares() {
+    if rules.allows(Policy::CombatCloakPowered) {
         let Some(entity) = entities.get(id) else {
             return false;
         };

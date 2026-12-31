@@ -2,6 +2,7 @@
 //! call it (effects, combat explosions, trigger, meteor and drop-zone anims,
 //! bullet warnings, named follow-ups), cell occupancy and load-time tile anims.
 
+use crate::rules::capability::Capability as Policy;
 use super::ai::{middle_frame, native_loop_remaining};
 use super::bounce::{BOUNCER_GRAVITY, bouncer_launch};
 use super::{
@@ -625,7 +626,7 @@ pub(crate) fn spawn_combat_explosion_anim_with_z_adjust(
                 // `SetAnimOwnerHouseKind` updates LightConvert only for a
                 // `MakeInfantry=` type or a `CreateUnit=` type with
                 // `CreateUnit.RemapAnim=`, and not for a defeated House.
-                if rules.phobos() {
+                if rules.allows(Policy::PresentationAssetsSpawnRemap) {
                     let (make_infantry, create_unit) = {
                         let name = interner.resolve(type_name);
                         rules
@@ -970,7 +971,7 @@ pub(crate) fn trigger_play_anim_at_cell(
         Ok(id) => id,
         Err(_) => return false,
     };
-    if rules.ares_form()
+    if rules.defines(Policy::EntityLifecycleAnimationSpawnOwner)
         && rules
             .art()
             .anim_runtime_config(&type_name)

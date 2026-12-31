@@ -2,6 +2,7 @@
 //! Input isolates the fallback Cell; the opening uses the live simulation Cell.
 //! Both publish prepared targets through the existing event1E command owner.
 
+use crate::rules::capability::Capability as Policy;
 use super::{ControlProjection, Simulation};
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::rules::locomotor_type::{MovementZone, SpeedType};
@@ -224,7 +225,7 @@ fn factory_rally_cell(
         bounds,
         size,
         session.binary_frame(),
-        rules.npatch_fixes(),
+        rules.allows(Policy::MotionNavigationNavalRally),
         &RallyCellClick {
             clicked: (clicked.0 as i16, clicked.1 as i16),
             location: crate::sim::movement::ground_pose::position_world_coord(&entity.position),

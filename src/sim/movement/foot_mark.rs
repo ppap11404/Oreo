@@ -63,6 +63,7 @@
 //! blocker plane before native lists it. Frequency: unmeasured. Risk: a
 //! different hierarchy-gate verdict there, no other state.
 
+use crate::rules::capability::Capability as Policy;
 use super::{ground_pose, locomotor::MovementLayer};
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
@@ -477,7 +478,7 @@ pub(crate) fn foot_pick_up(
         &*resolved_terrain,
         id,
         false,
-        rules.ares_form(),
+        rules.allows(Policy::WorldSpatialOccupationPlane),
     ) {
         #[cfg(any(test, feature = "test-support"))]
         trace_lifecycle_for_test(
@@ -678,7 +679,7 @@ pub(crate) fn foot_place_down(
         &*resolved_terrain,
         id,
         true,
-        rules.ares_form(),
+        rules.allows(Policy::WorldSpatialOccupationPlane),
     ) {
         #[cfg(any(test, feature = "test-support"))]
         crate::sim::world::lifecycle::reveal::trace_lifecycle_for_test(

@@ -2,6 +2,7 @@
 //! Coordinates, lifetime and Display order stay with the simulation; this
 //! read-only adapter resolves the current bridge surface and emits draw pieces.
 
+use crate::rules::capability::Capability as Policy;
 use super::helpers::{TacticalAdmission, projection_admitted};
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
@@ -87,7 +88,7 @@ pub(crate) fn projectile_visitor<'a>(
     let sim = &rt.simulation;
     let terrain = sim.resolved_terrain()?;
     let rules = &rt.resources.rules;
-    let ares = rules.ares_form();
+    let ares = rules.allows(Policy::PresentationAssetsProjectileFrames);
     let admission = TacticalAdmission::of_state(platform, renderer, screen, match_state, settings);
     let axis = super::helpers::depth_axis(&match_state.match_presentation);
     // Bullet468090's FirersPalette arm (`0x004683A1..0x004683D1`): the

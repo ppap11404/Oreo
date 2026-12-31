@@ -4,6 +4,7 @@
 //! Simulation admission predicates remain in sim; device playback remains in audio.
 //! This boundary can be exercised without constructing an AppState or audio device.
 
+use crate::rules::capability::Capability as Policy;
 use super::eva_producers;
 use crate::audio::events::{GameSoundEvent, SoundEventQueue, SoundSource};
 use crate::rules::ruleset::RuleSet;
@@ -149,7 +150,7 @@ pub(super) fn dispatch_sim_sound_events(
 ) {
     // The superweapons' Ares arms and the slam sound follow how the Rules
     // were read.
-    let ares = rules.ares_form();
+    let ares = rules.allows(Policy::PresentationAudioSuperweaponEva);
     // Convert sim sound events to app-layer sound events for playback.
     for sim_event in events {
         let app_event: GameSoundEvent = match sim_event {
@@ -295,7 +296,7 @@ pub(super) fn dispatch_sim_sound_events(
                         source: Some(anim_world_sound_source(world)),
                     });
                 }
-                if rules.ares() {
+                if rules.allows(Policy::PresentationAudioPromotionEva) {
                     // Ares UpdateVeterancy10046D4B..10046D54 queues the type's
                     // EVA.*Promoted index instead; -1 queues nothing.
                     if let Some(eva) = eva {
@@ -1011,7 +1012,7 @@ pub(super) fn dispatch_sim_sound_events(
                 let capture_event = capture_eva_event.map(|id| sim.interner().resolve(id));
                 // Ares 3.0 10013E40 (hook 0x0044840B) plays the type's
                 // LostEvaEvent instead.
-                let tech_lost = if rules.ares() {
+                let tech_lost = if rules.allows(Policy::EntityRelationsTechCaptureEva) {
                     ares_tech
                         .lost_eva_event
                         .map(|id| sim.interner().resolve(id))
@@ -1197,7 +1198,7 @@ fn super_weapon_detection_admitted(
     // house owns one (`CountOwnedInstances` on `Owner+0x5550`). Optional Ares
     // lists, when the Rules were read the Ares way (`RuleSet::ares_form`), use
     // the same grant availability owner.
-    let aux_satisfied = if rules.ares_form() {
+    let aux_satisfied = if rules.defines(Policy::GameplaySuperweaponSuperweaponDetection) {
         sim.super_weapon_available(rules, owner, &type_name)
     } else {
         rules

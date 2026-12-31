@@ -54,6 +54,7 @@
 //! panics if it changed anything but the owed counters: the object, the
 //! state hash, or the Scenario or Main stream.
 
+use crate::rules::capability::Capability as Policy;
 use super::{FrameEffects, Simulation};
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
@@ -662,10 +663,12 @@ pub(super) fn extension_ai_acts(
     if entity.seldom.ares.bounty_display.has_pending() {
         return true;
     }
-    if rules.kratos() && (entity.kratos_frozen() || object.kratos_freeze().frozen()) {
+    if rules.allows(Policy::MotionNavigationFreeze)
+        && (entity.kratos_frozen() || object.kratos_freeze().frozen())
+    {
         return true;
     }
-    if !rules.ares() {
+    if !rules.allows(Policy::EntityLifecycleIdleChecks) {
         return false;
     }
     !object.alpha_image.is_empty()
@@ -810,7 +813,7 @@ fn building_sleep(
             interner,
         )
         && !extension_ai_acts(entity, object, rules)
-        && (!rules.ares()
+        && (!rules.allows(Policy::EntityLifecycleBuildingSleep)
             || (!entity.seldom.ares.radar_jam.is_jammed()
                 && (object.ammo == -1
                     || entity.ammo().is_none_or(|a| a.current() >= object.ammo))))
@@ -880,7 +883,7 @@ pub(super) fn infantry_disturbed(
         rules,
         id,
     );
-    let firestorm = rules.ares()
+    let firestorm = rules.allows(Policy::CombatFirestormContact)
         && crate::sim::ares_firestorm::ares_foot_firestorm_could_apply(
             occupancy,
             entities,
@@ -1038,7 +1041,7 @@ pub(crate) fn infantry_sleep_at_slot(
         && entity.invulnerability.is_none()
         && !object_custom_sounds.contains_key(&id)
         && !extension_ai_acts(entity, object, rules)
-        && (!rules.ares()
+        && (!rules.allows(Policy::CombatAmmoReload)
             || object.ammo == -1
             || entity.ammo().is_none_or(|a| a.current() >= object.ammo))
         && ground_building_in_cell(occupancy, terrain, entity).is_none()

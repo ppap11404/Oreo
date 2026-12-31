@@ -8,6 +8,7 @@
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
 
+use crate::rules::capability::Capability as Policy;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::presentation::unit_motion::UnitMotion;
 use crate::app::types::HoverTargetKind;
@@ -1027,7 +1028,7 @@ fn type_selection_matches(
     interner: Option<&crate::sim::intern::StringInterner>,
 ) -> bool {
     if let (Some(rules), Some(interner)) = (rules, interner)
-        && rules.ares()
+        && rules.allows(Policy::GameplayUiTypeSelectionGroup)
     {
         return rules
             .type_selection_key(left.1.into(), interner.resolve(left.0))

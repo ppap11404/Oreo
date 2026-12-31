@@ -51,6 +51,7 @@
 //!   pass here on the same targets with per-target dice and no prefix draws,
 //!   so the targets and the order against the receivers differ.
 
+use crate::rules::capability::Capability as Policy;
 use super::combat_aoe::AreaDamageReceiver;
 use super::effects::DeathEffects;
 use super::receiver_call::EntityDamageEvent;
@@ -328,7 +329,7 @@ fn can_affect_target(
     };
     let armor = crate::sim::shield::warhead_versus_armor(target, rules, warhead, target_type);
     let verses = warhead.interaction(armor).multiplier();
-    if rules.ares() {
+    if rules.allows(Policy::CombatCriticalArmorVerses) {
         f64::from_bits(verses.bits()) != 0.0
     } else {
         super::damage::kernel::apply_warhead_damage(

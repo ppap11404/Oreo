@@ -44,6 +44,7 @@
 //!   (`0x007120EC`, `0x007120F7`) fault natively on a zero divisor; VERA
 //!   panics there.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::rules::object_type::{FactoryType, ObjectType};
 use crate::rules::ruleset::RuleSet;
@@ -903,7 +904,7 @@ pub(crate) fn repair_step(
         // Ares 3.0 10014630 (hook 0x4509B4): with [General]
         // RepairStopOnInsufficientFunds=no a human-controlled house's repair
         // stays on (0x4509BB) and retries on a later period.
-        let keeps_repairing = rules.ares_form()
+        let keeps_repairing = rules.allows(Policy::GameplayEconomyRepairFunds)
             && !rules.ares_repair_stop_on_insufficient_funds()
             && houses
                 .get(&owner)

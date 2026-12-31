@@ -3,6 +3,7 @@
 //! The object-AI host and its ordering remain in the parent module; this module
 //! owns only handler inputs, results, and the single timer epilogue.
 
+use crate::rules::capability::Capability as Policy;
 use super::{Simulation, can_acquire_target};
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
@@ -174,7 +175,10 @@ pub(crate) fn dispatch_foot_mission(
                     .object_type(entity.type_ref(), rules)
                     .is_some_and(|obj| {
                         obj.deploy_fire
-                            && !deploy_shim_desolator(obj, rules.ares())
+                            && !deploy_shim_desolator(
+                                obj,
+                                rules.allows(Policy::CombatRadiationDeploy),
+                            )
                             && obj.undeploy_delay < 0
                     }),
         }
@@ -697,7 +701,11 @@ pub(crate) fn dispatch_foot_mission(
                 })
                 .is_some_and(|object| {
                     object.undeploy_delay >= 0
-                        || (object.deploy_fire && deploy_shim_desolator(object, rules.ares()))
+                        || (object.deploy_fire
+                            && deploy_shim_desolator(
+                                object,
+                                rules.allows(Policy::CombatRadiationDeploy),
+                            ))
                 }) =>
         {
             infantry_guard_handled = true;
@@ -1052,7 +1060,8 @@ pub(crate) fn dispatch_foot_mission(
                 // `Queue_Mission(10, 0); return 1` at `0x0074092C` /
                 // `0x00740960` — no RNG draw, the Foot body is not reached.
                 MissionHandlerEvaluation::queue(1, MissionType::Harvest)
-            } else if (!rules.ares_form() || sim.team_script_vm.team_of(id).is_none())
+            } else if (!rules.allows(Policy::GameplayAiTeamDeploy)
+                || sim.team_script_vm.team_of(id).is_none())
                 && crate::sim::mcv_deploy::guard_queues_unload(
                     &sim.substrate.entities,
                     &sim.interner,
@@ -1573,7 +1582,10 @@ pub(in crate::sim::world) fn steady_due_handler(
                                     ),
                                 ) >= frame as i32
                         })
-                        || deploy_shim_desolator(object, rules.ares());
+                        || deploy_shim_desolator(
+                            object,
+                            rules.allows(Policy::CombatRadiationDeploy),
+                        );
                     if !auto_deploy_skips
                         || guard_queues_sabotage(
                             entities,
@@ -1855,7 +1867,7 @@ fn infantry_automatic_guard_delay(
             return -1;
         }
     }
-    if deploy_shim_desolator(object, rules.ares()) {
+    if deploy_shim_desolator(object, rules.allows(Policy::CombatRadiationDeploy)) {
         return -1;
     }
     let Some(moving) = crate::sim::movement::motion_query::is_moving(actor) else {

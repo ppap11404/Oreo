@@ -4,6 +4,7 @@
 //! simulation state or consuming RNG. It returns an owned fact bundle so the
 //! Spark owner can release all world borrows before advancing the Scenario RNG.
 
+use crate::rules::capability::Capability as Policy;
 use glam::IVec3;
 use thiserror::Error;
 
@@ -234,7 +235,7 @@ impl<'a> SparkCollisionWorld<'a> {
             accepted_building,
             wall_overlay_id,
             npatch_wall: wall_overlay_id.is_some_and(|overlay_id| {
-                self.rules.npatch()
+                self.rules.allows(Policy::WorldSpatialWallList)
                     && self
                         .rules
                         .general
@@ -439,8 +440,10 @@ pub(super) fn ares_spark_dies(
             overlay.map_or(-1, i32::from),
             -1,
             Some(rules.overlay_registry()),
-            rules.ares_form(),
-            rules.npatch().then_some(&rules.general.building_types),
+            rules.allows(Policy::WorldSpatialWallOverlay),
+            rules
+                .allows(Policy::WorldSpatialWallList)
+                .then_some(&rules.general.building_types),
         ),
         crate::sim::cell_kernel::WallConnectionStep::Return(true)
     ))

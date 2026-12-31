@@ -8,6 +8,7 @@
 //! Executed signed indices and wrapped nine-slot arithmetic:
 //! tools/spatial_oracle/astar_threat_inputs.json, spatial controls.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::cell_rect::PlayfieldBounds;
@@ -326,7 +327,7 @@ fn add_spatial_threat_at(
         owner,
         cell,
         value,
-        rules.ares_form(),
+        rules.allows(Policy::GameplayAiSpatialThreat),
     );
 }
 
@@ -422,7 +423,7 @@ pub(crate) fn spatial_threat_before_limbo(
             &mut *houses,
             id,
             cell,
-            rules.ares_form(),
+            rules.allows(Policy::GameplayAiSpatialThreat),
         );
     }
 }
@@ -458,7 +459,7 @@ pub(crate) fn spatial_threat_before_owner_change(
         &mut *houses,
         id,
         cell,
-        rules.ares_form(),
+        rules.allows(Policy::GameplayAiSpatialThreat),
     );
     Some(cell)
 }
@@ -503,7 +504,7 @@ pub(crate) fn spatial_threat_at_per_cell(
         return;
     }
     let current = (actor.position.rx() as i16, actor.position.ry() as i16);
-    let ares = rules.ares_form();
+    let ares = rules.allows(Policy::GameplayAiSpatialThreat);
     if HouseSpatialThreat::caller_index(
         cell_grid(playfield_bounds, playfield_size_height, resolved_terrain),
         old,
@@ -565,7 +566,7 @@ pub(crate) fn refresh_spatial_threat(
             &mut *houses,
             id,
             cell,
-            rules.ares_form(),
+            rules.allows(Policy::GameplayAiSpatialThreat),
         );
         add_spatial_threat_at(
             &mut substrate.entities,
@@ -600,7 +601,7 @@ pub(crate) fn rebuild_house_spatial_threat(
     let house = houses.get_mut(&owner).unwrap();
     house.clear_spatial_threat();
     for (cell, value) in contributions {
-        house.adjust_spatial_threat(cell, value, rules.ares_form());
+        house.adjust_spatial_threat(cell, value, rules.allows(Policy::GameplayAiSpatialThreat));
     }
 }
 

@@ -65,6 +65,7 @@
 //! `building_gattling.py` runs the building callers natively
 //! (`world::techno_ai::building_gattling_tests`).
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::gattling_type::GattlingStages;
 use crate::sim::combat::fire_error::FireError;
@@ -576,7 +577,9 @@ pub(crate) fn gattling_increase(
             .map(|record| record.weapon(rules))
     };
     let owner = gattling_sound_owner(id);
-    let ares_cycle = rules.ares().then(|| obj.techno_combat().gattling_cyclic());
+    let ares_cycle = rules
+        .allows(Policy::CombatGattlingCyclic)
+        .then(|| obj.techno_combat().gattling_cyclic());
     let effects = state.increase(
         &obj.gattling_stages,
         elite,

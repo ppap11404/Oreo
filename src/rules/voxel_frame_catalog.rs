@@ -10,6 +10,7 @@
 //! Owns model-part identity and selection from assets/rules. No simulation or
 //! presentation dependency is required to resolve physical model inputs.
 
+use crate::rules::capability::Capability as Policy;
 use crate::assets::asset_manager::AssetManager;
 use crate::assets::hva_file::HvaFile;
 use crate::rules::art_data;
@@ -73,7 +74,7 @@ pub fn unit_atlas_variants(type_id: &str, rules: Option<&RuleSet>) -> Vec<String
         variants.push(object_no_spawn_alt_variant_id(object, rules));
     }
 
-    if rules.is_some_and(RuleSet::ares) {
+    if rules.is_some_and(|rules| rules.allows(Policy::PresentationAssetsVoxelWaterImage)) {
         // DrawIt73D29C temporarily makes a dock-unloading harvester's
         // UnloadingClass its actual type before Ares10045340 asks WaterImage.
         let unloading = object
@@ -108,7 +109,9 @@ pub fn voxel_image_id(type_id: &str, rules: Option<&RuleSet>) -> String {
     let Some(object) = rules.object(type_id) else {
         // A name with no section of its own (a `%sWO` pair) keeps its spelling;
         // only Phobos' art swap can still rename it.
-        let image = if rules.phobos() && rules.general.art_image_swap {
+        let image = if rules.allows(Policy::PresentationAssetsVoxelImageSwap)
+            && rules.general.art_image_swap
+        {
             rules.art().resolve_effective_image_id(type_id, type_id)
         } else {
             type_id.to_owned()
@@ -124,8 +127,13 @@ pub fn object_voxel_image_id(object: &ObjectType, rules: Option<&RuleSet>) -> St
     let image = match object.voxel_image_load() {
         Some(retained) => retained.to_owned(),
         None => match rules {
-            Some(rules) if rules.phobos() && rules.general.art_image_swap => {
-                rules.art().resolve_effective_image_id(&object.id, &object.image)
+            Some(rules)
+                if rules.allows(Policy::PresentationAssetsVoxelImageSwap)
+                    && rules.general.art_image_swap =>
+            {
+                rules
+                    .art()
+                    .resolve_effective_image_id(&object.id, &object.image)
             }
             _ => object.image.clone(),
         },

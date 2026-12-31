@@ -10,6 +10,7 @@
 //! - Part of render/ — depends on assets/ (SHP/Palette), render/batch (GPU upload).
 //! - Reads overlay data from map/ (OverlayEntry, TerrainObject).
 
+use crate::rules::capability::Capability as Policy;
 use crate::util::lookup_hash::LookupMap;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::OnceLock;
@@ -1529,7 +1530,7 @@ pub fn compute_overlay_radar_colors(
             source == OverlayRadarColorSource::Cell && flags.is_some_and(|flags| flags.tiberium);
         // Ares 1006ACC0 replaces OverlayTypeClass::GetRadarColor at 5FED00
         // with the type's stored RadarColor, independent of the frame or image.
-        if rules.ares() && !cell_anim_source {
+        if rules.allows(Policy::PresentationAssetsOverlayRadar) && !cell_anim_source {
             let rgb = flags.and_then(|flags| flags.radar_color).unwrap_or([0; 3]);
             result.extend((0..=u8::MAX).map(|frame| ((overlay_id, frame), rgb)));
             continue;

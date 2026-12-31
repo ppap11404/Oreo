@@ -7,6 +7,7 @@
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
 
+use crate::rules::capability::Capability as Policy;
 use super::helpers::{
     ANIM_DRAW_DEPTH_BIAS_PX, apply_shape_z_adjust, compute_sprite_depth_params,
     compute_sprite_depth_params_lifted, depth_axis, ground_sort_row, in_view, lifted_z_adjust,
@@ -530,7 +531,7 @@ pub(crate) fn shp_visitor<'a>(
             // the deployment animation plays; a deploying unit without an
             // animation is always visible.
             let keep_visible = rules.is_some_and(|rules| {
-                rules.phobos()
+                rules.allows(Policy::PresentationAssetsDeployVisibility)
                     && sim
                         .interner()
                         .object_type(entity.type_ref(), rules)
@@ -579,7 +580,8 @@ pub(crate) fn shp_visitor<'a>(
         // UnloadingClass or other replacement is not that disguise body.
         let draws_disguise =
             shp_body_draws_disguise(entity.category(), active_disguise, type_str, sim.interner());
-        let disable_tint = draws_disguise && rules.is_some_and(|rules| rules.phobos());
+        let disable_tint = draws_disguise
+            && rules.is_some_and(|rules| rules.allows(Policy::PresentationAssetsDisguiseTint));
         // The drawn type's rules record, found once for everything below.
         let object_type = super::units::drawn_model_object(entity, type_str, sim.interner(), rules);
         // One fresh read for this read-only entity draw, reused for the
@@ -1247,7 +1249,8 @@ pub(crate) fn shp_visitor<'a>(
                 )
             });
             let ares_unit = entity.category() == EntityCategory::Unit
-                && rules.is_some_and(crate::rules::ruleset::RuleSet::ares);
+                && rules
+                    .is_some_and(|rules| rules.allows(Policy::PresentationAssetsShpVehicleShadow));
             let depth_world = super::foot_depth::DepthWorld {
                 runtime: Some(runtime),
                 frame: Some(input.frame),
@@ -3219,7 +3222,7 @@ impl<'r> ShpUnitLayout<'r> {
             layout,
             actual,
             actual_art,
-            ares: rules.is_some_and(crate::rules::ruleset::RuleSet::ares),
+            ares: rules.is_some_and(|rules| rules.allows(Policy::PresentationAssetsShpFacings)),
             limpet_drone: actual_type.is_some_and(|object| object.is_limpet_drone),
         }
     }

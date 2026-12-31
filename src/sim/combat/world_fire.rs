@@ -2,6 +2,7 @@
 //! bookkeeping for each firer's own visit. The receivers it reaches stay in
 //! `world_receiver`.
 
+use crate::rules::capability::Capability as Policy;
 use super::world_receiver::{
     ReceiverRun, callbacks_enabled, commit_area_with_dispatch, commit_smudges, fog_enabled_in,
     sound_enabled_in,
@@ -835,7 +836,7 @@ fn admit_attacker_fire<'r>(
                         // Ares 3.0 InfantryClass_UpdateFiringState_Uncloak
                         // (1005CDD0, hook 0x52070F): as the Unit's case 9,
                         // only in range (`CanFireAt 0x006F77B0`).
-                        let mut in_range = !rules.ares();
+                        let mut in_range = !rules.allows(Policy::CombatFireUncloakRange);
                         if !in_range {
                             subject(&*world, &mut |s| in_range = s.in_range());
                         }
@@ -1334,7 +1335,7 @@ pub(crate) fn heal_weapon_drops_target(
     // 0x736E8E) keep any damaged Techno, of either class.
     let Some(target) = entities
         .get(id)
-        .filter(|target| rules.ares() || target.category() == class)
+        .filter(|target| rules.allows(Policy::CombatTargetHealing) || target.category() == class)
     else {
         return true;
     };
@@ -1343,7 +1344,7 @@ pub(crate) fn heal_weapon_drops_target(
         .map_or(0, |object| object.strength);
     // The infantry hook's IsDamagedTechno asks `ratio < 1.0`, so 0/0 drops
     // there; the unit hook's `ratio >= 1.0` keeps it, as the stock test does.
-    if rules.ares() && class == EntityCategory::Infantry {
+    if rules.allows(Policy::CombatTargetHealing) && class == EntityCategory::Infantry {
         return target.health.compare_ratio(strength, 1.0)
             != crate::util::native_x87::MaskedX87Ordering::Less;
     }
@@ -2026,7 +2027,7 @@ pub(crate) fn snapshot_get_rof(
     let firer = substrate.entities.get(snap.stable_id);
     super::rof::get_rof(
         &super::rof::RofQuery {
-            npatch: rules.npatch_fixes(),
+            npatch: rules.allows(Policy::CombatVeterancyRateOfFire),
             // GetROF6FCFA9: a Building with more than one round returns1
             // before weapon queries and the ordinary ROF variation draw.
             building_ammo: firer
@@ -2046,7 +2047,7 @@ pub(crate) fn snapshot_get_rof(
             ae_rof: firer.map_or(1.0, |entity| entity.effect_rof_multiplier()),
             // None describes the unpatched kernel, so a game without Ares
             // keeps the stock building-ammo shortcut and no FMUL.
-            attached_rof: rules.ares().then(|| {
+            attached_rof: rules.allows(Policy::EffectsStatsRateOfFire).then(|| {
                 firer.map_or(crate::util::native_x87::NativeF64Bits::ONE, |entity| {
                     entity.attached_rof_multiplier()
                 })
@@ -2254,7 +2255,7 @@ pub(super) fn emit_admitted_fire(
                 arg6: false,
             },
         )
-        .with_suicide_self(rules.npatch_fixes());
+        .with_suicide_self(rules.allows(Policy::CombatDeathSuicideSource));
         world
             .commit_direct_damage_receiver(rules, overlay_registry, event, effects)
             .retain_frame_notifications(&mut out.effects);
@@ -2508,7 +2509,7 @@ pub(super) fn emit_admitted_fire(
                 .complete_shot(burst::npatch_burst_slots(
                     weapon.burst,
                     snap.category,
-                    rules.npatch_fixes(),
+                    rules.allows(Policy::CombatBurstSlots),
                 ));
         }
         let weapon_id = world.interner.intern(selected.weapon_id);
@@ -2643,7 +2644,7 @@ pub(super) fn emit_admitted_fire(
                 );
                 // Ares TechnoClass_Fire_BallisticScatter1/2 (10019930 at
                 // 0x6FE709, 10019980 at 0x6FE7FE).
-                let bounds = if rules.ares() {
+                let bounds = if rules.allows(Policy::CombatProjectileScatter) {
                     projectile_type.map_or(bounds, |kind| {
                         kind.bullet_type_ext
                             .launch_scatter_bounds(flak, rules.combat_damage.ballistic_scatter)
@@ -2836,7 +2837,7 @@ pub(super) fn emit_admitted_fire(
             // tower's `PrismForwarding.DamageAdd` and damage reserve to the
             // returned bullet's Health.
             let base_damage = match snap.building_shot {
-                Some(super::BuildingShot::Delayed { .. }) if rules.ares() => base_damage
+                Some(super::BuildingShot::Delayed { .. }) if rules.allows(Policy::CombatPrismSupportModifier) => base_damage
                     .wrapping_add(ares_prism_shot_damage_add(
                         &world.substrate.entities,
                         &world.interner,
@@ -2863,7 +2864,7 @@ pub(super) fn emit_admitted_fire(
             // Ares TechnoClass_Fire_CreateBullet (1001ADE0, hook 0x6FE53F):
             // the bullet's Range is the weapon's ProjectileRange, which only
             // a `Ranged=` type spends, in a game read the Ares way.
-            let payload = if rules.ares_form() {
+            let payload = if rules.allows(Policy::CombatProjectileRange) {
                 payload.with_ares_range(
                     projectile_type
                         .filter(|kind| kind.ranged)
@@ -2996,7 +2997,7 @@ pub(super) fn emit_admitted_fire(
             fire.aim_facing16,
             snap.garrison.is_some(),
             in_open_transport,
-            rules.ares(),
+            rules.allows(Policy::CombatFireMuzzle),
             rules.ra2(),
         )
         .map(|name| world.interner.intern(name)),
@@ -3110,7 +3111,7 @@ pub(super) fn emit_admitted_fire(
     // Ares TechnoClass_Fire_DetachedRailgun (Ares.dll 1004D0C0, hook
     // 0x6FF1FB) enters for IsDetachedRailgun regardless of both tests, and
     // DetachedRailgun2 (1004D0F0, hook 0x6FF26E) then skips the +314 store.
-    let detached = rules.ares() && weapon.ares_visuals.is_detached_railgun;
+    let detached = rules.allows(Policy::CombatRailgunDetached) && weapon.ares_visuals.is_detached_railgun;
     if detached
         || weapon.is_railgun
             && world
@@ -3206,7 +3207,7 @@ pub(super) fn emit_admitted_fire(
     // The remainder (`0x006FF2C5`) divides by the Burst of the weapon fired,
     // where GetROF's mid-burst test read the (next) weapon GetWeapon answers.
     if let Some(entity) = world.substrate.entities.get_mut(snap.stable_id) {
-        let rearm = if rules.ares() {
+        let rearm = if rules.allows(Policy::CombatFireBerserkRate) {
             ares_berserk_rearm_frames(
                 rof,
                 entity.berserk.is_active().then(|| {
@@ -3225,7 +3226,7 @@ pub(super) fn emit_admitted_fire(
             .complete_shot(burst::npatch_burst_slots(
                 weapon.burst,
                 snap.category,
-                rules.npatch_fixes(),
+                rules.allows(Policy::CombatBurstSlots),
             ));
     }
     if let Some(last_fire) = world.substrate.entities.last_fire_frame_mut(snap.stable_id) {
@@ -3404,7 +3405,7 @@ pub(super) fn emit_admitted_fire(
     // laser wave (type 2 for `Wave.IsBigLaser`, else 1 for `Wave.IsLaser`)
     // through CreateWave, whatever wave the firer links already; the new wave
     // replaces the link (Techno+0x324).
-    if rules.ares()
+    if rules.allows(Policy::CombatWeaponWeaponWave)
         && fire_at_effect(weapon) == FireAtEffect::None
         && let Some(wave_type) = weapon.ares_visuals.laser_wave_type()
         && callbacks_enabled(&world.receiver_fixture)
@@ -3437,7 +3438,7 @@ pub(super) fn emit_admitted_fire(
     // Aircraft's override is RET41B900; release/dock retain their own writes.
     if let Some(entity) = world.substrate.entities.get_mut(snap.stable_id)
         && entity.category() != EntityCategory::Aircraft
-        && let Some(previous_ammo) = entity.spend_weapon_ammo(weapon.ammo_cost(), obj, rules.ares())
+        && let Some(previous_ammo) = entity.spend_weapon_ammo(weapon.ammo_cost(), obj, rules.allows(Policy::CombatAmmoWeaponCost))
     {
         reconcile_ammo_weapon_burst(
             &mut world.substrate.entities,
@@ -3483,7 +3484,7 @@ pub(super) fn emit_admitted_fire(
     // Concrete class FireAt suffixes follow the base tail, including
     // LimboLaunch. Ares reload / Infantry panic and Unit's firing counter /
     // Scalable work stay here for ordinary and direct mission FireAt callers.
-    if rules.ares()
+    if rules.allows(Policy::CombatAmmoReload)
         && snap.category == EntityCategory::Infantry
         && weapon.ammo_cost() > 0
         && let Some(entity) = world.substrate.entities.get_mut(snap.stable_id)
@@ -3523,7 +3524,7 @@ pub(super) fn emit_admitted_fire(
         // type after the common tail, before the firing counter/scalable.
         if let Some(entity) = world.substrate.entities.get_mut(snap.stable_id)
             && let Some(live_type) = world.interner.object_type(entity.type_ref(), rules)
-            && if rules.ares() {
+            && if rules.allows(Policy::CombatAmmoReload) {
                 // Ares UnitClass_Fire_Ammo10047B30 replaces7413D3:
                 // positive Weapon Ammo invokes StartReloading directly.
                 weapon.ammo_cost() > 0
@@ -3902,7 +3903,7 @@ fn commit_fire_bookkeeping(
             &mut world.power_states,
             drainer_id,
             victim_id,
-            rules.ares_form(),
+            rules.allows(Policy::GameplayEconomyDrain),
         ) {
             world.free_all_captures(victim_id, rules, overlay_registry, effects);
             crate::sim::credit_income::attach_drain_anim(
@@ -3960,8 +3961,7 @@ fn commit_fire_bookkeeping(
                 drainer,
                 passive_scan,
                 None,
-                rules.ares_form(),
-                rules.npatch_fixes(),
+                rules.allows(Policy::CombatBurstRetainOnClear),
             );
         }
         if target_changed {

@@ -4,6 +4,7 @@
 //! before the live Logic cursor advances; no lifecycle work is deferred to a
 //! batch tail. Native order and coordinate evidence remain beside each seam.
 
+use crate::rules::capability::Capability as Policy;
 use super::{Simulation, techno_ai};
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
@@ -280,7 +281,7 @@ fn frozen_for_movement(
     stable_id: u64,
     rules: &RuleSet,
 ) -> bool {
-    rules.kratos()
+    rules.allows(Policy::MotionNavigationFreeze)
         && entities.get(stable_id).is_some_and(|entity| {
             entity.kratos_frozen()
                 || entity_object_type(interner, entity, rules)
@@ -346,7 +347,7 @@ fn scatter_idle_infantry_from_building(
     // building is ignored (0x51BD7D); a `Firestorm.Wall` one takes the
     // stock FirestormWall branch (0x51BD56) in place of `FirestormWall=`:
     // only while its owner's firestorm is up does the man scatter.
-    if rules.ares() {
+    if rules.allows(Policy::MotionNavigationPassableBuilding) {
         if object.building_type_ext().is_passable {
             return Ok(());
         }
@@ -365,7 +366,9 @@ fn scatter_idle_infantry_from_building(
     // Stock GAPILE and all ordinary barracks have both type flags false.
     // (While Ares plays, its firestorm arm above takes this place; the
     // hook leaves the stock `FirestormWall=` flag unread.)
-    if !rules.ares() && (object.laser_fence || object.firestorm_wall) {
+    if !rules.allows(Policy::MotionNavigationPassableBuilding)
+        && (object.laser_fence || object.firestorm_wall)
+    {
         return Ok(());
     }
     let slaves = crate::sim::slave_deposit::SlaveDepositQuery {
@@ -445,7 +448,7 @@ impl Simulation {
         // Ares TechnoExt::CreateWithDroppod (10044030) installs the DropPod
         // locomotor over the Foot's own: its Process (`0x004B5B70`) is the
         // one this call makes until the pod lands.
-        if rules.ares()
+        if rules.allows(Policy::MotionNavigationDropPod)
             && self
                 .substrate
                 .entities
@@ -1616,7 +1619,7 @@ impl Simulation {
         if quiet {
             return;
         }
-        if rules.phobos()
+        if rules.allows(Policy::EntityRelationsTransportQuickBoarding)
             && let Some(carrier) = quick_boarding_target(&sim.substrate.entities, stable_id)
             && let Some(order) = quick_boarding_order(
                 &sim.substrate.entities,
@@ -2103,7 +2106,7 @@ impl Simulation {
                 // walk.
                 let binary_frame = self.session.binary_frame();
                 let house_heal_due = super::techno_ai::house_heal_frame(binary_frame, rules);
-                let phobos_rules = rules.phobos();
+                let phobos_rules = rules.allows(Policy::CombatRadiationBuildings);
                 if self.scan_batch.is_none() || self.map.resolved_terrain.is_none() {
                     self.substrate.entities.begin_pass();
                 }
@@ -2305,7 +2308,8 @@ impl Simulation {
                                     .map(|z| z.hierarchy_generation())
                                     != zone_gen_before,
                                 house_heal_due,
-                                firestorm_active: rules.ares() && self.ares_firestorm.any_active(),
+                                firestorm_active: rules.allows(Policy::CombatFirestormContact)
+                                    && self.ares_firestorm.any_active(),
                             };
                             // A planned due handler or passive scan draws for
                             // this object's turn.
@@ -2515,7 +2519,7 @@ impl Simulation {
                             self.map.path_grid.as_deref(),
                             self.map.resolved_terrain.as_ref(),
                             self.map.overlay_grid.as_ref(),
-                            rules.ares_form(),
+                            rules.allows(Policy::WorldSpatialOccupationPlane),
                             self.session.binary_frame(),
                             &candidates,
                             &plans,
@@ -3379,7 +3383,7 @@ impl Simulation {
                 // an active firestorm wall, then heals one in tiberium, right after
                 // FootAI's TechnoAI call; the hook then replays 4DA53E..548's
                 // Object+90 reload, so a burnt Foot returns here.
-                if rules.ares()
+                if rules.allows(Policy::CombatFirestormContact)
                     && !tube_active_at_entry
                     && sim.substrate.entities.get(stable_id).is_some_and(|entity| {
                         matches!(
@@ -3626,7 +3630,7 @@ impl Simulation {
                         else {
                             return false;
                         };
-                        let air_rate = if rules.ares() {
+                        let air_rate = if rules.allows(Policy::EntityLifecycleAirRate) {
                             object.techno_combat().movement().air_rate()
                         } else {
                             0
@@ -3817,13 +3821,16 @@ impl Simulation {
                 // gamemd51BCB2: out of limbo, Reload(+424) before idle Scatter.
                 // The shared Techno owner supplies count/clock semantics; the
                 // Unit-only MobileFire pause is deliberately not used here.
-                if rules.ares()
+                if rules.allows(Policy::CombatAmmoReload)
                     && let Some(entity) = sim.substrate.entities.get_mut(stable_id)
                     && entity.is_object_alive()
                     && !entity.lifecycle.in_limbo()
                     && let Some(obj) = sim.interner.object_type(entity.type_ref(), rules)
-                    && let Some(previous_ammo) =
-                        entity.reload_techno_ammo(obj, sim.session.binary_frame() as i32, rules.ares())
+                    && let Some(previous_ammo) = entity.reload_techno_ammo(
+                        obj,
+                        sim.session.binary_frame() as i32,
+                        rules.allows(Policy::CombatAmmoReload),
+                    )
                 {
                     crate::sim::combat::world_fire::reconcile_ammo_weapon_burst(
                         &mut sim.substrate.entities,
@@ -3963,7 +3970,11 @@ impl Simulation {
                 }) && let Some(obj) = sim.interner.object_type(entity.type_ref(), rules)
                 {
                     let previous_ammo = entity
-                        .reload_unit_ammo(obj, sim.session.binary_frame() as i32, rules.ares())
+                        .reload_unit_ammo(
+                            obj,
+                            sim.session.binary_frame() as i32,
+                            rules.allows(Policy::CombatAmmoReload),
+                        )
                         .map_err(|cause| super::FrameAdvanceError {
                             tick: sim.session.tick(),
                             binary_frame: sim.session.binary_frame(),

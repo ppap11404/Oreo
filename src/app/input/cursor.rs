@@ -3,6 +3,7 @@
 //! Determines what cursor state to show based on hover target, selection,
 //! and game mode. Split from `presentation::ui_overlays` for file-size limits.
 
+use crate::rules::capability::Capability as Policy;
 use crate::util::time::Instant;
 
 use crate::app::PlatformState;
@@ -701,7 +702,10 @@ impl<'a> ActionQuery<'a> {
         // ([`super::ares_cursor`]): the Techno entry's (hooks 0x6FFEC0,
         // 0x700600, 0x7000CD, 0x7400F0) before, the Attack ones (0x70055D,
         // 0x700AA8, 10057F10's range test) after, while Ares plays.
-        if !self.rules.is_some_and(|rules| rules.ares()) {
+        if !self
+            .rules
+            .is_some_and(|rules| rules.allows(Policy::GameplayUiActionCursors))
+        {
             let mut overrides = super::ares_cursor::CursorOverrides::default();
             let kind = self.best_object_action(cell, hover_object, &mut overrides);
             return (kind, overrides);
@@ -1344,7 +1348,7 @@ pub(super) fn capability_cursor_for_hover(
                     // shows RepairTrench (0x5E).
                     if valid
                         && rules.is_some_and(|rules| {
-                            rules.ares()
+                            rules.allows(Policy::GameplayUiRubbleRepair)
                                 && sim.ares_engineer_repairs_rubble(
                                     sel_entity.stable_id(),
                                     hover.stable_id,
@@ -1825,7 +1829,7 @@ fn unit_repair_feedback(
             force_move_key,
         )? {
             HealerAction::Unit(UnitRepairAction::Repair) => {
-                if rules.ares() {
+                if rules.allows(Policy::GameplayUiOrganicRepair) {
                     let organic = sim.entities().get(hover.stable_id).is_some_and(|target| {
                         target.category() == crate::map::entities::EntityCategory::Infantry
                             || sim
@@ -1845,7 +1849,9 @@ fn unit_repair_feedback(
             HealerAction::Infantry(InfantryHealAction::AttackSupport) => {
                 CursorFeedbackKind::Default
             }
-            HealerAction::Infantry(InfantryHealAction::Heal { organic }) if rules.ares() => {
+            HealerAction::Infantry(InfantryHealAction::Heal { organic })
+                if rules.allows(Policy::GameplayUiOrganicRepair) =>
+            {
                 CursorFeedbackKind::AresAction(u16::try_from(heal_cursor(organic)).ok()?)
             }
             HealerAction::Infantry(InfantryHealAction::Heal { .. }) => CursorFeedbackKind::Heal,

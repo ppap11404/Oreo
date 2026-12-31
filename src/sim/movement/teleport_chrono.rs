@@ -71,6 +71,7 @@
 //!   but no TimerCheck draw or warp-END frame shift. A player-visible effect
 //!   through intervening Techno/mission work remains unestablished.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
@@ -185,7 +186,7 @@ impl Simulation {
                 &self.map.resolved_terrain,
                 id,
                 false,
-                rules.ares_form(),
+                rules.allows(Policy::WorldSpatialOccupationPlane),
             );
             Self::object_raw_receiver_at(
                 &mut self.substrate,
@@ -194,7 +195,7 @@ impl Simulation {
                 id,
                 coord,
                 false,
-                rules.ares_form(),
+                rules.allows(Policy::WorldSpatialOccupationPlane),
             );
             if !self.substrate.entities.contains(id) {
                 return Ok(false);
@@ -261,7 +262,7 @@ impl Simulation {
                 &self.map.resolved_terrain,
                 id,
                 false,
-                rules.ares_form(),
+                rules.allows(Policy::WorldSpatialOccupationPlane),
             );
             force_track(
                 self.playfield_bounds(),
@@ -287,7 +288,7 @@ impl Simulation {
                 id,
                 coord,
                 false,
-                rules.ares_form(),
+                rules.allows(Policy::WorldSpatialOccupationPlane),
             );
             if !self.substrate.entities.contains(id) {
                 return Ok(false);
@@ -338,7 +339,7 @@ impl Simulation {
                 &self.map.resolved_terrain,
                 id,
                 false,
-                rules.ares_form(),
+                rules.allows(Policy::WorldSpatialOccupationPlane),
             );
         }
         Ok(true)
@@ -964,7 +965,7 @@ pub(crate) fn chrono_place(
         id,
         marked,
         false,
-        rules.ares_form(),
+        rules.allows(Policy::WorldSpatialOccupationPlane),
     );
     let (ground, deck) = map.resolved_terrain.as_ref().map_or((0, None), |terrain| {
         let cells = NativeCellQuery::canonical(terrain);
@@ -999,7 +1000,7 @@ pub(crate) fn chrono_place(
         id,
         marked,
         true,
-        rules.ares_form(),
+        rules.allows(Policy::WorldSpatialOccupationPlane),
     );
     Simulation::object_raw_receiver_at(
         &mut *substrate,
@@ -1008,7 +1009,7 @@ pub(crate) fn chrono_place(
         id,
         marked,
         true,
-        rules.ares_form(),
+        rules.allows(Policy::WorldSpatialOccupationPlane),
     );
 }
 
@@ -1159,7 +1160,7 @@ fn chrono_walk(
     );
     while let Some(member) = next {
         let left = substrate.call_follow_ups.len();
-        if rules.ares() {
+        if rules.allows(Policy::MotionNavigationChronoOverlap) {
             // Ares 3.0 1004B980 (hook 0x718275) replaces the walk: it
             // reads each object's link before the object's kill.
             walk.member = next_cell_object(
@@ -1318,7 +1319,7 @@ fn chrono_walk_tail(
         id,
         marked,
         true,
-        rules.ares_form(),
+        rules.allows(Policy::WorldSpatialOccupationPlane),
     );
     true
 }
@@ -1597,7 +1598,7 @@ impl Simulation {
                 // Ares 3.0 TeleportLocomotionClass_Unwarp_PreventSelfCrush
                 // (10037BC0, hook 0x7187DA) skips the warper itself.
                 if let CellObjectMember::Entity(other) = member
-                    && !(rules.ares() && other == id)
+                    && !(rules.allows(Policy::MotionNavigationChronoSelf) && other == id)
                     && self.substrate.entities.get(other).is_some_and(|entity| {
                         crate::sim::superweapon::invulnerability::is_invulnerable(
                             entity.invulnerability.as_ref(),
@@ -1634,7 +1635,7 @@ impl Simulation {
                     // (1005D420, hook 0x718871): an Amphibious,
                     // AmphibiousCrusher, AmphibiousDestroyer or WaterBeach
                     // MovementZone floats too, powered or not.
-                    rules.ares()
+                    rules.allows(Policy::MotionNavigationChronoWater)
                         && matches!(
                             object.movement_zone,
                             MovementZone::Amphibious
@@ -1655,7 +1656,7 @@ impl Simulation {
         // want of power (`+0x1C8`) does not float, and a `SpeedType=Hover`
         // `JumpJet=` Unit goes straight to `0x00718A66`, whose water-tile,
         // non-infantry arm sinks it with no kill booked.
-        let hover = if rules.ares() {
+        let hover = if rules.allows(Policy::MotionNavigationChronoWater) {
             let unit = (water_tile && category == EntityCategory::Unit)
                 .then(|| {
                     let entity = self.substrate.entities.get(id)?;

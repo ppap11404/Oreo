@@ -14,6 +14,7 @@
 //! Dispatch is `match category` only — no trait object / dyn / vtable
 //! (invariant #2).
 
+use crate::rules::capability::Capability as Policy;
 mod aircraft_guard;
 mod building_missile;
 mod building_missions;
@@ -162,7 +163,7 @@ pub(crate) fn wave_update_context(
 ) -> crate::sim::wave::WaveUpdateContext {
     use crate::sim::combat::TargetKind;
     use crate::sim::projectile::ProjectileCoord;
-    let ares_weapon = if rules.ares() {
+    let ares_weapon = if rules.allows(Policy::CombatWeaponWeaponWave) {
         ares_wave_weapon(interner, wave, rules)
     } else {
         None
@@ -171,7 +172,7 @@ pub(crate) fn wave_update_context(
     // owner's wave slot (TechnoExt+8), not index 0. NPatch item 14 (#2944)
     // asks for the emitting FireAt slot instead.
     let flh_index = |entity: &crate::sim::game_entity::GameEntity| {
-        if rules.npatch_fixes()
+        if rules.allows(Policy::CombatWeaponWaveSlot)
             && let Some(index) = wave.emitting_weapon_index()
         {
             return index;
@@ -313,7 +314,8 @@ pub(crate) fn wave_update_context(
     // NPATCH (NPExt bug-fix changelog item 85, issue #2986): the magnetic
     // wave's tracking bound is the owner's weapon 0 range, the slot the
     // wave code reads (GetWeapon(0) at `0x0075F330`).
-    let magnetic_range_leptons = (rules.npatch_fixes() && wave.wave_type() == 3)
+    let magnetic_range_leptons = (rules.allows(Policy::CombatWeaponMagneticRange)
+        && wave.wave_type() == 3)
         .then(|| {
             let entity = owner?;
             let object = interner.object_type(entity.type_ref(), rules)?;
@@ -489,7 +491,7 @@ impl Simulation {
         let mut outcome = ObjectAiOutcome::visited();
         // BulletClass::AI opens with ObjectClass::AI, which Ares'
         // `ObjectClass_Update_AlphaLight` (`0x005F3E70`, `10047730`) heads.
-        if rules.ares() {
+        if rules.allows(Policy::PresentationAssetsAlphaShape) {
             update_alpha_shape(
                 &self.substrate.entities,
                 &self.substrate.anims,
@@ -508,7 +510,7 @@ impl Simulation {
             );
         }
         // Ares hook 46670F (1001AC10), at the wait test (0x0046670F).
-        if rules.ares()
+        if rules.allows(Policy::CombatProjectilePreImpact)
             && let Some(bullet) = self.projectiles.get(id)
             && let Some(anim) = bullet.awaited_anim().filter(|_| bullet.awaiting_anim())
             && self
@@ -703,7 +705,7 @@ impl Simulation {
             interner,
             &nuke_ball_type,
         ));
-        let nuke = if rules.ares() {
+        let nuke = if rules.allows(Policy::GameplaySuperweaponNuclear) {
             nuke.map(|nuke| nuke.with_ares(&ares_ball))
         } else {
             nuke
@@ -756,7 +758,7 @@ impl Simulation {
             log::trace!(target:"flight_receipt","step frame={} id={} at={:?} hits={} expired={}",binary_frame,id,p.position(),result.detonations.len(),result.expired.len());
         }
         let terminal = !result.expired.is_empty() || !result.detonations.is_empty();
-        if rules.ares() && result.ares_firestormed {
+        if rules.allows(Policy::CombatProjectileFirewall) && result.ares_firestormed {
             ares_burn_flying_bullet(
                 self.object_placement_scope_depth(),
                 &mut self.substrate,
@@ -839,7 +841,7 @@ impl Simulation {
         // WaveClass::AI: a wave whose weapon has AmbientDamage first damages
         // the cells of its previous update, whatever its type; the update and
         // lifecycle follow with the post-damage world.
-        if rules.ares()
+        if rules.allows(Policy::CombatDamageWave)
             && let Some(request) = ares_wave_weapon(
                 &self.interner,
                 self.waves.get(id).expect("represented Wave"),
@@ -878,7 +880,7 @@ impl Simulation {
         // NPatch (NPExt item 75, #2962): a wave that decays (a target switch
         // or a range end) must not leave its held victim aloft with no beam.
         let held_by_this_wave = rules
-            .npatch_fixes()
+            .allows(Policy::EntityRelationsLiftRelease)
             .then(|| {
                 let wave = self.waves.get(id)?;
                 let owner = wave.owner_id()?;
@@ -1041,7 +1043,7 @@ impl Simulation {
                 // TerrainClass::AI @ 0x0071C730 calls ObjectClass::AI first
                 // (`0x0071C738`), whose entry Ares hooks
                 // (`ObjectClass_Update_AlphaLight`).
-                if rules.ares() {
+                if rules.allows(Policy::PresentationAssetsAlphaShape) {
                     update_alpha_shape(
                         &self.substrate.entities,
                         &self.substrate.anims,
@@ -1770,7 +1772,7 @@ fn techno_ai_shell(
             techno_common_post(sim, id, rules, &mut ctx.effects);
             // Ares BuildingClass_Update_SensorArray10016E30 (hook43FE69),
             // after Update's IsAlive test.
-            if rules.ares() && ai_alive(&sim.substrate, id) {
+            if rules.allows(Policy::WorldSpatialSensorArray) && ai_alive(&sim.substrate, id) {
                 update_ares_sensor_array(
                     &sim.substrate.occupancy,
                     &mut sim.substrate.entities,
@@ -2011,7 +2013,7 @@ fn techno_ai_shell(
             // Ares BuildingClass_Update_FirestormWall (10014B40, hook
             // 0x440378) ahead of the range drop: a `Firestorm.Wall` section's
             // flicker and victims (`UpdateFirewall(false)`).
-            if rules.ares()
+            if rules.allows(Policy::CombatFirestormLinks)
                 && sim.substrate.entities.get(id).is_some_and(|entity| {
                     sim.object_type(entity.type_ref(), rules)
                         .is_some_and(|object| object.building_type_ext().firestorm_wall)
@@ -2060,7 +2062,7 @@ fn techno_ai_shell(
             // Ares 3.0 AACombat (1005C190, hook 0x414D36) jumps past the
             // airborne drop to the cloaked-target test: an aircraft keeps an
             // airborne Target.
-            let dropped = !rules.ares()
+            let dropped = !rules.allows(Policy::CombatTargetAirborne)
                 && drop_airborne_target_step(
                     &sim.substrate.entities,
                     &mut sim.substrate.call_follow_ups,

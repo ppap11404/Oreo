@@ -85,6 +85,7 @@
 //! - Part of sim/ — depends on rules/, map/ and sim/ only.
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
+use crate::rules::capability::Capability as Policy;
 use std::ops::ControlFlow;
 
 use super::combat_targeting::AttackerSnapshot;
@@ -1241,7 +1242,8 @@ impl ScanContext<'_> {
         // TechnoClass_CanAutoTargetObject_Heal (1004E490, hook 0x6F7FC5)
         // jumps past it to 0x006F7FDF, so a healing vehicle may take any
         // damaged ally.
-        !self.rules.ares() && !vehicle_like(self, candidate, candidate_obj)
+        !self.rules.allows(Policy::CombatTargetHealing)
+            && !vehicle_like(self, candidate, candidate_obj)
     }
 
     /// The candidate's owner is `MultiplayPassive` (HouseType `+0x1A6`).
@@ -1586,7 +1588,7 @@ pub(crate) fn greatest_threat(
     // has `CanPassiveAquire.Guard=no`, or `CanPassiveAquire.Cloak=no` while
     // it can cloak (IsCloakable vt+0x288, or the rank's CLOAK ability),
     // returns no target before the latch and the scan.
-    if rules.ares()
+    if rules.allows(Policy::CombatTargetPassive)
         && foot_wrapper_entered
         && standing.human
         && scanner.mission.effective().known() == Some(crate::sim::mission::MissionType::Guard)
@@ -1597,7 +1599,7 @@ pub(crate) fn greatest_threat(
                 && (crate::sim::world::techno_ai_cloak::ares_foot_is_cloakable(
                     scanner,
                     attacker_obj,
-                    rules.ares(),
+                    rules.allows(Policy::CombatCloakIntrinsic),
                 )
                 .unwrap_or(false)
                     || crate::sim::combat::veterancy::has_weapon_ability(
@@ -2304,7 +2306,7 @@ fn scanner_mask<'r>(
             attacker.category,
             healer,
             attacker_obj.engineer,
-            rules.ares(),
+            rules.allows(Policy::CombatTargetScanMask),
         ),
         foot_wrapper_entered,
     ))
@@ -2827,7 +2829,7 @@ fn zone_admits(
             )
         })
     };
-    if !ctx.rules.phobos() {
+    if !ctx.rules.allows(Policy::CombatTargetZone) {
         let coords = object_get_coords(candidate, ctx.terrain);
         let cell = (
             lepton_to_cell_packed(coords.x),
@@ -3170,7 +3172,7 @@ fn evaluate_candidate(
     // dumps fire into curtained units and every shot is wasted. The capture
     // and occupy scans (mask `0x200` engineer, `0x8000` occupiable, `0x10000`
     // tech buildings) fire nothing and keep native.
-    if ctx.rules.npatch_fixes() && ctx.mask & 0x18200 == 0 {
+    if ctx.rules.allows(Policy::CombatTargetInvulnerable) && ctx.mask & 0x18200 == 0 {
         let frame = ctx.fire_world.map_or(0, |world| world.binary_frame());
         if crate::sim::superweapon::invulnerability::is_invulnerable(
             candidate.invulnerability.as_ref(),
@@ -3429,7 +3431,7 @@ fn evaluate_candidate(
     // target the scanner's house is allied with while `[CombatDamage]
     // AutoRepel` (`PlayerAutoRepel` for a human scanner) is set, is an enemy:
     // the passive-house and Insignificant gates are skipped (`0x006F8483`).
-    let considered_enemy = ctx.rules.ares()
+    let considered_enemy = ctx.rules.allows(Policy::CombatTargetCivilianEnemy)
         && (candidate_obj.techno_combat().combat().civilian_enemy()
             || (candidate
                 .attack_target

@@ -3,6 +3,7 @@
 //! Loads build-palette cameo SHPs, or Ares PCXs with their embedded palettes,
 //! and packs them into one GPU texture for the sidebar's ordinary batch.
 
+use crate::rules::capability::Capability as Policy;
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -330,7 +331,7 @@ fn render_cameo(
         return render_picture_cameo(type_id, file, asset_manager)
             .or_else(|| render_placeholder_cameo(type_id, rules, asset_manager, palette));
     }
-    let ares = rules.ares();
+    let ares = rules.allows(Policy::PresentationAssetsCameoImages);
     if ares
         && let [Some(name), _] = rules
             .art()
@@ -410,7 +411,7 @@ fn render_alt_cameo(
     }
     // Ares3.0 Cameos1005E430..1005E470: use promoted PCX only if loaded;
     // otherwise the ordinary PCX still takes precedence over an AltCameo SHP.
-    let ares = rules.ares();
+    let ares = rules.allows(Policy::PresentationAssetsCameoImages);
     if ares {
         let [normal, promoted] = rules
             .art()
@@ -469,7 +470,7 @@ fn render_superweapon_cameo(
     rules: &RuleSet,
 ) -> Option<RenderedCameo> {
     let key = &sw.id;
-    let ares = rules.ares();
+    let ares = rules.allows(Policy::PresentationAssetsCameoImages);
     // VERA-only, experimental (docs/en/picture-model-art.md, "Interface art"):
     // `NAME.png` beside the PCX or SHP a superweapon names, sized by
     // `PictureSize=` of the art section `NAME`.

@@ -7,6 +7,7 @@
 //! ## Dependency rules
 //! - Internal to `presentation::render` — only called from mod.rs.
 
+use crate::rules::capability::Capability as Policy;
 use crate::app::diagnostics::debug_overlays::{self, DebugOverlay, DebugOverlays};
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::shell_art::ShellArt;
@@ -1817,7 +1818,7 @@ pub(super) fn build_ui_instances(
                 let style = crate::app::presentation::airstrike_lines::FlareStyle {
                     color: designation.color,
                     z_adjust: rules.general.airstrike_line_z_adjust,
-                    phobos: rules.phobos(),
+                    phobos: rules.allows(Policy::PresentationAssetsAirstrikeColor),
                 };
                 designations.insert(entity.stable_id(), (designation.coords, style));
             }
@@ -2058,7 +2059,7 @@ fn placement_grid_alpha(
     client_switch: bool,
 ) -> f32 {
     match rules {
-        Some(rules) if rules.phobos() => rules
+        Some(rules) if rules.allows(Policy::PresentationAssetsPlacementGrid) => rules
             .placement_preview_globals()
             .effective_grid_translucency(client_switch)
             .opacity(),
@@ -2081,7 +2082,7 @@ fn build_placement_ghost(
     let Some(rules) = rules else {
         return Vec::new();
     };
-    if !rules.phobos() {
+    if !rules.allows(Policy::PresentationAssetsPlacementGhost) {
         return Vec::new();
     }
     let globals = rules.placement_preview_globals();

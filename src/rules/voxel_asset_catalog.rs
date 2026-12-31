@@ -1,5 +1,6 @@
 //! Shared physical voxel slots, resolved from the retained native model plan.
 //! Rules owns reads/generations; this immutable catalog owns parsed libraries.
+use crate::rules::capability::Capability as Policy;
 use super::voxel_model_plan::{LibraryKind, LibraryRequest, ModelPair, ModelSlots, ResolvedPlan};
 use crate::assets::{
     asset_manager::AssetManager, hva_file::HvaFile, vpl_file::VplFile, vxl_file::VxlFile,
@@ -809,7 +810,10 @@ impl VoxelAssetCatalog {
                 continue;
             };
             let admitted = admit_declared_model(
-                Some((object, rules.ares_form())),
+                Some((
+                    object,
+                    rules.allows(Policy::PresentationAssetsVoxelTurretSlots),
+                )),
                 section,
                 decl,
                 &mut decoded,

@@ -3,6 +3,7 @@
 //! returns (InfantryClass, UnitClass and BuildingClass ReceiveDamage at `0x00517FA0`,
 //! `0x00737C90` and `0x00442230`).
 
+use crate::rules::capability::Capability as Policy;
 use super::*;
 use crate::sim::ares_rubble::ares_destroy_into_rubble;
 use crate::sim::ares_tiberium::ares_spill_tiberium;
@@ -141,7 +142,7 @@ pub(crate) fn handle_death(
                 };
                 // The killing hit's warhead: what Techno's death arm reads
                 // from its own ReceiveDamage arguments (stack +0xD0).
-                let killing_combat = if rules.ares() {
+                let killing_combat = if rules.allows(Policy::PresentationAudioDeathOverride) {
                     damage_events
                         .iter()
                         .rfind(|event| event.target_id == dead_id)
@@ -200,7 +201,9 @@ pub(crate) fn handle_death(
                 }
                 // Ares 3.0 1004AEC0 (hook 0x702200), between the death sounds
                 // and the Stun: TiberiumSpill.
-                if rules.ares() && callbacks_enabled(&world.receiver_fixture) {
+                if rules.allows(Policy::GameplayEconomyOreSpill)
+                    && callbacks_enabled(&world.receiver_fixture)
+                {
                     ares_spill_tiberium(
                         world.playfield_bounds(),
                         world.playfield_size_height(),
@@ -469,7 +472,7 @@ pub(crate) fn handle_death(
             // Ares BuildingClass_ReceiveDamage_PrismForward (10016950, hook
             // 0x4424EF), after the bunker release and before the captives go
             // free: the building leaves its Prism network.
-            if rules.ares() {
+            if rules.allows(Policy::CombatPrismNetwork) {
                 world
                     .substrate
                     .ares_prism_remove_from_network(dead_id, true);
@@ -528,7 +531,7 @@ fn finish_concrete_death(
     // FootClass_Destroyed (10049080) and BuildingClass_Destroyed_UnitLost
     // (10013F10) then stay silent: the plan's announcement bit. The unit-lost
     // announcement takes its Ares form when the Rules were read the Ares way.
-    let ares_form = rules.ares_form();
+    let ares_form = rules.allows(Policy::EntityLifecycleUnitLost);
     let unit_lost_suppressed = !plan.announce;
     // `UnitClass::ReceiveDamage` `0x00737DA7..0x00737DDD`: an art
     // `DeathFrames=` type defers its death to its count (`world::death_frames`),
@@ -711,7 +714,7 @@ fn finish_concrete_death(
             ignore_defenses,
             selected_by_player,
         };
-        if rules.ares() {
+        if rules.allows(Policy::EntityLifecycleVehicleSurvivors) {
             world.release_ares_vehicle_survivors(
                 rules,
                 overlay_registry,
@@ -820,7 +823,7 @@ fn finish_concrete_death(
                     .rfind(|event| event.target_id == dead_id)
                     .and_then(|event| event.source_house)
             });
-        let inf_death_anim = if rules.ares() {
+        let inf_death_anim = if rules.allows(Policy::PresentationAssetsInfantryDeath) {
             killing_warhead
                 .as_ref()
                 .and_then(|(wh, _)| wh.ares_combat())
@@ -872,7 +875,7 @@ fn finish_concrete_death(
         // released its dock slots.
         effects.despawned_ids.push(dead_id);
     } else if category == EntityCategory::Aircraft && callbacks_enabled(&world.receiver_fixture) {
-        if rules.ares() {
+        if rules.allows(Policy::EntityLifecycleVehicleSurvivors) {
             //41668B ->10048C50 reads the live selected byte here (unlike
             //Unit's entry snapshot), then calls shared survivors100464C0.
             let selected = world
@@ -896,7 +899,7 @@ fn finish_concrete_death(
                 frame_effects,
             );
         }
-        let may_crash = !rules.ares()
+        let may_crash = !rules.allows(Policy::EntityLifecycleAircraftCrash)
             || world
                 .substrate
                 .entities
@@ -1008,7 +1011,7 @@ fn finish_concrete_death(
                     // Ares 3.0 10017160 (hook 0x441F12): after NoSurvivor,
                     // before SpawnSurvivors, the building turns into its
                     // Rubble.Destroyed.
-                    if rules.ares() {
+                    if rules.allows(Policy::EntityLifecycleRubble) {
                         ares_destroy_into_rubble(
                             &world.substrate.entities,
                             &mut world.substrate.call_follow_ups,
@@ -1067,7 +1070,7 @@ fn finish_concrete_death(
                     world.apply_call_follow_ups(rules, frame_effects);
                     // Ares 3.0 10017130 (hook 0x441F2C): the Foots on the
                     // foundation leave the rubble.
-                    if rules.ares() {
+                    if rules.allows(Policy::EntityLifecycleRubble) {
                         world.ares_kick_out_of_rubble(
                             dead_id,
                             rules,

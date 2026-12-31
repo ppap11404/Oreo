@@ -56,6 +56,7 @@
 //! `tools/spatial_oracle/magnetron_aircraft_lift.md`. Its supplied altitude
 //! and settled-state controls do not claim a complete native flight.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::overlay_types::OverlayTypeRegistry;
@@ -539,7 +540,7 @@ impl Simulation {
             &self.map.resolved_terrain,
             target,
             false,
-            rules.ares_form(),
+            rules.allows(Policy::WorldSpatialOccupationPlane),
         );
         let _ = force_track(
             self.playfield_bounds(),
@@ -568,7 +569,7 @@ impl Simulation {
                 target,
                 coords,
                 false,
-                rules.ares_form(),
+                rules.allows(Policy::WorldSpatialOccupationPlane),
             );
         }
         self.substrate.entities.resume_foot_occupation(target);
@@ -626,7 +627,7 @@ impl Simulation {
         // applies afterwards, so an explicit `JumpjetSpeed=` override wins.
         let jumpjet_params = (kind == LocomotorKind::Jumpjet).then(|| {
             let mut params = object.jumpjet_params.clone();
-            if rules.npatch_fixes() {
+            if rules.allows(Policy::MotionNavigationLiftSpeed) {
                 params.speed = crate::util::fixed_math::SimFixed::saturating_from_num(object.speed);
             }
             jumpjet_override.apply_to(&mut params);

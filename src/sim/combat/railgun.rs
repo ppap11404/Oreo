@@ -10,6 +10,7 @@
 //! Otherwise every listed object takes the weapon's `AmbientDamage` in list
 //! order, and the target coordinate is returned for the particle system.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
@@ -156,7 +157,7 @@ pub(crate) fn line_damage(
             // Ares 3.0 TechnoClass_DealParticleDamage_DontDestroyCliff
             // (1005BF80, hook 0x70CAD8) jumps over this roll to 0x70CB30; Ares
             // rolls in DamageArea instead (`world_receiver::collect_area`).
-            if !rules.ares()
+            if !rules.allows(Policy::WorldTerrainCliffCollapse)
                 && let (Ok(rx), Ok(ry)) = (u16::try_from(cell.0), u16::try_from(cell.1))
             {
                 world.roll_cliff_collapse(
@@ -191,7 +192,7 @@ pub(crate) fn line_damage(
         for id in struck {
             // Ares 3.0 TechnoClass_DealParticleDamage (1005D260, hook
             // 0x70CBDA) passes the firer's house as the source house.
-            let house = if rules.ares() {
+            let house = if rules.allows(Policy::CombatRailgunAttribution) {
                 world
                     .substrate
                     .entities

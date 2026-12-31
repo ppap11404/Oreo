@@ -21,6 +21,7 @@
 //! Native comparison: `tools/procedural_drawing_oracle/fire_particles.json`,
 //! replayed in `fire_native_tests`.
 
+use crate::rules::capability::Capability as Policy;
 use super::Particle;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
@@ -195,7 +196,7 @@ impl FireWorld for LiveFire<'_> {
             ignore_defenses: false,
             arg6: false,
         };
-        let (attacker, house) = if rules.ares_form() {
+        let (attacker, house) = if rules.allows(Policy::CombatParticleSource) {
             hit.attacker
                 .and_then(|id| {
                     sim.substrate

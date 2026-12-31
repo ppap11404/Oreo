@@ -11,6 +11,7 @@
 //! Dependency rules: part of sim/; never depends on render/, ui/,
 //! audio/ or net/.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::resolved_terrain::TerrainTileAnimation;
 use crate::rules::rule_policy::RulePolicy;
 use crate::rules::ruleset::RuleSet;
@@ -1663,7 +1664,7 @@ pub fn finalize_constructed_scenario(
     // fresh Set_Defaults true (0x00683610); only Ares' visceroid reads it,
     // so a game without Ares keeps the default.
     let overlay_registry = rules.overlay_registry();
-    if rules.ares() {
+    if rules.allows(Policy::WorldTerrainOreMutation) {
         sim.session
             .read_map_tiberium_death_to_visceroid(map_data.basic.tiberium_death_to_visceroid);
     }

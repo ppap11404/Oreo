@@ -3,6 +3,8 @@ use super::*;
 use vera20k_core::sim::{ext_modules as host, gameplay_sdk as sdk};
 use vera20k_wasm_ext as abi;
 mod calls;
+mod capabilities;
+pub(super) use capabilities::report as capability_report;
 const BINDINGS: &str = include_str!("bindings.json");
 const CATALOG: &str = include_str!("../../../../studio/src/catalog.json");
 
@@ -176,6 +178,16 @@ fn schema() -> Result<Value> {
     let mut db: Value = serde_json::from_str(BINDINGS)?;
     sdk_metadata(&mut db);
     native(&mut db);
+    db["capabilities"] = capabilities::catalog()?;
+    db["capabilityInspection"] = json!({
+        "method":"project.index",
+        "params":{"capability":"optional canonical ID","mode":"optional managed mode INI",
+                  "map":"optional project/<map> or Maps/<map>"},
+        "result":"capabilityReport",
+        "order":"rules, optional language rules, selected mode, selected map. Includes follow the files that load them.",
+        "provenance":"Definitions list sources low to high. The last source wins only where diagnostics report no conflict.",
+        "coverage":"Static project files only. Check coverage.gaps and coverage.excludes before relying on effective values."
+    });
     let nodes: Vec<Value> = serde_json::from_str(CATALOG)?;
     for row in nodes {
         let section = ["behaviorNodes", "timelineKeys", "widgets"]
@@ -225,6 +237,16 @@ mod tests {
     #[test]
     fn reflects_supported_entries_without_exposing_reserved_actions() {
         let db = schema().unwrap();
+        let shield = &db["capabilities"]["combat.shield"];
+        assert_eq!(shield["id"], "combat.shield");
+        assert!(shield["fields"].as_array().unwrap().iter().any(|field| {
+            field["key"] == "Shield.Capacity"
+                && field["aliases"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!("Strength"))
+        }));
+        assert_eq!(db["capabilityInspection"]["method"], "project.index");
         assert_eq!(db["properties"]["Health"]["id"], 3);
         assert_eq!(db["actions"]["Damage"]["id"], 1006);
         assert_eq!(db["actions"]["CreateProjectile"]["id"], 1027);

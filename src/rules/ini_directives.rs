@@ -49,7 +49,7 @@ use std::collections::{HashMap, HashSet};
 
 const ARES: &str = "#include";
 const PHOBOS: &str = "$Include";
-const INHERITS: &str = "$Inherits";
+pub(super) const INHERITS: &str = "$Inherits";
 /// Ares `CCINIClass_ReadCCFile2` reads each include name through `ReadString`
 /// `0x00528A10` into a `0x80`-byte buffer, so longer names keep 127 bytes.
 const ARES_INCLUDE_NAME_CAPACITY: usize = 0x80;
@@ -311,7 +311,9 @@ impl Traversal<'_> {
 
 /// Logical identities are independent of the host OS/cwd. Lookup still belongs
 /// to the callback; all include names use the same resource root.
-pub(crate) fn include_identity(name: &str) -> String {
+/// Forge and runtime share this key for deduplication and cycle detection.
+/// It does not resolve disk paths or change the spelling sent to the loader.
+pub fn include_identity(name: &str) -> String {
     let name = name.replace('\\', "/");
     let mut parts = Vec::new();
     for part in name.split('/') {
@@ -497,11 +499,15 @@ fn load_included(
     merged: &mut IniFile,
     bytes: &[u8],
     list: &str,
+    source: &str,
 ) -> Result<Option<IniSection>, crate::rules::error::RulesError> {
     if crate::rules::ares_switch::ares_way() {
-        return Ok(Some(merged.merge_load(bytes, list)));
+        return Ok(Some(merged.merge_load(bytes, list, source)));
     }
-    let child = IniFile::from_bytes(bytes)?;
+    let mut child = IniFile::from_bytes(bytes)?;
+    for part in &mut child.import_sources {
+        part.path = Some(source.into());
+    }
     merged.merge(&child);
     Ok(child.section(list).cloned())
 }
@@ -549,7 +555,7 @@ fn read_include(
     let own = match load(name) {
         Ok(Some(bytes)) => {
             traversal.included.insert(identity);
-            match load_included(merged, &bytes, dialect.section()) {
+            match load_included(merged, &bytes, dialect.section(), name) {
                 Ok(own) => own,
                 Err(error) => {
                     traversal.report(
@@ -750,6 +756,7 @@ fn inherit(
         traversal.reserve_inherited_text(copied)?;
         let child = &mut ini.sections[index];
         for (key, value) in entries {
+            super::ImportSource::inherit(&mut ini.import_sources, &parent, name, &key, &value);
             child.set(&key, &value);
         }
     }

@@ -47,6 +47,7 @@
 //! after a found route); the Process_Track after it enters the tube
 //! ([`crate::sim::movement::tube_movement::track_tube_head`]).
 
+use crate::rules::capability::Capability as Policy;
 use super::foot_path::{FindPathResult, FootPathOutcome, coord_cell};
 use super::ground_pose;
 use super::infantry_entry::InfantryEntryArgs;
@@ -1522,7 +1523,7 @@ fn track_fresh_finalize(
             id,
             call.family,
             true,
-            call.rules.ares_form(),
+            call.rules.allows(Policy::WorldSpatialOccupationPlane),
         );
         return Ok(false);
     }

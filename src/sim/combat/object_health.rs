@@ -181,7 +181,7 @@ pub(super) enum HealthCallback {
 pub(super) trait ObjectHealthHost {
     /// [`RuleSet::npatch_fixes`](crate::rules::ruleset::RuleSet::npatch_fixes);
     /// the observation-only harness keeps stock.
-    fn npatch_fixes(&self) -> bool {
+    fn yellow_includes_boundary(&self) -> bool {
         false
     }
     fn object(&self) -> Option<&GameEntity>;
@@ -281,7 +281,7 @@ pub(super) fn commit(
     // (`0x00442476`, requested through `0x00442706`) never reaches its
     // damaged-building arm. Under npatch the exact boundary is on the yellow
     // side of both compares, so that hit crosses and the next one does not.
-    let yellow_crossed = if host.npatch_fixes() {
+    let yellow_crossed = if host.yellow_includes_boundary() {
         yellow < previous && post <= yellow
     } else {
         yellow <= previous && post < yellow

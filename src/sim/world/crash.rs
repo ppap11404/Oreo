@@ -31,6 +31,7 @@
 //! block on the original executable; `jumpjet_crash.{py,json}` runs the
 //! Jumpjet kill and fall to its notice.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::movement::air_movement::current_fly_height;
@@ -268,7 +269,7 @@ impl Simulation {
         // RTTI is read after the synchronous tail calls at 0x004DECA2.
         // Ares FootClass_Crash_Spin (Ares.dll 10049050, hook 0x4DECAE):
         // `CrashSpin=no` skips the spin and its draws.
-        let crash_spin = if rules.ares() {
+        let crash_spin = if rules.allows(Policy::EntityLifecycleCrashSpin) {
             self.substrate
                 .entities
                 .get(id)
@@ -586,7 +587,7 @@ impl Simulation {
                 rules,
                 frame_effects,
             );
-            if balloon_hover || rules.npatch_fixes() {
+            if balloon_hover || rules.allows(Policy::CombatDeathCrashWeapon) {
                 fire_death_weapon(
                     &mut self.substrate,
                     &mut self.interner,
@@ -891,8 +892,8 @@ impl Simulation {
             let crashing_sound = object.and_then(|object| object.crashing_sound.as_deref());
             // NPatch (NPExt item 19, #2956): a Magnetron drop is not a
             // self-powered crash; NPExt suppresses the crash voice and sound.
-            let magnetron_drop =
-                rules.npatch_fixes() && entity.seldom.drop_credit.being_manipulated();
+            let magnetron_drop = rules.allows(Policy::PresentationAudioLiftCrash)
+                && entity.seldom.drop_credit.being_manipulated();
             if let Some(voice) = voice
                 && Simulation::is_human_player(session, houses, owner)
                 && !magnetron_drop
@@ -977,7 +978,7 @@ pub(crate) fn aircraft_crash_smoke(
         .compare_ratio(object.strength, rules.general.condition_red)
     {
         Less => true,
-        Unordered => !rules.ares(),
+        Unordered => !rules.allows(Policy::EntityLifecycleCrashSmoke),
         _ => false,
     };
     if !red || current_fly_height(entity, terrain) <= 0 {
@@ -986,7 +987,7 @@ pub(crate) fn aircraft_crash_smoke(
     // Ares AircraftClass_Update_DamageSmoke (Ares.dll 10047B60, hook
     // 0x415085) puffs the type's `Smoke.Anim` (null: no draw) under its
     // `Smoke.ChanceRed`/`Smoke.ChanceDead`.
-    let (anim, threshold) = if rules.ares() {
+    let (anim, threshold) = if rules.allows(Policy::EntityLifecycleCrashSmoke) {
         let Some(smoke) = object
             .techno_combat()
             .damage()

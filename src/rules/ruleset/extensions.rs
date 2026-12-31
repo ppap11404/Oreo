@@ -2,6 +2,7 @@
 //! cursors, the Phobos catalogs (insignia, shields, attach effects, digital
 //! displays, placement preview) and the overlay registry.
 
+use crate::rules::capability::Capability as Policy;
 use crate::rules::object_type::ObjectCategory;
 
 use super::RuleSet;
@@ -10,7 +11,8 @@ impl RuleSet {
     /// Ares1003DB30/1003DB50. Both group labels and ordinary type IDs share
     /// one namespace; callers compare these keys case-insensitively.
     pub fn type_selection_key<'a>(&'a self, category: ObjectCategory, type_id: &'a str) -> &'a str {
-        if self.ares
+        if self.allows(Policy::GameplayUiTypeSelectionGroup)
+            && self.defines(Policy::GameplayUiTypeSelectionGroup)
             && let Some(object) = self.object_in_category(category, type_id)
         {
             return object.type_selection_key();
@@ -26,17 +28,18 @@ impl RuleSet {
     /// type's counterpart (Type+0x404/+0x408), so T with an MCV selected also
     /// gathers Construction Yards and the reverse. Ares's explicit key wins.
     pub fn type_select_uses_deploy(&self) -> bool {
-        if self.ares {
-            self.ares_global_controls.type_select_use_deploy()
-        } else {
-            !self.npatch_fixes()
-        }
+        !self.allows(Policy::GameplayUiExcludeDeployCounterpart)
+    }
+
+    /// Seed the effective policy only at the import boundary.
+    pub(in crate::rules) fn imported_type_select_deploy(&self) -> bool {
+        self.ares_global_controls.type_select_use_deploy()
     }
 
     /// `[General] PrismSupportModifier=`, the percent each supporter adds:
     /// native's compounded value, or NPATCH's retained one (issue #2928).
     pub fn prism_support_modifier(&self) -> i32 {
-        if self.npatch_fixes() {
+        if self.allows(Policy::CombatPrismFixedMultiplier) {
             self.general.prism_support.npatch_modifier
         } else {
             self.general.prism_support.modifier
@@ -181,7 +184,7 @@ impl RuleSet {
     /// RulesExt+14A indexed by native House difficulty0/1/2 (hardest first).
     /// Only the Ares CanBuild owner consumes this retained policy.
     pub fn ares_ai_bypasses_build_limit(&self, difficulty_index: usize) -> bool {
-        if self.ares {
+        if self.allows(Policy::GameplayAiBypassBuildLimit) {
             self.ares_global_controls
                 .ai_bypasses_build_limit(difficulty_index)
         } else {
@@ -194,7 +197,7 @@ impl RuleSet {
     pub(crate) fn ares_emp_ai_recover_mission(
         &self,
     ) -> Option<crate::rules::mission_data::MissionType> {
-        if self.ares {
+        if self.allows(Policy::GameplayAiEmpRecovery) {
             self.ares_global_controls.emp_ai_recover_mission()
         } else {
             None
@@ -241,6 +244,9 @@ impl RuleSet {
     /// Phobos `[ShieldTypes]` entry by name (case-insensitive, first spelling
     /// retained). No entry in a build without the capability.
     pub fn shield_type(&self, name: &str) -> Option<&crate::rules::phobos_shields::ShieldType> {
+        if !self.allows(Policy::CombatShield) {
+            return None;
+        }
         self.shield_types.entry(name)
     }
 

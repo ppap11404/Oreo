@@ -13,6 +13,7 @@
 //!   sim/movement, sim/pathfinding, rules/.
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::rules::locomotor_type::{LocomotorKind, MovementZone};
 use crate::rules::overlay_types::TiberiumImageError;
@@ -569,7 +570,7 @@ pub(super) fn process_miner(
     // Ares 3.0 1004D6C0 (hook 0x73E66D) jumps over the Dock= loop to
     // 0x73E6CF: only a computer house's harvester with no Dock= at all
     // (0x73E638..0x73E660) still queues Guard.
-    let sleeps = if rules.ares_form() {
+    let sleeps = if rules.allows(Policy::GameplayEconomyHarvesterIdle) {
         interner
             .object_type(snap.type_id, rules)
             .is_some_and(|object| {
@@ -2188,7 +2189,7 @@ fn scan_docking_type(
         let distance = crate::util::native_coord::squared_xy_distance_for_map(
             [own_x, own_y],
             [centre.x, centre.y],
-            rules.ares(),
+            rules.allows(Policy::WorldSpatialLargeMapDistance),
             session.map_exceeds_original_size(),
         );
         if nearest == -1 || distance < nearest || production.is_primary_factory(sid) {

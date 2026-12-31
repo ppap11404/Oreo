@@ -15,6 +15,7 @@
 //! (54C9DC) as native does. The no-crate native controls do not establish
 //! that separate mechanism.
 
+use crate::rules::capability::Capability as Policy;
 use super::Simulation;
 use crate::map::cell_index::NativeCellIdentity;
 use crate::map::entities::EntityCategory;
@@ -350,7 +351,7 @@ impl JumpjetFlightHost for CruiseHost<'_> {
                 z: location[2],
             },
             false,
-            self.rules.ares_form(),
+            self.rules.allows(Policy::WorldSpatialOccupationPlane),
         );
         self.sim
             .substrate
@@ -699,7 +700,7 @@ impl JumpjetFlightHost for CruiseHost<'_> {
                 z: destination[2],
             },
             true,
-            self.rules.ares_form(),
+            self.rules.allows(Policy::WorldSpatialOccupationPlane),
         );
     }
     fn deploy_latched(&self) -> bool {
@@ -709,7 +710,10 @@ impl JumpjetFlightHost for CruiseHost<'_> {
         // Ares 3.0 JumpjetLocomotionClass_State4_54C550_DeployDir (100499F0,
         // hook 0x54C767): only a type with a `DeployingAnim=` turns, to its
         // own `DeployDir` (eighth turns, << 13) when set.
-        if self.rules.ares() {
+        if self
+            .rules
+            .allows(Policy::MotionNavigationDeployDefaultFacing)
+        {
             let object = self
                 .sim
                 .interner

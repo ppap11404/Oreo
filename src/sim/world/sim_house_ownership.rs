@@ -2,6 +2,7 @@
 //! remove, derived house assessment, build-const lists and owner changes with
 //! their docking and mission consequences.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::house_state::HouseState;
@@ -226,7 +227,7 @@ pub(crate) fn house_added_to_game(
     // When the money takes its Ares form (`RuleSet::ares_form`, the one
     // switch of Ares' stores): the building's store joins the House's
     // (`0x00502B83`, `sim::ares_tiberium_storage`).
-    if rules.ares_form() {
+    if rules.allows(Policy::GameplayEconomyOreStorage) {
         ares_storage_added_to_game(entities, interner, houses, stable_id, rules);
     }
 }
@@ -274,7 +275,7 @@ impl Simulation {
         // When the money takes its Ares form (`RuleSet::ares_form`): the
         // building's store leaves the House's (`0x00502801..0x00502821`,
         // `sim::ares_tiberium_storage`).
-        if rules.ares_form() && structure {
+        if rules.allows(Policy::GameplayEconomyOreStorage) && structure {
             ares_storage_removed_from_game(
                 &mut self.substrate.entities,
                 &mut self.houses,
@@ -708,7 +709,7 @@ impl Simulation {
         // and count. `mind_control` marks the release's own transfer.
         if !mind_control
             && category == EntityCategory::Structure
-            && rules.npatch_fixes()
+            && rules.allows(Policy::EntityRelationsControlRelease)
             && let Some(controller) = entity.seldom.mind_control.controller()
         {
             self.free_unit(controller, stable_id, rules, registry, effects);
@@ -858,7 +859,7 @@ impl Simulation {
         // Ares hook448277 (100163B0) first kicks out a Hospital's or
         // Armory's first passenger (BuildingExt::KickOutHospitalArmory
         // 10012920), with the old owner still in place.
-        if rules.ares() && category == EntityCategory::Structure {
+        if rules.allows(Policy::EntityRelationsArmory) && category == EntityCategory::Structure {
             ares_kick_out_hospital_armory(
                 &self.substrate.entities,
                 &mut self.substrate.call_follow_ups,
@@ -871,7 +872,7 @@ impl Simulation {
         // It then takes the building out of its Prism network unless it is
         // a `ToAllies` supporter whose network stays allied, and then
         // forgets its radar jammers.
-        if rules.ares()
+        if rules.allows(Policy::CombatPrismNetwork)
             && category == EntityCategory::Structure
             && ares_prism_change_owner(
                 &mut self.substrate.entities,
@@ -887,7 +888,7 @@ impl Simulation {
         // Ares BuildingClass_ChangeOwner_PrismForwardAndLeaveBomb (100163B0)
         // always resumes at 0x448293, past the defuse: a captured building
         // keeps its bomb.
-        if !rules.ares()
+        if !rules.allows(Policy::CombatAttachedBombOwnerChange)
             && category == EntityCategory::Structure
             && let Some(entity) = self.substrate.entities.get(stable_id)
             && !self
@@ -904,7 +905,7 @@ impl Simulation {
         }
         // Ares ChangeOwnership_SensorArrayA10016CA0 (hook448B70) removes an
         // active sensor array for the old owner before the gap removal.
-        if rules.ares() && category == EntityCategory::Structure {
+        if rules.allows(Policy::WorldSpatialSensorArray) && category == EntityCategory::Structure {
             ares_sensor_array_dispatch(
                 &self.substrate.occupancy,
                 &mut self.substrate.entities,
@@ -985,7 +986,7 @@ impl Simulation {
         // before and after the owner swap): the new owner's spy bit goes
         // (`sim::spy_infiltration::DisplayProductionTo`); nothing re-adds it
         // between the two.
-        if rules.ares()
+        if rules.allows(Policy::GameplayUiProductionIcon)
             && let Some(building) = self.substrate.entities.get_mut(stable_id)
         {
             building.seldom.ares.display_production_to.remove(new_owner);
@@ -1026,7 +1027,7 @@ impl Simulation {
             self.houses.leave_house_base_lists(stable_id, old_owner);
             // Ares BuildingClass_ChangeOwnership_Remove_Academy (hook
             // 0x00448AB2 -> 10023690) follows the House+68 removal.
-            if rules.ares() {
+            if rules.allows(Policy::GameplayEconomyAcademy) {
                 update_ares_academy_membership(
                     &self.substrate.entities,
                     &self.interner,
@@ -1050,7 +1051,7 @@ impl Simulation {
         // Ares7014D5 ->10049FB0 unjams the object's radar jammer, then
         //10049FD7 displays the old owner's queued sum before
         // target/destination callbacks and the actual owner store.
-        if rules.ares() {
+        if rules.allows(Policy::EntityRelationsOwnerCleanup) {
             unjam_all(
                 &mut self.substrate.entities,
                 &mut self.power_states,
@@ -1238,7 +1239,7 @@ impl Simulation {
         // Ares3.0 ChangeOwner7015EB ->1004E7F0 follows the two tracking
         // calls and precedes both the capture stats and owner pointer store.
         // Buildings retain their own existing44936E/449379 recheck tail.
-        if rules.ares()
+        if rules.allows(Policy::GameplayEconomyPrerequisites)
             && category != EntityCategory::Structure
             && self
                 .substrate
@@ -1461,7 +1462,10 @@ impl Simulation {
             // NPATCH (#2969): an ordinary capture also drops the +2CC house
             // controller; a mind-control release (mind_control) keeps the
             // native write order for its own links.
-            if !mind_control && category == EntityCategory::Structure && rules.npatch_fixes() {
+            if !mind_control
+                && category == EntityCategory::Structure
+                && rules.allows(Policy::EntityRelationsControlRelease)
+            {
                 entity.seldom.mind_control.clear_house_controller();
             }
         }
@@ -1490,7 +1494,7 @@ impl Simulation {
             );
             // Ares BuildingClass_ChangeOwnership_Add_Academy (hook 0x004491D5
             // -> 10023650) follows the new House+68 append.
-            if rules.ares() {
+            if rules.allows(Policy::GameplayEconomyAcademy) {
                 update_ares_academy_membership(
                     &self.substrate.entities,
                     &self.interner,
@@ -1548,7 +1552,7 @@ impl Simulation {
         if category == EntityCategory::Structure {
             // Ares ChangeOwnership_SensorArrayB10016CD0 (hook448C3E) adds the
             // array for the new owner before448C69's primary factory.
-            if rules.ares() {
+            if rules.allows(Policy::WorldSpatialSensorArray) {
                 ares_sensor_array_dispatch(
                     &self.substrate.occupancy,
                     &mut self.substrate.entities,
@@ -1973,7 +1977,7 @@ impl Simulation {
         // everyone's current attack target. Native only resets the captured
         // object's own orders, so a Tanya or Boris keeps walking its stale
         // Target into a building its house now owns.
-        if rules.npatch_fixes() {
+        if rules.allows(Policy::CombatTargetOwnerChange) {
             let attackers: Vec<u64> = self
                 .live_object_order_snapshot()
                 .into_iter()

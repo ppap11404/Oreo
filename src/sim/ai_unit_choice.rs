@@ -38,6 +38,7 @@
 //! more than 100 types, or more than 100 candidate types, writes past them.
 //! VERA sizes them by the class. Retail classes hold fewer than 100 types.
 
+use crate::rules::capability::Capability as Policy;
 use serde::{Deserialize, Serialize};
 
 use crate::map::entities::EntityCategory;
@@ -251,13 +252,14 @@ pub(crate) fn choose(
                 || rules
                     .type_array_at(ObjectCategory::Vehicle, index)
                     .is_some_and(|ty| {
-                        (!rules.npatch() || ty.naval == (kind == UnitChoiceKind::NavalUnit))
+                        (!rules.allows(Policy::GameplayAiNavalQueue)
+                            || ty.naval == (kind == UnitChoiceKind::NavalUnit))
                             && available(ty)
                     })
         }) {
         // NPSE 2.0 C339D0..C33A34 returns from the harvester branch even
         // for the other channel's type: no team fallback or chooser RNG.
-        Some(index) => (!rules.npatch()
+        Some(index) => (!rules.allows(Policy::GameplayAiNavalQueue)
             || rules
                 .type_array_at(ObjectCategory::Vehicle, index)
                 .is_some_and(|ty| ty.naval == (kind == UnitChoiceKind::NavalUnit)))
@@ -299,7 +301,7 @@ pub(crate) fn choose(
             pick(
                 &candidates,
                 fill_earliest_percent,
-                rules.ares_form(),
+                rules.allows(Policy::GameplayAiEarliestTeam),
                 |low, high| rng.next_range_i32_inclusive(low, high),
             )
         }
@@ -377,10 +379,10 @@ fn commander_choice(
 ) -> Option<i32> {
     let plan = houses.get(&owner)?.vera_commander()?.plan();
     let lists: [Option<UnitChoiceKind>; 2] = match kind {
-        UnitChoiceKind::Unit if !rules.npatch() && plan.naval_first => {
+        UnitChoiceKind::Unit if !rules.allows(Policy::GameplayAiNavalQueue) && plan.naval_first => {
             [Some(UnitChoiceKind::NavalUnit), Some(UnitChoiceKind::Unit)]
         }
-        UnitChoiceKind::Unit if !rules.npatch() => {
+        UnitChoiceKind::Unit if !rules.allows(Policy::GameplayAiNavalQueue) => {
             [Some(UnitChoiceKind::Unit), Some(UnitChoiceKind::NavalUnit)]
         }
         _ => [Some(kind), None],
@@ -533,7 +535,7 @@ fn harvester_choice(
             human: house.is_controlled_by_human(session.rule_policy()),
             tech_level: house.tech_level(),
         },
-        rules.ares_form(),
+        rules.allows(Policy::GameplayAiHarvesterTech),
     )
 }
 
@@ -689,7 +691,7 @@ fn candidates(
             // NPSE 2.0 C33B30 filters needed vehicle types before their
             // recruitment, CanBuild, cost and random-choice consumers.
             .filter(|&index| {
-                !rules.npatch()
+                !rules.allows(Policy::GameplayAiNavalQueue)
                     || category != ObjectCategory::Vehicle
                     || rules
                         .type_array_at(category, index)

@@ -20,6 +20,7 @@
 //! GAME.FNT atlas. The native shape path is `ShapeTextPrinter::PrintShape`
 //! with `BlitterFlags::None` (no canvas-half centering).
 
+use crate::rules::capability::Capability as Policy;
 use crate::app::presentation::frame::ObjectRecord;
 use crate::app::presentation::ui_overlays::{
     BuildingBarGeometry, StatusTextOverlayInstances, StatusViewport, foot_select_bracket,
@@ -96,7 +97,7 @@ pub(crate) fn digital_display_instances(
     enabled: bool,
 ) -> DigitalDisplayInstances {
     let mut out = DigitalDisplayInstances::empty();
-    if !enabled || !rules.phobos() {
+    if !enabled || !rules.allows(Policy::PresentationAssetsDigitalDisplay) {
         return out;
     }
     let Some(object) = sim.interner().object_type(entity.type_ref(), rules) else {
@@ -118,7 +119,7 @@ pub(crate) fn digital_display_instances(
         hovered_id,
         local_owner,
         object.health_bar_permanent(),
-        rules.ares(),
+        rules.allows(Policy::PresentationAssetsHealthBarVisibility),
     ) {
         return out;
     }

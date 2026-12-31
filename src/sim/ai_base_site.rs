@@ -49,6 +49,7 @@
 //! ordinary key. No retail BuildingType sets the key
 //! (`ai_base_building_tests.rs` checks the retail rules).
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
@@ -273,7 +274,9 @@ fn inner_base(
     if rules.ra2() {
         return ty.cloak_generator.then(|| house.ra2_center_coord());
     }
-    if !(rules.ares_form() && ty.building_type_ext().ai_inner_base(ty.cloak_generator)) {
+    if !(rules.allows(Policy::GameplayAiInnerBase)
+        && ty.building_type_ext().ai_inner_base(ty.cloak_generator))
+    {
         return None;
     }
     let origin = house.base_origin();

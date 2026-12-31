@@ -1,6 +1,7 @@
 //! The context-order entry point: `try_queue_context_order` and the band-box
 //! left-release decision (`LeftRelease`, berserk selections) it dispatches on.
 
+use crate::rules::capability::Capability as Policy;
 use super::{
     AttackAction, AttackDispatch, BuildingClick, FriendlyIvanAction, InfantryC4Action,
     ObjectKeyAction, OrderModifier, ares_head_hook_selection_click, ares_trench_enter,
@@ -405,7 +406,12 @@ fn queue_context_order(
         // `CurrentObjects`: DetermineAction and the gates that read the
         // selection's size see every selected object. Orders go only to the
         // objects whose ClickedAction can still send one.
-        let selected_ids = sim.click_order_receivers(&current_objects, resources.rules.ares());
+        let selected_ids = sim.click_order_receivers(
+            &current_objects,
+            resources
+                .rules
+                .allows(Policy::GameplayUiDeactivatedReceivers),
+        );
 
         let mut selected_units: Vec<u64> = Vec::new();
 

@@ -64,6 +64,7 @@
 //!   `0x00700377`); the Sonic hit already ejects any eater (`0x004D7345`), but
 //!   the order needs the cursor/command legality VERA does not port yet.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
@@ -366,7 +367,7 @@ pub(crate) fn parasite_init_slot(
     if !category.is_foot() {
         return None;
     }
-    if rules.ares() {
+    if rules.allows(Policy::CombatWeaponSelection) {
         return super::combat_weapon::ares_special_weapon(object, rules, |warhead| {
             warhead.parasite
         })
@@ -633,8 +634,7 @@ impl Simulation {
                     entity,
                     passive_scan,
                     None,
-                    rules.ares_form(),
-                    rules.npatch_fixes(),
+                    rules.allows(Policy::CombatBurstRetainOnClear),
                 );
             }
             // Wasm module `TargetChanged` (`ext_modules::control`).
@@ -1170,7 +1170,7 @@ fn npatch_air_eject(
     victim: u64,
     rules: &RuleSet,
 ) -> bool {
-    rules.npatch_fixes()
+    rules.allows(Policy::EntityRelationsParasiteAirEject)
         && entities.get(victim).is_some_and(|victim| {
             crate::sim::movement::air_movement::is_high_flying(
                 victim,
@@ -1248,7 +1248,7 @@ impl Simulation {
         // 0x62A2F8): a non-naval Unit or an Infantry owner whose victim is
         // at least two levels up (GetHeight 208) drops from the victim's
         // Location as a bomb (+0x8D, +0x8F).
-        let coords = if rules.ares() && !air_eject {
+        let coords = if rules.allows(Policy::EntityRelationsParasiteDetach) && !air_eject {
             let terrain = self.map.resolved_terrain.as_ref();
             let falls =
                 self.substrate
@@ -1863,7 +1863,7 @@ impl Simulation {
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
     ) {
-        let removed = !rules.ares() || removed;
+        let removed = !rules.allows(Policy::EntityRelationsParasiteDetach) || removed;
         let Some(eater) = self
             .substrate
             .entities
@@ -1884,7 +1884,7 @@ impl Simulation {
             let frame = self.session.binary_frame();
             let entity = self.substrate.entities.get_mut(listener).unwrap();
             entity.parasite.eater = None;
-            if rules.npatch_fixes() {
+            if rules.allows(Policy::EntityRelationsParasiteParalysis) {
                 entity.parasite.end_paralysis(frame);
             }
         }
@@ -1947,8 +1947,7 @@ impl Simulation {
                     source,
                     passive_scan,
                     None,
-                    rules.ares_form(),
-                    rules.npatch_fixes(),
+                    rules.allows(Policy::CombatBurstRetainOnClear),
                 );
             }
             // Wasm module `TargetChanged` (`ext_modules::control`).

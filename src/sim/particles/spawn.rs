@@ -11,6 +11,7 @@
 //! (`Simulation::spawn_effect_particle_system`) runs after that vector instead
 //! (`Simulation::advance_presented_particle_systems`).
 
+use crate::rules::capability::Capability as Policy;
 use super::{Particle, ParticleSystem};
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
@@ -136,7 +137,7 @@ pub(crate) fn damage_sparks_admit(
 ) -> bool {
     // Ares TechnoClass_Update_DamageSparks (Ares.dll 1004B760, hook
     // 0x6FACD9): the type's `DamageSparks`, else its own flag.
-    let sparks = if rules.ares_form() {
+    let sparks = if rules.allows(Policy::EffectsLifecycleDamageSparks) {
         object
             .techno_combat()
             .damage()
@@ -563,7 +564,7 @@ pub(crate) fn spawn_particle_system(
         // 0x62DF05 at the constructor's end) allocates the extension,
         // whose constructor (100267E0) picks Ares' own simulation.
         ares: rules
-            .ares()
+            .allows(Policy::EffectsLifecycleParticle)
             .then(|| super::ares_system::AresParticleSystemExt::for_system(pst, rules))
             .flatten()
             .map(Box::new),

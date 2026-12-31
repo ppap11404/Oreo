@@ -4,6 +4,7 @@
 //! owns transitions and completes in the object's Techno AI turn. Only the
 //! separate Building +604 hold clock belongs to the Gate owner.
 
+use crate::rules::capability::Capability as Policy;
 use std::hash::{Hash, Hasher};
 
 use crate::map::entities::EntityCategory;
@@ -196,7 +197,7 @@ pub(crate) fn mission_open(
         return 0;
     };
     let now = binary_frame;
-    let ares = rules.ares_form();
+    let ares = rules.allows(Policy::PresentationAudioGate);
     if !object.gate {
         //44E77C..44E794: non-Gate Open queues Guard without commencing.
         let readiness = LiveReadyInputProvider { rules };

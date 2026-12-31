@@ -61,6 +61,7 @@
 //!   answers NoSell for every Foot, so a game without Ares keeps the
 //!   receiver building-only.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::rule_policy::RulePolicy;
@@ -139,7 +140,7 @@ pub(crate) fn type_refund(
     let slot = object.factor_slot();
     let m1 = factors.country[slot];
     // Ares HouseClass_GetCostMult10041780 replaces 0x0050BEB0 here too.
-    let m2 = if rules.ares_form() {
+    let m2 = if rules.allows(Policy::GameplayEconomyPlantMultiplier) {
         factors.ares_factory_plant(slot, object.ares_production().factory_plant_multiplier())
     } else {
         factors.factory_plant[slot]
@@ -233,7 +234,7 @@ pub(crate) fn foot_on_sold(
     // RESIDUAL: a blast that destroys the unit ends the sale here; native
     // runs the rest of On_Sold on the destroyed unit. Only Ares sells a
     // Foot, so this whole function runs only while Ares plays.
-    if rules.ares_form() {
+    if rules.allows(Policy::CombatAttachedBombSell) {
         if bomb_detonates_on_sell(&sim.bombs, &sim.interner, id, rules) {
             sim.bomb_detonate(id, rules, context.registry(), context.effects());
         }
@@ -591,7 +592,7 @@ pub(crate) fn sell_back(
     // kicks out a Hospital's or Armory's first passenger
     // (BuildingExt::KickOutHospitalArmory 10012920), then takes the
     // building out of its Prism network, on every order.
-    if rules.ares_form() {
+    if rules.defines(Policy::EntityRelationsArmory) {
         ares_kick_out_hospital_armory(
             &sim.substrate.entities,
             &mut sim.substrate.call_follow_ups,
@@ -606,7 +607,7 @@ pub(crate) fn sell_back(
         // Ares BuildingClass_Sell_DetonateNoBuildup (hook 0x4471D5) before
         // the wall's removal; a wall its blast destroys is not removed twice.
         let mut destroyed = false;
-        if rules.ares_form() && gates.firestorm_wall {
+        if rules.allows(Policy::GameplayEconomyFirestormSale) && gates.firestorm_wall {
             if bomb_detonates_on_sell(&sim.bombs, &sim.interner, id, rules) {
                 sim.bomb_detonate(id, rules, registry, frame_effects);
             }
@@ -701,7 +702,9 @@ pub(crate) fn begin_selling(
         return;
     };
     let control = rules.buildup_control(type_id);
-    let sell_rate = rules.ares_form().then(|| rules.buildup_sell_rate(type_id));
+    let sell_rate = rules
+        .allows(Policy::GameplayEconomySaleTime)
+        .then(|| rules.buildup_sell_rate(type_id));
     let Some(entity) = substrate.entities.get_mut(id) else {
         return;
     };
@@ -713,7 +716,7 @@ pub(crate) fn begin_selling(
         entity.bind_building_sell_rate(sell_rate);
     }
     entity.install_building_down(route);
-    if rules.npatch_fixes() {
+    if rules.allows(Policy::CombatWeaponGattling) {
         // NPatch (NPExt item 73, #2970): the sale takes the Selling mission
         // now, but the gattling report loop would otherwise survive until
         // stage 2's limbo.
@@ -769,7 +772,7 @@ pub fn can_sell_building(sim: &Simulation, rules: &RuleSet, id: u64) -> bool {
             entity.mission.effective().known(),
             Some(MissionType::Selling | MissionType::Construction)
         );
-    let ares = rules.ares_form();
+    let ares = rules.allows(Policy::GameplayEconomyBuildingSale);
     // Ares 3.0 10017200 (hook 0x4494D2): a raided building cannot be sold.
     if ares && entity.seldom.ares.ares_raid.raided() {
         return false;
@@ -1138,7 +1141,7 @@ pub(crate) fn sell_stage_one(
             // Ares 3.0 BuildingClass_Mi_Selling_Crew (1005C530, hook
             // 0x44A8A2): the building remembers that its survivors are out
             // (NoSurvivor), so its death during the pack-up spawns none.
-            if rules.ares_form() {
+            if rules.allows(Policy::EntityLifecycleBuildingCrew) {
                 building.building.no_survivor.mark();
             }
             building.begin_building_pack_up_stage_two(stage, &mut status, now);
@@ -1192,7 +1195,7 @@ fn sale_survivors(
     // Ares 3.0 100173E0 (hook 0x44A37F), before the absorbed passengers: a
     // sold last tunnel entrance puts its owner's network out
     // (`sim::ares_tunnel`).
-    if rules.ares_form() {
+    if rules.defines(Policy::EntityRelationsTunnel) {
         sim.ares_sell_tunnel(id, rules, registry, frame_effects);
     }
     let passengers =
@@ -1315,7 +1318,7 @@ pub(crate) fn sell_complete(
     // Ares BuildingClass_Mi_Selling_DetonatePostBuildup (hook 0x44A1FF),
     // after vt+0xE0. RESIDUAL: a blast that destroys the building ends the
     // sale with no refund; native runs the refund and UnInit on it.
-    if rules.ares_form() {
+    if rules.allows(Policy::CombatAttachedBombSell) {
         if bomb_detonates_on_sell(&sim.bombs, &sim.interner, id, rules) {
             sim.bomb_detonate(id, rules, registry, context.effects());
         }
@@ -1351,7 +1354,7 @@ pub(crate) fn sell_complete(
     // When the money takes its Ares form (`RuleSet::ares_form`): the store
     // payout `0x0044A232..0x0044A285` through Ares' GiveTiberium
     // (`10024290`, `sim::ares_tiberium_storage`).
-    if rules.ares_form() {
+    if rules.allows(Policy::GameplayEconomyOreStorage) {
         ares_sale_storage_payout(
             &mut sim.substrate.entities,
             &sim.interner,

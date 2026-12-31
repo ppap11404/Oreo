@@ -11,6 +11,7 @@
 //! `<` (`ftol` then `CMP ... JGE`), and skip an object whose multiplier is
 //! not exactly 1.0, so no object stacks the same bonus twice.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
@@ -157,7 +158,7 @@ pub(crate) fn apply_cloak_crate(
     center: DriveCoord,
     radius: i32,
 ) {
-    let ares = rules.ares_form();
+    let ares = rules.allows(Policy::EffectsStatsCrate);
     for id in ground_members_in_radius(substrate, center, radius) {
         if let Some(entity) = substrate.entities.get_mut(id) {
             entity.stealth_ability.grant();
@@ -184,7 +185,7 @@ pub(crate) fn apply_multiplier_crate(
     magnitude: NativeF64Bits,
     which: Multiplier,
 ) -> Vec<InternedId> {
-    let ares = rules.ares_form();
+    let ares = rules.allows(Policy::EffectsStatsCrate);
     let mut changed_owners = Vec::new();
     for id in ground_members_in_radius(substrate, center, radius) {
         let Some(entity) = substrate.entities.get_mut(id) else {
@@ -363,7 +364,7 @@ pub(super) fn money_crate_amount(
     let base = magnitude_amount(magnitude);
     // Ares 3.0 1002C8A0 (hook 0x48248D): `base + RandomRanged(0,
     // [CrateRules] RandomCrateMoney)`; its default 900 draws the same span.
-    if rules.ares_form() {
+    if rules.allows(Policy::GameplayCrateMoney) {
         return base.wrapping_add(
             scenario_rng.next_range_i32_inclusive(0, rules.ares_random_crate_money()),
         );

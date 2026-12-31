@@ -22,6 +22,7 @@
 //! records between worlds. VERA omits visual blasts from saves and preserves
 //! pending damaging blasts in saves and hashes for deterministic restore.
 
+use crate::rules::capability::Capability as Policy;
 use super::{FrameEffects, Simulation};
 use crate::map::cell_index::NativeCellIdentity;
 use crate::map::resolved_terrain::NativeCellQuery;
@@ -225,7 +226,7 @@ pub(crate) fn ares_apply_ripples(
 /// IonBlastClass_Update_Duration (hook 0x53CBF5, installed 100541B0)
 /// takes a mapped warhead's `Ripple.Radius + 1` when lower.
 fn ion_blast_lifetime(interner: &StringInterner, blast: &IonBlast, rules: &RuleSet) -> i32 {
-    if rules.ares()
+    if rules.allows(Policy::GameplaySuperweaponIonCannon)
         && let Some(ion) = ares_ion_cannon(interner, blast, rules)
     {
         return ion.blast_lifetime();
@@ -312,7 +313,7 @@ impl Simulation {
         let coord = blast.coord;
         let general = &rules.general;
         let ion_cannon_warhead = rules.bridge_warheads.ion_cannon_name.as_str();
-        let ares = if rules.ares() {
+        let ares = if rules.allows(Policy::GameplaySuperweaponIonCannon) {
             ares_ion_cannon(&self.interner, blast, rules)
         } else {
             None

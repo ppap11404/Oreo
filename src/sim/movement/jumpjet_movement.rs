@@ -14,6 +14,7 @@
 //! - Part of sim/ — depends on sim/locomotor, sim/movement.
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
+use crate::rules::capability::Capability as Policy;
 use super::foot_path::coord_cell;
 #[path = "jumpjet_flight.rs"]
 pub mod jumpjet_flight;
@@ -554,7 +555,7 @@ impl JumpjetOrderHost for WorldOrderHost<'_> {
             self.id,
             destination,
             false,
-            self.rules.ares_form(),
+            self.rules.allows(Policy::WorldSpatialOccupationPlane),
         );
     }
     fn owner_kind(&self) -> FlightOwnerKind {

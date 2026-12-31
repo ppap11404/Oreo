@@ -13,6 +13,7 @@
 //! Ares/radiation/balloon/high-flying side effects, or stamps the shared cell
 //! Dummy defers to the deterministic serial Phase 1 path.
 
+use crate::rules::capability::Capability as Policy;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::map::entities::EntityCategory;
@@ -225,14 +226,14 @@ pub(super) fn compute_pre_move_batch_with_slots(
     #[cfg(not(test))]
     let observe_fire_visit = false;
     let frame = view.session.binary_frame();
-    let firestorm_possible = view.rules.ares() && view.ares_firestorm.any_active();
-    let radiation_possible =
-        crate::sim::combat::world_receiver::foot_radiation_globally_possible(
-            view.receiver_fixture,
-            view.radiation,
-            frame,
-            view.rules,
-        );
+    let firestorm_possible =
+        view.rules.allows(Policy::CombatFirestormContact) && view.ares_firestorm.any_active();
+    let radiation_possible = crate::sim::combat::world_receiver::foot_radiation_globally_possible(
+        view.receiver_fixture,
+        view.radiation,
+        frame,
+        view.rules,
+    );
     let house_heal_due_frame = super::techno_ai::house_heal_frame(frame, view.rules);
     crate::sim::parallel::map_indices_with_worker_init(
         logic_ids.len(),
@@ -600,7 +601,7 @@ fn compute_pre_move_one(
     {
         return PreMovePlan::DeferredFullAi;
     }
-    if view.rules.ares()
+    if view.rules.allows(Policy::CombatFirestormContact)
         && ares_foot_firestorm_could_apply(
             view.occupancy,
             view.entities,
@@ -910,7 +911,7 @@ pub(super) fn try_commit_pure_steady_foot(
     }
     if invalidation.firestorm_active
         && let Some(env) = env
-        && env.rules.ares()
+        && env.rules.allows(Policy::CombatFirestormContact)
         && ares_foot_firestorm_could_apply(
             env.occupancy,
             entities,

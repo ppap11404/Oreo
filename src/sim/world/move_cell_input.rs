@@ -3,6 +3,7 @@
 //! click over an object resolves. Synchronized commands already carry the
 //! chosen destination; their executor never repeats these input queries.
 
+use crate::rules::capability::Capability as Policy;
 use super::{ControlProjection, Simulation};
 use crate::map::cell_index::NativeCellIdentity;
 use crate::map::entities::EntityCategory;
@@ -343,7 +344,7 @@ pub fn cell_move_action_with(
     // `0x007404B9`, Infantry `0x0051F808`, Aircraft `0x00417F83`, Building
     // `0x00447548`; Ares.dll `1004CF30`, `1004CC10`, `1004CAE0`,
     // `1004CB50`): a Deactivated (`+0x1C8`) object answers 0.
-    if rules.ares() && entity.deactivated.is_offline() {
+    if rules.allows(Policy::GameplayUiDeactivatedActions) && entity.deactivated.is_offline() {
         return Ok(MoveAction::None);
     }
     if entity.category() == EntityCategory::Structure {

@@ -286,7 +286,11 @@ fn section_to_copy<'a>(ini: &'a mut IniFile, base: usize, name: &str) -> Option<
         );
         return None;
     }
-    Some(&ini.sections[base])
+    let parent = &ini.sections[base];
+    for (field, value) in parent.physical_entries() {
+        super::ImportSource::inherit(&mut ini.import_sources, &parent.name, name, field, value);
+    }
+    Some(parent)
 }
 
 /// `IniSectionIncludes::CopySection` (Ares.dll `10065380`): PutString each
@@ -328,7 +332,7 @@ pub(super) fn load_fresh(text: &str) -> IniFile {
     let mut index = LiveSectionIndex::new();
     // The section being read, linked only once it ends.
     let mut current: Option<(IniSection, HashMap<i32, String>)> = None;
-    for line in read_lines(text) {
+    for (index_in_file, line) in read_lines(text).enumerate() {
         match lex_line(&line) {
             Some(NativeLine::Header { name, tail }) => {
                 link(&mut ini, &mut index, current.take());
@@ -345,6 +349,17 @@ pub(super) fn load_fresh(text: &str) -> IniFile {
             }
             Some(NativeLine::Entry { key, value }) => {
                 if let Some((section, by_crc)) = &mut current {
+                    super::ImportSource::note(
+                        &mut ini.import_sources,
+                        None,
+                        &section.name,
+                        key,
+                        value,
+                        index_in_file + 1,
+                    );
+                    if key.is_empty() || value.is_empty() {
+                        continue;
+                    }
                     // `_IteratorChar1` renames the new entry's key, then the
                     // override deletes the entry it repeats.
                     let key = iterator_key(key, &mut ini.next_iterator_key);
@@ -383,7 +398,8 @@ fn link(
 
 /// `LoadFromStraw`'s merge arm with Ares's hooks, into `ini`. Returns the
 /// entries this file put under `list`, a later key replacing an earlier one.
-pub(super) fn load_into(ini: &mut IniFile, data: &[u8], list: &str) -> IniSection {
+pub(super) fn load_into(ini: &mut IniFile, data: &[u8], list: &str, source: &str) -> IniSection {
+    let mut line_number = 0usize;
     // This arm puts the entry an unterminated last line holds before it
     // tests the end flag (`0x00525D33`, `0x00525D40`).
     let complete = data
@@ -402,6 +418,7 @@ pub(super) fn load_into(ini: &mut IniFile, data: &[u8], list: &str) -> IniSectio
     'load: for (part, bytes) in lines.into_iter().enumerate() {
         let text = crate::util::native_string::widen_bytes(bytes);
         for line in read_lines(&text) {
+            line_number += 1;
             match lex_line(&line) {
                 Some(NativeLine::Header { name, tail }) => {
                     let base = if first_header {
@@ -425,6 +442,17 @@ pub(super) fn load_into(ini: &mut IniFile, data: &[u8], list: &str) -> IniSectio
                     let Some(name) = &section else {
                         continue;
                     };
+                    super::ImportSource::note(
+                        &mut ini.import_sources,
+                        Some(source),
+                        name,
+                        key,
+                        value,
+                        line_number,
+                    );
+                    if key.is_empty() || value.is_empty() {
+                        continue;
+                    }
                     // `_IteratorChar2` writes `var_%d` over the line buffer and
                     // copies the value behind it into the 0x1FF bytes left.
                     let renamed = iterator_key(key, &mut ini.next_iterator_key);

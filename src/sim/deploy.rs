@@ -5,6 +5,7 @@
 //! including when its requested next action refuses. Unit simple deployment
 //! uses its Mission leaf, the same Techno Stage and attached AnimClass.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::cell_index::NativeCellIdentity;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::SharedCellDummy;
@@ -443,7 +444,7 @@ pub fn can_deploy_slash_unload(
     let Some(object) = interner.object_type(entity.type_ref(), rules) else {
         return false;
     };
-    let ares = rules.ares_form();
+    let ares = rules.allows(Policy::EntityRelationsUnload);
     let (rx, ry) = (entity.position.rx(), entity.position.ry());
     let terrain = resolved_terrain;
     if terrain.is_some_and(|terrain| {
@@ -496,7 +497,8 @@ pub fn can_deploy_slash_unload(
                 // 255-272): the cell's `LandType` must not be in
                 // `IsSimpleDeployer.DisallowedLandTypes=`, defaulting to
                 // water|beach for a `DeployToLand=` lander.
-                if rules.phobos() && object.is_simple_deployer {
+                if rules.allows(Policy::MotionNavigationDeployTerrain) && object.is_simple_deployer
+                {
                     let disallowed = object.is_simple_deployer_disallowed_land_types.unwrap_or(
                         if object.deploy_to_land {
                             (1 << 2) | (1 << 6)
@@ -1037,7 +1039,7 @@ impl Simulation {
             // Ares 3.0 InfantryClass_Mi_Unload_Undeploy (1005CD20, hook
             // 0x51F716): this arm returns 1 after Guard instead of reaching
             // FootUnload's 450.
-            if rules.ares() {
+            if rules.allows(Policy::EntityLifecycleInfantryDeploy) {
                 delay = 1;
             }
         } else if !crate::sim::ext_modules::deploy_allowed_ask(&self.trigger_runtime, id)
@@ -1084,7 +1086,7 @@ impl Simulation {
             if area_fire {
                 //5F3E50→410A40 compares native literal82557C "DESO";
                 // Ares 3.0 10049790 (hook 0x51F76D) tests `IsDesolator`.
-                let desolator = if rules.ares_form() {
+                let desolator = if rules.defines(Policy::CombatRadiationDeploy) {
                     object.techno_combat().roles().is_desolator()
                 } else {
                     object.id.eq_ignore_ascii_case("DESO")

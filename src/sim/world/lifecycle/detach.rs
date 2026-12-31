@@ -1,6 +1,7 @@
 //! Detach_All, building now-dead radio contacts, Stun (Foot and Techno),
 //! lifecycle requests and the represented UnInit pre-hook.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
@@ -78,7 +79,8 @@ impl Simulation {
         };
         // Ares BuildingClass_Disappear_PrismForward (10016470, hook
         // 0x44EBF0) takes a building out of its Prism network first.
-        if context.rules.ares() && category == EntityCategory::Structure {
+        if context.rules.allows(Policy::CombatPrismNetwork) && category == EntityCategory::Structure
+        {
             self.substrate
                 .ares_prism_remove_from_network(stable_id, true);
         }
@@ -538,8 +540,7 @@ impl Simulation {
                     entity,
                     passive_scan,
                     None,
-                    context.rules.ares_form(),
-                    context.rules.npatch_fixes(),
+                    context.rules.allows(Policy::CombatBurstRetainOnClear),
                 );
             }
             if target_changed {

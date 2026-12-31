@@ -75,6 +75,7 @@
 //! ## Dependency rules
 //! - Part of sim/; sim/ never depends on render/, ui/, audio/, net/.
 
+use crate::rules::capability::Capability as Policy;
 use std::collections::BTreeMap;
 
 use crate::map::entities::EntityCategory;
@@ -1601,7 +1602,9 @@ pub(crate) fn should_recall_slaves(
         crate::sim::miner::ore_scan::HarvesterKey::KickDelay,
         rules.general.slave_miner_kick_frame_delay,
     );
-    if !(rules.ares() && delay < 0) && delay.wrapping_add(stamp) < Simulation::now_frame(session) {
+    if !(rules.allows(Policy::EntityRelationsSlaveRecall) && delay < 0)
+        && delay.wrapping_add(stamp) < Simulation::now_frame(session)
+    {
         let range =
             crate::sim::miner::ore_scan::scan_cells(crate::sim::miner::ore_scan::harvester_value(
                 object,
@@ -1908,7 +1911,9 @@ pub(crate) fn slave_master_kick_due(
         crate::sim::miner::ore_scan::HarvesterKey::KickDelay,
         rules.general.slave_miner_kick_frame_delay,
     );
-    if rules.ares() && delay < 0 || delay.wrapping_add(started) >= Simulation::now_frame(session) {
+    if rules.allows(Policy::EntityRelationsSlaveRecall) && delay < 0
+        || delay.wrapping_add(started) >= Simulation::now_frame(session)
+    {
         return Ok(Recall::Decided(false));
     }
     should_recall_slaves(

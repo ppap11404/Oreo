@@ -148,6 +148,7 @@ impl ShieldType {
     fn named(name: &str) -> Self {
         Self {
             name: name.to_owned(),
+            strength: crate::rules::capability::import::SHIELD_CAPACITY_DEFAULT,
             armor: "none".to_owned(),
             // ShieldTypeClass's constructor:
             //   Respawn/SelfHealing 0, rates 0, RestartInCombat true, delays 0,
@@ -393,9 +394,21 @@ impl ShieldTypeCatalog {
             .find(|entry| entry.name.eq_ignore_ascii_case(name))
     }
 
-    /// Read one reached Rules pass: the pass's `[ShieldTypes]` list appends
-    /// entries, then every retained entry re-reads its own section.
-    pub(crate) fn apply_pass(&mut self, pass: &IniFile) {
+    #[cfg(all(test, tests_rules_o_z))]
+    fn apply_pass(&mut self, pass: &IniFile) {
+        let mut catalog = Some(std::mem::take(self));
+        crate::rules::capability::import::apply_pass(
+            pass,
+            "test",
+            &mut catalog,
+            &mut Default::default(),
+        )
+        .expect("valid shield fixture");
+        *self = catalog.expect("retained catalog");
+    }
+
+    /// Register names before resolving any capacity aliases in this pass.
+    pub(crate) fn register_pass(&mut self, pass: &IniFile) {
         crate::rules::phobos_switch::phobos_read(|| {
             if let Some(list) = pass.section("ShieldTypes") {
                 // Phobos Enumerable::LoadFromINIList reads each physical key
@@ -414,13 +427,24 @@ impl ShieldTypeCatalog {
                     }
                 }
             }
-            for index in 0..self.types.len() {
-                let name = self.types[index].name.clone();
-                let Some(section) = pass.section(&name) else {
+        });
+    }
+
+    /// Apply only canonical capacities. The original section reader still
+    /// owns the other independent attributes and their omitted-key defaults.
+    pub(crate) fn apply_registered_pass(
+        &mut self,
+        pass: &IniFile,
+        capacities: &std::collections::BTreeMap<String, i32>,
+    ) {
+        crate::rules::phobos_switch::phobos_read(|| {
+            for entry in &mut self.types {
+                if let Some(capacity) = capacities.get(&entry.name) {
+                    entry.strength = *capacity;
+                }
+                let Some(section) = pass.section(&entry.name) else {
                     continue;
                 };
-                let entry = &mut self.types[index];
-                entry.strength = section.read_int("Strength", entry.strength);
                 entry.initial_strength =
                     section.read_phobos_nullable_int("InitialStrength", entry.initial_strength);
                 entry.condition_yellow =

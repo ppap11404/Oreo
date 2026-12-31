@@ -34,6 +34,7 @@
 //!   as in Drive; a host called without the OverlayType table answers as a
 //!   cell without a crate.
 
+use crate::rules::capability::Capability as Policy;
 use super::HoverRuntime;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
@@ -635,7 +636,7 @@ impl Simulation {
                     id,
                     location,
                     true,
-                    rules.ares_form(),
+                    rules.allows(Policy::WorldSpatialOccupationPlane),
                 );
             }
             out.bridge_state_changed |= self.per_cell_process(
@@ -698,7 +699,7 @@ impl Simulation {
                 &self.map.path_grid,
                 &self.map.resolved_terrain,
                 id,
-                rules.ares_form(),
+                rules.allows(Policy::WorldSpatialOccupationPlane),
             );
             return Ok(Arrival::Tail);
         }
@@ -750,7 +751,7 @@ fn hover_step(
             id,
             location,
             false,
-            rules.ares_form(),
+            rules.allows(Policy::WorldSpatialOccupationPlane),
         );
         substrate.entities.suspend_foot_occupation(id);
         if let Some(entity) = substrate.entities.get_mut(id) {
@@ -1736,7 +1737,7 @@ fn hover_failed_path(
         &map.path_grid,
         &map.resolved_terrain,
         id,
-        rules.ares_form(),
+        rules.allows(Policy::WorldSpatialOccupationPlane),
     );
     if let Some(entity) = substrate.entities.get_mut(id) {
         hover_stop_moving(entity);
@@ -1838,7 +1839,7 @@ impl Simulation {
             &self.map.path_grid,
             &self.map.resolved_terrain,
             id,
-            rules.ares_form(),
+            rules.allows(Policy::WorldSpatialOccupationPlane),
         );
         let Some(entity) = self.substrate.entities.get(id) else {
             return Ok(7);
@@ -2083,7 +2084,7 @@ impl Simulation {
                         id,
                         head,
                         true,
-                        rules.ares_form(),
+                        rules.allows(Policy::WorldSpatialOccupationPlane),
                     );
                 }
                 if let Some(entity) = self.substrate.entities.get_mut(id) {
@@ -2117,7 +2118,7 @@ impl Simulation {
                         &self.map.path_grid,
                         &self.map.resolved_terrain,
                         id,
-                        rules.ares_form(),
+                        rules.allows(Policy::WorldSpatialOccupationPlane),
                     );
                     Self::hover_restart_path(&self.session, &mut self.substrate, id);
                     self.hover_path_and_arrival(id, 0, rules, registry, effects)?;

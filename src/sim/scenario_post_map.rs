@@ -9,6 +9,7 @@
 //! draws). The app submits immutable map/session inputs and consumes only the
 //! receipt.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::houses::HouseRoster;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::rule_policy::RulePolicy;
@@ -295,7 +296,7 @@ impl Simulation {
         // drain, in every mode: Ares ValidateThings100677B0's CanMakeStuffUp
         // draws, only when Ares plays. Restore never enters this fresh-only
         // owner.
-        if input.rules.ares() {
+        if input.rules.allows(Policy::GameplaySetupRandomRules) {
             ares_make_stuff_up_rules(
                 &mut self.ares_made_up_rules,
                 &mut self.scenario_rng,

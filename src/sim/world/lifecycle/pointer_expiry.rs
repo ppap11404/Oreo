@@ -2,6 +2,7 @@
 //! roster, targeting sweeps, per-entity and anim expiry forwards, and
 //! projectile target loss.
 
+use crate::rules::capability::Capability as Policy;
 use std::ops::ControlFlow;
 
 use crate::map::entities::EntityCategory;
@@ -1147,7 +1148,7 @@ fn projectile_lost_target(
     // (`0x0044404D`) and only Find_Docking_Bay or PointerExpired clears,
     // so it covers any padded aircraft not in the air, parked or taking
     // off too; an aircraft in the air already loses the target below.
-    if context.rules().npatch_fixes()
+    if context.rules().allows(Policy::CombatProjectileLostAircraft)
         && let Some(entity) = entity
         && entity.category() == crate::map::entities::EntityCategory::Aircraft
         && (entity.death.is_dying() || entity.ammo().is_some_and(|ammo| ammo.dock().is_some()))
@@ -1336,7 +1337,8 @@ impl Simulation {
         // so running it first changes nothing. Ares
         // AnnounceInvalidPointer_BombCloak (10056750, hook 0x725961) skips it
         // unless the object is removed: a cloaking planter keeps its credit.
-        let announce_to_bombs = !context.rules.ares() || control == PointerExpiryControl::Uninit;
+        let announce_to_bombs = !context.rules.allows(Policy::CombatAttachedBombExpiry)
+            || control == PointerExpiryControl::Uninit;
         if announce_to_bombs {
             Self::bomb_planter_expired(&mut self.bombs, expired_id);
         }
@@ -1377,7 +1379,7 @@ impl Simulation {
             // every house's `HouseExt::OnDetach` / `InvalidatePointer` (Ares
             // `100052B0`), which clear the AI factory slots naming it; no
             // other listener reads them.
-            let slot_detach = (context.rules.phobos() || context.rules.ares())
+            let slot_detach = context.rules.allows(Policy::GameplayAiParallelFactories)
                 && control == PointerExpiryControl::Uninit;
             for house in self.houses.values_mut() {
                 named |= house.forget_lost_building(expired_id);
@@ -1495,7 +1497,7 @@ impl Simulation {
         self.substrate.spotlights_pointer_expired(
             expired_id,
             control == PointerExpiryControl::Uninit,
-            context.rules.ares(),
+            context.rules.allows(Policy::WorldVisibilitySpotlight),
         );
 
         #[cfg(any(test, feature = "test-support"))]
@@ -1765,7 +1767,9 @@ impl Simulation {
                 // hook 0x707B19) skips it for the manager's own owner unless
                 // it is removed, so a cloaking carrier keeps its spawns. The
                 // PointerExpired arm's tail runs here.
-                if !(context.rules.ares()
+                if !(context
+                    .rules
+                    .allows(Policy::EntityRelationsSpawnOwnerDetach)
                     && control == PointerExpiryControl::DetachAll
                     && expired_id == listener_id)
                     && let Some(tail) = crate::sim::spawn_manager::notify_pointer_expired(

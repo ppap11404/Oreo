@@ -2,6 +2,7 @@
 //! sidebar tab and ready-building commands, window commands, super weapon and
 //! command-bar buttons, the pause and options menus, and the home-camera jump.
 
+use crate::rules::capability::Capability as Policy;
 #[cfg(feature = "dev-overlays")]
 use super::KeyModifiers;
 #[cfg(feature = "dev-overlays")]
@@ -476,7 +477,12 @@ pub(in crate::app::input) fn ready_tab_factory(
     rules: &crate::rules::ruleset::RuleSet,
     held: u64,
 ) -> Option<u64> {
-    sim.object_find_factory(rules, held, false, rules.ares_form())
+    sim.object_find_factory(
+        rules,
+        held,
+        false,
+        rules.allows(Policy::GameplayEconomyReadyFactory),
+    )
 }
 
 /// Placement start centres the foundation on the Cell of `factory`, the
@@ -1401,7 +1407,7 @@ pub(super) fn press_super_weapon(
 ) {
     let ares =
         crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
-            .is_some_and(crate::rules::ruleset::RuleSet::ares_form);
+            .is_some_and(|rules| rules.allows(Policy::GameplayUiSuperweaponHotkey));
     let selection = (|| {
         let runtime = match_state.sim_runtime.runtime()?;
         let sim = &runtime.simulation;

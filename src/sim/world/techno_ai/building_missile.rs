@@ -29,6 +29,7 @@
 //! leptons a level with no ramp. No native run times the flight from launch
 //! to impact; the bullets move on the shared projectile owner's cadence.
 
+use crate::rules::capability::Capability as Policy;
 use super::ObjectAiCtx;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
@@ -316,7 +317,7 @@ fn emp_cannon(
         .as_building()
         .map_or(-1, |leaf| leaf.firing_super_weapon());
     if firing != -1 {
-        if rules.ares() {
+        if rules.allows(Policy::GameplaySuperweaponEmpCannon) {
             let super_target = entity.ares_super_target();
             if cannon {
                 if let Some(cell) = super_target
@@ -421,7 +422,7 @@ fn emp_cannon(
             1
         }
         1 => {
-            let (ball, delay) = if rules.ares() {
+            let (ball, delay) = if rules.allows(Policy::GameplaySuperweaponEmpCannon) {
                 match entity
                     .ares_super_weapon()
                     .and_then(|attached| {
@@ -1038,7 +1039,7 @@ fn spawn_warning(
     let coord = cell_ground_coord(resolved_terrain.as_ref(), rx, ry);
     // Ares hook 44C9FF (10036750): the firing type's `Nuke.PsiWarning`;
     // none skips the warning (0x0044CA7A).
-    let warning = if rules.ares() {
+    let warning = if rules.allows(Policy::GameplaySuperweaponNuclear) {
         firing_nuke(&substrate.entities, rules, id)?
             .psi_warning
             .clone()?
@@ -1154,7 +1155,7 @@ fn launch_missile(
     }
     // Ares hook 44CB4C (10036660) replaces the vanilla velocity with (0, 0,
     // 10) for a `Vertical=` BulletType, else (0, 0, 100).
-    let velocity = if rules.ares() {
+    let velocity = if rules.allows(Policy::GameplaySuperweaponNuclear) {
         crate::sim::projectile::ProjectileVelocity::new(
             0,
             0,
@@ -1184,7 +1185,7 @@ fn launch_missile(
     .with_installed_weapon(Some(interner.intern(&weapon.id)));
     // The hook also remembers the firing type on the missile (BulletExt
     // NukeSW), which the bullet carries into its Fire.
-    let firing_type = if rules.ares() {
+    let firing_type = if rules.allows(Policy::GameplaySuperweaponNuclear) {
         usize::try_from(firing)
             .ok()
             .and_then(|index| rules.super_weapon_order.get(index))
@@ -1242,7 +1243,7 @@ fn missile_take_off(
 ) {
     // It takes the type's `Nuke.TakeOff`, else `[General] NukeTakeOff=`,
     // whose ZAdjust becomes -100 only while still 0.
-    let take_off = if rules.ares() {
+    let take_off = if rules.allows(Policy::GameplaySuperweaponNuclear) {
         firing_nuke(&substrate.entities, rules, id)
             .and_then(|nuke| nuke.take_off.clone())
             .unwrap_or_else(|| Some(rules.general.nuke_take_off.clone()))
@@ -1276,7 +1277,7 @@ fn missile_take_off(
             false,
         )
     }) {
-        let unset = if rules.ares() {
+        let unset = if rules.allows(Policy::GameplaySuperweaponNuclear) {
             substrate
                 .anims
                 .get(anim)

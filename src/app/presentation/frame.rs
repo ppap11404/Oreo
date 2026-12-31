@@ -18,6 +18,7 @@
 //! results that depend on the world, the committed binary frame and the
 //! local player, never on the camera, the cursor or render caches.
 
+use crate::rules::capability::Capability as Policy;
 use crate::app::presentation::instances::TetherDraw;
 use crate::app::presentation::render::draw_plan_lowering::NativeDisplayOrder;
 use crate::app::presentation::render_pose::RenderPose;
@@ -679,14 +680,14 @@ impl Place {
         // on; a converted old Structure keeps its native Techno+294 link. A
         // nonnull link itself is the native marker, not a manager-target query.
         let airstrike_owner = if entity.category() == EntityCategory::Structure {
-            if at.rules().phobos() {
+            if at.rules().allows(Policy::PresentationAssetsAirstrikeMarker) {
                 entity
                     .airstrike_marker()
                     .or_else(|| entity.airstrike_owner())
             } else {
                 entity.airstrike_owner()
             }
-        } else if at.rules().phobos() {
+        } else if at.rules().allows(Policy::PresentationAssetsAirstrikeMarker) {
             entity.airstrike_marker()
         } else {
             None
@@ -747,7 +748,7 @@ impl Place {
             // Phobos marks any Techno; a Structure keeps the vanilla marker.
             airstrike_tint_active: airstrike_owner.is_some(),
             // Read only by the DeactivateDim lighting, which runs when Ares plays.
-            ares_operated: at.rules().ares()
+            ares_operated: at.rules().allows(Policy::PresentationAssetsInactiveDimming)
                 && sim.ares_is_operated(entity.stable_id(), at.rules()),
             airstrike_laser_target_color: airstrike_owner
                 .map_or(at.rules().general.laser_target_color, |owner| {
@@ -975,7 +976,7 @@ impl ObjectRecord {
             module: ModuleFacts::capture(entity, at, seen),
             scene,
             pose,
-            shp_body_facing: if at.rules().ares() {
+            shp_body_facing: if at.rules().allows(Policy::PresentationAssetsShpFacings) {
                 entity.body_facing_current_ares(at.binary_frame)
             } else {
                 entity.body_facing_current(at.binary_frame)

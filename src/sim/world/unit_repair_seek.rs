@@ -15,6 +15,7 @@
 //! `RepairBay=` list. It establishes contact before handing off to Enter;
 //! the existing docking service owns movement, payment, healing and release.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
@@ -336,7 +337,7 @@ fn nearest_unit_repair_station(
         // a BalloonHover unit, a bay of the other Naval kind, an
         // aircraft factory, a helipad, or a hover pad without
         // `SeparateAircraft=` is passed over without the query.
-        if rules.ares()
+        if rules.allows(Policy::EntityRelationsRepairBay)
             && !ares_repair_bay_accepts(&substrate.entities, interner, id, station, rules)
         {
             continue;
@@ -358,7 +359,9 @@ fn nearest_unit_repair_station(
             rules,
         );
         // 1005CB50 also takes only ROGER; the original any answer.
-        if answer == RadioResponse::None || rules.ares() && answer != RadioResponse::Roger {
+        if answer == RadioResponse::None
+            || rules.allows(Policy::EntityRelationsRepairBay) && answer != RadioResponse::Roger
+        {
             continue;
         }
         let (Some(unit), Some(building)) =

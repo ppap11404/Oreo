@@ -2,6 +2,7 @@
 //!
 //! Extracted from production_placement.rs for file-size limits.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
@@ -279,7 +280,7 @@ fn try_place_free_unit(
     // FreeUnit. Queue(false), then Commence, after the successful Unlimbo.
     // Ares 3.0 BuildingClass_Place_FreeUnit_Mission 10014390 (hook
     // 0x00446E9F) queues Area_Guard for a type without `Harvester=`.
-    let mission = if rules.ares_form() {
+    let mission = if rules.allows(Policy::GameplayEconomyFreeUnitMission) {
         if sim
             .substrate
             .entities

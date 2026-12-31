@@ -1,5 +1,6 @@
 //! Collect the SHP frames, palettes and picture sources for an atlas build or refresh.
 
+use crate::rules::capability::Capability as Policy;
 use super::*;
 use crate::render::picture_atlas::PictureSources;
 
@@ -618,7 +619,7 @@ pub(crate) fn prepare_sprite_atlas(
                 let mut particles = std::collections::BTreeSet::new();
                 for (index, particle) in rules.particle_types_iter().enumerate() {
                     use crate::rules::particle_type::ParticleBehavesLike::{Railgun, Spark};
-                    if rules.ares()
+                    if rules.allows(Policy::EffectsLifecycleParticle)
                         && !matches!(particle.behaves_like, Spark | Railgun)
                         && !art.is_some_and(|art| art.declares_picture(&particle.image))
                         && let Some(file) = particle.ares_palette.as_deref()
@@ -783,7 +784,7 @@ pub(crate) fn prepare_sprite_atlas(
     let mut parachutes: Vec<&str> = Vec::new();
     if let Some(rules) = rules.filter(|_| previous_atlas.is_none()) {
         parachutes.extend(rules.general.parachute_shp.as_deref());
-        if rules.npatch() {
+        if rules.allows(Policy::MotionNavigationParachute) {
             parachutes.extend(rules.general.vehicle_parachute.as_deref());
         }
     }

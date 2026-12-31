@@ -20,6 +20,7 @@
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
 
+use crate::rules::capability::Capability as Policy;
 use crate::app::diagnostics::performance_overlay::PerformanceOverlay;
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::match_runtime::state::MatchState;
@@ -1075,7 +1076,12 @@ pub(crate) fn render_game(
         .match_state
         .sim_runtime
         .presentation()
-        .is_some_and(|runtime| runtime.resources.rules.phobos());
+        .is_some_and(|runtime| {
+            runtime
+                .resources
+                .rules
+                .allows(Policy::PresentationAssetsAirstrikeColor)
+        });
     for _ in 0..steps {
         presentation.lasers.composite(&mut main);
         presentation
@@ -1854,7 +1860,7 @@ fn upload_to_gpu(
         &state.shell_rules,
         &state.match_state.sim_runtime,
     )
-    .is_some_and(|rules| rules.ares());
+    .is_some_and(|rules| rules.allows(Policy::GameplayEconomyBountyText));
     let bounty_text = if ares {
         let presentation = &state.match_state.match_presentation;
         if presentation.chrono_screen.overrides_tactical_draw() {

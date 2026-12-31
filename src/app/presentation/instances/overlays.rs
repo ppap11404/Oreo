@@ -7,6 +7,7 @@
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
 
+use crate::rules::capability::Capability as Policy;
 use std::collections::{BTreeMap, HashMap};
 
 use crate::app::match_runtime::state::MatchState;
@@ -573,7 +574,9 @@ pub(crate) fn build_display_effect_instances_with_stats(
         .into_iter()
         .flatten()
         .any(|ring| ring.eq_ignore_ascii_case(type_name));
-        if input.rules.npatch_fixes()
+        if input
+            .rules
+            .allows(Policy::PresentationAssetsCloakedControlRing)
             && is_control_ring
             && anim
                 .owner_entity()
@@ -1777,7 +1780,7 @@ pub(crate) fn build_weapon_wave_instances(
         .rules;
     // Ares' wave hooks draw when Ares plays, the answer under which the sim
     // registers a wave's weapon (`Wave::with_ares_weapon`).
-    let ares = rules.ares();
+    let ares = rules.allows(Policy::CombatWeaponWeaponWave);
     let ares_frame = if ares {
         let Some(frame) = match_state.sim_runtime.frame() else {
             return;

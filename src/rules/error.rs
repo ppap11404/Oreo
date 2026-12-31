@@ -9,6 +9,10 @@ use thiserror::Error;
 /// Errors that can occur when parsing INI files or game data definitions.
 #[derive(Debug, Error)]
 pub enum RulesError {
+    /// At least one physical layer could not be converted to typed definitions.
+    #[error("Capability import failed: {0}")]
+    CapabilityImport(String),
+
     #[error("map Terrain factory requires the current scenario Rules owner")]
     MissingScenarioRegistry,
 

@@ -21,6 +21,7 @@
 //!   names `Simulation`.
 //! - Pure anim classification never queries map cells or stamps `SharedCellDummy`.
 
+use crate::rules::capability::Capability as Policy;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::ai::{
     AnimBoundary, advance_anim_boundary, deals_frame_damage, reaches_middle,
@@ -77,7 +78,7 @@ fn compute_anim_one(view: &ParallelAnimView<'_>, id: AnimId) -> AnimPlan {
         return AnimPlan::Deferred;
     };
     let config = view.rules.art().anim_config(config_handle);
-    let ares = view.rules.ares();
+    let ares = view.rules.allows(Policy::PresentationAssetsAnimationUpdate);
 
     if config.is_flaming_guy
         || (ares && !config.alpha_image.is_empty())

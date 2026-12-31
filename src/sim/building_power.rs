@@ -1,4 +1,5 @@
 //! Building+660 online state and its explicit map/trigger and Temporal writers.
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::building_art::set_building_stuff_enabled;
@@ -168,7 +169,7 @@ impl Simulation {
             .unwrap()
             .building
             .building_online
-            .toggle(false, rules.ares_form());
+            .toggle(false, rules.defines(Policy::GameplayEconomyPowerToggle));
         Self::invalidate_house_power(&self.houses, &mut self.power_states, owner, true);
         self.houses.request_house_tech_tree_recheck(owner);
         set_building_stuff_enabled(
@@ -228,7 +229,7 @@ impl Simulation {
             .unwrap()
             .building
             .building_online
-            .toggle(true, rules.ares_form());
+            .toggle(true, rules.defines(Policy::GameplayEconomyPowerToggle));
         Self::invalidate_house_power(&self.houses, &mut self.power_states, owner, true);
         self.houses.request_house_tech_tree_recheck(owner);
         set_building_stuff_enabled(

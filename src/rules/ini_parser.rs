@@ -397,6 +397,85 @@ impl IniSection {
     }
 }
 
+/// Only the fields whose same-file duplicates must be checked survive native
+/// key replacement. The reader selects declared shield sections later, when
+/// preceding passes and includes are known. No such data enters a save/hash.
+#[derive(Debug, Clone, Default)]
+struct ImportSource {
+    path: Option<Box<str>>,
+    sections: HashMap<Box<str>, Vec<ImportAssignment>>,
+}
+
+#[derive(Debug, Clone)]
+struct ImportAssignment {
+    inherited_from: Option<Box<str>>,
+    field: Box<str>,
+    value: Box<str>,
+    line: usize,
+}
+
+impl ImportSource {
+    fn note(
+        sources: &mut Vec<Self>,
+        path: Option<&str>,
+        section: &str,
+        field: &str,
+        value: &str,
+        line: usize,
+    ) {
+        if !ini_value::is_import_field(section, field) {
+            return;
+        }
+        if sources
+            .last()
+            .is_none_or(|source| source.path.as_deref() != path)
+        {
+            sources.push(Self {
+                path: path.map(Into::into),
+                ..Self::default()
+            });
+        }
+        let Some(source) = sources.last_mut() else {
+            return;
+        };
+        source
+            .sections
+            .entry(section.into())
+            .or_default()
+            .push(ImportAssignment {
+                inherited_from: None,
+                field: field.into(),
+                value: value.into(),
+                line,
+            });
+    }
+
+    /// Copy only the actual inherited key, never the parent's duplicate
+    /// history. Keep its original source even across a chain of parents.
+    fn inherit(sources: &mut [Self], parent: &str, child: &str, field: &str, value: &str) {
+        if !ini_value::is_import_field(child, field) {
+            return;
+        }
+        for source in sources.iter_mut().rev() {
+            let Some(row) = source.sections.get(parent).and_then(|rows| {
+                rows.iter()
+                    .rev()
+                    .find(|row| row.field.as_ref() == field && row.value.as_ref() == value)
+            }) else {
+                continue;
+            };
+            let mut imported = row.clone();
+            imported.inherited_from.get_or_insert_with(|| parent.into());
+            source
+                .sections
+                .entry(child.into())
+                .or_default()
+                .push(imported);
+            break;
+        }
+    }
+}
+
 /// Physical section occurrences and their native fresh-load CRC lookup order.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct IniFile {
@@ -417,6 +496,9 @@ pub struct IniFile {
     /// charged against it. Only loads read it, like the `+` counter.
     #[serde(skip)]
     ares_copies: ares_syntax::CopyBudget,
+    // One sparse entry per contributing physical file, in include order.
+    #[serde(skip)]
+    import_sources: Vec<ImportSource>,
 }
 
 impl<'de> serde::Deserialize<'de> for IniFile {
@@ -436,6 +518,7 @@ impl<'de> serde::Deserialize<'de> for IniFile {
             fresh_section_index: None,
             next_iterator_key: 0,
             ares_copies: ares_syntax::CopyBudget::default(),
+            import_sources: Vec::new(),
         })
     }
 }
@@ -448,6 +531,7 @@ impl IniFile {
             fresh_section_index: None,
             next_iterator_key: 0,
             ares_copies: ares_syntax::CopyBudget::default(),
+            import_sources: Vec::new(),
         }
     }
 
@@ -460,12 +544,6 @@ impl IniFile {
             ini.replace_first_section(section);
         }
         ini
-    }
-
-    /// Recorded cache controls may include empty entries the text reader drops.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn from_sections_for_test(sections: impl IntoIterator<Item = IniSection>) -> Self {
-        Self::from_sections(sections)
     }
 
     /// Parse arbitrary bytes by zero-extending each byte to a Unicode scalar.
@@ -509,7 +587,7 @@ impl IniFile {
     fn load_fresh(text: &str) -> Self {
         let mut ini = Self::empty();
         let mut current_section = None;
-        for line in read_lines(text) {
+        for (index_in_file, line) in read_lines(text).enumerate() {
             match lex_line(&line) {
                 Some(NativeLine::Header { name, .. }) => {
                     let index = ini.sections.len();
@@ -519,7 +597,18 @@ impl IniFile {
                 }
                 Some(NativeLine::Entry { key, value }) => {
                     if let Some(index) = current_section {
-                        ini.sections[index].insert_initial(key, value);
+                        let section = &mut ini.sections[index];
+                        ImportSource::note(
+                            &mut ini.import_sources,
+                            None,
+                            &section.name,
+                            key,
+                            value,
+                            index_in_file + 1,
+                        );
+                        if !key.is_empty() && !value.is_empty() {
+                            section.insert_initial(key, value);
+                        }
                     }
                 }
                 None => {}
@@ -547,8 +636,8 @@ impl IniFile {
     /// `ReadCCFile` of an Ares `[#include]` or Phobos `$Include` file into
     /// the INI that lists it: `LoadFromStraw`'s merge arm, with an Ares
     /// launch's parser hooks. Returns the file's own entries of section `list`.
-    fn merge_load(&mut self, data: &[u8], list: &str) -> IniSection {
-        ares_syntax::load_into(self, data, list)
+    fn merge_load(&mut self, data: &[u8], list: &str, source: &str) -> IniSection {
+        ares_syntax::load_into(self, data, list, source)
     }
 
     fn discard_entryless_sections(&mut self) {
@@ -688,6 +777,11 @@ impl IniFile {
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn without_entry_for_test(&self, section: &str, key: &str) -> Self {
         let mut ini = self.clone();
+        for source in &mut ini.import_sources {
+            if let Some(rows) = source.sections.get_mut(section) {
+                rows.retain(|row| row.field.as_ref() != key);
+            }
+        }
         for body in &mut ini.sections {
             if body.name == section {
                 body.fresh_index = None;
@@ -709,6 +803,8 @@ impl IniFile {
     /// That separate map-catalog merge needs native index/capacity/cache history
     /// rather than this dictionary overlay. It has no own RNG/timer/detach.
     pub fn merge(&mut self, patch: &IniFile) {
+        self.import_sources
+            .extend(patch.import_sources.iter().cloned());
         self.fresh_section_index = None;
         for (patch_index, patch_section) in patch.sections.iter().enumerate() {
             if patch.first_section.get(&patch_section.name) != Some(&patch_index) {
@@ -721,6 +817,16 @@ impl IniFile {
     /// VERA source edits preserve native lookup winners. Later passes set
     /// `add_sections` false so an absent section still skips its native reader.
     pub(crate) fn merge_source_sections(&mut self, patch: &IniFile, add_sections: bool) {
+        for mut source in patch.import_sources.iter().cloned() {
+            if !add_sections {
+                source
+                    .sections
+                    .retain(|name, _| self.section(name).is_some());
+            }
+            if !source.sections.is_empty() {
+                self.import_sources.push(source);
+            }
+        }
         for (patch_index, section) in patch.sections.iter().enumerate() {
             if patch.first_section.get(&section.name) != Some(&patch_index) {
                 continue;
@@ -780,20 +886,24 @@ impl IniFile {
         patch_section.entry_count()
     }
 
-    /// Obtain the first compatibility section, creating it at the current tail.
-    /// Native processing owns which values enter it; INI owns storage/order.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(super) fn projection_section_mut(&mut self, name: &str) -> &mut IniSection {
+    /// Record an ordered write from one rules script layer. Keep duplicate
+    /// evidence only for importable fields, before the synthetic INI replaces
+    /// exact keys. The importer decides scope using the registry for this pass.
+    /// Scripts have no physical source line, and their text is never re-lexed.
+    pub(crate) fn set_script_value(&mut self, section: &str, key: &str, value: &str) {
+        ImportSource::note(&mut self.import_sources, None, section, key, value, 0);
         self.fresh_section_index = None;
-        let index = if let Some(&index) = self.first_section.get(name) {
-            index
+        if let Some(existing) = self
+            .first_section
+            .get(section)
+            .and_then(|index| self.sections.get_mut(*index))
+        {
+            existing.set(key, value);
         } else {
-            let index = self.sections.len();
-            self.sections.push(IniSection::new(name.to_string()));
-            self.first_section.insert(name.to_string(), index);
-            index
-        };
-        &mut self.sections[index]
+            let mut first = IniSection::new(section.to_owned());
+            first.set(key, value);
+            self.replace_first_section(first);
+        }
     }
 
     pub(super) fn replace_first_section(&mut self, section: IniSection) {
@@ -972,7 +1082,8 @@ enum NativeLine<'a> {
 /// The visible text of each nonempty physical line, as `Straw::ReadLine`
 /// stores it for `LoadFromStraw`.
 fn read_lines(text: &str) -> impl Iterator<Item = Cow<'_, str>> {
-    text.split('\n').filter_map(|physical_line| {
+    // Keep empty lines in the iterator so source positions remain physical.
+    text.split_terminator('\n').map(|physical_line| {
         // Straw::ReadLine removes every CR byte while consuming the line.
         // Most lines end in the one CR of a CRLF pair and hold no other.
         let line = physical_line.strip_suffix('\r').unwrap_or(physical_line);
@@ -981,9 +1092,6 @@ fn read_lines(text: &str) -> impl Iterator<Item = Cow<'_, str>> {
         } else {
             Cow::Borrowed(line)
         };
-        if line.is_empty() {
-            return None;
-        }
         // Straw::ReadLine stores at most 511 payload bytes and consumes the
         // remainder through LF. The discarded tail is never a second line.
         // A character takes at least one byte, so shorter text is whole.
@@ -997,13 +1105,13 @@ fn read_lines(text: &str) -> impl Iterator<Item = Cow<'_, str>> {
         // NUL occupies a buffer byte, but subsequent C-string operations
         // make the rest of that physical line invisible to the loader.
         let visible = line[..chunk_end].find('\0').unwrap_or(chunk_end);
-        Some(match line {
+        match line {
             Cow::Borrowed(line) => Cow::Borrowed(&line[..visible]),
             Cow::Owned(mut line) => {
                 line.truncate(visible);
                 Cow::Owned(line)
             }
-        })
+        }
     })
 }
 
@@ -1032,9 +1140,8 @@ fn lex_line(raw_line: &str) -> Option<NativeLine<'_>> {
     let (key, value) = payload.split_once('=')?;
     let key = strtrim_ascii(key);
     let value = strtrim_ascii(value);
-    if key.is_empty() || value.is_empty() {
-        return None;
-    }
+    // The stores still skip empty keys and values. Keep the assignment
+    // visible to strict schema readers so an explicit empty value is an error.
     Some(NativeLine::Entry { key, value })
 }
 

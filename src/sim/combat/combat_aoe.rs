@@ -13,6 +13,7 @@
 //! - Part of sim/ — depends on rules/, map terrain, and sim occupancy/components.
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
+use crate::rules::capability::Capability as Policy;
 use super::{EntityDamageEvent, TerrainDamageEvent, cell_spread};
 use crate::map::cell_index::NativeCellIdentity;
 use crate::map::entities::EntityCategory;
@@ -510,9 +511,8 @@ pub(crate) struct AoECollector {
     spread_leptons: i64,
     exact_impact: AoEAirImpact,
     native_occupancy: bool,
-    /// Whether Ares plays in this game, read once at the entry: the cells
-    /// walked and the record limit must not change under the collector.
-    ares: bool,
+    /// Freeze this attack's independent per-object cap before cell callbacks.
+    max_affect: Option<usize>,
     /// [`crate::sim::scenario_session::ScenarioSession::truce_harvester_types`]:
     /// the `HarvesterUnit=` types while ScenarioFlags bit 0x800 is set.
     truce_harvesters: Vec<crate::sim::intern::InternedId>,
@@ -573,7 +573,12 @@ impl AoECollector {
         // Apply_area_damage returns at entry for signed zero. Nothing downstream
         // observes CellSpread, wall routing, object lists, target detach, or RNG.
         // Native ScenarioFlags bit 0x20 shares that transaction-wide early-out.
-        if !area_damage_enters(base_damage, warhead, scenario_no_damage, rules.ares()) {
+        if !area_damage_enters(
+            base_damage,
+            warhead,
+            scenario_no_damage,
+            rules.allows(Policy::CombatAreaDamageEntry),
+        ) {
             return None;
         }
         // DamageArea forwards its caller's SourceHouse unchanged to every
@@ -703,7 +708,10 @@ impl AoECollector {
             spread_leptons,
             exact_impact,
             native_occupancy: native_occupancy.is_some(),
-            ares: rules.ares(),
+            max_affect: warhead
+                .cell_spread_max_affect
+                .filter(|_| rules.allows(Policy::CombatAreaDamageMaxAffect))
+                .and_then(|limit| usize::try_from(limit).ok()),
             truce_harvesters,
             result,
         })
@@ -874,7 +882,7 @@ impl AoECollector {
         warhead: &WarheadType,
     ) -> AoEDamageResult {
         if self.native_occupancy {
-            limit_records_per_object(&mut self.result, warhead, self.ares);
+            limit_records_per_object(&mut self.result, self.max_affect);
             return finalize_receiver_isolation_metadata(self.result, warhead);
         }
 
@@ -916,7 +924,7 @@ impl AoECollector {
             );
         }
 
-        limit_records_per_object(&mut self.result, warhead, self.ares);
+        limit_records_per_object(&mut self.result, self.max_affect);
         finalize_receiver_isolation_metadata(self.result, warhead)
     }
 }
@@ -933,20 +941,8 @@ impl AoECollector {
 /// records, while native arms it during collection. Only a dropped record
 /// nearer than 85 leptons that arms while every kept one cannot differs,
 /// which a building's equal-distance records never produce.
-pub(super) fn limit_records_per_object(
-    result: &mut AoEDamageResult,
-    warhead: &WarheadType,
-    ares: bool,
-) {
-    if ares {
-        let Some(max_affect) = warhead
-            .ares_combat()
-            .map(|combat| combat.cell_spread_max_affect())
-            .filter(|&max_affect| max_affect >= 0)
-        else {
-            return;
-        };
-        let max_affect = max_affect as usize;
+fn limit_records_per_object(result: &mut AoEDamageResult, max_affect: Option<usize>) {
+    if let Some(max_affect) = max_affect {
         let key = |receiver: &AreaDamageReceiver| match receiver {
             AreaDamageReceiver::Entity(event) => (false, event.target_id),
             AreaDamageReceiver::Terrain(event) => (true, event.stable_id),
@@ -1164,7 +1160,7 @@ fn impact_is_above_ground(
     // the floor must exceed DamageAirThreshold (default 0, the native
     // `floor < Z`); with `[General] DamageAirConsiderBridges=yes` a bridge
     // cell (flag 0x100) measures from its live deck once reached.
-    if rules.ares()
+    if rules.allows(Policy::CombatAreaDamageHeight)
         && let Some(combat) = warhead.ares_combat()
     {
         use crate::map::cell_index::NativeCellIdentity;

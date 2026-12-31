@@ -2,6 +2,7 @@
 //! Native452670/4408DF/451400/451690; controls:
 //! tools/spatial_oracle/building_upgrades.{json,md}.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
@@ -505,7 +506,7 @@ pub(crate) fn try_install_building_upgrade(
     // committed: the upgrade's own cash timer, then
     // UpdateFactoryOwnersPlans (100449D0) of the upgrade being put (ESI),
     // with its own type and retained Country, not the host's.
-    if rules.ares_form() {
+    if rules.allows(Policy::GameplayEconomyCashProduction) {
         crate::sim::credit_income::ares_produce_cash_on_put(
             session,
             substrate,

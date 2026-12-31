@@ -51,6 +51,7 @@
 //! Cursor choice is presentation only: the table and its readers stay in the
 //! client, and no simulation state, RNG draw or hash depends on them.
 
+use crate::rules::capability::Capability as Policy;
 use crate::app::input::cursor::ActionQuery;
 use crate::app::input::entity_pick::HoverObject;
 use crate::app::types::{CursorFeedbackKind, CursorId};
@@ -100,7 +101,8 @@ const TABLE_LEN: usize = 0x4A;
 /// may name one of its entries, so while Ares plays or its superweapons are
 /// on.
 pub(crate) fn draws_through_list(rules: &RuleSet) -> bool {
-    rules.ares() || rules.ares_form()
+    rules.allows(Policy::GameplayUiActionCursors)
+        || rules.allows(Policy::GameplayUiSuperweaponCursors)
 }
 
 /// The override table one What_Action query wrote
@@ -309,7 +311,7 @@ pub(crate) fn tactical(
 ) -> CursorFeedbackKind {
     let (Some(action), Some(rules)) = (
         overrides.native_action(kind, selected_count),
-        rules.filter(|rules| rules.ares()),
+        rules.filter(|rules| rules.allows(Policy::GameplayUiActionCursors)),
     ) else {
         return kind;
     };
@@ -354,7 +356,10 @@ pub(crate) fn radar_action(
     overrides: &CursorOverrides,
     vanilla: Option<crate::app::input::radar::RadarAction>,
 ) -> Option<crate::app::input::radar::RadarAction> {
-    if !query.rules.is_some_and(|rules| rules.ares()) {
+    if !query
+        .rules
+        .is_some_and(|rules| rules.allows(Policy::GameplayUiActionCursors))
+    {
         return vanilla;
     }
     let Some(action) = overrides.native_action(kind, query.selected.len()) else {
@@ -395,7 +400,7 @@ pub(crate) fn radar_action(
 /// the cursor whatever the shroud mode does to the action. `None` for the
 /// other types, and without the Ares superweapons.
 pub(crate) fn super_weapon_cursor(rules: &RuleSet, section: &str, allowed: bool) -> Option<i32> {
-    if !rules.ares_form() {
+    if !rules.allows(Policy::GameplayUiSuperweaponCursors) {
         return None;
     }
     let cursors = rules.ares_super_weapon_cursors(section)?;
@@ -420,7 +425,9 @@ pub(crate) fn radar_super_weapon(
     cell: (u16, u16),
     vanilla: Option<crate::app::input::radar::RadarAction>,
 ) -> Option<Option<crate::app::input::radar::RadarAction>> {
-    let rules = query.rules.filter(|rules| rules.ares_form())?;
+    let rules = query
+        .rules
+        .filter(|rules| rules.allows(Policy::GameplayUiSuperweaponCursors))?;
     let section = rules.super_weapon_order.get(armed)?;
     rules.ares_super_weapon_cursors(section)?;
     let allowed = query
@@ -618,7 +625,7 @@ pub(crate) fn infiltration(
     overrides: &mut CursorOverrides,
 ) {
     use crate::sim::world::InfiltrateAction;
-    if !rules.ares() {
+    if !rules.allows(Policy::GameplayUiInfiltrationCursors) {
         return;
     }
     match sim.infiltrate_action(infantry_id, building_id, rules) {

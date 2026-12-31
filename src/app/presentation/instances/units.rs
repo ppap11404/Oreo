@@ -5,6 +5,7 @@
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
 
+use crate::rules::capability::Capability as Policy;
 use super::helpers::{
     EntityDrawBand, compute_sprite_depth, ground_sort_row, in_view, projection_admitted,
     tactical_entity_admission,
@@ -2211,7 +2212,7 @@ pub(super) fn water_image_type<'a>(
     rules: Option<&'a crate::rules::ruleset::RuleSet>,
     cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
 ) -> Option<&'a str> {
-    let rules = rules.filter(|rules| rules.ares())?;
+    let rules = rules.filter(|rules| rules.allows(Policy::PresentationAssetsShpWaterImage))?;
     if entity.category() != EntityCategory::Unit || entity.on_bridge() {
         return None;
     }
@@ -4103,7 +4104,7 @@ fn harvest_overlay<'a>(
         || entity.temporal.is_warped()
         || entity.is_warped_out()
         || entity.is_warping_in()
-        || (rules.ares() && entity.is_under_emp())
+        || (rules.allows(Policy::PresentationAssetsHarvestEmp) && entity.is_under_emp())
     {
         return None;
     }
@@ -4149,7 +4150,7 @@ fn gather_animation<'a>(
     sim: &crate::sim::world::Simulation,
     entity: &crate::app::presentation::frame::ObjectRecord,
 ) -> Result<Option<(Option<&'a str>, i32)>, crate::rules::overlay_types::TiberiumImageError> {
-    if !rules.phobos() {
+    if !rules.allows(Policy::PresentationAssetsGather) {
         return Ok(None);
     }
     let gathering = object.ore_gathering();

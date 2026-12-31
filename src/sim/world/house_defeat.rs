@@ -87,6 +87,7 @@
 //!   commands may stay as they were. Frequency: once on a local loss; dialog
 //!   and multiplayer consequences need their own connected mechanisms.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
@@ -354,7 +355,7 @@ impl Simulation {
             } else {
                 // Ares 3.0 10024B40 (hook 0x004F8440): UpdateTogglePower
                 // 100228A0 at the head of HouseClass::Update.
-                if rules.ares() {
+                if rules.allows(Policy::GameplayEconomyPowerToggle) {
                     self.ares_update_toggle_power(owner, rules, frame_effects);
                 }
                 self.assess_house_derived_state(owner, rules, frame_effects);
@@ -424,7 +425,7 @@ impl Simulation {
             }
             crate::sim::ai_team_creation::update_team_creation(self, rules, owner, frame_effects);
             // Ares 3.0 100247A0 (hook 0x004F8B08), ahead of the player block.
-            if rules.ares() {
+            if rules.allows(Policy::GameplayEconomyHouseDecay) {
                 self.ares_degrade_buildings(owner, rules, registry, frame_effects);
             }
             crate::sim::house_eva::update_house_eva(self, rules, owner);
@@ -673,7 +674,7 @@ fn house_holds_nothing(
         .get(2)
         .and_then(|name| interner.get(name));
     !house.tracking().game_alive(
-        rules.ares_form(),
+        rules.allows(Policy::GameplayEconomyHouseTracking),
         session.game_options().short_game,
         base_units,
         build_refinery_2,
@@ -1482,7 +1483,7 @@ impl Simulation {
             }
             // Ares 3.0 10024150 (hook 0x004FC731, Blowup_All only): a
             // returned structure is skipped (0x004FC770).
-            if rules.ares()
+            if rules.allows(Policy::EntityRelationsDefeatedStructure)
                 && subset == HouseBlowupSubset::All
                 && self.ares_return_structure(id, house, rules, registry, frame_effects)
             {

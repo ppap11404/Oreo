@@ -64,6 +64,7 @@
 //!   `Death_Explosion` last-entry override reads. No stock `Explodes=` vehicle
 //!   has finite `Ammo=`.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::rules::object_type::Ability;
 use crate::rules::ruleset::RuleSet;
@@ -795,9 +796,10 @@ impl Simulation {
         };
         let owner_house = entity.owner();
         let death_facing = rules
-            .phobos()
+            .allows(Policy::PresentationAssetsDeathAnimation)
             .then(|| entity.body_facing_byte(self.session.binary_frame()));
-        let death_turret_facing = (rules.phobos() && object.has_turret)
+        let death_turret_facing = (rules.allows(Policy::PresentationAssetsDeathAnimation)
+            && object.has_turret)
             .then(|| {
                 entity
                     .barrel_facing
@@ -865,7 +867,7 @@ impl Simulation {
             // (`sim::ares_tiberium`). It sits inside this block: with no
             // `Explosion=` entry, JLE `0x00738695` goes straight to
             // `0x00738801` and the hook never runs.
-            if rules.ares()
+            if rules.allows(Policy::CombatOreExplosion)
                 && let Some(blast) = ares_unit_tiberium_explosive(
                     &self.substrate.entities,
                     &mut self.interner,
@@ -917,7 +919,7 @@ impl Simulation {
             // `Ext/Anim/Hooks.AnimCreateUnit.cpp:22-29`) replaces the stock
             // `Next() % count` pick with `AnimTypeExt::ProcessDestroyAnims`
             // (`Ext/AnimType/Body.cpp:15-43`).
-            let anim = if rules.phobos() {
+            let anim = if rules.allows(Policy::PresentationAssetsDeathAnimation) {
                 let list = object.destroy_anims.as_slice();
                 let random = object
                     .phobos_destroy_anim_random
@@ -944,7 +946,7 @@ impl Simulation {
             } else {
                 pick_death_anim(&mut self.scenario_rng, &object.destroy_anims)
             };
-            let spawn = if rules.phobos() {
+            let spawn = if rules.allows(Policy::PresentationAssetsDeathAnimation) {
                 DeathAnimSpawn {
                     invoker: Some((unit_id, owner_house)),
                     victim_house: Some(owner_house),
@@ -1113,14 +1115,14 @@ impl Simulation {
         );
         // Ares 3.0 10015A90 (hook 0x0044161C): the destroyed building shows
         // its production to nobody (`sim::spy_infiltration`).
-        if rules.ares()
+        if rules.allows(Policy::GameplayUiProductionIcon)
             && let Some(building) = self.substrate.entities.get_mut(building_id)
         {
             building.seldom.ares.display_production_to.clear();
         }
         // Ares Destroy_SensorArray10016CA0 (hook4416A2) removes an active
         // sensor array ahead of the gap and RevealToAll steps.
-        if rules.ares() {
+        if rules.allows(Policy::WorldSpatialSensorArray) {
             ares_sensor_array_dispatch(
                 &self.substrate.occupancy,
                 &mut self.substrate.entities,
@@ -1369,7 +1371,7 @@ impl Simulation {
         // (`sim::ares_tiberium_storage`), when the money takes its Ares form
         // (`RuleSet::ares_form`), as everything that fills the store. The
         // stock spill has no store to read without it.
-        if rules.ares_form() {
+        if rules.allows(Policy::GameplayEconomyOreStorage) {
             ares_destroy_refinery_storage(
                 self.playfield_bounds(),
                 self.playfield_size_height(),
@@ -1450,7 +1452,7 @@ impl Simulation {
                     house: owner,
                     palette: self.interner.intern(name),
                 })
-            } else if rules.ares() {
+            } else if rules.allows(Policy::PresentationAssetsDeathRemap) {
                 Some(crate::sim::anim_class::AnimRemap::House(owner))
             } else {
                 None

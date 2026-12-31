@@ -169,6 +169,104 @@ class ForgeDiscovery(unittest.TestCase):
         self.assertEqual(project["roles"]["sample"]["simulation"], "Plugins/Custom/order.lua")
         self.assertNotIn("private", json.dumps([catalog, project]))
 
+
+    def add_capability_catalog(self):
+        self.sdk["capabilities"] = {
+            "combat.shield": {
+                "id": "combat.shield", "summary": "Typed shields",
+                "fields": [{"key": "Shield.Capacity", "section": "ShieldTypes.*",
+                            "aliases": ["Strength"], "type": "i32", "unit": "hp"}],
+            },
+            # Exercise discovery of future fields without source-side ID tables.
+            "cargo.packing": {
+                "id": "cargo.packing", "summary": "改变装载限制",
+                "fields": [{"key": "Bay.Capacity", "aliases": ["LegacyBay"]}],
+            },
+        }
+
+    def test_capabilities_are_looked_up_in_the_selected_registry(self):
+        self.add_capability_catalog()
+        args = argparse.Namespace(studio=None, sdk_dir=self.add_snapshot())
+        for query, expected in [("护盾", "combat.shield"), ("Shield.Capacity", "combat.shield"),
+                                ("strength", "combat.shield"), ("capabilities.COMBAT.SHIELD", "combat.shield"),
+                                ("装载限制", "cargo.packing"), ("cargo.packing", "cargo.packing"), ("LegacyBay", "cargo.packing")]:
+            with self.subTest(query=query):
+                hits = forge.lookup(query, *forge.inventory(args))["candidates"]
+                self.assertEqual(hits["capabilities." + expected], self.sdk["capabilities"][expected])
+                self.assertNotIn("do not print me", json.dumps(hits))
+        source = forge.lookup("capabilities.cargo.packing", *forge.inventory(
+            argparse.Namespace(studio=None, sdk_dir=None)))
+        self.assertIn("methods.engine.describe", source["candidates"])
+        self.assertIn("methods.project.index", source["candidates"])
+        self.assertIn("capabilities.cargo.packing", source["unverified"])
+
+    def test_capability_project_locations_and_partial_results_are_sanitized(self):
+        self.add_capability_catalog()
+        self.add_plugin()
+        self.methods["project.index"]["optional"] = ["target", "map", "mode", "capability"]
+        self.args.mode = "Mode.ini"
+        self.args.map = "project/River.map"
+        layers = [{"path": "rulesmd.ini", "kind": "rules"},
+                  {"path": "Mode.ini", "kind": "mode"},
+                  {"path": "Maps/River.map", "kind": "map"}]
+        sources = [dict(path=entry["path"], line=i + 2, section="Barrier",
+                        field="Strength" if not i else "Shield.Capacity", value="private value")
+                   for i, entry in enumerate(layers)]
+        info = dict(
+            valid=False, coverage=dict(complete=False, layers=layers,
+                                      gaps=[{"path": "private path", "reason": "unresolved-include"}]),
+            definitions=[dict(id="combat.shield", section="Barrier", field="Shield.Capacity",
+                              value="private result", sources=sources),
+                         dict(id="cargo.packing", sources=[])],
+            diagnostics=[dict(id="combat.shield", code="same-layer-conflict", message="private input", sources=sources[-1:])],
+        )
+        replies = {"system.describe": {"methods": self.methods}, "engine.describe": self.sdk,
+                   "project.index": {"revision": "fresh", "files": layers, "capabilityReport": info},
+                   "edit.describe": {"operations": {"ini": "name,text"}}}
+
+        def send(command, **kw):
+            request = json.loads(kw["input"])
+            if request["method"] == "project.index":
+                self.assertEqual(request["params"], {"mode": "Mode.ini", "map": "project/River.map"})
+            return subprocess.CompletedProcess(command, 0, json.dumps(
+                dict(jsonrpc="2.0", id=1, result=replies[request["method"]])).encode())
+
+        with patch("tools.forge_first.subprocess.run", side_effect=send):
+            result = forge.lookup("Shield.Capacity", *forge.inventory(self.args))
+        report = result["project"]["capabilityReport"]
+        self.assertFalse(report["valid"])
+        self.assertFalse(report["complete"])
+        self.assertEqual(report["definitionsTotal"], 2)
+        self.assertEqual(len(report["definitions"]), 1)
+        self.assertEqual(report["gaps"][0]["reason"], "unresolved-include")
+        self.assertEqual(report["diagnostics"][0]["sources"][0]["line"], 4)
+        self.assertEqual([r["path"] for r in report["definitions"][0]["sources"]],
+                         ["rulesmd.ini", "Mode.ini", "Maps/River.map"])
+        human = StringIO()
+        with redirect_stdout(human):
+            forge.explain(result)
+        self.assertIn("Maps/River.map:4 [Barrier] Shield.Capacity", human.getvalue())
+        self.assertIn("覆盖不完整", human.getvalue())
+        self.assertIn("同层冲突", human.getvalue())
+        self.assertIn("[ShieldTypes.*] Shield.Capacity", human.getvalue())
+        self.assertNotIn("private", human.getvalue() + json.dumps(result))
+
+    def test_rule_layer_selectors_cannot_run_unadvertised_or_mutating_calls(self):
+        self.add_plugin()
+        self.args.map = "project/Case.map"
+        with patch("tools.forge_first.rpc", return_value={"methods": self.methods}) as call:
+            with self.assertRaisesRegex(ValueError, "rule-layer selectors"):
+                forge.inventory(self.args)
+            call.assert_called_once_with(self.exe, self.project, "system.describe")
+        with self.assertRaisesRegex(ValueError, "project.index"):
+            forge.rpc(self.exe, self.project, "engine.describe", index_params={"mode": "Mode.ini"})
+        with self.assertRaisesRegex(ValueError, "project.index"):
+            forge.rpc(self.exe, self.project, "project.index", index_params={"edits": []})
+        with self.assertRaisesRegex(ValueError, "require --studio"):
+            forge.inventory(argparse.Namespace(studio=None, sdk_dir=None, mode="Mode.ini"))
+        with self.assertRaisesRegex(ValueError, "capability report"):
+            forge.capability_report({}, [])
+
     def test_bad_live_replies_fail_instead_of_claiming_project_support(self):
         self.add_plugin()
         self.add_snapshot()

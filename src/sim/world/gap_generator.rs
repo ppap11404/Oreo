@@ -1,6 +1,7 @@
 //! Building43FB20 operational edges publish gaps at the object's Logic turn.
 //! House power assessment changes inputs; it does not call gap add/remove.
 //! Evidence: PHASE3_GAP_OPERATIONAL_PUBLICATION_NATIVE_REPORT.md.
+use crate::rules::capability::Capability as Policy;
 use super::Simulation;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
@@ -268,7 +269,7 @@ fn operational_state_of(
         online: entity.building_online(),
         tesla_chargers: entity.building.tesla_charge.chargers().len() as i32,
         charger_bypass: {
-            let keep = rules.ares()
+            let keep = rules.allows(Policy::GameplayEconomyBattery)
                 && power_states
                     .get(&entity.owner())
                     .is_some_and(|state| state.keeps_online(&object.id));
@@ -481,7 +482,7 @@ impl Simulation {
         self.powered_center_edge(id, operational, rules, frame_effects);
         // Ares hook4549F8 (10016E30) updates a sensor array on the on edge
         // right after that arm.
-        if rules.ares() && operational {
+        if rules.allows(Policy::WorldSpatialSensorArray) && operational {
             update_ares_sensor_array(
                 &self.substrate.occupancy,
                 &mut self.substrate.entities,
@@ -503,12 +504,12 @@ impl Simulation {
         if !operational {
             // Ares BuildingClass_UpdatePowered_PrismForward (10016950, hook
             // 0x454B3D) takes the building out of its Prism network first.
-            if rules.ares() {
+            if rules.allows(Policy::CombatPrismNetwork) {
                 self.substrate.ares_prism_remove_from_network(id, true);
             }
             self.free_all_captures(id, rules, registry, frame_effects);
             // Ares hook454B5F (10016E30) on the off edge.
-            if rules.ares() {
+            if rules.allows(Policy::WorldSpatialSensorArray) {
                 update_ares_sensor_array(
                     &self.substrate.occupancy,
                     &mut self.substrate.entities,

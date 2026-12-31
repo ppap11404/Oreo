@@ -42,6 +42,7 @@
 //! Spend_Money, only marks `SiloDamage=` buildings for redraw; VERA draws
 //! every frame and UpdateAnimation reads the store (`sim::building_art`).
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::tiberium_type::TiberiumTypeId;
@@ -677,7 +678,7 @@ pub(crate) fn tiberium_gift(
         tiberium_value(rules, slot),
         owner_income_mult(interner, houses, owner, rules),
     );
-    if !rules.ares_form() {
+    if !rules.allows(Policy::GameplayEconomyOreGift) {
         return Some(TiberiumGift::Stock { value, income });
     }
     let policy = session.rule_policy();

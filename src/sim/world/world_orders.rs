@@ -3,6 +3,7 @@
 //!
 //! Dependency rules: same as sim/ (depends on rules/, map/; never render/ui/audio/net).
 
+use crate::rules::capability::Capability as Policy;
 use crate::sim::world::FrameEffects;
 
 use super::{SimSoundEvent, Simulation};
@@ -345,7 +346,7 @@ impl Simulation {
             return Ok(VehicleCaptureOutcome::default());
         };
         if !entity_object_type(&self.interner, actor, rules).is_some_and(|ty| {
-            if rules.ares() {
+            if rules.allows(Policy::EntityRelationsVehicleCapture) {
                 // Ares 3.0 InfantryClass_UpdateVehicleThief_Check (10049970,
                 // hook 0x5202F9): VehicleThief (+EC6) or CanDrive.
                 ty.vehicle_thief || ty.driver_rules().can_drive()
@@ -388,7 +389,7 @@ impl Simulation {
             < crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS
             && distance < 128
         {
-            if rules.ares() {
+            if rules.allows(Policy::EntityRelationsVehicleCapture) {
                 //5203F7 ->100499A0: the shared Ares receiver returns whether
                 //this caller must consume the actor (Drive can board it).
                 let outcome =
@@ -788,7 +789,7 @@ pub fn unit_repair_action_with(
     if !alliances.is_allied(interner, actor.owner(), target.owner()) {
         return Some(UnitRepairAction::Move);
     }
-    if rules.ares() {
+    if rules.allows(Policy::CombatTargetHealing) {
         return ares_unit_heal_arm(
             occupancy,
             entities,
@@ -1158,7 +1159,7 @@ pub fn infantry_heal_action_with(
     }
     let damaged = !target.health.is_full(target_type.strength);
     let infantry = target.category() == EntityCategory::Infantry;
-    if rules.ares() {
+    if rules.allows(Policy::CombatTargetHealing) {
         if damaged
             && !keys.force_move
             && ares_heal_verses_positive(
@@ -1246,7 +1247,8 @@ pub fn infantry_healer_guards_itself(
         && control.can_order(actor.owner())
         && combat::combat_weapon::weapon_damage_value(actor, actor_type, entities, rules, interner)
             < 0
-        && !(rules.ares() && actor_type.techno_combat().no_self_guard_area())
+        && !(rules.allows(Policy::GameplayUiSelfGuard)
+            && actor_type.techno_combat().no_self_guard_area())
 }
 
 impl Simulation {
@@ -1602,7 +1604,7 @@ pub fn entry_click_action_with(
             // (+0x118, TechnoClass Passengers.FirstPassenger, which
             // BuildingClass::Receive_Radio 0x0043C2D0 also tests) and its
             // CAN_LOAD (vt+0x278(0xF)) is ROGER, else NoEnter.
-            if rules.ares() {
+            if rules.allows(Policy::EntityRelationsDock) {
                 let docks =
                     interner
                         .object_type(actor.type_ref(), rules)
@@ -1683,7 +1685,7 @@ fn passenger_click_action(
     };
     // Ares 3.0 Infantry 100176E0 (hook 0x51ED8E) also lets him enter a
     // `Tunnel=` building, whatever its Passengers= (`sim::ares_tunnel`).
-    let tunnel = rules.ares()
+    let tunnel = rules.allows(Policy::EntityRelationsTunnel)
         && infantry
         && ares_tunnel_type(entities, interner, target_id, rules).is_some();
     let target_obj = interner.object_type(target.type_ref(), rules)?;
@@ -1714,7 +1716,7 @@ fn passenger_click_action(
     // Ares 3.0 Unit 1004BEA0 (hook 0x74031A) and Infantry 100176E0
     // (hook 0x51ED8E) refuse a `NoManualEnter` transport at the same
     // Passengers test (0x74037A, 0x51EE3B).
-    if rules.ares()
+    if rules.allows(Policy::EntityRelationsTransportManualEnter)
         && !tunnel
         && interner
             .object_type(target.type_ref(), rules)?
@@ -2478,7 +2480,7 @@ impl Simulation {
         let object = self.object_type(target.type_ref(), rules)?;
         // Ares 3.0 10014850 (hook 0x51E4ED): `EngineerRepairable`, default
         // `Repairable=`.
-        let repairable = if rules.ares() {
+        let repairable = if rules.allows(Policy::EntityRelationsEngineerRepair) {
             object
                 .building_type_ext()
                 .engineer_repairable(object.repairable)
@@ -2504,7 +2506,7 @@ impl Simulation {
                 }
                 // Ares 3.0 10025540/10025550 (hooks 0x51E5BB, 0x51E5E1): the
                 // action is GetEngineerEnterEnemyBuildingAction's.
-                if rules.ares() {
+                if rules.allows(Policy::EntityRelationsEngineerCapture) {
                     return Some(ares_engineer_enemy_building_action(
                         &self.substrate.entities,
                         &self.interner,
@@ -2543,7 +2545,7 @@ impl Simulation {
             // Ares 3.0 10025420 (hook 0x51E635): over a rubble its house is
             // allied with, the repair action at any health; the cursor shows
             // RepairTrench (`app::input::ares_cursor`).
-            if rules.ares()
+            if rules.allows(Policy::EntityRelationsEngineerRebuild)
                 && ares_engineer_repairs_rubble(
                     &self.substrate.entities,
                     &self.interner,
@@ -2692,7 +2694,7 @@ pub fn infiltrator_building_action_with(
     let allied = alliances.is_allied(interner, actor.owner(), target.owner());
     // Ares 3.0 10025FC0 (hook 0x0051EE6B) asks the shared Ares
     // classification instead of the type flags.
-    if rules.ares() {
+    if rules.allows(Policy::EntityRelationsInfiltration) {
         infantry.infiltrate
             && !allied
             && infiltrate_action(entities, interner, alliances, actor_id, target_id, rules)
@@ -2816,7 +2818,7 @@ pub(crate) fn infiltrator_target_building(
     }
     // Ares 3.0 10026080 (hook 0x0051B2CB): after the `Infiltrate=`
     // test, every action but C4 heads for the building.
-    if rules.ares() {
+    if rules.allows(Policy::EntityRelationsInfiltration) {
         (interner.object_type(actor.type_ref(), rules)?.infiltrate
             && matches!(
                 infiltrate_action(entities, interner, alliances, actor_id, building_id, rules),
@@ -2912,7 +2914,7 @@ pub(crate) fn announce_building_capture(
     let capture_eva_event = capture_eva_event.map(|name| interner.intern(&name));
     // Ares 3.0 10013E40 (hook 0x0044840B): the tech block's LostEvaEvent
     // and Message.Lost/Message.Capture labels.
-    let ares_tech = if rules.ares() {
+    let ares_tech = if rules.allows(Policy::EntityRelationsTechCaptureEva) {
         let (lost_eva, labels) = interner
             .object_type(type_ref, rules)
             .map(|obj| {
@@ -3157,7 +3159,7 @@ impl Simulation {
                     rules,
                 )
                 .unwrap_or(-1);
-            let multi_engineer = if rules.ares() {
+            let multi_engineer = if rules.allows(Policy::EntityRelationsEngineerCapture) {
                 // Ares 3.0 InfantryClass_UpdatePosition_MultiEngineer (hook
                 // 0x519D9C): the Damage action destroys
                 // ceil(Strength * EngineerDamage) and spends him (0x51A010);
@@ -3226,7 +3228,7 @@ impl Simulation {
             // its full-health test: a rubble is rebuilt (sim::ares_rubble),
             // and only an `EngineerRepairable` (default `Repairable=`)
             // building is repaired; any other turns him away (0x519FB9).
-            if rules.ares() && repair {
+            if rules.allows(Policy::EntityRelationsEngineerRebuild) && repair {
                 let ext = object.building_type_ext();
                 let turned_away = if ext.rubble_intact.applies() {
                     Some(!self.ares_engineer_rebuilds_rubble(
@@ -3477,7 +3479,7 @@ impl Simulation {
         };
         // Ares 3.0 100260D0 (hook 0x00519FF8): the shared classification
         // picks the arm; a Saboteur plants its charge.
-        let action = rules.ares().then(|| {
+        let action = rules.allows(Policy::EntityRelationsInfiltration).then(|| {
             infiltrate_action(
                 &self.substrate.entities,
                 &self.interner,

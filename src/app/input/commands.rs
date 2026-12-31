@@ -2,6 +2,7 @@
 //!
 //! Split from the presentation render path. Part of the app layer — may depend on everything.
 
+use crate::rules::capability::Capability as Policy;
 use crate::app::PlatformState;
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::state::FrontendState;
@@ -347,7 +348,7 @@ fn own_sellable_unit_id(
     rules: Option<&crate::rules::ruleset::RuleSet>,
     stable_id: u64,
 ) -> Option<u64> {
-    let rules = rules.filter(|rules| rules.ares())?;
+    let rules = rules.filter(|rules| rules.allows(Policy::GameplayEconomyUnitSale))?;
     let sim = &match_state.sim_runtime.runtime()?.simulation;
     let control = sim.control_projection();
     let owner = control.local_command_house()?;
@@ -843,7 +844,7 @@ pub(crate) fn special_place_type<'a>(
 ) -> Option<&'a str> {
     match action {
         PlaceAction::Ares => Some(armed),
-        PlaceAction::Stock(action) if rules.ares_form() => rules
+        PlaceAction::Stock(action) if rules.allows(Policy::GameplaySuperweaponTargeting) => rules
             .super_weapon(armed)
             .is_some_and(|sw| sw.has_action(action))
             .then_some(armed),

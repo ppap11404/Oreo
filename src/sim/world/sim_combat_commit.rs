@@ -1,6 +1,7 @@
 //! `Simulation` combat commits: fatal lifecycle stages, fire visits, wave and
 //! direct damage receivers, cliff collapse, and under-attack and unit-lost events.
 
+use crate::rules::capability::Capability as Policy;
 #[cfg(test)]
 use std::collections::BTreeSet;
 
@@ -526,7 +527,7 @@ pub(crate) fn commit_fired_wave(
     ) {
         // Ares CreateWave (Ares.dll 10055160) stores the BYTE weapon index
         // in the owner's TechnoExt before the constructor runs.
-        if rules.ares()
+        if rules.allows(Policy::CombatWeaponWeaponWave)
             && let Some(owner) = substrate.entities.get_mut(event.attacker_id)
         {
             owner.record_ares_wave_weapon_slot(weapon_index as u8);
@@ -569,7 +570,10 @@ pub(super) fn prepare_fired_wave(
 ) -> Option<crate::sim::wave::Wave> {
     // Only Ares (TechnoClass_Fire_OtherWaves 10056E60) creates the TS
     // laser types 1 and 2.
-    debug_assert!(matches!(wave_type, 0 | 3) || (rules.ares() && wave_type < 3));
+    debug_assert!(
+        matches!(wave_type, 0 | 3)
+            || (rules.allows(Policy::CombatWeaponWeaponWave) && wave_type < 3)
+    );
     let target = match event.target {
         // FireAt aims at the target's vt+0xA4 (`0x006FE1EE`), including
         // a Building's TargetCoordOffset. Wave AI later reads +58 instead.
@@ -588,7 +592,7 @@ pub(super) fn prepare_fired_wave(
             wave_cell_target_position(terrain, shared_cell_dummy, rx, ry)
         }
     };
-    let wave = if rules.ares() {
+    let wave = if rules.allows(Policy::CombatWeaponWeaponWave) {
         // Ares TechnoClass_Fire_SonicWave/OtherWaves (Ares.dll 10056EF0/
         // 10056E60, hooks 0x6FF449/0x6FF5F5) build both through CreateWave
         // 10055160, which passes &[ESP+0x44] first and &[ESP+0x88] second,
@@ -617,7 +621,7 @@ pub(super) fn prepare_fired_wave(
     // NPatch item 14 (#2944): the wave carries FireAt's weapon index so its
     // geometry and sonic damage do not fall back to slot 0. Stock keeps
     // `None`, so the hardcoded primary and the state hash stand.
-    let wave = if rules.npatch_fixes() {
+    let wave = if rules.allows(Policy::CombatWeaponWaveSlot) {
         wave.with_emitting_weapon_index(weapon_index)
     } else {
         wave
@@ -890,7 +894,7 @@ impl Simulation {
                 let weapon_name = match request.ares_weapon {
                     Some(weapon) => Some(self.interner.resolve(weapon)),
                     None => {
-                        let emitting = rules.npatch_fixes().then(|| {
+                        let emitting = rules.allows(Policy::CombatWeaponWaveSlot).then(|| {
                             self.waves
                                 .get(request.wave_id)
                                 .and_then(|wave| wave.emitting_weapon_index())
@@ -1045,7 +1049,7 @@ impl Simulation {
                 // RET; Ares 3.0 fills it with CellChainReact (10050DD0). Wall
                 // damage follows receivers and reloads raw AmbientDamage,
                 // ignoring the shared mutable occupant value.
-                if rules.ares()
+                if rules.allows(Policy::CombatOreChainReaction)
                     && overlay_chain_reacts(
                         self.map.overlay_grid.as_ref(),
                         (rx, ry),
@@ -1064,7 +1068,7 @@ impl Simulation {
                     // 0x75F46E): only a weapon whose Warhead is `Wall=yes`
                     // damages the wall.
                     if flags.wall
-                        && (!rules.ares()
+                        && (!rules.allows(Policy::CombatDamageWall)
                             || rules
                                 .warhead(warhead_name)
                                 .is_some_and(|warhead| warhead.wall))

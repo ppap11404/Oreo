@@ -70,6 +70,100 @@ use super::{IniSection, is_native_none_type_name};
 use crate::rules::locomotor_type::SpeedType;
 use crate::util::native_x87::{MaskedX87Chop53, NativeF32Bits, NativeF64Bits};
 
+/// Only retain duplicate evidence for fields read by the capability importer.
+/// A shield section can be declared in an earlier file, after this line, or by
+/// a script. The reader checks that scope before interpreting Strength.
+pub(super) fn is_import_field(section: &str, field: &str) -> bool {
+    use crate::rules::capability::import::{
+        CAPABILITIES_SECTION, SHIELD_CAPACITY, SHIELD_STRENGTH_ALIAS,
+    };
+    (section == CAPABILITIES_SECTION && field != super::directives::INHERITS)
+        || field.eq_ignore_ascii_case(SHIELD_CAPACITY)
+        || field.eq_ignore_ascii_case(SHIELD_STRENGTH_ALIAS)
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct CapabilityInput<'a> {
+    pub(crate) layer: usize,
+    pub(crate) path: Option<&'a str>,
+    pub(crate) inherited_from: Option<&'a str>,
+    pub(crate) field: &'a str,
+    pub(crate) value: &'a str,
+    pub(crate) line: usize,
+}
+
+impl CapabilityInput<'_> {
+    /// Schema numbers consume the whole token and never wrap or saturate.
+    pub(crate) fn capacity(self) -> Option<i32> {
+        use crate::rules::capability::import::{SHIELD_CAPACITY_MAX, SHIELD_CAPACITY_MIN};
+        if self.value.is_empty() || !self.value.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        let value = self.value.parse::<i32>().ok()?;
+        (SHIELD_CAPACITY_MIN..=SHIELD_CAPACITY_MAX)
+            .contains(&value)
+            .then_some(value)
+    }
+
+    pub(crate) fn enabled(self) -> Option<bool> {
+        match self.value.to_ascii_lowercase().as_str() {
+            "yes" | "true" | "on" | "1" => Some(true),
+            "no" | "false" | "off" | "0" => Some(false),
+            _ => None,
+        }
+    }
+}
+
+impl super::IniFile {
+    /// Read all spelling occurrences before key replacement. Synthetic writes
+    /// have no physical line. Inherited defaults sit below local assignments.
+    pub(crate) fn read_capability_inputs(&self, section: &str) -> Vec<CapabilityInput<'_>> {
+        let mut inputs = Vec::new();
+        let mut tracked = std::collections::HashSet::new();
+        for (index, source) in self.import_sources.iter().enumerate() {
+            let Some(rows) = source.sections.get(section) else {
+                continue;
+            };
+            for row in rows {
+                tracked.insert(row.field.as_ref());
+                inputs.push(CapabilityInput {
+                    layer: index
+                        + 1
+                        + if row.inherited_from.is_some() {
+                            0
+                        } else {
+                            self.import_sources.len()
+                        },
+                    path: source.path.as_deref(),
+                    inherited_from: row.inherited_from.as_deref(),
+                    field: &row.field,
+                    value: &row.value,
+                    line: row.line,
+                });
+            }
+        }
+        if let Some(active) = self.section(section) {
+            for key in active.keys().filter(|key| is_import_field(section, key)) {
+                // Preserve the native pass's read observation without using
+                // its lossy winning value to validate physical duplicates.
+                if tracked.contains(key) {
+                    crate::rules::ares_switch::note_found(section, key);
+                } else if let Some(value) = active.value(key) {
+                    inputs.push(CapabilityInput {
+                        layer: 0,
+                        path: None,
+                        inherited_from: None,
+                        field: key,
+                        value,
+                        line: 0,
+                    });
+                }
+            }
+        }
+        inputs
+    }
+}
+
 /// 0x20 = ASCII space; gamemd `strtrim` strips bytes <= 0x20 (space + all ASCII
 /// control) at BOTH ends — NOT Unicode whitespace.
 const STRTRIM_MAX: u8 = 0x20;
@@ -2242,5 +2336,4 @@ mod tests {
         assert!((parse_leading_f32("-2.5E-1%") + 0.25).abs() < 1e-6);
         assert!((parse_leading_f32("1e") - 1.0).abs() < 1e-6);
     }
-
 }

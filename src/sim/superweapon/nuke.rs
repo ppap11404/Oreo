@@ -41,6 +41,7 @@
 //!   `0x0053B560` steps it through the shared pre-object scheduler. Its
 //!   private state and presentation commands are in `chrono_screen`.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
@@ -138,7 +139,7 @@ pub(crate) fn impact(
     // Ares hook 467E59 (10036960): the superweapon's radar event, then the
     // flash for its duration (the manual FadeIn and ChangeLighting), then
     // the wait on the warhead's PreImpactAnim.
-    if rules.ares_form()
+    if rules.defines(Policy::GameplaySuperweaponNuclear)
         && let Some(ball) = impact.ares()
     {
         if ball.radar {

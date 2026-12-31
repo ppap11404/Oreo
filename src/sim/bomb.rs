@@ -80,6 +80,7 @@
 //!   bomb planted by, or seen by a detector of, a player-controlled allied
 //!   campaign house. Effect: its clock stays hidden. Frequency: rare.
 
+use crate::rules::capability::Capability as Policy;
 use crate::sim::world::FrameEffects;
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
@@ -650,7 +651,7 @@ pub(crate) fn bomb_attach(
     weapon: Option<InternedId>,
     rules: &RuleSet,
 ) {
-    let ares = rules.ares_form();
+    let ares = rules.defines(Policy::CombatAttachedBomb);
     // An object UnInit has passed reads as the null pointer its expiry
     // left natively.
     let substrate = &*object_substrate;
@@ -883,7 +884,7 @@ pub fn bomb_detachable(
     carrier: u64,
     rules: &RuleSet,
 ) -> bool {
-    if rules.ares_form()
+    if rules.defines(Policy::CombatAttachedBombDetachable)
         && let Some(bomb) = bombs.record(carrier)
     {
         return bomb.ares_settings(interner, rules).detachable;
@@ -923,7 +924,7 @@ pub fn bomb_clock_frame(
     frames: usize,
 ) -> Option<i32> {
     let frame = binary_frame as i32;
-    if rules.ares_form() {
+    if rules.allows(Policy::PresentationAssetsBombIcon) {
         bomb_clock(bombs, interner, carrier, rules)?.frame(frame, frames)
     } else {
         let bomb = bombs.record(carrier)?;
@@ -1103,7 +1104,7 @@ impl Simulation {
         // 0x438799, 0x438843, 0x438879): the weapon's damage and warhead
         // over the Rules ones, and `IvanBomb.DestroysBridges=no` skips the
         // hut's bridge (to 0x438989).
-        let (damage, warhead, bridge_hut) = if rules.ares_form() {
+        let (damage, warhead, bridge_hut) = if rules.allows(Policy::CombatAttachedBombPayload) {
             let settings = bomb.ares_settings(interner, rules);
             (
                 settings.damage.unwrap_or(rules.combat_damage.ivan_damage),
@@ -1208,7 +1209,7 @@ pub fn bomb_detonate_action(
     if !control_projection(session, houses).can_order(bomb.house()) {
         return false;
     }
-    if rules.ares_form() {
+    if rules.allows(Policy::CombatAttachedBombManual) {
         return bomb.ares_settings(interner, rules).can_detonate(
             bomb.is_death_bomb(),
             combat.can_detonate_time_bomb,

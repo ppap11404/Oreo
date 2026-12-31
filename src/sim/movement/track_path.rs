@@ -34,6 +34,7 @@
 //! distance check or no-queue continuation can request the next window;
 //! this is not an unconditional replan every 24 cells.
 
+use crate::rules::capability::Capability as Policy;
 use super::foot_path::FootPathOutcome;
 use super::ground_pose;
 use super::infantry_entry::InfantryEntryArgs;
@@ -1551,7 +1552,9 @@ impl Simulation {
                 .get(building)
                 .and_then(|building| entity_object_type(&self.interner, building, rules))
                 .is_some_and(|object| {
-                    if rules.ares_form() && object.building_type_ext().tunnel.is_some() {
+                    if rules.defines(Policy::EntityRelationsTunnel)
+                        && object.building_type_ext().tunnel.is_some()
+                    {
                         return true;
                     }
                     object.unit_absorb

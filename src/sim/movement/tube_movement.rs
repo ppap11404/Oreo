@@ -8,6 +8,7 @@
 //! predicate and zone metadata only: the retail producer divides by path
 //! length, so a zero-step shell must never become active movement state.
 
+use crate::rules::capability::Capability as Policy;
 use super::infantry_entry::InfantryEntryArgs;
 use super::track_process::TrackFamily;
 use super::{MovementTickStats, PerCellReason, walk_head};
@@ -432,7 +433,7 @@ pub(super) fn enter_walk_or_hover_tube(
         id,
         location,
         false,
-        rules.ares_form(),
+        rules.allows(Policy::WorldSpatialOccupationPlane),
     );
     let actor = substrate
         .entities
@@ -1201,7 +1202,7 @@ impl Simulation {
                 id,
                 location,
                 true,
-                rules.ares_form(),
+                rules.allows(Policy::WorldSpatialOccupationPlane),
             );
         }
 

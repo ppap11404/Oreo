@@ -19,6 +19,7 @@
 //!   and rules state for building exceptions.
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
+use crate::rules::capability::Capability as Policy;
 #[cfg(test)]
 use std::collections::BTreeMap;
 
@@ -180,7 +181,7 @@ pub(crate) fn tick_terrain_object_ai(
     rules: &RuleSet,
     overlay_registry: Option<&OverlayTypeRegistry>,
 ) -> Result<(), RuntimeOverlayError> {
-    let live = rules.ares_form()
+    let live = rules.allows(Policy::WorldTerrainLogic)
         && terrain_objects
             .objects()
             .get(&stable_id)

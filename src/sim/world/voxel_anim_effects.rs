@@ -9,6 +9,7 @@
 //! conversion. No retail [VoxelAnims] type authors StartSound or
 //! TrailerAnim; authored types which do still miss those effects.
 
+use crate::rules::capability::Capability as Policy;
 use glam::IVec3;
 
 use super::{FrameEffects, SimSoundEvent, Simulation, UninitContext};
@@ -323,7 +324,7 @@ impl Simulation {
                     // TIRE can hit a CanC4=no building at its exact Location.
                     // Ares 1005D659..1005D680 requires a warhead and nonzero
                     // damage, and passes a separate copy to each receiver.
-                    let source = if rules.ares() {
+                    let source = if rules.allows(Policy::CombatDamageVoxel) {
                         let damage = voxel_type_damage(&self.voxel_type_damage, type_id, rules);
                         (kind.damage_radius >= 0 && damage != 0 && kind.warhead.is_some())
                             .then_some(BounceContactDamage::AresVoxel(damage))

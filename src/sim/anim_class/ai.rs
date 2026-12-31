@@ -2,6 +2,7 @@
 //! rate, damage and Ares weapon detonation, MakeInfantry, Start, Middle,
 //! loop boundaries and the switch to the `Next=` type.
 
+use crate::rules::capability::Capability as Policy;
 use super::spawn::{anim_random_rate, effective_bounds};
 use super::{
     AnimConstructorInput, AnimDrawRuntime, AnimId, AnimObject, AnimOccupationOperation, AnimRemap,
@@ -160,7 +161,7 @@ impl Simulation {
         // `Ares.dll 100476C0`) moves a glow before the flaming-guy test; a
         // flaming guy's moves at the head of its ObjectClass::AI
         // (`anim_flaming_guy_ai`).
-        if rules.ares() && !config.is_flaming_guy {
+        if rules.allows(Policy::PresentationAssetsAlphaShape) && !config.is_flaming_guy {
             self.update_alpha_shape(id, ObjectKind::Anim, rules);
         }
         //423B17/423B1E precede the ordinary first-AI, delay and timer gates.
@@ -268,7 +269,7 @@ impl Simulation {
             && trailer_cadence_matches(
                 u64::from(self.session.binary_frame()),
                 config.trailer_seperation,
-                rules.ares(),
+                rules.allows(Policy::EffectsLifecycleTrailerCadence),
             )
             && !self.substrate.pending_delete.contains_object(&id)
             && rules.art().anim_runtime_config(trailer_name).is_some()
@@ -719,7 +720,7 @@ impl Simulation {
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> bool {
-        let ares = rules.ares_form();
+        let ares = rules.allows(Policy::CombatAnimationDamage);
         let Some(anim) = self.anim(id) else {
             return false;
         };
@@ -1069,7 +1070,7 @@ impl Simulation {
             // Ares 3.0 AnimClass_Update (1005C3E0, hook 0x424B23): the
             // refused infantryman is UnInit and the anim ends (TimeToDie,
             // UnInit) instead of trying again.
-            if rules.ares_form() {
+            if rules.allows(Policy::EntityLifecycleAnimationSpawnFailure) {
                 self.uninit_with_context(
                     infantry,
                     crate::sim::world::UninitContext::new(rules).with_effects(frame_effects),
@@ -1394,7 +1395,7 @@ pub(super) fn begin_chain_reaction<'r>(
     location: AnimWorldCoord,
     rules: &'r RuleSet,
 ) -> Result<Option<ChainReaction<'r>>, AnimSpawnError> {
-    let ares = rules.ares_form();
+    let ares = rules.defines(Policy::CombatOreChainReaction);
     let registry = rules.overlay_registry();
     let cell = {
         let Some(terrain) = map.resolved_terrain.as_ref() else {
@@ -1638,7 +1639,8 @@ fn anim_middle(
         .and_then(|name| rules.p_type_id_by_name(name))
         && let Some(coord) = substrate.anims.get(id).map(|anim| anim.world_coord)
     {
-        let spread = rules.ares_form() && config.ares_spawns_particle_range != [0, 0];
+        let spread = rules.allows(Policy::EffectsLifecycleParticleRange)
+            && config.ares_spawns_particle_range != [0, 0];
         if spread {
             ares_spawn_particles_around(
                 substrate,

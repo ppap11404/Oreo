@@ -25,6 +25,7 @@
 //! killing it (`tools/spatial_oracle/radiation_overlap`). Site bookkeeping is
 //! integer math; distance keeps its existing owner ([`cell_distance_leptons`]).
 
+use crate::rules::capability::Capability as Policy;
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
 
@@ -782,7 +783,13 @@ impl RadiationState {
                 site.remaining = duration;
             }
         }
-        let light_changed = self.activate_site(center, frame, theater, &effective, rules.ares());
+        let light_changed = self.activate_site(
+            center,
+            frame,
+            theater,
+            &effective,
+            rules.allows(Policy::EffectsLifecycleRadiationLight),
+        );
         self.spread_site(center, terrain);
         self.generation = self.generation.wrapping_add(1);
         // RadSite activation65B7CA/65B7E8 publishes source changes in this

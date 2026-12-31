@@ -2,6 +2,7 @@
 //! builders, the sender/House lookups they stamp into the header byte, and
 //! `decode_native_command_record`, which turns an admitted record back into a typed command.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
@@ -1016,7 +1017,7 @@ pub fn area_guard_key_command(
         .is_some_and(|player| control.can_order_from(actor.owner(), player));
     // Ares 3.0 GuardCommandClass_Execute (1005CAF0, hook 0x730DB0): only
     // the player's own controllable actor, the miner arm included.
-    if rules.ares()
+    if rules.allows(Policy::GameplayUiGuardAuthority)
         && (!player_can_order_actor
             || !local_techno_controllable(entities, interner, session, houses, id, rules))
     {
@@ -1035,7 +1036,7 @@ pub fn area_guard_key_command(
     // friendship, so a foreign harvester caught in the selection is
     // retasked onto area guard and stalls. Under NPatch the fallback also
     // demands the issuing house's control, like the ordinary arm.
-    if rules.npatch_fixes() && miner && !player_can_order_actor {
+    if rules.allows(Policy::GameplayUiMinerGuard) && miner && !player_can_order_actor {
         miner = false;
     }
     if !ordinary && !miner {

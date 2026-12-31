@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
 
+use crate::rules::capability::Capability as Policy;
 use crate::rules::object_type::ObjectCategory;
 use crate::util::native_x87::NativeF64Bits;
 
@@ -20,6 +21,28 @@ impl RuleSet {
     /// [`StateHasher`](crate::util::state_hasher::StateHasher).
     pub fn simulation_config_hash(&self) -> u64 {
         let mut hasher = crate::util::state_hasher::StateHasher::new();
+        self.policies.hash_gameplay(&mut hasher);
+        if self.allows(Policy::CombatAreaDamageMaxAffect) {
+            b"combat.area_damage.max_affect.v1".hash(&mut hasher);
+            Self::by_upper_id(self.warhead_entries().filter_map(|(name, warhead)| {
+                warhead.cell_spread_max_affect.map(|limit| (name, limit))
+            }))
+            .hash(&mut hasher);
+        }
+        if self.allows(Policy::GameplayUiTypeSelectionGroup)
+            && self.defines(Policy::GameplayUiTypeSelectionGroup)
+        {
+            b"gameplay.ui.type_selection_group.v1".hash(&mut hasher);
+            self.object_list.len().hash(&mut hasher);
+            for object in &self.object_list {
+                (
+                    object.category,
+                    &object.id,
+                    object.type_selection_key().to_ascii_uppercase(),
+                )
+                    .hash(&mut hasher);
+            }
+        }
         // v34: Country starting-veterancy; optional extensions add domains below.
         b"rules-simulation-config-v34".hash(&mut hasher);
         self.source_ini_hash.hash(&mut hasher);
@@ -318,12 +341,14 @@ impl RuleSet {
         }
         if self.phobos {
             self.parallel_ai_queues.hash_into(&mut hasher);
+        }
+        if self.allows(Policy::EntityRelationsTransportQuickBoarding) {
             let quick_boarding = Self::by_upper_id(self.object_list.iter().filter_map(|object| {
                 self.quick_boarding_distance(object)
                     .map(|radius| (&object.id, (radius, object.ares_passengers_by_size())))
             }));
             if !quick_boarding.is_empty() {
-                b"phobos-quick-boarding-v1".hash(&mut hasher);
+                b"entity.relations.transport.quick_boarding.v1".hash(&mut hasher);
                 quick_boarding.hash(&mut hasher);
             }
         }

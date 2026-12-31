@@ -11,6 +11,7 @@
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
 
+use crate::rules::capability::Capability as Policy;
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::input::commands::preferred_local_owner_name;
@@ -596,7 +597,13 @@ fn refresh_projection(
         .match_presentation
         .sidebar_projection
         .model
-        .reconcile_cameos(owner, &cameos, visible_rows, &seed_additions, rules.ares());
+        .reconcile_cameos(
+            owner,
+            &cameos,
+            visible_rows,
+            &seed_additions,
+            rules.allows(Policy::GameplayUiCameoCapacity),
+        );
     match_state
         .match_presentation
         .sidebar_projection
@@ -1003,7 +1010,7 @@ fn shows_alt_cameo(
     if !has_alternate {
         return false;
     }
-    if rules.ares() {
+    if rules.allows(Policy::GameplayUiCameoVeterancyByCategory) {
         if obj.category == ObjectCategory::Building && obj.undeploys_into.is_some() {
             return false;
         }
@@ -1022,7 +1029,7 @@ fn shows_alt_cameo(
                 ObjectCategory::Building => house.building_veterancy(),
             };
     }
-    if rules.npatch_fixes() {
+    if rules.allows(Policy::GameplayUiCameoVeterancyCountryNaval) {
         if rules.country_starts_veteran(country, obj) {
             return true;
         }
@@ -1480,7 +1487,7 @@ pub(crate) fn current_sidebar_theme(
 ) -> crate::render::sidebar_chrome::SidebarTheme {
     let ares = match match_state.match_presentation.sidebar_chrome.as_ref() {
         Some(set) => set.ares(),
-        None => rules.is_some_and(|rules| rules.ares()),
+        None => rules.is_some_and(|rules| rules.allows(Policy::PresentationAssetsSidebarTheme)),
     };
     crate::render::sidebar_chrome::sidebar_theme_for_side(
         current_sidebar_side(match_state, rules),
@@ -1495,7 +1502,7 @@ pub(crate) fn current_sidebar_side(
     match_state: &MatchState,
     rules: Option<&crate::rules::ruleset::RuleSet>,
 ) -> i32 {
-    let ares = rules.is_some_and(|rules| rules.ares());
+    let ares = rules.is_some_and(|rules| rules.allows(Policy::PresentationAssetsSidebarSide));
     let sim = match_state
         .sim_runtime
         .presentation()

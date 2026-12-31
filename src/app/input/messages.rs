@@ -7,6 +7,7 @@
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
 
+use crate::rules::capability::Capability as Policy;
 #[cfg(target_os = "android")]
 use crate::app::AppState;
 use crate::app::PlatformState;
@@ -136,7 +137,7 @@ fn trigger_message_style(match_state: &MatchState) -> Option<([f32; 3], Option<u
     // Scenario.PlayerSideIndex instead. Its `[Side] MessageTextColor=` lives
     // in the SideExt only Rules read the Ares way hold.
     let rules = &runtime.resources.rules;
-    let ares = rules.ares_form();
+    let ares = rules.defines(Policy::GameplayUiTriggerMessageSide);
     let side = if ares {
         runtime.simulation.session().scenario_side()
     } else {

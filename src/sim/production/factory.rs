@@ -20,6 +20,7 @@
 //! build-time factors), and `sim/world::Simulation` (read-only) for the inputs.
 //! NEVER on render/ui/audio/net (sim invariant #1).
 
+use crate::rules::capability::Capability as Policy;
 mod state;
 pub use state::ProductionState;
 
@@ -582,7 +583,7 @@ pub fn type_build_time(
     live: &crate::sim::production::LiveProductionRules,
 ) -> i32 {
     let build_speed = live.build_speed(rules);
-    if rules.ares_form() {
+    if rules.allows(Policy::GameplayEconomyBuildTime) {
         let ext = obj.ares_production();
         ares_type_build_time(
             ext.build_time_cost().unwrap_or(obj.cost),
@@ -776,7 +777,7 @@ pub(super) fn object_time_to_build(
     obj: &ObjectType,
 ) -> i32 {
     let inputs = time_to_build_inputs(interner, houses, power_states, live, rules, owner, obj);
-    let time = if rules.ares_form() {
+    let time = if rules.allows(Policy::GameplayEconomyBuildTime) {
         ares_time_to_build(&inputs, obj.ares_production())
     } else {
         time_to_build(&inputs)

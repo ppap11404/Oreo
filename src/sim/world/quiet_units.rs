@@ -25,6 +25,7 @@
 //! ([`Simulation::sleep_idle_objects`]). A debug build checks [`rests`] at the
 //! start of every quiet turn.
 
+use crate::rules::capability::Capability as Policy;
 use super::Simulation;
 use crate::map::entities::EntityCategory;
 use crate::rules::object_type::ObjectType;
@@ -170,7 +171,7 @@ pub(crate) fn rests(
     rules: &RuleSet,
     bombed: bool,
 ) -> bool {
-    let ares = rules.ares();
+    let ares = rules.allows(Policy::CombatCloakProducer);
     entity.category() == EntityCategory::Unit
         && !extension_ai_acts(entity, object, rules)
         // The fire visit (`UnitClass::AI @ 0x007365E1`, `0x007365E8`): no

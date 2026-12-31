@@ -19,6 +19,7 @@
 //! (`Is_Cell_In_Playfield(cell, 1)`, `0x0047C878`) and an overlay the type
 //! cannot share rejects it (`0x0047C9A7`).
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::cell_index::NativeCellIdentity;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
@@ -602,7 +603,7 @@ fn overlay_admits(
     flags: u32,
     slope: u8,
 ) -> bool {
-    let ares = rules.ares_form();
+    let ares = rules.allows(Policy::GameplayEconomyWallGateTypes);
     if npatch_gate_on_wall(
         rules,
         registry,
@@ -698,7 +699,7 @@ fn npatch_gate_on_wall(
     house: Option<InternedId>,
     house_side: Option<i32>,
 ) -> bool {
-    if !rules.npatch() || house != wall_owner {
+    if !rules.allows(Policy::GameplayEconomyWallGateSide) || house != wall_owner {
         return false;
     }
     let Some(ty) = ty else {

@@ -13,6 +13,7 @@
 //! code (`super_anim` and `opening_super_anim` rows), replayed in the tests
 //! below.
 
+use crate::rules::capability::Capability as Policy;
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::building_art::clear_building_anim_slot;
@@ -145,7 +146,7 @@ pub(crate) fn open_super_weapon_anims(
     let Some(entity) = substrate.entities.get(id) else {
         return;
     };
-    let remaining = if rules.ares_form() {
+    let remaining = if rules.allows(Policy::GameplaySuperweaponSuperweaponCharge) {
         // Installed Ares4463F0 ->10034A60 replaces the retail Type-vs-
         // definition-index scan. No eligible Super still creates14 when
         // the primary definition exists (10034A91..10034ACD).
@@ -316,7 +317,7 @@ pub(crate) fn update_super_weapon_anims(
     let Some(entity) = substrate.entities.get(id) else {
         return;
     };
-    let ares = rules.ares_form();
+    let ares = rules.allows(Policy::GameplaySuperweaponSuperweaponCharge);
     let owner = entity.owner();
     let health = entity.health;
     if matches!(

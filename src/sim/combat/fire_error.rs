@@ -484,16 +484,17 @@ impl Default for FirerTypeFacts {
     }
 }
 
-/// Ares TechnoClass_CanFire_IvanBomb (Ares.dll 10056C60, hook 0x6FCBAD,
-/// between the two stock bomb gates): a BombDisarm warhead may not fire at a
-/// bomb that is not `IvanBomb.Detachable` (ILLEGAL, `0x6FCBBE`).
-fn ares_bomb_fixed(
-    ares: bool,
+/// A disarm shot must respect the attached bomb's Detachable setting.
+/// The lookup stays after the presence check and runs only for a disarm shot.
+fn bomb_blocks_disarm(
+    checks: FireChecks,
     bomb_disarm: bool,
     target: &TargetFacts,
     query: &mut impl FireQuery,
 ) -> bool {
-    ares && bomb_disarm && query.target_bomb_fixed(target.bomb_fixed)
+    checks.has(FireCheck::BombDetachment)
+        && bomb_disarm
+        && query.target_bomb_fixed(target.bomb_fixed)
 }
 
 /// The target's fields (techno fields are read only for a techno target).
@@ -502,7 +503,7 @@ pub(crate) struct TargetFacts {
     pub kind: FireTargetKind,
     /// `+0x38` an attached bomb (any ObjectClass).
     pub bomb: bool,
-    /// Ares: that bomb's weapon says `IvanBomb.Detachable=no`
+    /// The bomb's weapon says `IvanBomb.Detachable=no`
     /// ([`crate::sim::world::Simulation::bomb_detachable`]).
     pub bomb_fixed: bool,
     pub in_limbo: bool,          // +0x81
@@ -584,17 +585,48 @@ impl Default for TargetTypeFacts {
     }
 }
 
+/// Independent checks used by the firing kernel. These are local bits, never
+/// serialized capability IDs. A target scan copies one word per candidate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u16)]
+pub(super) enum FireCheck {
+    Healing = 1 << 0,
+    TemporalGunner = 1 << 1,
+    PrismSupport = 1 << 2,
+    WeaponLock = 1 << 3,
+    Crashing = 1 << 4,
+    AirOnly = 1 << 5,
+    Funds = 1 << 6,
+    TransportGunner = 1 << 7,
+    LandObject = 1 << 8,
+    WaterCell = 1 << 9,
+    AmmoCost = 1 << 10,
+    CloakedTransport = 1 << 11,
+    BombDetachment = 1 << 12,
+    Airstrike = 1 << 13,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct FireChecks(u16);
+
+impl FireChecks {
+    #[inline]
+    pub(super) fn include_if(&mut self, check: FireCheck, enabled: bool) {
+        if enabled {
+            self.0 |= check as u16;
+        }
+    }
+
+    #[inline]
+    pub(super) fn has(self, check: FireCheck) -> bool {
+        self.0 & check as u16 != 0
+    }
+}
+
 /// Everything plain one GetFireError call reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) struct FireFacts {
-    /// [`RuleSet::ares`](crate::rules::ruleset::RuleSet::ares).
-    pub ares: bool,
-    /// [`RuleSet::npatch`](crate::rules::ruleset::RuleSet::npatch).
-    pub npatch: bool,
-    /// [`RuleSet::kratos`](crate::rules::ruleset::RuleSet::kratos).
-    pub kratos: bool,
-    /// [`RuleSet::phobos`](crate::rules::ruleset::RuleSet::phobos).
-    pub phobos: bool,
+    pub(super) checks: FireChecks,
     pub class: FirerClass,
     /// `[0x00A8ED84]`.
     pub frame: i32,
@@ -684,13 +716,13 @@ pub(crate) trait FireQuery {
     fn firer_wave_live(&mut self, fallback: bool) -> bool {
         fallback
     }
-    /// Whether an Ares Prism supporter breaks support (`B6`, only asked when
-    /// `facts.ares && firer.delayed_fire_counter > 0`).
+    /// Whether a prism supporter can interrupt its delay to become the master.
+    /// Called only for a positive delay with prism support enabled (B6).
     fn firer_prism_breaks_support(&mut self, fallback: bool) -> bool {
         fallback
     }
-    /// Whether an Ares turreted non-Gattling unit's `SelectWeapon(NULL)` has a
-    /// `Temporal=` warhead (`U10`, only asked when `facts.ares && firer.navcom`).
+    /// Whether a turreted non-Gattling unit selects a temporal gunner weapon
+    /// while navigating (U10).
     fn firer_temporal_gunner_weapon(&mut self, fallback: bool) -> bool {
         fallback
     }
@@ -722,8 +754,7 @@ pub(crate) trait FireQuery {
     fn target_bomb(&mut self, fallback: bool) -> bool {
         fallback
     }
-    /// Whether an Ares `BombDisarm=` weapon faces an undetachable bomb (`T56`,
-    /// only asked when `facts.ares && warhead.bomb_disarm`).
+    /// Whether the attached bomb refuses a disarm shot (T56).
     fn target_bomb_fixed(&mut self, fallback: bool) -> bool {
         fallback
     }
@@ -788,10 +819,9 @@ fn unit(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> Fir
     // vehicle, the vt+0x80 of a Techno target (AsTechno `0x0040DD20`).
     if weapon_value(facts, query) < 0 {
         let target = &facts.target;
-        // Ares 3.0 UnitClass_CanFire_Heal (1004E540, hook 0x741113) replaces
-        // the vt+0x80 call: any Techno below the threshold may be healed.
+        // Healing can admit any damaged techno before asking for a vehicle category.
         let vehicle = target.kind.techno_class().is_some_and(|class| {
-            facts.ares
+            facts.checks.has(FireCheck::Healing)
                 || super::vehicle_like(
                     class,
                     facts.target_type.non_vehicle,
@@ -821,11 +851,9 @@ fn unit(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> Fir
     if (weapon.use_spark_particles || weapon.use_fire_particles) && firer.navcom {
         return FireError::Moving;
     }
-    // U10 `0x00741206`. Ares 3.0 UnitClass_CanFire (1004BC80) asks instead
-    // whether a turreted, non-Gattling type's SelectWeapon(NULL) weapon has
-    // a `Temporal=` warhead (0x00741210), so an IFV moves and fires its other
-    // gunner weapons.
-    let warping = if facts.ares {
+    // U10 tests the currently selected gunner weapon when navigating.
+    // The other branch checks whether a temporal link is already held.
+    let warping = if facts.checks.has(FireCheck::TemporalGunner) {
         firer.navcom && query.firer_temporal_gunner_weapon(firer.temporal_gunner_weapon)
     } else {
         firer.temporal.is_some()
@@ -866,10 +894,9 @@ fn infantry(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) ->
     if matches!(firer.sequence, 0xB..=0xF | 0x14 | 0x15 | 0x22..=0x24) {
         return FireError::Cant;
     }
-    // I2 `0x0051C8FE`: a medic heals only damaged infantry. Ares 3.0
-    // InfantryClass_CanFire_Heal (1004E270, hook 0x0051C913): any damaged
-    // Techno (GetHealthPercentage below the threshold; 0/0 is not damaged).
-    let healable = if facts.ares {
+    // I2 admits damaged infantry or all damaged technos according to the
+    // healing policy. A zero-strength target with zero health is not damaged.
+    let healable = if facts.checks.has(FireCheck::Healing) {
         target.kind.techno_class().is_some()
             && target.health.compare_ratio(facts.target_type.strength, 1.0)
                 == crate::util::native_x87::MaskedX87Ordering::Less
@@ -954,11 +981,9 @@ fn building(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) ->
     if !query.operational() {
         return FireError::Cant;
     }
-    // B6 `0x00447FAE`: a delayed shot is counting down. Ares
-    // BuildingClass_CanFire_PrismForward (10016360, hook 0x447FAE) tests the
-    // countdown signed, and spares a charging BreakSupport supporter, which
-    // may still turn master.
-    let counting_down = if facts.ares {
+    // B6 permits a charging prism supporter to become master if it can
+    // break support. Only a positive delay needs that query.
+    let counting_down = if facts.checks.has(FireCheck::PrismSupport) {
         firer.delayed_fire_counter > 0
             && !query.firer_prism_breaks_support(firer.prism_breaks_support)
     } else {
@@ -1019,18 +1044,12 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
     if kind == FireTargetKind::None || firer.enslaved {
         return Illegal;
     }
-    // Phobos TechnoClass_GetFireError_DisableWeapons (hook 0x6FC0C5) answers
-    // Rearm for its effects' `DisableWeapons`; VERA reads only the Wasm
-    // module modifier there (the Phobos flag's residual is in
-    // `attach_effect::stats`). Its `IsAttackedByLocomotor` exception has no
-    // producer in VERA, so it never applies.
+    // A module disarm applies independently of the weapon lock timer.
     if firer.module_weapons_disabled {
         return Rearm;
     }
-    // Ares TechnoClass_CanFire_DisableWeapons (hook 0x6FC0D3, installed
-    // 10049EA0): `DisableWeapons.Duration` answers Rearm (0x6FC0DF) ahead of
-    // the warping test.
-    if facts.ares && firer.weapons_disabled {
+    // DisableWeapons.Duration returns Rearm before checking for a warp.
+    if facts.checks.has(FireCheck::WeaponLock) && firer.weapons_disabled {
         return Rearm;
     }
     if firer.warping_in || firer.locomotor_target == Link::Target {
@@ -1056,9 +1075,8 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
     // T12..T18 `0x006FC1B6`: a techno target only.
     if kind.is_techno() {
         if target.in_limbo
-            // NPATCH (#2963): a crash-latched wreck stays IsAlive until its
-            // impact, but it is no target for a new shot.
-            || (facts.npatch && target.crashing)
+            // The crash latch precedes actual destruction at impact.
+            || (facts.checks.has(FireCheck::Crashing) && target.crashing)
             || (firer.berserk && target_type.berserk_friendly)
             || (firer_type.natural && target_type.unnatural)
             || target.chrono_warp_latch
@@ -1083,9 +1101,8 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
             return Illegal;
         }
     }
-    // T19 `0x006FC2D2`. NPATCH (#2963) also refuses while the crash latch is
-    // still held; native tests `+0x8D` (falling) alone.
-    if firer.falling || (facts.npatch && firer.crashing) {
+    // T19 can also refuse a wreck whose crash latch still holds.
+    if firer.falling || (facts.checks.has(FireCheck::Crashing) && firer.crashing) {
         return Illegal;
     }
     // T20 `0x006FC2E0`: EMP (vt+0x37C; a Unit also while its death frames
@@ -1106,18 +1123,13 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
     let Some(weapon) = query.weapon(facts.weapon_index) else {
         return Cant;
     };
-    // Phobos `TechnoClass_CanFire` (`0x6FC339`): the weapon's AttachEffect
-    // lists gate the shot against the target (or, with `CheckOnFirer`, the
-    // firer) right after the weapon exists and before the per-target arms.
+    // Effect requirements are checked after the weapon exists and before target gates.
     if !query.attach_effect_gate(facts.weapon_index) {
         return Cant;
     }
-    // Kratos `TechnoClass_CanFire` (`0x6FC339`, its refusal returns
-    // `0x6FCB7E` = ILLEGAL): `TechnoStatus::CanFire_CheckBullet` stops an
-    // `AAOnly` projectile when the target is not in the air. Kratos leaves a
-    // firer whose LandTargeting is 1 (`Land_Not_OK`) to the stock land-target
-    // refusals at T40 and T41 below.
-    if facts.kratos
+    // AAOnly requires a high-flying target. LandTargeting=1 uses the later
+    // land checks, so keep the existing query order and exceptions.
+    if facts.checks.has(FireCheck::AirOnly)
         && weapon.projectile.aa_only
         && weapon.projectile.aa
         && !query.high_flying()
@@ -1125,12 +1137,10 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
     {
         return Illegal;
     }
-    // Kratos `TechnoClass_CanFire` (`0x6FC339`) `CanFire_CheckWeapon`: the
-    // shot waits until the firer's house can pay `NoMoneyNoTalk`; a negative
-    // value refuses while the house holds more than its magnitude, and
-    // `DontNeedMoney` skips the test. The AE that can supply the value is not
-    // ported, so only the weapon's own key counts.
-    if facts.kratos && !weapon.dont_need_money && weapon.no_money_no_talk != 0 {
+    // A positive threshold requires funds, a negative one caps them.
+    // The weapon may opt out. Attached effects are resolved by the query.
+    if facts.checks.has(FireCheck::Funds) && !weapon.dont_need_money && weapon.no_money_no_talk != 0
+    {
         let need = i64::from(weapon.no_money_no_talk);
         let money = i64::from(query.available_money());
         if if need > 0 {
@@ -1143,10 +1153,8 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
     }
     // T22 (IonSensitive) asks `0x0053A130`, which is `XOR AL,AL; RET`.
     let warhead = weapon.warhead.unwrap_or_default();
-    // Ares 3.0 TechnoClass_CanFire_OpenToppedGunnerTemporal (1005D200, hook
-    // 0x6FC339): a Temporal shot from inside a Gunner OpenTopped transport
-    // needs the firer's own TemporalImUsing (the gunner takes it).
-    if facts.ares
+    // A temporal shot from a gunner in an open transport needs its own link.
+    if facts.checks.has(FireCheck::TransportGunner)
         && firer.transporter != Transporter::None
         && warhead.temporal
         && firer.transporter_gunner_open_topped
@@ -1274,11 +1282,9 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
         {
             return Illegal;
         }
-        // NPATCH (#2985, NPExt changelog item 77): a terrain tree is an
-        // Object target, so the Cell-only refusal never reached it and a
-        // submerged LandTargeting=1 unit shelled shore trees. Native T41 reads
-        // the cell's land type only for a Cell target.
-        if facts.npatch
+        // Shore trees are objects. Check their cell lazily to extend the
+        // LandTargeting restriction without treating every object as a cell.
+        if facts.checks.has(FireCheck::LandObject)
             && kind == FireTargetKind::Object
             && query
                 .target_cell()
@@ -1287,14 +1293,9 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
         {
             return Illegal;
         }
-        // NPatch (NPExt bug-fix changelog item 72, issue #2961): a
-        // NavalTargeting=6 firer (Type `+0x600`; SelectNavalTargetingWeapon
-        // @ 0x006F3820 answers -1 for it against every Techno on water)
-        // also refuses a water or beach cell. Native T41 reads only
-        // LandTargeting (`+0x604`), so the force-attack was admitted. The
-        // type is read, not the selector: the selector answers -1 for every
-        // non-Techno target, whatever the firer.
-        if facts.npatch
+        // NavalTargeting=6 also applies to a forced shot at a water or beach
+        // cell. The selector would return -1 for any non-techno target.
+        if facts.checks.has(FireCheck::WaterCell)
             && kind == FireTargetKind::Cell
             && (target.land_type == LAND_WATER || target.land_type == LAND_BEACH)
             && firer_type.naval_targeting == 6
@@ -1343,7 +1344,7 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
         return Rearm;
     }
     // T47 `0x006FCA0D`: -1 is unlimited.
-    let lacks_ammo = if facts.ares {
+    let lacks_ammo = if facts.checks.has(FireCheck::AmmoCost) {
         firer.ammo >= 0 && firer.ammo < query.weapon_ammo_cost(facts.weapon_index)
     } else {
         firer.ammo == 0
@@ -1352,9 +1353,8 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
         return Ammo;
     }
     // T48 `0x006FCA26`: an aircraft surfaces only from a full cloak.
-    // Ares 3.0 TechnoClass_GetWeaponState (1005D2B0, hook 0x6FCA30): a
-    // transport that is not uncloaked answers CLOAKED first.
-    if facts.ares
+    // A passenger firing from a cloaked transport returns Cloaked first.
+    if facts.checks.has(FireCheck::CloakedTransport)
         && weapon.decloak_to_fire
         && firer.transporter != Transporter::None
         && firer.transporter_cloaked
@@ -1386,19 +1386,15 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
             || (warhead.mind_control && !query.can_capture())
             || warhead.armor_rejects_fire
             || (warhead.bomb_disarm && !query.target_bomb(target.bomb))
-            || ares_bomb_fixed(facts.ares, warhead.bomb_disarm, &target, query)
+            || bomb_blocks_disarm(facts.checks, warhead.bomb_disarm, &target, query)
             || (warhead.ivan_bomb && query.target_bomb(target.bomb))
             || target.sinking
         {
             return Illegal;
         }
-        // Phobos `TechnoClass_CanFire` airstrike gate
-        // (`src/Ext/Techno/Hooks.Firing.cpp`): an `Airstrike=` warhead may
-        // fire only at a kind its `AirstrikeTargets` admits and a type its
-        // `AllowAirstrike` permits. The weapon-choice arm at `0x6F3477` only
-        // reaches this for a secondary airstrike weapon; a primary one is
-        // gated here alone. Phobos off keeps vanilla.
-        if facts.phobos && warhead.airstrike {
+        // Check both the allowed target categories and the type override.
+        // A primary airstrike weapon never passes the secondary-weapon selector.
+        if facts.checks.has(FireCheck::Airstrike) && warhead.airstrike {
             let target_kind = match kind {
                 FireTargetKind::Infantry => AirstrikeKind::Infantry,
                 FireTargetKind::Unit => AirstrikeKind::Unit,
@@ -1505,3 +1501,43 @@ fn facing_off(current: u16, desired: u16, tolerance: i32) -> bool {
 #[cfg(all(test, tests_sim_combat_d_z))]
 #[path = "fire_error_tests.rs"]
 mod tests;
+
+#[cfg(all(test, tests_sim_combat_d_z))]
+mod fire_check_tests {
+    use super::*;
+
+    #[test]
+    fn firing_checks_are_independent_and_fit_in_one_word() {
+        use FireCheck::*;
+        let all = [
+            Healing,
+            TemporalGunner,
+            PrismSupport,
+            WeaponLock,
+            Crashing,
+            AirOnly,
+            Funds,
+            TransportGunner,
+            LandObject,
+            WaterCell,
+            AmmoCost,
+            CloakedTransport,
+            BombDetachment,
+            Airstrike,
+        ];
+        assert_eq!(std::mem::size_of::<FireChecks>(), 2);
+        for chosen in all {
+            let mut checks = FireChecks::default();
+            for check in all {
+                checks.include_if(check, chosen == check);
+            }
+            for check in all {
+                assert_eq!(
+                    checks.has(check),
+                    check == chosen,
+                    "{chosen:?} vs {check:?}"
+                );
+            }
+        }
+    }
+}

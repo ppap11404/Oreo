@@ -18,6 +18,7 @@
 //! ## Dependency rules
 //! - Part of sim/ — depends on rules/ and sim/ only.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 #[cfg(all(test, tests_sim_h_o))]
@@ -71,7 +72,7 @@ fn owns_construction_yard(
     let Some(house) = houses.get(&owner) else {
         return false;
     };
-    let entries = if rules.ares_form() {
+    let entries = if rules.allows(Policy::GameplayEconomyConstructionYards) {
         rules.build_const_types().len()
     } else {
         3
@@ -89,7 +90,7 @@ fn owns_construction_yard(
 /// Advice inside the reached House body, after team creation and before
 /// defeat. The deterministic per-human projection is documented above.
 pub(crate) fn update_house_eva(sim: &mut Simulation, rules: &RuleSet, owner: InternedId) {
-    let ares = rules.ares_form();
+    let ares = rules.allows(Policy::GameplayEconomyShortage);
     let now = sim.session.binary_frame() as i32;
     let delay = speak_delay_frames(rules, sim.session.game_options());
     let Some(house) = sim.houses.get(&owner) else {

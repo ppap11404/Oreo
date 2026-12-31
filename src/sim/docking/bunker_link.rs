@@ -2035,8 +2035,7 @@ mod tests {
                 passive_scan,
                 tank,
                 held,
-                rules.ares_form(),
-                rules.npatch_fixes(),
+                rules.allows(crate::rules::capability::Capability::CombatBurstRetainOnClear),
             );
             assert_eq!(receiver.attack_target.target(), Some(TargetKind::Entity(2)));
         }

@@ -13,6 +13,7 @@
 //! charged or not granted, so the Chrono Warp case 3 selects stays selected
 //! although retail grants it to no house.
 
+use crate::rules::capability::Capability as Policy;
 use std::collections::BTreeSet;
 
 use crate::app::types::TargetingMode;
@@ -37,7 +38,7 @@ fn chrono_warp_selection(rules: &RuleSet) -> Option<&str> {
 /// is ChronoWarp.
 pub(crate) fn chrono_warp_selected(targeting: Option<&TargetingMode>, rules: &RuleSet) -> bool {
     let selected = targeting.and_then(TargetingMode::as_super_weapon);
-    if rules.ares_form() {
+    if rules.allows(Policy::GameplaySuperweaponChronoFollowup) {
         selected.is_some_and(|name| {
             rules
                 .super_weapon(name)
@@ -69,7 +70,7 @@ pub(super) fn follow_selection_writes(
     rules: &RuleSet,
     local_owner_name: Option<&str>,
 ) {
-    let ares = rules.ares_form();
+    let ares = rules.allows(Policy::GameplaySuperweaponChronoFollowup);
     for event in events {
         let (SimSoundEvent::SuperWeaponLaunched { owner, sw_type, .. }
         | SimSoundEvent::NuclearLaunchFinished { owner, sw_type }

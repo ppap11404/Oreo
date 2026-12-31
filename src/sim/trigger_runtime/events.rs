@@ -1,6 +1,7 @@
 //! Trigger event evaluation: HasOccurred71E940's predicates, their House
 //! lookups, and EventRegister7264C0's per-Trigger event registration.
 
+use crate::rules::capability::Capability as Policy;
 use super::{EVENT_ANY, TagEventInput, resolve_trigger_house};
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::cloak_disguise::forced_disguise_type;
@@ -33,7 +34,7 @@ pub(super) fn event_value_house(
     value: i32,
     rules: &crate::rules::ruleset::RuleSet,
 ) -> Option<crate::sim::intern::InternedId> {
-    if rules.ares_form() {
+    if rules.allows(Policy::GameplayTriggerHouseSelector) {
         (value != 0x2325)
             .then(|| house_by_trigger_selector(interner, session, houses, value, rules))
             .flatten()
@@ -60,7 +61,7 @@ fn event_house_lookup_rejects(
     value: i32,
     rules: &crate::rules::ruleset::RuleSet,
 ) -> bool {
-    rules.ares_form()
+    rules.allows(Policy::GameplayTriggerHouseSelector)
         && crate::rules::native_processing::HOUSE_TYPE_PLAYER_AT_SELECTORS.contains(&value)
         && house_by_trigger_selector(interner, session, houses, value, rules).is_none()
 }
@@ -100,7 +101,7 @@ pub(super) fn has_occurred(
     let condition = &triggers.definitions.trigger_types[type_index].events[ordinal].condition;
     // Ares 3.0 TEventExt::HasOccured (1004F7A0, hook 0x71E949) answers
     // its own kinds before the stock switch.
-    let ares = rules.ares_form();
+    let ares = rules.allows(Policy::GameplayTriggerEvents);
     if ares
         && let Some(occurred) = ares_has_occurred(
             entities,

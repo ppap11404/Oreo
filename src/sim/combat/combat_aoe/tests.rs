@@ -724,3 +724,88 @@ fn test_terrain_cell(rx: u16, ry: u16) -> ResolvedTerrainCell {
         ..crate::map::resolved_terrain::test_flat_cell(rx, ry)
     }
 }
+
+/// One building in three foundation cells produces three receiver records.
+/// Exercise the real collector rather than just checking the policy bit.
+#[test]
+fn independent_max_affect_limits_foundation_hits_without_changing_spread_order() {
+    use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
+
+    fn hits(rules: &RuleSet) -> Vec<i32> {
+        let mut entities = EntityStore::new();
+        entities.insert(GameEntity::test_default_of_category(
+            100,
+            "PLANT",
+            "Soviet",
+            20,
+            20,
+            crate::map::entities::EntityCategory::Structure,
+        ));
+        let mut occupancy = OccupancyGrid::new();
+        for x in 19..=21 {
+            occupancy.add(
+                x,
+                20,
+                100,
+                MovementLayer::Ground,
+                None,
+                CellListInsertion::AppendBuilding,
+            );
+        }
+        let mut terrain = crate::map::resolved_terrain::test_grid(48, 48, test_terrain_cell);
+        let mut interner = test_interner();
+        let _handles =
+            crate::sim::type_handle_table::ResolvedRuleHandles::resolve(rules, &mut interner);
+        let warhead_ref = interner.intern("AREA");
+        let result = apply_aoe_damage(
+            &mut entities,
+            20,
+            20,
+            30,
+            rules.warhead("AREA").unwrap(),
+            rules,
+            &mut interner,
+            (crate::sim::combat::RAD_NO_ATTACKER, warhead_ref),
+            native_lists(&occupancy, &mut terrain, Some(0)),
+        );
+        assert_eq!(result.receivers.len(), result.hits.len());
+        let mut distances: Vec<_> = result.hits.iter().map(|hit| hit.distance_leptons).collect();
+        distances.sort_unstable();
+        distances
+    }
+
+    for enhanced in [false, true] {
+        let _mode = crate::rules::ares_switch::read_ares_way(enhanced);
+        let mut layers = RulesLayerStack::new(IniFile::from_str(
+            "[BuildingTypes]\n0=PLANT\n[PLANT]\nStrength=100\nArmor=heavy\n\
+             [Warheads]\n0=AREA\n[AREA]\nCellSpread=2\nCellSpread.MaxAffect=1\nPercentAtMax=1\n",
+        ));
+        let initial = RuleSet::from_processed_rules(&layers.process().unwrap()).unwrap();
+        let unlimited = vec![0, 256, 256];
+        assert_eq!(
+            hits(&initial),
+            if enhanced { vec![0] } else { unlimited.clone() }
+        );
+        for (setting, field, expected) in [
+            ("no", "", unlimited.clone()),
+            ("yes", "CellSpread.MaxAffect=invalid", vec![0]),
+            ("yes", "CellSpread.MaxAffect=2", vec![0, 256]),
+            ("yes", "CellSpread.MaxAffect=0", Vec::new()),
+            ("yes", "CellSpread.MaxAffect=-1", unlimited),
+        ] {
+            layers.push(
+                RulesLayerKind::GameMode,
+                IniFile::from_str(&format!(
+                    "[Capabilities]\ncombat.area_damage.max_affect={setting}\n[AREA]\n{field}\n"
+                )),
+            );
+            let rules = RuleSet::from_processed_rules(&layers.process().unwrap()).unwrap();
+            assert_eq!(rules.ares(), enhanced);
+            assert_eq!(
+                hits(&rules),
+                expected,
+                "enhanced={enhanced}, {setting}, {field}"
+            );
+        }
+    }
+}

@@ -117,6 +117,7 @@
 //!   object; their native owners are not established (the sprite stage steps
 //!   in TechnoClass::AI_Update at `0x006FAC4D` and holds).
 
+use crate::rules::capability::Capability as Policy;
 use serde::{Deserialize, Serialize};
 
 use crate::map::entities::EntityCategory;
@@ -355,7 +356,7 @@ impl GameEntity {
 pub(crate) fn init_temporal(object_type: &ObjectType, rules: &RuleSet) -> TemporalState {
     use crate::sim::combat::combat_weapon::{ares_special_weapon, weapon_for_index};
 
-    let slot = if rules.ares() {
+    let slot = if rules.allows(Policy::CombatWeaponSelection) {
         ares_special_weapon(object_type, rules, |warhead| warhead.temporal).map(|(slot, _)| slot)
     } else {
         weapon_for_index(object_type, 0, 0)
@@ -466,7 +467,7 @@ impl Simulation {
                     // (1005C600, hook 0x469467) also warps a Foot in the Air
                     // or Top layer.
                     let warpable_layer = layer == DisplayLayer::GROUND
-                        || rules.ares()
+                        || rules.allows(Policy::CombatTemporalAir)
                             && (layer == DisplayLayer::AIR || layer == DisplayLayer::TOP);
                     if !warpable_layer {
                         return;
@@ -495,8 +496,7 @@ impl Simulation {
                                 passive_scan,
                                 requested,
                                 stored,
-                                rules.ares_form(),
-                                rules.npatch_fixes(),
+                                rules.allows(Policy::CombatBurstRetainOnClear),
                             )
                         {
                             assign_target_fire_teardown(&self.substrate.occupancy, &mut self.substrate.entities, &self.interner, &self.terrain_objects, &self.house_alliances, self.map.resolved_terrain.as_ref(), self.map.overlay_grid.as_ref(), self.session.binary_frame(), firer, rules, registry);
@@ -562,7 +562,7 @@ impl Simulation {
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) {
-        let ares = rules.ares_form();
+        let ares = rules.allows(Policy::CombatTemporalInitiate);
         // 0x0071AF2F..0x0071AF48: the target's spawns die and its captives
         // go free before anything else is decided. Ares
         // TemporalClass_Fire_UnwarpableA (hook 0x71AF2B) skips this to
@@ -863,7 +863,7 @@ fn can_warp_target(
     let object = interner.object_type(entity.type_ref(), rules);
     let unwarpable = object.is_none_or(|object| {
         !object.warpable
-            || (rules.ares_form()
+            || (rules.allows(Policy::CombatVeterancyUnwarpable)
                 && object
                     .promotion_abilities()
                     .is_some_and(|abilities| abilities.unwarpable(entity.veterancy.raw())))
@@ -880,7 +880,7 @@ fn can_warp_target(
     ) {
         return false;
     }
-    if rules.ares_form() {
+    if rules.allows(Policy::CombatTemporalTarget) {
         if ares_chrono_warps.about_to_chronoshift(target) {
             return false;
         }
@@ -961,7 +961,7 @@ impl Simulation {
                     &mut self.houses,
                     &mut self.power_states,
                     head,
-                    rules.ares_form(),
+                    rules.defines(Policy::EntityRelationsTemporalRelease),
                 );
                 return;
             }
@@ -969,7 +969,7 @@ impl Simulation {
         // Ares 3.0 TemporalClass_UpdateA (1004BB60, hook 0x71A84E): the
         // target's JammerClass is freed and flagged AttachEffect animations
         // are removed before this tick applies warp damage.
-        if rules.ares_form()
+        if rules.allows(Policy::CombatTemporalSuppressJamming)
             && let Some(target) = link.target
         {
             remove_radar_jammer(&mut self.substrate.entities, &mut self.power_states, target);
@@ -1054,7 +1054,7 @@ fn temporal_owner_damage(
     attacker: u64,
     rules: &RuleSet,
 ) -> i32 {
-    if rules.ares() {
+    if rules.allows(Policy::CombatTemporalDamage) {
         return ares_warp_weapon(entities, interner, attacker, rules)
             .map_or(0, |weapon| weapon.damage);
     }
@@ -1097,7 +1097,7 @@ impl Simulation {
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) {
-        let ares = rules.ares_form();
+        let ares = rules.allows(Policy::CombatTemporalErase);
         let Some(target) = target.filter(|&target| self.substrate.entities.contains(target)) else {
             // 0x0071A895..0x0071A8B5: no target — clear and idle; then the
             // `0x0071A90E` retest jumps to the common tail, which clears and
@@ -1174,7 +1174,7 @@ impl Simulation {
             // still pay, and enemy victims pay twice. Skipping it leaves the
             // single, alliance-gated Record_The_Kill award as the whole
             // payment.
-            if !rules.npatch_fixes() {
+            if !rules.allows(Policy::CombatTemporalExperience) {
                 temporal_veterancy(
                     &mut self.substrate.entities,
                     &self.interner,
@@ -1771,7 +1771,7 @@ pub(crate) fn temporal_pointer_expired(
             &mut *houses,
             &mut *power_states,
             listener,
-            rules.ares_form(),
+            rules.defines(Policy::EntityRelationsTemporalRelease),
         );
     } else if target == Some(expired) {
         substrate.temporal_clear_fields(listener);

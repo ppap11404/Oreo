@@ -38,6 +38,7 @@
 //! Ares 3.0 gates both Tote rungs with `Carryall.Allowed`/`Carryall.SizeLimit`
 //! ([`Simulation::ares_carryall_can_lift`]).
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::cell_rect::PlayfieldBounds;
@@ -322,7 +323,9 @@ pub fn carryall_tote_action(
     {
         return None;
     }
-    if rules.ares_form() && !ares_carryall_can_lift(entities, interner, aircraft, target, rules) {
+    if rules.allows(Policy::EntityRelationsCarryallLift)
+        && !ares_carryall_can_lift(entities, interner, aircraft, target, rules)
+    {
         return Some(CarryallTote::Kept);
     }
     let factory = occupancy
@@ -439,7 +442,9 @@ pub(crate) fn carryall_tote_target(
     // Ares 3.0 AircraftClass_Mi_MoveCarryall_CanTote (10048B00, hook
     // 0x416E37): a Unit it cannot lift is flown to without the radio
     // exchange (0x416EC9).
-    if rules.ares_form() && !ares_carryall_can_lift(entities, interner, aircraft, target, rules) {
+    if rules.allows(Policy::EntityRelationsCarryallLift)
+        && !ares_carryall_can_lift(entities, interner, aircraft, target, rules)
+    {
         return None;
     }
     Some(target)
@@ -605,7 +610,7 @@ impl Simulation {
         });
         let requested = carrier.position.at_location_with_level(coord);
         let frame = self.session.binary_frame();
-        let ares = rules.ares_form();
+        let ares = rules.allows(Policy::EntityRelationsCarryallUnload);
         // Ares 3.0 AircraftClass_Carryall_Unload_Facing (10048920, hook
         // 0x416C3A) Unlimbos the cargo facing the Carryall's turret (its
         // vt+0x2A8, SecondaryFacing's current value, `0x0041C1E0`) to the

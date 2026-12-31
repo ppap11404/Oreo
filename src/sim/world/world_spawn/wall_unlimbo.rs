@@ -5,6 +5,7 @@
 //! Overlay owner retains those requested coordinates; the Building stays at
 //! its constructor Location, outside occupancy, Logic and sustained sight.
 
+use crate::rules::capability::Capability as Policy;
 use super::{RevealOutcome, RevealPosition, Simulation};
 use crate::map::entities::EntityCategory;
 use crate::map::overlay_mark::{
@@ -609,7 +610,7 @@ impl Simulation {
             (
                 ty.foundation.cell_offsets().collect(),
                 GATE_WALLS,
-                rules.ares_form(),
+                rules.allows(Policy::GameplayEconomyWallGateTypes),
             )
         } else {
             return;

@@ -9,6 +9,7 @@
 //! reads its Factory link while drawing, so that state follows the simulation
 //! between rebuilds.
 
+use crate::rules::capability::Capability as Policy;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -1086,7 +1087,7 @@ impl SidebarModel {
                                 o.category() == crate::map::entities::EntityCategory::Structure
                             })
                         };
-                        !rules.ares_form()
+                        !rules.allows(Policy::GameplayEconomyReadyFactory)
                             || object.entity_id.is_none_or(|id| {
                                 !building(id)
                                     || sim.object_find_factory(rules, id, true, true).is_some()
@@ -1178,7 +1179,12 @@ impl SidebarModel {
                 {
                     // Select6AB4E3 marks House5005B0 before the resumed
                     // PRODUCE, including Infantry's Vehicle/Ship fallthrough.
-                    self.set_prediction_category(category, object.naval, true, rules.ares());
+                    self.set_prediction_category(
+                        category,
+                        object.naval,
+                        true,
+                        rules.allows(Policy::GameplayUiProductionPrediction),
+                    );
                     let predicted = self.cameo_strips().request_stage(id).unwrap_or(0);
                     Some((
                         pending_production_smoothed_stage(i32::from(factory.progress), predicted),
@@ -1198,7 +1204,12 @@ impl SidebarModel {
                     // House has no Factory for the category (500510); an idle
                     // one still gets the early clock (6AB7CC..6AB94D).
                     if factory.is_none() {
-                        self.set_prediction_category(category, object.naval, true, rules.ares());
+                        self.set_prediction_category(
+                            category,
+                            object.naval,
+                            true,
+                            rules.allows(Policy::GameplayUiProductionPrediction),
+                        );
                     }
                     let cost = sim.cost_of(owner, object, rules);
                     let available = crate::sim::production::credits_for_owner(
@@ -1374,7 +1385,14 @@ impl SidebarModel {
         //6AC5F0 dispatches the selected native pointer's tab/index. Do not
         //resolve its name again: broad object lookup can select another kind.
         let tab = crate::ui::sidebar::SidebarTab::for_category(category);
-        strips.flash_type_index(tab, type_index, duration, frame, index_of, rules.ares());
+        strips.flash_type_index(
+            tab,
+            type_index,
+            duration,
+            frame,
+            index_of,
+            rules.allows(Policy::GameplayUiCameoFlash),
+        );
     }
 
     pub(crate) fn set_scroll_row(&mut self, tab: crate::ui::sidebar::SidebarTab, row: usize) {
@@ -1630,7 +1648,7 @@ pub(crate) fn prepare_saved_order(
     if sim.session().current_house() != Some(owner) || !sim.houses().contains_key(&owner) {
         return Err("saved sidebar owner differs from the loaded current house".into());
     }
-    let ares = rules.ares();
+    let ares = rules.allows(Policy::GameplayUiCameoCapacity);
     let mut seen = std::collections::HashSet::new();
     let mut strips: [Vec<Cameo>; 4] = std::array::from_fn(|_| Vec::new());
     let mut factory_links = HashMap::new();

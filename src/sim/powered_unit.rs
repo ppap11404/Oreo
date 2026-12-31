@@ -64,6 +64,7 @@
 //!   Retail `evamd.ini` has both lines, but no retail campaign gives such a
 //!   house a center (`app::match_runtime::sound_dispatch`).
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
@@ -469,7 +470,7 @@ impl Simulation {
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
     ) {
-        let ares = rules.ares_form();
+        let ares = rules.defines(Policy::WorldVisibilitySpotlight);
         let Some(entity) = self.substrate.entities.get(id) else {
             return;
         };
@@ -612,7 +613,8 @@ impl Simulation {
 /// sound only while IKnowWhatImDoing (`0xA8E7AC`) is clear; stock
 /// `0x0070FBE0`/`0x0070FC90` have no such test.
 fn ares_activation_sound_mutex(object_placement_scope_depth: u32, rules: &RuleSet) -> bool {
-    rules.ares() && object_placement_scope_active(object_placement_scope_depth)
+    rules.allows(Policy::PresentationAudioActivation)
+        && object_placement_scope_active(object_placement_scope_depth)
 }
 
 /// Ares TechnoUpdate1004B439..1004B526, ordinary Foot branch. Operator
@@ -783,7 +785,7 @@ pub(crate) fn techno_reactivate(
     // Installed Ares Activate1004CCB0 replaces70FBE0 and vetoes before
     // ResetOrders/Power_On/sound. Keep this admission in the shared owner:
     // House50E010's power-center recovery also calls this function.
-    if rules.ares_form() {
+    if rules.allows(Policy::GameplayEconomyPoweredUnit) {
         // vt+0x37C: Techno70EFD0 tests signed +504 > 0, Unit746C90 also
         // a running DeathFrames= counter.
         if entity.is_under_emp(
@@ -876,7 +878,7 @@ pub(crate) fn techno_reactivate_tail(
         quiet,
         rules,
     );
-    if rules.ares_form() && was_offline {
+    if rules.defines(Policy::WorldVisibilitySpotlight) && was_offline {
         // Ares Activate1004CD1E..1004CD85 recreates the light after
         // clearing Deactivated, through the same construction owner.
         construct_spotlight(
@@ -1022,7 +1024,9 @@ pub(crate) fn deactivated_unit_sparks(
     // Ares UnitClass_Update_Deactivated1004CFD0 (hook736135) skips the
     // draws and the sparks while IsPowered100454F0 holds: EMP and
     // Operator victims do not sparkle.
-    if rules.ares_form() && ares_is_powered(&substrate.entities, interner, houses, id, rules) {
+    if rules.allows(Policy::EffectsLifecyclePowerSparks)
+        && ares_is_powered(&substrate.entities, interner, houses, id, rules)
+    {
         return;
     }
     let dy = rng.next_range_i32_inclusive(-100, 100);

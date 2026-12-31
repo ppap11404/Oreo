@@ -4,6 +4,7 @@
 //! callers share one constructor. Child allocation still belongs to the parent
 //! store transaction in world_spawn, after these manager descriptors exist.
 
+use crate::rules::capability::Capability as Policy;
 use super::GeneratedTechnoInitError;
 use crate::map::entities::EntityCategory;
 use crate::rules::locomotor_type::LocomotorKind;
@@ -172,7 +173,7 @@ pub(super) fn construct_resolved_runtime_techno(
     // Ares ApplyAcademy10020750 closes each class's InitFromType hook,
     // after the spy veterancy above; a map's authored objects are read
     // inside the A8E7AC scope, which skips it.
-    if rules.ares() {
+    if rules.allows(Policy::GameplayEconomyAcademy) {
         apply_ares_academy(
             &substrate.entities,
             &*interner,
@@ -187,7 +188,7 @@ pub(super) fn construct_resolved_runtime_techno(
     // constructed inside the A8E7AC scope after frame 0 (a conversion
     // or deploy product) never makes an InitialPayload. A map's authored
     // objects are constructed at frame 0 (`sim::ares_transports`).
-    if rules.ares()
+    if rules.allows(Policy::EntityRelationsInitialPayload)
         && object_placement_scope_active(object_placement_scope_depth)
         && session.binary_frame() != 0
     {
@@ -231,7 +232,7 @@ impl Simulation {
         let owner_is_playing = session.current_house() == Some(ge.owner());
         ge.seldom.discovery.classify_owner(owner_is_playing);
 
-        if rules.ares() {
+        if rules.allows(Policy::GameplayEconomyProductionOwners) {
             ge.initialize_factory_country(houses.get(&ge.owner()).and_then(|house| {
                 crate::sim::factory_owners::parent_or_self_country(
                     rules,
@@ -277,7 +278,7 @@ impl Simulation {
             // Ares 3.0 UnitClass_CTOR_TurretROT (1004BC40, hook 0x735584) and
             // AircraftClass_Init_TurretROT (10048AC0, hook 0x413FFA) give the
             // secondary controller `TurretROT=`, else `ROT=`.
-            let rot = if rules.ares()
+            let rot = if rules.allows(Policy::MotionNavigationTurretRate)
                 && matches!(category, EntityCategory::Unit | EntityCategory::Aircraft)
             {
                 obj.secondary_turn_rate()
@@ -331,7 +332,7 @@ impl Simulation {
         // Unit constructor735678 and InitFromType74689B initialize the empty
         // Gunner through the shared selector, including its charge-type gate.
         if category == EntityCategory::Unit && obj.gunner {
-            ge.set_gunner_weapon(0, obj, rules.ares());
+            ge.set_gunner_weapon(0, obj, rules.allows(Policy::CombatWeaponGunnerMode));
         }
         ge.initialize_voxel_recoil(obj.recoil);
         if category == EntityCategory::Structure && obj.gate {
@@ -348,7 +349,7 @@ impl Simulation {
         if category == EntityCategory::Structure {
             ge.bind_building_construction_control(rules.buildup_control(&obj.id));
             // Ares' sale rate, which the body folds into its hash once bound.
-            if rules.ares_form() {
+            if rules.allows(Policy::GameplayEconomySaleTime) {
                 ge.bind_building_sell_rate(rules.buildup_sell_rate(&obj.id));
             }
             if matches!(origin, ComponentOrigin::Authored { .. }) {
@@ -497,7 +498,7 @@ impl Simulation {
         // 0x0074689B, 0x00413FD2, 0x00442D1B): the owner's SpyEffect
         // veterancy (HouseExt +0x48..+0x4A, `sim::spy_infiltration`) makes a
         // `Trainable=` naval unit, aircraft or building veteran too.
-        let veteran = if rules.ares() {
+        let veteran = if rules.allows(Policy::CombatVeterancyInitial) {
             veteran
                 || obj.trainable
                     && house.is_some_and(|house| match category {

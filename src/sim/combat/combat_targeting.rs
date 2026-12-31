@@ -32,6 +32,7 @@
 //! - Part of sim/ — depends on rules/ (RuleSet) and sim/components.
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
+use crate::rules::capability::Capability as Policy;
 use super::TargetKind;
 use super::combat_weapon::{
     attacker_facts, is_ally_by_object, techno_target_facts, what_weapon_should_i_use,
@@ -322,7 +323,7 @@ pub(crate) fn should_retaliate(
     // `0x007087F9` a slaver (SlaveManager `+0x2D8`). A slave freed by its
     // master's death (`0x006B0B73`) retaliates again.
     // Ares7087EB ->1004B2D0 refuses a driverless victim before the slave gates.
-    if rules.ares() && victim.driver_killed() {
+    if rules.allows(Policy::CombatRetaliationDriverless) && victim.driver_killed() {
         return false;
     }
     if !victim_type.can_retaliate
@@ -341,7 +342,8 @@ pub(crate) fn should_retaliate(
     // has a Target; `0x00708867` the mission's `Retaliate=`.
     if capture_manager_is_full(entities, interner, victim.stable_id(), rules)
         || victim.spawn_manager().is_some()
-        || ((human || rules.npatch_fixes()) && victim.attack_target.target().is_some())
+        || ((human || rules.allows(Policy::CombatRetaliationBusy))
+            && victim.attack_target.target().is_some())
         || crate::sim::mission::control::current_control(rules, &victim.mission)
             .is_some_and(|entry| !entry.retaliate)
     {

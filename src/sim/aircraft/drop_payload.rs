@@ -66,6 +66,7 @@
 //!   sim/movement, sim/passenger, sim/world.
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::bridge_facts::{BRIDGE_FLAG_STRUCTURAL, BRIDGE_FLAG_TRANSITION};
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::NativeCellQuery;
@@ -294,7 +295,7 @@ fn drop_passenger(
     }
     // Ares 10048BA0 (hook 0x415CA6): `(X & ~0x7F) | 0x80` and the same for
     // Y over GetCoords, Z - 1, then 0x415DE3 (the caller's SpawnParachuted).
-    if rules.ares_form()
+    if rules.allows(Policy::EntityRelationsAirdropCargo)
         && substrate
             .entities
             .get(passenger)
@@ -665,7 +666,7 @@ fn land_tail(
     // Ares 3.0 AircraftClass_Paradrop_Carryall (10048B80, hook 0x415DF6):
     // the paradropped passenger's Transporter (`+0x11C`) and IsOnCarryall
     // (`+0x424`) are cleared.
-    if rules.ares_form()
+    if rules.allows(Policy::EntityRelationsAirdropRelease)
         && let Some(entity) = substrate.entities.get_mut(passenger)
     {
         entity.passenger_role_mut().clear_transporter();

@@ -2,6 +2,7 @@
 //!
 //! Split from the presentation render path. Part of the app layer — may depend on everything.
 
+use crate::rules::capability::Capability as Policy;
 use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::cursor::{
@@ -157,8 +158,8 @@ impl HudFacts {
                         sim.interner(),
                     )
                     .map(|weapon| weapon.range_leptons),
-                    rules.ares(),
-                    rules.npatch_fixes(),
+                    rules.allows(Policy::PresentationAssetsRadialBuilding),
+                    rules.allows(Policy::PresentationAssetsRadialSensorFallback),
                 )
             }),
             foundation_leptons: entity.seldom.type_facts.foundation().dimensions_leptons(),
@@ -180,7 +181,7 @@ impl HudFacts {
             // it): a Deactivated Techno draws none.
             radial_radius: object
                 .filter(|object| {
-                    rules.ares()
+                    rules.allows(Policy::PresentationAssetsRadialMobile)
                         && entity.category() != EntityCategory::Structure
                         && object.has_radial_indicator()
                         && !entity.deactivated.is_offline()
@@ -199,7 +200,9 @@ impl HudFacts {
                 }),
             capture_links: if entity.capture_manager().is_some() {
                 sim.capture_link_coordinates(id, rules)
-            } else if rules.npatch_fixes() && entity.passenger_role().cargo().is_some() {
+            } else if rules.allows(Policy::PresentationAssetsPassengerCaptureLinks)
+                && entity.passenger_role().cargo().is_some()
+            {
                 sim.selected_capture_link_coordinates(id, rules)
             } else {
                 Vec::new()
@@ -214,7 +217,7 @@ impl HudFacts {
                 // holds any.
                 images: sim.bomb_images(id, rules).to_vec(),
             }),
-            digital_values: if rules.phobos() {
+            digital_values: if rules.allows(Policy::PresentationAssetsDigitalDisplay) {
                 object
                     .filter(|object| !object.digital_display_disable())
                     .map_or_else(Vec::new, |object| {
@@ -802,7 +805,7 @@ fn entity_status_pips_drawable(
         hovered_entity_id,
         Some(current_house_id),
         permanent,
-        rules.is_some_and(RuleSet::ares),
+        rules.is_some_and(|rules| rules.allows(Policy::PresentationAssetsHealthBarVisibility)),
     ) {
         return false;
     }
@@ -818,9 +821,10 @@ fn entity_status_pips_drawable(
         // row uses that Ares-enabled tail. A VERA game without Ares keeps
         // the stock skip.
         let storage_gated = (object.refinery || object.resource_destination) && object.storage > 0;
-        let ares_weeder = rules.is_some_and(RuleSet::ares)
+        let ares_weeder = rules
+            .is_some_and(|rules| rules.allows(Policy::PresentationAssetsWeederEligibility))
             && object.weeder
-            && rules.is_some_and(RuleSet::phobos)
+            && rules.is_some_and(|rules| rules.allows(Policy::PresentationAssetsWeederPips))
             && (!storage_gated || object.refinery_use_storage());
         if !ares_weeder {
             return false;
@@ -1235,7 +1239,7 @@ pub(crate) fn build_building_status_render_instances(
     let super_shift = health_templates::family(Mark::SuperLabel);
     let info_shift = health_templates::family(Mark::InfoLabel);
     let status_shift = health_templates::family(Mark::StatusLabel);
-    let ares_form = rules.ares_form();
+    let ares_form = rules.allows(Policy::GameplayUiBuildingStatus);
     // `current_house_id` is the frame's local player, whom its records answer
     // for, and whose view decides the allies' labels' colour. The sweep is
     // BuildingClass::Array (every retained building, in stable-id order), not
@@ -2285,7 +2289,7 @@ fn repair_wrench_admitted(
     rules: Option<&RuleSet>,
     local_owner: Option<&str>,
 ) -> bool {
-    let ares_form = rules.is_some_and(RuleSet::ares_form);
+    let ares_form = rules.is_some_and(|rules| rules.allows(Policy::PresentationAssetsRepairWrench));
     let repairing = entity.category() == EntityCategory::Structure && entity.repairing.is_on();
     if ares_form {
         repairing
@@ -2368,8 +2372,10 @@ pub(crate) fn techno_extras_for_parent(
     // follow `RuleSet::ares_form`, as `Simulation::bomb_clock_frame`, the
     // power toggle and BuildingTypeExt do; the submerged strip follows
     // `RuleSet::ares`.
-    let ares_form = rules.is_some_and(RuleSet::ares_form);
-    let ares = rules.is_some_and(RuleSet::ares);
+    let ares_form =
+        rules.is_some_and(|rules| rules.allows(Policy::PresentationAssetsStatusMarkers));
+    let ares =
+        rules.is_some_and(|rules| rules.allows(Policy::PresentationAssetsHealthBarVisibility));
     let local_owner_id = local_owner.and_then(|name| sim.interner().get(name));
     //6F519B..524E clock and6F5253..5345 wrench precede observer/selection
     // admission. Both use the existing per-parent MOUSEPAL N1 material; the
@@ -2551,7 +2557,7 @@ pub(crate) fn techno_extras_for_parent(
     let character = entity.seen.visual_character;
     // Ares replaces this leaf (hook 0x70A990) when the Rules were read the
     // Ares way; Phobos's DrawInsignia replaces both while its switch is on.
-    let phobos = rules.is_some_and(|rules| rules.phobos());
+    let phobos = rules.is_some_and(|rules| rules.allows(Policy::PresentationAssetsInsignia));
     if phobos {
         if character != 5
             && let Some(rules) = rules
@@ -3096,7 +3102,7 @@ fn scale_pip_rows(
     // Phobos `Pips.Generic.*Size` and `Pips.Ammo.*Size` replace the stock
     // per-slot step; the switch Off path keeps the native (4,0)/(4,2).
     let stock_step = if building { [4, 2] } else { [4, 0] };
-    let phobos = rules.phobos();
+    let phobos = rules.allows(Policy::PresentationAssetsPipLayout);
     let generic_step = if phobos {
         if building {
             rules.general.pip_generic_buildings_size
@@ -3199,7 +3205,7 @@ fn scale_pip_rows(
     // GetPipMax frames of GetPassengerPips, stepping once more after the
     // first GapAfter pips; any other PipScale resumes at the other scale
     // arms (0x70A083).
-    if rules.ares()
+    if rules.allows(Policy::PresentationAssetsPassengerPips)
         && object.passengers > 0
         && object.pip_scale == crate::rules::object_type::PipScale::Passengers
     {
@@ -3212,7 +3218,7 @@ fn scale_pip_rows(
         }));
         return rows;
     }
-    if object.passengers > 0 && !rules.ares() {
+    if object.passengers > 0 && !rules.allows(Policy::PresentationAssetsPassengerPips) {
         let slots = usize::try_from(object.pip_max(rules))
             .unwrap_or(0)
             .min(PIP_ROW_LIMIT);

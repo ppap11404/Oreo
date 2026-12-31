@@ -20,6 +20,7 @@
 //! Native InfantryClass::ReceiveDamage has additional selectors/particle
 //! operations not implemented here.
 
+use crate::rules::capability::Capability as Policy;
 use super::Simulation;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
@@ -263,7 +264,7 @@ impl InfantryDeathPostlude {
         // InfantryExplode, 0x5186F2 FlamingInfantry, 0x518755 the
         // electrocution anim, 0x5187BB InfantryHeadPop, 0x518821
         // InfantryNuked, 0x518B93 InfantryBrute) with none.
-        let anim = if rules.ares() {
+        let anim = if rules.allows(Policy::EntityLifecycleAnimationSpawnOwner) {
             anim.map(|(inf_death, _)| {
                 let (invoker, tail) = match inf_death {
                     VIRUS_INF_DEATH => (self.house, AresMakeInfTail::ClearInvokerRemap),
@@ -286,12 +287,14 @@ impl InfantryDeathPostlude {
         let named = match &self.recipe {
             ReceiverDeathRecipe::TypeDeathAnim(name) => Some((
                 name.as_str(),
-                rules.ares().then_some(DeathAnimFollowUp::AresMakeInfOwner {
-                    invoker: Some(self.victim_house),
-                    victim: self.victim_house,
-                    killer: self.house,
-                    tail: AresMakeInfTail::None,
-                }),
+                rules
+                    .allows(Policy::EntityLifecycleAnimationSpawnOwner)
+                    .then_some(DeathAnimFollowUp::AresMakeInfOwner {
+                        invoker: Some(self.victim_house),
+                        victim: self.victim_house,
+                        killer: self.house,
+                        tail: AresMakeInfTail::None,
+                    }),
             )),
             ReceiverDeathRecipe::AresInfDeathAnim(name) => Some((
                 name.as_str(),
@@ -476,7 +479,7 @@ fn emit_inline_virus_particle(
     ) else {
         return;
     };
-    if rules.ares() {
+    if rules.allows(Policy::EntityLifecycleAnimationSpawnOwner) {
         ares_set_make_inf_owner(
             &mut *substrate,
             &*interner,
@@ -666,7 +669,7 @@ impl Simulation {
             id,
             location,
             false,
-            rules.ares_form(),
+            rules.allows(Policy::WorldSpatialOccupationPlane),
         );
         let (rx, ry) = ((x / 256) as u16, (y / 256) as u16);
         let building = substrate
@@ -706,7 +709,7 @@ impl Simulation {
             id,
             location,
             true,
-            rules.ares_form(),
+            rules.allows(Policy::WorldSpatialOccupationPlane),
         );
         true
     }
@@ -832,7 +835,7 @@ impl Simulation {
             rules,
         );
         let entity_owner = entity.owner();
-        let ares_anim = if rules.ares() {
+        let ares_anim = if rules.allows(Policy::PresentationAssetsInfantryDeath) {
             inf_death_anim.filter(|_| {
                 matches!(arm, InfantryDeathArm::Table(_))
                     && crate::sim::movement::air_movement::current_fly_height(

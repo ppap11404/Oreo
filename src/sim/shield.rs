@@ -16,6 +16,7 @@
 //! `Shield.RemoveTypes` effects are not part of this
 //! chain and remain residuals.
 
+use crate::rules::capability::Capability as Policy;
 use crate::rules::phobos_shields::ShieldType;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::EntityDamageEvent;
@@ -310,7 +311,7 @@ fn shield_stage(
     let mut current = target.seldom.shield.clone();
     let effect = &warhead.shield;
     if (effect.break_active || effect.attach.is_some())
-        && rules.phobos()
+        && rules.allows(Policy::CombatShieldWarheads)
         && !target_type.immune
         && !target.invulnerability.as_ref().is_some_and(|invuln| {
             crate::sim::superweapon::invulnerability::is_invulnerable(

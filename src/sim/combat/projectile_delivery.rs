@@ -1,6 +1,7 @@
 //! The BulletType facts a shot carries ([`ProjectileDelivery`]) and the
 //! admission of a fired Bullet into the world ([`admit_fired_bullet`]).
 
+use crate::rules::capability::Capability as Policy;
 use super::*;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
@@ -164,7 +165,8 @@ pub(super) fn classify_projectile_type(
             gravity: projectile.gravity(),
             elasticity_bits: projectile.elasticity.to_bits(),
             arcing: projectile.arcing,
-            subject_to_solid: rules.ares() && projectile.bullet_type_ext.subject_to_solid,
+            subject_to_solid: rules.allows(Policy::CombatProjectileSolid)
+                && projectile.bullet_type_ext.subject_to_solid,
         },
         ballistic,
         vertical: projectile
@@ -495,7 +497,7 @@ pub(crate) fn prepare_module_shot(
         let mut delta = ProjectileCoord::new(aim.x - origin.x, aim.y - origin.y, aim.z - origin.z);
         if kind.inaccurate {
             let scatter = rules.combat_damage.ballistic_scatter;
-            let bounds = if rules.ares() {
+            let bounds = if rules.allows(Policy::CombatProjectileScatter) {
                 kind.bullet_type_ext.launch_scatter_bounds(false, scatter)
             } else {
                 launch::fireat_scatter_bounds(false, scatter)
@@ -613,7 +615,7 @@ pub(crate) fn admit_fired_bullet(
         spawn.tracks_target = false;
         spawn.ranged_fuse = false;
     } else if direct > 0
-        && rules.phobos()
+        && rules.allows(Policy::CombatProjectileDirect)
         && !delivery.inviso
         && spawn.guidance.is_none()
         && !spawn.collision.dropping
@@ -653,7 +655,9 @@ pub(crate) fn admit_fired_bullet(
             .admitted_spawns
             .push((bullet_id, delivery.inviso, spawn));
     }
-    if rules.ares() && matches!(origin, BulletOrigin::Techno | BulletOrigin::Module(_)) {
+    if rules.allows(Policy::CombatProjectileFirewall)
+        && matches!(origin, BulletOrigin::Techno | BulletOrigin::Module(_))
+    {
         ares_fire_at_firestorm(
             &world.substrate.occupancy,
             &mut world.substrate.entities,
@@ -704,7 +708,7 @@ pub(crate) fn admit_fired_bullet(
         );
         // Ares 1001A940 (hook 0x4688BD): a firestorm wall on the way burns
         // the bullet before the obstacle walk.
-        let placement = if rules.ares() {
+        let placement = if rules.allows(Policy::CombatProjectileFirewall) {
             if ares_inviso_firestorm(
                 &mut world.substrate,
                 &mut world.interner,
@@ -832,7 +836,7 @@ pub(crate) fn ares_inviso_obstacle(
                     _ => None,
                 },
             },
-            rules.ares(),
+            rules.allows(Policy::CombatProjectileSolid),
         ),
         rules,
         &crate::map::resolved_terrain::NativeCellQuery::canonical(terrain),

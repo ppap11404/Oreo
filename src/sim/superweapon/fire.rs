@@ -28,6 +28,7 @@
 //!   states have no represented producer. Installed stock types do not enable
 //!   UseChargeDrain. Ordinary one-time consumption uses the retained instance.
 
+use crate::rules::capability::Capability as Policy;
 #[cfg(all(test, tests_sim_superweapon))]
 #[path = "fire_tests.rs"]
 mod tests;
@@ -62,7 +63,7 @@ impl Simulation {
         overlays: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> bool {
-        if rules.ares_form()
+        if rules.allows(Policy::GameplaySuperweaponTargeting)
             && rules.super_weapon_uses_ai_targeting(self.interner.resolve(sw_type_id))
         {
             let launched = super::ai_fire::fire_extension_automatic(
@@ -99,7 +100,7 @@ impl Simulation {
         };
         if self.houses.get(&owner).is_none()
             || self.map.resolved_terrain.as_ref().is_none_or(|map| map.cell(cell.0, cell.1).is_none())
-            || (!rules.ares_form() && sw.kind.is_extension())
+            || (!rules.allows(Policy::GameplaySuperweaponHandlers) && sw.kind.is_extension())
         {
             return;
         }
@@ -186,7 +187,7 @@ impl Simulation {
     ) -> bool {
         // Whether Ares plays in this game, read once: without it only the
         // stock Fire_SW statements below run, in the stock order.
-        let ares = rules.ares_form();
+        let ares = rules.allows(Policy::GameplaySuperweaponActivation);
         let automatic = target_source != super::SuperWeaponTargetSource::Manual;
         #[cfg(any(test, feature = "test-support"))]
         super::ai_fire::observe(super::ai_fire::AiFireEvent::Fire(sw_type_id, cell));
@@ -305,7 +306,7 @@ impl Simulation {
         // Update_Owned_Supers 0x0050AF10 sets on an IsPowered Super for low
         // power or no online provider. Under NPatch a held Sphere refuses the
         // warp click before any write: no launch, pairing, timer or alert.
-        if rules.npatch_fixes()
+        if rules.allows(Policy::GameplaySuperweaponPairSuspended)
             && let Some((pre_type, _)) = paired
             && super_instance(&mut self.super_weapons, owner, pre_type)
                 .is_some_and(|pre| pre.is_suspended())
@@ -565,7 +566,7 @@ fn click_fire(
     payment: Option<(InternedId, &SuperWeaponType)>,
     selecting_paid_source: bool,
 ) -> bool {
-    let ares = rules.ares_form();
+    let ares = rules.allows(Policy::GameplaySuperweaponChargeDrain);
     if sw.use_charge_drain {
         // ClickFire6CB934..6CBA7A precedes ordinary ready/running/one-time
         // admission. House control is independent of local launch output.
@@ -585,7 +586,12 @@ fn click_fire(
             let Some(instance) = super_instance(&mut sim.super_weapons, owner, sw_type_id) else {
                 return false;
             };
-            instance.click_charge_drain(sw, frame, ratio, rules.ares_form())
+            instance.click_charge_drain(
+                sw,
+                frame,
+                ratio,
+                rules.allows(Policy::GameplaySuperweaponChargeDrain),
+            )
         } else {
             // HouseCtor4F573A clears +1FA; no enabled fresh writer has been
             // established. Native6CBA52 tests that byte, without human timer
@@ -897,7 +903,7 @@ fn launch(
     frame_effects: &mut FrameEffects<'_>,
 ) -> Option<LaunchRoute> {
     use super::paradrop::ParaDropKind;
-    let ares = rules.ares_form();
+    let ares = rules.allows(Policy::GameplaySuperweaponHandlers);
     let launch_kind = if ares {
         sw.kind.ares_handler_kind()
     } else {

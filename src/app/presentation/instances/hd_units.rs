@@ -14,6 +14,7 @@
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
 
+use crate::rules::capability::Capability as Policy;
 use smol_str::SmolStr;
 
 use crate::app::AppState;
@@ -93,7 +94,7 @@ fn body_image_for(
         }
     }
     rules
-        .ares()
+        .allows(Policy::PresentationAssetsHdTypeFallback)
         .then(|| SmolStr::from(type_id.trim().to_ascii_uppercase()))
 }
 

@@ -3,6 +3,7 @@
 //! and creates `0x94`; Back (`0x686`, result -1) tears `0x94` down and state 1
 //! recreates Single Player.
 
+use crate::rules::capability::Capability as Policy;
 use crate::util::time::Instant;
 
 use super::{App, AppState};
@@ -76,7 +77,7 @@ impl App {
     ) -> CampaignMenu {
         use crate::rules::ares_ui_settings::CampaignMenuSettings;
         use crate::ui::campaign_shell::ares_list::AresCampaignList;
-        let ares = frontend_rules.is_some_and(crate::rules::ruleset::RuleSet::ares)
+        let ares = frontend_rules.is_some_and(|rules| rules.allows(Policy::GameplayUiCampaignMenu))
             && !crate::util::ra2_launch::enabled()
             // A client's mission catalog takes the whole page (`catalog`).
             && process_assets.client_campaigns().is_none();
