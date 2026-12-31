@@ -25,7 +25,7 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::ExtModules;
 use crate::sim::ext_modules::forget_ext_module_object;
 use crate::sim::game_entity::destroy_ares_attach_effects;
-use crate::sim::house_tracking::{phobos_tracking_begin_uninit, phobos_tracking_end_uninit};
+use crate::sim::house_tracking::retire_off_map;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::light_sources::LightingSources;
@@ -63,7 +63,6 @@ use crate::sim::world::alpha_shape::delete_anim_alpha_shape;
 use crate::sim::world::crash::kill_passengers;
 use crate::sim::world::disk_laser::destroy_disk_laser;
 use crate::sim::world::gated::LifecycleTestEvents;
-use crate::sim::world::gated::PhobosLimboControl;
 use crate::sim::world::lifecycle::detach::run_represented_uninit_pre_hook;
 use crate::sim::world::lifecycle::logic_objects::begin_terrain_limbo;
 use crate::sim::world::lifecycle::logic_objects::classify_object;
@@ -135,11 +134,9 @@ impl Simulation {
         self.notify_pointer_expired(stable_id, FullExpiry::Retire, context.reborrow());
         self.finish_uninit_kind(stable_id, kind, context);
         queue_uninit_delete(
-            &mut self.substrate.phobos_limbo_control,
             &mut self.substrate.pending_delete,
             &mut self.lifecycle_test_events,
             stable_id,
-            kind,
         );
         if kind == ObjectKind::Entity {
             self.substrate.pending_delete.leave_retirement(stable_id);
@@ -238,9 +235,8 @@ impl Simulation {
             &mut self.lifecycle_test_events,
             stable_id,
         );
-        phobos_tracking_begin_uninit(
-            &self.substrate.entities,
-            &mut self.substrate.phobos_limbo_control,
+        retire_off_map(
+            &mut self.substrate.off_map_tracking,
             &mut self.houses,
             stable_id,
         );
@@ -331,11 +327,9 @@ impl Simulation {
 }
 
 fn queue_uninit_delete(
-    phobos_limbo_control: &mut PhobosLimboControl,
     pending_delete: &mut DeferredDeleteQueue,
     lifecycle_test_events: &mut LifecycleTestEvents,
     stable_id: u64,
-    kind: ObjectKind,
 ) {
     #[cfg(not(any(test, feature = "test-support")))]
     let _ = lifecycle_test_events;
@@ -353,9 +347,6 @@ fn queue_uninit_delete(
         &mut *lifecycle_test_events,
         LifecycleTestEvent::PendingDeleteQueued { stable_id },
     );
-    if kind == ObjectKind::Entity {
-        phobos_tracking_end_uninit(&mut *phobos_limbo_control);
-    }
 }
 
 impl Simulation {

@@ -20,7 +20,7 @@ use crate::sim::combat::gattling::gattling_limbo;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::limbo_ares_attach_effects;
 use crate::sim::house_threat::spatial_threat_before_limbo;
-use crate::sim::house_tracking::phobos_tracking_before_limbo;
+use crate::sim::house_tracking::track_off_map;
 use crate::sim::movement::foot_stop_driver;
 use crate::sim::movement::locomotor_owner::locomotor_mark_all_occupation_bits;
 use crate::sim::passenger::open_topped_passengers_take_target;
@@ -884,13 +884,17 @@ impl Simulation {
                 context.rules(),
             );
             self.apply_call_follow_ups(context.rules(), context.effects());
-            // CellPUT can run before Phobos tracking and Added_To_Game.
-            // A transfer has already debited its House, but *does* own a
-            // normal Phobos Limbo visit and the published threat below.
-            if !self.substrate.spatial_entry_pending(stable_id) {
-                phobos_tracking_before_limbo(
+            // A temporary exit preserves a claim. Deletion does not, and
+            // must not suppress a second object's exit in a nested callback.
+            if !self.substrate.spatial_entry_pending(stable_id)
+                && !self
+                    .substrate
+                    .pending_delete
+                    .retirement_in_progress(stable_id)
+            {
+                track_off_map(
                     &self.substrate.entities,
-                    &self.substrate.phobos_limbo_control,
+                    &mut self.substrate.off_map_tracking,
                     &mut self.houses,
                     stable_id,
                 );

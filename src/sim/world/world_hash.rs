@@ -129,7 +129,10 @@ impl Simulation {
             ("fold_before_fog", digest(|h| self.fold_before_fog(h))),
             (
                 "houses",
-                digest(|h| hash_houses(&self.session, &self.houses, h)),
+                digest(|h| {
+                    self.substrate.off_map_tracking.hash_state(h);
+                    hash_houses(&self.session, &self.houses, h);
+                }),
             ),
             (
                 "entities",
@@ -571,6 +574,7 @@ impl Simulation {
         self.substrate.occupancy.hash_memberships(hasher);
 
         self.session.fold_game_options(hasher);
+        self.substrate.off_map_tracking.hash_state(hasher);
         hash_houses(&self.session, &self.houses, hasher);
         hash_terminal_score_snapshot(&self.terminal_score_snapshot, hasher);
         hash_production(

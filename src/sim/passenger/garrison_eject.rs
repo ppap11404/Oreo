@@ -662,7 +662,8 @@ pub(crate) fn sell_building_occupants(
     // Reveal clears InLimbo *before* the first footprint callback. Only
     // completed placement grants an exit to a terminal host. This also
     // distinguishes a cancelled constructor from Vanish after placement.
-    if mode == GarrisonEjectMode::Destroyed && !building.seldom.phobos_placement.has_been_placed() {
+    if mode == GarrisonEjectMode::Destroyed && !building.seldom.placement_history.has_been_placed()
+    {
         kill_building_occupants(sim, building_id, None, uninit_context);
         return 0;
     }

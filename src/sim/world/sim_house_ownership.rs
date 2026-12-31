@@ -40,7 +40,7 @@ use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::house_threat::spatial_threat_after_owner_change;
 use crate::sim::house_threat::spatial_threat_before_owner_change;
-use crate::sim::house_tracking::phobos_tracking_change_owner;
+use crate::sim::house_tracking::transfer_off_map;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::assign_null_destination;
 use crate::sim::powered_unit::powered_center_removed;
@@ -1394,9 +1394,9 @@ impl Simulation {
             new_owner,
             rules,
         );
-        phobos_tracking_change_owner(
+        transfer_off_map(
             &self.substrate.entities,
-            &self.substrate.phobos_limbo_control,
+            &mut self.substrate.off_map_tracking,
             &mut self.houses,
             stable_id,
             new_owner,

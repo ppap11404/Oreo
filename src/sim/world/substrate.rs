@@ -532,7 +532,7 @@ impl ObjectSubstrate {
         })
     }
 
-    pub(super) fn spatial_entry_pending(&self, id: u64) -> bool {
+    pub(crate) fn spatial_entry_pending(&self, id: u64) -> bool {
         self.pending_entries.iter().rev().any(|entry| {
             entry.id == id
                 && entry.call == EntryCall::RevealPut
@@ -641,9 +641,8 @@ pub struct ObjectSubstrate {
     /// miner boxes are derived read/save caches; a load rebuilds this table.
     #[serde(skip)]
     pub(crate) miners: crate::sim::miner::MinerStore,
-    /// Synchronous Phobos limbo hook controls; stable saves restore enabled/idle.
-    #[serde(skip)]
-    pub(crate) phobos_limbo_control: crate::sim::world::gated::PhobosLimboControl,
+    /// Includes the settled map policy, restored with the same-session checkpoint.
+    pub(crate) off_map_tracking: crate::sim::house_tracking::OffMapTracking,
     /// Separate AnimClass registry sharing the global object ID namespace and
     /// LogicVector with entities.
     #[serde(default)]
@@ -726,7 +725,7 @@ impl ObjectSubstrate {
             slave_managers: Default::default(),
             cloaks: Default::default(),
             miners: Default::default(),
-            phobos_limbo_control: Default::default(),
+            off_map_tracking: Default::default(),
             anims: AnimStore::default(),
             discovery_follow_ups: Default::default(),
             call_follow_ups: Default::default(),

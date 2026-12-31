@@ -24,7 +24,7 @@ use crate::sim::cell_neighbors::foot_neighbors_after_unlimbo;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_threat::spatial_threat_after_unlimbo;
-use crate::sim::house_tracking::phobos_tracking_before_unlimbo;
+use crate::sim::house_tracking::commit_placement;
 use crate::sim::light_sources::LightingSources;
 use crate::sim::light_sources::light_building;
 use crate::sim::particles::spawn::construct_natural_particle_system;
@@ -506,9 +506,9 @@ impl Simulation {
                         .object_type(entity.type_ref(), context.rules())
                 })
                 .is_some_and(|object| object.phobos_auto_death().behavior.is_some());
-            phobos_tracking_before_unlimbo(
+            commit_placement(
                 &mut self.substrate.entities,
-                &self.substrate.phobos_limbo_control,
+                &mut self.substrate.off_map_tracking,
                 &mut self.houses,
                 auto_death,
                 &mut self.auto_death_objects,

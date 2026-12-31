@@ -132,11 +132,9 @@ fn change_owner_moves_the_counts() {
     );
 }
 
-/// `TechnoClass_UnInit_Wrapper` pairs `begin_uninit` with `end_uninit`, so a
-/// later Limbo still adds its count. A depth left above zero would refuse
-/// every later `Limbo_AddTracking`.
+/// An unrelated retirement cannot suppress later registrations.
 #[test]
-fn uninit_restores_the_phobos_limbo_tracking_depth() {
+fn retiring_one_object_does_not_block_a_later_off_map_registration() {
     let (mut sim, rules, house) = one_house();
     let dead = sim
         .spawn_object_at_height("TANK", "Americans", 10, 10, 0, 0, &rules)
@@ -317,4 +315,118 @@ fn a_captured_human_construction_yard_cancels_placement() {
         capture(&mut sim, yard, human).is_empty(),
         "a computer's yard"
     );
+}
+
+#[test]
+fn returning_visible_cell_retires_only_the_actors_actually_charged_to_a_house() {
+    let (mut sim, rules, first) = one_house();
+    let other = sim.interner.intern("Russians");
+    sim.houses
+        .register(HouseState::new(other, 1, None, false, 0, 10));
+    let parked = sim
+        .spawn_object_at_height("TANK", "Americans", 10, 10, 0, 0, &rules)
+        .unwrap();
+    let waiting = sim
+        .spawn_object_limbo_at_height("TANK", "Americans", 14, 10, 0, 0, &rules)
+        .unwrap();
+    let ty = sim.entities().get(parked).unwrap().type_ref();
+    let counts = |s: &Simulation| {
+        [first, other].map(|owner| {
+            s.houses[&owner]
+                .tracking()
+                .count_owned_present_and_limboed(EntityCategory::Unit, ty)
+        })
+    };
+    assert_eq!(counts(&sim), [1, 0]);
+    sim.techno_limbo_with_rules(parked, &rules);
+    assert_eq!(counts(&sim), [1, 0]);
+    sim.change_owner(waiting, other);
+    assert_eq!(
+        counts(&sim),
+        [1, 0],
+        "unplaced objects have no off-map claim"
+    );
+    sim.uninit_with_rules(waiting, &rules);
+    assert_eq!(counts(&sim), [1, 0]);
+    sim.change_owner(parked, other);
+    assert_eq!(counts(&sim), [0, 1]);
+    sim.uninit_with_rules(parked, &rules);
+    assert_eq!(counts(&sim), [0, 0]);
+    sim.uninit_with_rules(parked, &rules);
+    assert_eq!(counts(&sim), [0, 0]);
+}
+
+#[test]
+fn returning_visible_cell_seeded_passenger_consumes_its_claim_on_first_placement() {
+    let (mut sim, rules, first) = one_house();
+    let mut effects = crate::sim::world::FrameEffects::default();
+    let waiting = sim
+        .spawn_object_limbo_at_height("TANK", "Americans", 14, 10, 0, 0, &rules)
+        .unwrap();
+    let ty = sim.entities().get(waiting).unwrap().type_ref();
+    let count = |s: &Simulation| {
+        s.houses[&first]
+            .tracking()
+            .count_owned_present_and_limboed(EntityCategory::Unit, ty)
+    };
+    assert_eq!(count(&sim), 0);
+    // The map reader seeds concealed passengers without a previous Reveal.
+    crate::sim::house_tracking::finish_map_tracking(
+        &sim.substrate.entities,
+        &mut sim.substrate.off_map_tracking,
+        &mut sim.houses,
+        true,
+    );
+    assert_eq!(count(&sim), 1);
+    assert_eq!(
+        sim.reveal_constructed_object_at_height(
+            waiting,
+            14,
+            10,
+            0,
+            0,
+            crate::sim::world::PlacementEvidence::EvaluateMark,
+            &rules,
+            &mut effects
+        ),
+        Some(waiting)
+    );
+    assert_eq!(count(&sim), 1);
+    sim.uninit_with_rules(waiting, &rules);
+    assert_eq!(count(&sim), 0);
+}
+
+#[test]
+fn off_map_digest_distinguishes_equal_counts_with_different_claims() {
+    let (mut sim, rules, _) = one_house();
+    let mut spawn = |x| {
+        sim.spawn_object_limbo_at_height("TANK", "Americans", x, 11, 0, 0, &rules)
+            .unwrap()
+    };
+    let (a, b) = (spawn(14), spawn(16));
+    let record = |s: &mut Simulation, id| {
+        crate::sim::house_tracking::track_off_map(
+            &s.substrate.entities,
+            &mut s.substrate.off_map_tracking,
+            &mut s.houses,
+            id,
+        );
+    };
+    let release = |s: &mut Simulation, id| {
+        crate::sim::house_tracking::retire_off_map(
+            &mut s.substrate.off_map_tracking,
+            &mut s.houses,
+            id,
+        );
+    };
+    record(&mut sim, a);
+    let initial = sim.state_hash();
+    record(&mut sim, a);
+    assert_eq!(sim.state_hash(), initial);
+    release(&mut sim, a);
+    record(&mut sim, b);
+    assert_ne!(sim.state_hash(), initial);
+    release(&mut sim, b);
+    record(&mut sim, a);
+    assert_eq!(sim.state_hash(), initial);
 }

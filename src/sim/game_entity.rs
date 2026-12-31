@@ -811,9 +811,9 @@ pub struct Seldom {
     /// sets the once-counted latch when it adds House+0x2F4.
     #[serde(default)]
     house_tracking_latches: crate::sim::house_tracking::InfantryTrackingLatches,
-    /// Phobos placement history, written only by the house-tracking owner.
+    /// Initial placement history, written only by the house-tracking owner.
     #[serde(default)]
-    pub(crate) phobos_placement: crate::sim::house_tracking::PhobosPlacement,
+    pub(crate) placement_history: crate::sim::house_tracking::PlacementHistory,
     /// Phobos `TechnoExt::WHAnimRemainingCreationInterval`: shared by every
     /// interval-bearing warhead this Techno fires. Transient across a save,
     /// like the per-warhead runtime counters: a load restarts the gate.
@@ -2820,7 +2820,7 @@ impl GameEntity {
             seldom: Box::new(Seldom {
                 tracking_facts: Default::default(),
                 house_tracking_latches: Default::default(),
-                phobos_placement: Default::default(),
+                placement_history: Default::default(),
                 wh_anim_remaining_creation_interval: Default::default(),
                 #[cfg(feature = "debug-tools")]
                 debug_log: None,

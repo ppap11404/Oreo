@@ -561,10 +561,11 @@ pub(crate) fn refresh_spatial_threat(
     rules: &RuleSet,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
 ) {
-    // Discovery can open an initial garrison while the foundation is
-    // being placed. Only Reveal may publish the first contribution, after
-    // placement succeeds. A published zero is a valid value to replace.
-    if substrate.entities.cached_spatial_threat(id).is_none() {
+    // A discovery callback can release the garrison before a Reveal
+    // commits. A previous visit may have left a cached zero, which must
+    // not count as permission to republish the old or new contribution.
+    if substrate.spatial_entry_pending(id) || substrate.entities.cached_spatial_threat(id).is_none()
+    {
         return;
     }
     if let Some(cell) =

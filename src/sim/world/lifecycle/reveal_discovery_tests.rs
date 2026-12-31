@@ -28,13 +28,17 @@ enum OnDiscovery {
 }
 
 fn first_visible_put(threat: i32, action: OnDiscovery) {
+    visible_put(threat, action, false);
+}
+
+fn visible_put(threat: i32, action: OnDiscovery, returning: bool) {
     let garrison = action == OnDiscovery::DestroyWithGarrison;
     let destroy = garrison || action == OnDiscovery::Destroy;
     let capture = action == OnDiscovery::Capture;
     let _mode = crate::rules::ares_switch::read_ares_way(garrison);
     let payload = if garrison {
         "CanBeOccupied=yes\nMaxNumberOccupants=2\nInitialPayload.Types=E1\nInitialPayload.Nums=2\n\
-         [InfantryTypes]\n2=E1\n[E1]\nStrength=125\nSpeed=4\n\
+         [InfantryTypes]\n2=E1\n[E1]\nStrength=125\nSpeed=4\nThreatPosed=0\n\
          Locomotor={4A582744-9839-11D1-B709-00A024DDAFD1}\n"
     } else {
         ""
@@ -68,11 +72,6 @@ fn first_visible_put(threat: i32, action: OnDiscovery) {
     sim.fog = FogState::new(33, 33);
     sim.fog.ensure_viewer(player);
     sim.fog.ensure_viewer(enemy);
-    let cells = NativeCellQuery::canonical(sim.map.resolved_terrain.as_ref().unwrap());
-    for (x, y) in CELLS {
-        sim.fog.mark_visible_for_owner(player, x, y);
-        assert!(!cell_is_shrouded(&sim.fog, &cells, player, (x, y)));
-    }
 
     // Capture runs a nested Mark(REMOVE) + Mark(PUT) on this same identity.
     let command = match action {
@@ -121,6 +120,41 @@ fn first_visible_put(threat: i32, action: OnDiscovery) {
     } else {
         Vec::new()
     };
+    // The first visit may be out of sight. Remove the structure without
+    // destroying its garrison, then re-enter when the foundation is visible.
+    let ty = sim.entities().get(id).unwrap().type_ref();
+    let total = |sim: &super::Simulation, house| {
+        sim.houses[&house]
+            .tracking()
+            .count_owned_present_and_limboed(EntityCategory::Structure, ty)
+    };
+    if returning {
+        assert_eq!(
+            sim.reveal_constructed_object_at_height(
+                id,
+                15,
+                15,
+                0,
+                0,
+                PlacementEvidence::EvaluateMark,
+                &rules,
+                &mut effects
+            ),
+            Some(id)
+        );
+        assert_eq!(total(&sim, enemy), 1);
+        sim.techno_limbo_with_rules(id, &rules);
+        let host = sim.entities().get(id).unwrap();
+        assert!(host.in_limbo());
+        assert_eq!(host.passenger_role().occupants().ids(), riders.as_slice());
+        assert_eq!(total(&sim, enemy), 1);
+        assert_eq!(total(&sim, player), 0);
+    }
+    let cells = NativeCellQuery::canonical(sim.map.resolved_terrain.as_ref().unwrap());
+    for (x, y) in CELLS {
+        sim.fog.mark_visible_for_owner(player, x, y);
+        assert!(!cell_is_shrouded(&sim.fog, &cells, player, (x, y)));
+    }
     attach_object_trigger_tag(
         &sim.session,
         &mut sim.scenario_rng,
@@ -131,10 +165,12 @@ fn first_visible_put(threat: i32, action: OnDiscovery) {
     assert!(object_has_trigger_tag(&sim.trigger_runtime, id));
     assert_eq!(sim.object_placement_scope_depth(), 0);
     let before = sim.entities().get(id).unwrap();
-    let ty = before.type_ref();
     assert!(before.in_limbo());
     assert!(!before.seldom.discovery.discovered_by_current_house());
-    assert_eq!(sim.substrate.entities.cached_spatial_threat(id), None);
+    assert_eq!(
+        sim.substrate.entities.cached_spatial_threat(id),
+        returning.then_some(0)
+    );
     sim.clear_lifecycle_test_events_for_test();
     let placed = sim.reveal_constructed_object_at_height(
         id,
@@ -158,8 +194,22 @@ fn first_visible_put(threat: i32, action: OnDiscovery) {
     if !destroy {
         assert!(actor.seldom.discovery.discovered_by_current_house());
     }
+    let mut released = 0;
     for rider in riders {
         let passenger = sim.entities().get(rider).unwrap();
+        if returning && passenger.is_object_alive() {
+            assert!(passenger.lifecycle.cell_marked());
+            assert!(sim.occupancy().contains_entity(
+                passenger.position.rx(),
+                passenger.position.ry(),
+                rider
+            ));
+            released += 1;
+            assert!(!passenger.in_limbo());
+            assert!(passenger.passenger_role().inside_transport_id().is_none());
+            assert!(actor.passenger_role().occupants().ids().is_empty());
+            continue;
+        }
         assert!(sim.object_is_pending_delete(rider));
         assert!(!passenger.is_object_alive());
         assert!(passenger.in_limbo());
@@ -191,7 +241,10 @@ fn first_visible_put(threat: i32, action: OnDiscovery) {
         .iter()
         .filter(|event| **event == LifecycleTestEvent::RawOccupationMarked)
         .count();
-    assert_eq!(marks, usize::from(!destroy));
+    // A previously placed host ejects the garrison through real exits.
+    // These are independent infantry marks, not a building relink.
+    assert_eq!(released, if returning && garrison { 2 } else { 0 });
+    assert_eq!(marks, usize::from(!destroy) + released);
     assert!(
         !sim.lifecycle_test_events_for_test()
             .contains(&LifecycleTestEvent::RawOccupationCleared)
@@ -220,12 +273,21 @@ fn first_visible_put(threat: i32, action: OnDiscovery) {
     };
     assert_eq!(active(&sim, owner), i32::from(!destroy));
     assert_eq!(active(&sim, opponent), 0);
-    assert_eq!(
-        sim.substrate.entities.cached_spatial_threat(id),
-        (!destroy).then_some(threat)
-    );
+
     assert_eq!(at_site(&sim, owner), 0);
     assert_eq!(at_site(&sim, opponent), if destroy { 0 } else { threat });
+    assert_eq!(
+        (total(&sim, owner), total(&sim, opponent)),
+        (i32::from(!destroy), 0)
+    );
+    assert_eq!(
+        sim.substrate.entities.cached_spatial_threat(id),
+        if destroy {
+            returning.then_some(0)
+        } else {
+            Some(threat)
+        }
+    );
     if !destroy {
         assert_eq!(sim.global_variables()[7], action == OnDiscovery::SetGlobal);
         sim.techno_limbo_with_rules(id, &rules);
@@ -259,4 +321,24 @@ fn first_visible_cell_destroy_retires_the_unplaced_initial_garrison() {
 #[test]
 fn first_visible_cell_transfer_commits_a_single_replacement_mark_and_house_entry() {
     first_visible_put(24, OnDiscovery::Capture);
+}
+
+#[test]
+fn returning_visible_cell_destroy_discharges_only_the_previous_limbo_claim() {
+    visible_put(12, OnDiscovery::Destroy, true);
+}
+
+#[test]
+fn returning_visible_cell_capture_redeems_the_old_owners_claim() {
+    visible_put(12, OnDiscovery::Capture, true);
+}
+
+#[test]
+fn returning_visible_cell_garrison_does_not_publish_before_placement() {
+    visible_put(7, OnDiscovery::DestroyWithGarrison, true);
+}
+
+#[test]
+fn returning_visible_cell_normal_placement_charges_each_claim_once() {
+    visible_put(7, OnDiscovery::SetGlobal, true);
 }
