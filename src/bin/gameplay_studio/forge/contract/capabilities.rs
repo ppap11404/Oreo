@@ -187,6 +187,9 @@ pub(in super::super) fn report(image: &Image, params: &Value) -> Result<Value> {
     if let Some(name) = rules_name(image) {
         input.root(image, &name, "rules");
     } else {
+        // A missing external file limits coverage. A malformed managed
+        // manifest rejects the whole launch before any map can contribute.
+        input.rejected = true;
         input.gap("mod.ini", "invalid-root-selection");
     }
     if managed(image, "langrule.ini").is_some() {
@@ -478,6 +481,23 @@ mod tests {
             json!({"capability":"fake.unknown"}),
         ] {
             assert!(report(&image, &query).is_err(), "{query}");
+        }
+    }
+
+    #[test]
+    fn invalid_managed_manifest_never_publishes_a_map_only_result() {
+        for manifest in [b"[Files]\nRules=\n".to_vec(), vec![b' '; (64 << 10) + 1]] {
+            let image = fixture(&[
+                ("mod.ini", &manifest),
+                ("Maps/range.map", b"[Capabilities]\ncombat.shield=no\n"),
+            ]);
+            let result = report(&image, &json!({"map":"project/range.map"})).unwrap();
+            assert_eq!(result["valid"], false);
+            assert_eq!(result["definitions"], json!([]));
+            assert_eq!(
+                result["coverage"]["gaps"][0]["reason"],
+                "invalid-root-selection"
+            );
         }
     }
 

@@ -1615,6 +1615,12 @@ fn commit_entity(
         };
         if let Some(receipt) = &shield_receipt {
             caller_damage.write(&mut world.voxel_type_damage, rules, receipt.remaining);
+            if let Some(notification) = receipt.break_event(
+                target_id,
+                (attacker_id != RAD_NO_ATTACKER).then_some(attacker_id),
+            ) {
+                world.raise_module_event(rules, run.effects(), notification);
+            }
         }
         if shield_receipt
             .as_ref()

@@ -60,7 +60,11 @@ end
 
 `on(name,fn,opts)` 返回句柄和状态，`off(handle)` 取消订阅。Timer 要求正整数 interval。Timer、SuperWeaponLaunched 和 OrderRefused 为全局事件。其他事件必须给 target 对象引用或 type 单位类型名。Birth 应按类型订阅。
 
-支持 TakeDamage、AttackedBy、FatalDamage、Killed、Fire、TargetChanged、Detonated、Birth、TransportEntered、TransportExited、PassengerAdded、PassengerRemoved、Commanded、Crushed、HouseTransferred、ModifierStart、ModifierExpire、ModifierStacks、Deployed、Promoted、ExperienceGained、Cloaked 和 Decloaked。事件表含 name、kind、trigger、holder、subject、other、house、projectile、modifier、cell、value、value2、id、frame、x、y、z、args、target。字段含义由事件决定，已移除的对象请直接用事件携带的数据。命中后的伤害可监听 TakeDamage，当前无独立 HitTarget 投递。
+支持 TakeDamage、AttackedBy、FatalDamage、Killed、Fire、TargetChanged、Detonated、Birth、TransportEntered、TransportExited、PassengerAdded、PassengerRemoved、Commanded、Crushed、HouseTransferred、ModifierStart、ModifierExpire、ModifierStacks、Deployed、Promoted、ExperienceGained、Cloaked、Decloaked 和 ShieldBroken。事件表含 name、kind、trigger、holder、subject、other、house、projectile、modifier、cell、value、value2、id、frame、x、y、z、args、target。字段含义由事件决定，已移除的对象请直接用事件携带的数据。命中后的伤害可监听 TakeDamage，当前无独立 HitTarget 投递。
+
+`vera.on("ShieldBroken", fn, {target=ref})` 在破盾状态提交后通知一次，也可用 `{type="MTNK"}` 筛选。插件 SDK 的 `Events.on("OnShieldBroken", ...)` 使用同一个事件。`subject` 是护盾持有者，`other` 是触发来源，未知时为 0。`hpBefore` 是破盾前点数。`absorbed` 是本次普通伤害实际消耗的护盾点数，其他原因取 0。`overflow` 是转交给机体的非负伤害，包含直接穿透和剩余伤害。`reason` 分别为 0 普通伤害、1 强制破盾、2 自耗。回调收到独立快照，无法通过返回值改变已提交的结果。
+
+地图 WASM 用 `has_kind(0, 1067)` 检查支持，创建 `kind=1067`、`decide_key=-1` 的对象触发器并绑定目标或单位类型。通过 `Module` 动作在 `on_events` 读取 120 字节小端记录。`value` 的 64 位整数位于偏移 72，表示 `hpBefore`。`value2` 的低、高两个 32 位字分别位于偏移 80 和 84，表示 `absorbed` 和 `overflow`。偏移 88 的 `id` 为 `reason`。该事件没有决策形式。含破盾事件的触发器只接受排队投递的 `Module` 动作。附带同步动作会在创建时返回 `Unsupported`，包含多个事件的触发器同样适用。
 
 `watch_area(options,fn,interval,frames)` 只对 objects 圆形或矩形查询采样，返回可用 off 取消的负句柄和状态。每个逻辑帧先处理区域再调用 on_frame。首次采样把已有对象算作进入，之后比较引用集合。两次采样间短暂经过的对象可能漏掉。interval 默认 1，frames 省略时持续到取消。最多 16 个监视区。单次查询还有下一页或非零状态时，报告 AreaIncomplete 并保留上次完整集合。取消不会回调，计时结束只发 AreaExpired。
 

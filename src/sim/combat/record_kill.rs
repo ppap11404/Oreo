@@ -853,9 +853,8 @@ fn raise_ares_destroyed_by_house(
     let house = entities
         .get(destroyer)
         .map(|destroyer| crate::sim::trigger_runtime::AresEventSource::House(destroyer.owner()));
-    call_follow_ups.tag(crate::sim::trigger_runtime::TagNote::ares(
-        victim, 85, house,
-    ));
+    call_follow_ups
+        .tag(crate::sim::trigger_runtime::TagNote::object_with_event_source(victim, 85, house));
 }
 
 /// The object's kill bookkeeping:

@@ -52,7 +52,7 @@ impl Problem {
             Self::ReadOnly => "read-only capability, cannot be set explicitly".into(),
             Self::Boolean => "expected yes/no, true/false, on/off or 1/0".into(),
             Self::Capacity => format!(
-                "expected a decimal integer in {}..={}",
+                "expected decimal or hexadecimal ($64 or 64h) in {}..={}",
                 super::SHIELD_CAPACITY_MIN,
                 super::SHIELD_CAPACITY_MAX
             ),

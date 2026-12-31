@@ -88,6 +88,8 @@ pub(crate) struct FrameCost {
     inline_ticks: Duration,
     /// Each simulation frame's own time, on whichever thread ran it.
     ticks: Durations,
+    /// CPU spent spilling full tick blocks during a service pass.
+    storage_cpu: Duration,
     /// How many of `ticks` ran on the simulation thread.
     lent: u32,
 }
@@ -95,11 +97,20 @@ pub(crate) struct FrameCost {
 /// The calling thread's CPU time at the start of a counted span; `None`
 /// while nothing counts, so an ordinary launch reads no clock.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Span(Option<Duration>, Option<Instant>);
+pub(crate) struct Span {
+    cpu: Option<Duration>,
+    wall: Option<Instant>,
+    storage_cpu: Duration,
+}
 
 impl Span {
-    fn elapsed(self) -> Option<Duration> {
-        Some(calling_thread_cpu()?.saturating_sub(self.0?))
+    fn elapsed(self, storage_cpu: Duration) -> Option<Duration> {
+        let start = self.cpu?;
+        Some(self.accounted(calling_thread_cpu()?.saturating_sub(start), storage_cpu))
+    }
+
+    fn accounted(self, elapsed: Duration, storage_cpu: Duration) -> Duration {
+        elapsed.saturating_sub(storage_cpu.saturating_sub(self.storage_cpu))
     }
 }
 
@@ -145,26 +156,40 @@ impl FrameCost {
         }
         match sample {
             Sample::Service(span) => {
-                if let Some(spent) = span.elapsed() {
+                if let Some(spent) = span.elapsed(self.storage_cpu) {
                     self.service += spent;
                 }
             }
             Sample::InlineTick(span) => {
-                if let Some(spent) = span.elapsed() {
+                if let Some(spent) = span.elapsed(self.storage_cpu) {
                     self.inline_ticks += spent;
                 }
             }
             Sample::Picture(span) => {
-                if let Some(start) = span.1 {
-                    self.draw_wall
-                        .push(Instant::now().saturating_duration_since(start));
+                // Close both spans before either series can spill to disk.
+                let wall = span
+                    .wall
+                    .map(|start| Instant::now().saturating_duration_since(start));
+                let cpu = span.elapsed(self.storage_cpu);
+                if let Some(spent) = wall {
+                    self.draw_wall.push(spent);
                 }
-                if let Some(spent) = span.elapsed() {
+                if let Some(spent) = cpu {
                     self.pictures.push(spent);
                 }
             }
             Sample::Tick { took, lent } => {
+                // Tick time is already final. The enclosing service sample
+                // still runs, so exclude the spill from its CPU accounting.
+                let spill = (!self.ticks.failed && self.ticks.samples.will_flush())
+                    .then(calling_thread_cpu)
+                    .flatten();
                 self.ticks.push(took);
+                if let Some(start) = spill
+                    && let Some(end) = calling_thread_cpu()
+                {
+                    self.storage_cpu += end.saturating_sub(start);
+                }
                 self.lent += u32::from(lent);
             }
             Sample::Battlefield {
@@ -368,15 +393,30 @@ pub(crate) enum Sample<'a> {
 /// Start a span on the calling thread; it counts only while `cost` does.
 pub(crate) fn begin(cost: Option<&FrameCost>) -> Span {
     let counting = cost.is_some_and(FrameCost::counting);
-    Span(
-        counting.then(calling_thread_cpu).flatten(),
-        counting.then(Instant::now),
-    )
+    Span {
+        cpu: counting.then(calling_thread_cpu).flatten(),
+        wall: counting.then(Instant::now),
+        storage_cpu: cost.map_or(Duration::ZERO, |c| c.storage_cpu),
+    }
 }
 
 #[cfg(all(test, tests_app))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exclude_only_spills_inside_this_span_and_keep_real_service_work() {
+        let ms = Duration::from_millis;
+        let span = Span {
+            cpu: Some(ms(8)),
+            wall: None,
+            storage_cpu: ms(3),
+        };
+        assert_eq!(span.accounted(ms(11), ms(3)), ms(11));
+        assert_eq!(span.accounted(ms(11), ms(7)), ms(7));
+        assert_eq!(span.accounted(ms(0), ms(7)), ms(0));
+        assert!(begin(None).elapsed(ms(0)).is_none());
+    }
 
     #[test]
     fn the_switch_reads_a_frame_and_counts_from_it() {

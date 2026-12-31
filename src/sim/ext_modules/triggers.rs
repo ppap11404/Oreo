@@ -42,8 +42,8 @@
 //!   by subject, not a side column in entity storage (RFC 15.1, item 1).
 
 use vera20k_wasm_ext::triggers::{
-    ACTION_MODULE, ACTION_SET_VAR, ActionDef, ActionTarget, EVENT_TIMER, EventDef,
-    FLAG_STARTS_DISABLED, FilterClause, FilterSubject, VarTarget,
+    ACTION_MODULE, ACTION_SET_VAR, ActionDef, ActionTarget, EVENT_SHIELD_BROKEN, EVENT_TIMER,
+    EventDef, FLAG_STARTS_DISABLED, FilterClause, FilterSubject, VarTarget,
 };
 use vera20k_wasm_ext::{
     EventRecord, Fault, Invalid, NAME_PROJECTILE, NAME_TECHNO_TYPE, NAME_WARHEAD, NAME_WEAPON,
@@ -200,6 +200,15 @@ impl Host<'_, '_> {
     pub(super) fn create_trigger(&mut self, def: &TriggerDef) -> Result<(i64, Status), Invalid> {
         if let Some(status) = super::decide::check_decide_key(def, self.rules)? {
             return Ok((0, status));
+        }
+        // A break is an observation, not another synchronous damage hook.
+        // Damage may still need to pass through to the bearer. A trigger can
+        // combine several events, so validate the whole definition before
+        // allocating a handle, interning text, or enabling any bindings.
+        if def.events.iter().any(|e| e.kind == EVENT_SHIELD_BROKEN)
+            && def.actions.iter().any(|a| a.kind != ACTION_MODULE)
+        {
+            return Ok((0, Status::Unsupported));
         }
         let house = match def.house {
             0 => None,
@@ -515,7 +524,7 @@ impl Simulation {
         frame_effects: &mut FrameEffects<'_>,
         event: ModuleEvent,
     ) {
-        frame_effects.observe_event(&event);
+        frame_effects.observe_event(self.session.binary_frame(), &event);
         if event.kind == vera20k_wasm_ext::triggers::EVENT_DEPLOYED {
             let receiver = if event.other == 0 {
                 event.subject
@@ -796,7 +805,10 @@ impl Simulation {
         // Past the chain caps the firing waits, with this record, for the
         // next module phase (RFC section 5, "Chains").
         let frame = self.session.binary_frame();
-        if !self.ext_modules.chain.admit(frame) {
+        // This immutable notification only enqueues a record, bounded by
+        // the ordinary module backlog. Deferral would re-evaluate clauses
+        // and ownership after a potentially fatal hit has removed the bearer.
+        if event.kind != EVENT_SHIELD_BROKEN && !self.ext_modules.chain.admit(frame) {
             defer_module_firing(&mut self.trigger_runtime, handle, holder, record);
             return;
         }

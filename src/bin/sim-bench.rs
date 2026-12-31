@@ -563,13 +563,7 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
         if args.isolation_report.is_some() || args.skirmish_replay.is_some() {
             return Err("--state-owners requires a timed run, not isolation or recording".into());
         }
-        if path.as_os_str().is_empty()
-            || path.as_os_str() == "-"
-            || args.csv.as_ref() == Some(path)
-            || args.frame_hashes.as_ref() == Some(path)
-        {
-            return Err("--state-owners needs a separate new file".into());
-        }
+        check_owner_output(path, args.csv.iter().chain(&args.frame_hashes))?;
     }
     if args.skirmish_replay.is_some()
         && (args.scenario != ScenarioKind::Skirmish
@@ -1380,6 +1374,47 @@ fn csv(measured: &Measured, out: &mut impl Write) -> std::io::Result<()> {
     })
 }
 
+/// The ownership report is create-only. Detect equivalent output names
+/// before a CSV or per-frame writer gets a chance to truncate that file.
+fn check_owner_output<'a>(
+    path: &std::path::Path,
+    other: impl Iterator<Item = &'a PathBuf>,
+) -> Result<(), String> {
+    let key = |p: &std::path::Path| -> Result<PathBuf, String> {
+        let absolute = std::path::absolute(p).map_err(|e| e.to_string())?;
+        let name = absolute.file_name().ok_or("report path must name a file")?;
+        let parent = absolute.parent().ok_or("missing report directory")?;
+        let dir =
+            std::fs::canonicalize(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        #[cfg(windows)]
+        let name = name
+            .to_string_lossy()
+            .trim_end_matches([' ', '.'])
+            .to_lowercase();
+        Ok(dir.join(name))
+    };
+    let error = || {
+        format!(
+            "--state-owners needs a separate new file: {}",
+            path.display()
+        )
+    };
+    if path.as_os_str().is_empty() || path.as_os_str() == "-" {
+        return Err(error());
+    }
+    match std::fs::symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        _ => return Err(error()),
+    }
+    let target = key(path)?;
+    for p in other {
+        if p.as_os_str() != "-" && key(p)? == target {
+            return Err(error());
+        }
+    }
+    Ok(())
+}
+
 fn write_report_file(
     path: &std::path::Path,
     write: impl FnOnce(&mut std::io::BufWriter<std::fs::File>) -> std::io::Result<()>,
@@ -1450,7 +1485,7 @@ fn report(out: &mut impl Write, measured: &Measured, warmup: u64) -> std::io::Re
         let [p50, p95, p99] = steady.percentiles_ms;
         write!(
             out,
-            "measured ticks={} mean_ms={:.2} p50_ms={p50:.2} p95_ms={p95:.2} p99_ms={p99:.2} max_ms={:.2}",
+            "measured ticks={} mean_ms={:.6} p50_ms={p50:.6} p95_ms={p95:.6} p99_ms={p99:.6} max_ms={:.6}",
             steady.count, steady.mean_ms, steady.max_ms,
         )?;
         if let Some(cpu) = measured.window_cpu {
@@ -1719,6 +1754,10 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
         (measured, frames, bench.paths, bench.copy_total)
     };
     let live_at_end = runtime.simulation.entities().len();
+    if let Some(path) = &args.state_owners {
+        // Recheck immediately before the first truncating report writer.
+        check_owner_output(path, args.csv.iter().chain(&args.frame_hashes))?;
+    }
     let csv_written = args.csv.as_ref().map_or(Ok(()), |path| {
         write_report_file(path, |out| csv(&measured, out))
     });
@@ -2024,6 +2063,7 @@ mod partial_report_tests {
         let text = String::from_utf8(out).unwrap();
         assert!(!text.contains("main_thread_cpu_mean_ms"));
         assert!(text.contains("after_orders_mean_ms=10.00 (ticks 2..=2)"));
+        assert!(text.contains("p95_ms=10.000000 p99_ms=10.000000"));
     }
 
     #[test]
@@ -2066,6 +2106,24 @@ mod partial_report_tests {
     }
 
     #[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
+    #[test]
+    fn state_owners_rejects_existing_reports_and_directory_aliases_before_writing() {
+        let dir = tempfile::tempdir().unwrap();
+        let nested = dir.path().join("sub");
+        std::fs::create_dir(&nested).unwrap();
+        let output = dir.path().join("owners.json");
+        let alias = nested.join("..").join("owners.json");
+        assert!(check_owner_output(&output, [&alias].into_iter()).is_err());
+        #[cfg(windows)]
+        assert!(
+            check_owner_output(&output, [&dir.path().join("OWNERS.JSON")].into_iter()).is_err()
+        );
+        assert!(check_owner_output(&output, std::iter::empty()).is_ok());
+        std::fs::write(&output, b"keep").unwrap();
+        assert!(check_owner_output(&output, std::iter::empty()).is_err());
+        assert_eq!(std::fs::read(&output).unwrap(), b"keep");
+    }
+
     #[test]
     fn end_state_digest_is_read_only_exact_and_exclusive() {
         let sim = Simulation::new();

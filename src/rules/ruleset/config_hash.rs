@@ -10,6 +10,8 @@ use crate::util::native_x87::NativeF64Bits;
 
 use super::{RuleSet, default_fog_rate, default_shroud_rate};
 
+mod shield;
+
 impl RuleSet {
     /// Compatibility identity for processed rules plus the resolved animation,
     /// effect-frame, terrain-spawner frame, smudge-selection, projectile
@@ -426,46 +428,13 @@ impl RuleSet {
                 .collect();
             rad_types.sort_unstable_by_key(|&(id, _)| id);
             rad_types.hash(&mut hasher);
-            b"phobos-shield-types-v1".hash(&mut hasher);
-            if self.directional.enabled() {
-                b"directional-armor-v1".hash(&mut hasher);
-                self.directional.hash(&mut hasher);
-            }
-            self.shield_types.hash(&mut hasher);
-            self.shield_globals.apply_armor_mult.hash(&mut hasher);
-            self.shield_globals
-                .condition_yellow
-                .to_bits()
-                .hash(&mut hasher);
-            self.shield_globals
-                .condition_red
-                .to_bits()
-                .hash(&mut hasher);
-            self.shield_globals.pips.hash(&mut hasher);
-            self.shield_globals.pips_building.hash(&mut hasher);
-            self.shield_globals.pips_background.hash(&mut hasher);
-            self.shield_globals.pips_building_empty.hash(&mut hasher);
-            // Bound techno `ShieldType=` names, in registry order.
-            self.object_list
-                .iter()
-                .map(|object| (&object.id, object.shield_type()))
-                .collect::<Vec<_>>()
-                .hash(&mut hasher);
         }
-        // A warhead's shield overrides and the global decloak fallback change
-        // damage and cloak outcomes. Hash each only when it leaves the stock
-        // value, so a stock game keeps its original digest.
-        let shield_warheads = Self::by_upper_id(
-            self.warhead_entries()
-                .filter(|(_, warhead)| {
-                    warhead.shield != crate::rules::phobos_shields::ShieldWarheadRules::default()
-                })
-                .map(|(id, warhead)| (id, &warhead.shield)),
-        );
-        if !shield_warheads.is_empty() {
-            b"phobos-shield-warheads-v1".hash(&mut hasher);
-            shield_warheads.hash(&mut hasher);
+        // Directional armor applies independently of the presence of shields.
+        if self.allows(Policy::CombatDamageDirectional) && self.directional.enabled() {
+            b"directional-armor-v1".hash(&mut hasher);
+            self.directional.hash(&mut hasher);
         }
+        self.hash_active_shields(&mut hasher);
         if !self.general.decloak_damaged_targets {
             b"phobos-decloak-damaged-targets-v1".hash(&mut hasher);
             false.hash(&mut hasher);

@@ -116,12 +116,6 @@ impl Recipe {
         } else {
             ws.map_bytes(&map)?
         };
-        let parsed = MapFile::from_bytes(&bytes).context("invalid map")?;
-        player::validate_starts(&parsed, &params["battle"])?;
-        ensure!(
-            parsed.waypoints.contains_key(&0) && parsed.waypoints.contains_key(&1),
-            "need starting waypoints 0 and 1"
-        );
         let directory = ws.validation_dir(&std::env::temp_dir())?;
         let project = directory.path().join("Project");
         for (k, b) in &doc.files {
@@ -201,24 +195,24 @@ impl Recipe {
             );
             player::configure(&mut config, battle)?;
         }
-        let mut session = if let Some(probe) = probe {
-            headless_scenario::load_with_mod_folder_observed(
-                &self.data,
-                &self.path,
-                self.seed,
-                config,
-                &self.project,
-                probe,
-            )
-        } else {
-            headless_scenario::load_with_mod_folder(
-                &self.data,
-                &self.path,
-                self.seed,
-                config,
-                &self.project,
-            )
-        }
+        let validate = |map: &MapFile| {
+            player::validate_starts(map, &self.setup["battle"]).map_err(|e| e.to_string())?;
+            if !(map.waypoints.contains_key(&0) && map.waypoints.contains_key(&1)) {
+                return Err("need starting waypoints 0 and 1".to_string());
+            }
+            Ok(())
+        };
+        let mut session = headless_scenario::load_with_mod_folder_checked(
+            &self.data,
+            &self.path,
+            self.seed,
+            config,
+            &self.project,
+            headless_scenario::ScenarioInspection {
+                rules: probe,
+                check_map: &validate,
+            },
+        )
         .map_err(anyhow::Error::msg)?;
         vera20k_core::sim::runtime::configure_match_execution(&mut session.runtime.simulation);
         Ok(session)
@@ -275,21 +269,10 @@ fn position(v: &Value) -> Result<(u16, u16)> {
 }
 fn event(scene: &HeadlessScenario, n: u32, e: ObservedEvent) -> Value {
     let rules = &scene.runtime.resources.rules;
-    let kind = usize::try_from(e.kind - vera20k_wasm_ext::FIRST_DELIVERED_EVENT)
-        .ok()
-        .and_then(|i| vera20k_wasm_ext::DELIVERED_EVENTS.get(i))
-        .copied()
-        .or_else(|| {
-            usize::try_from(e.kind)
-                .ok()
-                .and_then(|i| vera20k_wasm_ext::STOCK_EVENTS.get(i))
-                .copied()
-                .flatten()
-        })
-        .unwrap_or(match e.kind {
-            1066 => "ProductionComplete",
-            _ => "Event",
-        });
+    let kind = vera20k_wasm_ext::event_kind_name(e.kind).unwrap_or(match e.kind {
+        vera20k_wasm_ext::triggers::EVENT_PRODUCTION_COMPLETE => "ProductionComplete",
+        _ => "Event",
+    });
     let warhead = if kind == "TakeDamage" || kind == "FatalDamage" {
         e.id
     } else {
@@ -303,9 +286,20 @@ fn event(scene: &HeadlessScenario, n: u32, e: ObservedEvent) -> Value {
         .ok()
         .and_then(|i| rules.weapon_at(i))
         .map(|w| w.id.as_str());
-    json!({"frame":n,"kind":kind,"event":e.kind,"subject":e.subject,"other":e.other,
+    let mut row = json!({"frame":n,"kind":kind,"event":e.kind,"subject":e.subject,"other":e.other,
         "projectile":e.projectile,"cell":e.cell,"id":e.id,"weapon":weapon,"warhead":warhead,
-        "value":e.value,"value2":e.value2})
+        "value":e.value,"value2":e.value2});
+    vera20k_core::sim::gameplay_sdk::notifications::add_observed_fields(&mut row, &e);
+    row
+}
+
+/// Both public subscription spellings select the one underlying record.
+/// SDK callback trace rows keep their separate "sdk" name.
+fn event_filter(name: &str) -> &str {
+    match name {
+        "OnShieldBroken" | "vera.ShieldBroken" => "ShieldBroken",
+        other => other,
+    }
 }
 
 impl Room {
@@ -770,7 +764,8 @@ impl Room {
         let kind = p
             .get("kind")
             .map(|s| s.as_str().context("expected event name"))
-            .transpose()?;
+            .transpose()?
+            .map(event_filter);
         let mut events = self
             .events
             .iter()
@@ -931,4 +926,48 @@ pub(super) fn describe() -> Value {
               "sim.query view contains global or selected actor fields. Each houses[] row includes its ref and published view (including any SDK scores). Each view is limited to 1024 keys. Check viewTruncated.",
             "scenario actions use the ordinary Studio trial probe and do not simulate clicks",
             "sim.test returns ok=false for missing samples, checks or actions. Use trial.run for actual pixels."]})
+}
+
+#[cfg(test)]
+mod notification_tests {
+    use super::*;
+
+    #[test]
+    fn shield_names_filter_one_record_and_unpacked_fields_preserve_precision() {
+        use vera20k_wasm_ext::triggers::{EVENT_SHIELD_BROKEN, ShieldBreakReason};
+        let event = ObservedEvent {
+            raised_binary_frame: 37,
+            kind: EVENT_SHIELD_BROKEN,
+            subject: 25,
+            other: 0,
+            value: 19,
+            value2: ShieldBreakReason::Damage.pack_damage(19, i32::MAX),
+            id: ShieldBreakReason::Damage as i32,
+            projectile: 0,
+            weapon: -1,
+            warhead: -1,
+            cell: None,
+        };
+        let name = vera20k_wasm_ext::event_kind_name(event.kind).unwrap();
+        for filter in ["OnShieldBroken", "vera.ShieldBroken", "ShieldBroken"] {
+            assert_eq!(event_filter(filter), name);
+        }
+        assert_eq!(event_filter("sdk"), "sdk");
+        let mut row = json!({"kind":name,"value2":event.value2});
+        vera20k_core::sim::gameplay_sdk::notifications::add_observed_fields(&mut row, &event);
+        assert_eq!(row["raisedBinaryFrame"], 37);
+        assert_eq!(row["hpBefore"], 19);
+        assert_eq!(row["absorbed"], 19);
+        assert_eq!(row["overflow"], i32::MAX);
+        assert_eq!(row["reason"], 0);
+        assert_eq!(row["value2"], event.value2);
+
+        let mut unrelated = json!({});
+        let hit = ObservedEvent {
+            kind: vera20k_wasm_ext::triggers::EVENT_TAKE_DAMAGE,
+            ..event
+        };
+        vera20k_core::sim::gameplay_sdk::notifications::add_observed_fields(&mut unrelated, &hit);
+        assert_eq!(unrelated, json!({}));
+    }
 }

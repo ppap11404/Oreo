@@ -5,7 +5,7 @@
 use super::*;
 use serde::Deserialize;
 use vera20k_core::{
-    map::{entities::EntityCategory, waypoints::skirmish_player_capacity},
+    map::entities::EntityCategory,
     rules::terrain_rules::LandType,
     sim::{game_entity::GameEntity, intern::InternedId, production},
 };
@@ -233,15 +233,8 @@ pub(in super::super) fn playability(
     if p.get("expected").is_some() {
         ensure!(field(p, "expected")? == digest, "conflict: changed map");
     }
-    let parsed = MapFile::from_bytes(&bytes).context("invalid map")?;
-    for (i, c) in cases.iter().enumerate() {
-        ensure!(
-            i32::from(c.start) < skirmish_player_capacity(&parsed.ini)
-                && parsed.waypoints.contains_key(&u32::from(c.start)),
-            "checks[{i}]: missing start {}",
-            c.start
-        );
-    }
+    // Room preflights each requested start against the actual expanded map.
+    // A raw byte check here would reject valid includes and wrapped maps.
     let data = data_dir(ws, data)?;
     let mut results = vec![];
     for (i, c) in cases.iter().enumerate() {

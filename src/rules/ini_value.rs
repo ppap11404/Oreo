@@ -96,10 +96,19 @@ impl CapabilityInput<'_> {
     /// Schema numbers consume the whole token and never wrap or saturate.
     pub(crate) fn capacity(self) -> Option<i32> {
         use crate::rules::capability::import::{SHIELD_CAPACITY_MAX, SHIELD_CAPACITY_MIN};
-        if self.value.is_empty() || !self.value.bytes().all(|byte| byte.is_ascii_digit()) {
-            return None;
-        }
-        let value = self.value.parse::<i32>().ok()?;
+        let hex = self
+            .value
+            .strip_prefix('$')
+            .or_else(|| self.value.strip_suffix(['h', 'H']));
+        let value = match hex {
+            Some(digits) if digits.bytes().all(|byte| byte.is_ascii_hexdigit()) => {
+                i32::from_str_radix(digits, 16).ok()?
+            }
+            None if self.value.bytes().all(|byte| byte.is_ascii_digit()) => {
+                self.value.parse::<i32>().ok()?
+            }
+            _ => return None,
+        };
         (SHIELD_CAPACITY_MIN..=SHIELD_CAPACITY_MAX)
             .contains(&value)
             .then_some(value)
@@ -120,27 +129,9 @@ impl super::IniFile {
     pub(crate) fn read_capability_inputs(&self, section: &str) -> Vec<CapabilityInput<'_>> {
         let mut inputs = Vec::new();
         let mut tracked = std::collections::HashSet::new();
-        for (index, source) in self.import_sources.iter().enumerate() {
-            let Some(rows) = source.sections.get(section) else {
-                continue;
-            };
-            for row in rows {
-                tracked.insert(row.field.as_ref());
-                inputs.push(CapabilityInput {
-                    layer: index
-                        + 1
-                        + if row.inherited_from.is_some() {
-                            0
-                        } else {
-                            self.import_sources.len()
-                        },
-                    path: source.path.as_deref(),
-                    inherited_from: row.inherited_from.as_deref(),
-                    field: &row.field,
-                    value: &row.value,
-                    line: row.line,
-                });
-            }
+        for input in self.import_sources.inputs(section) {
+            tracked.insert(input.field);
+            inputs.push(input);
         }
         if let Some(active) = self.section(section) {
             for key in active.keys().filter(|key| is_import_field(section, key)) {

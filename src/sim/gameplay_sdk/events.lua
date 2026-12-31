@@ -10,6 +10,7 @@ local decision_ids={
     BeforeDeploy=1050, IdleMission=1060, ProductionAllowed=1031
 }
 local engine_ids={
+    OnShieldBroken="ShieldBroken",
     OnProductionComplete="ProductionComplete", AfterDamage="TakeDamage", OnKill="Killed", AfterFire="Fire", OnBirth="Birth",
     OnOrder="Commanded", OnOwnershipChanged="HouseTransferred", OnDetonate="Detonated",
     OnTargetChanged="TargetChanged", OnPromotion="Promoted", OnDeploy="Deployed",

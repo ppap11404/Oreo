@@ -1285,6 +1285,45 @@ mod tests {
         assert!(!loaded(&rules, "SHORT"), "turret1 is missing");
     }
 
+    #[test]
+    fn extended_turret_slots_can_reject_a_model_with_simulation_half_sizes() {
+        let directory = crate::map::source::test_support::TestDirectory::new("model-slot-boundary");
+        let names: Vec<_> = (0..18).map(|i| format!("turret{i}")).collect();
+        let parts: Vec<_> = names.iter().map(String::as_str).collect();
+        let body = crate::assets::model_file::test_glb::box_model(2.0, 1.0, 4.0, &parts);
+        std::fs::write(directory.path().join("tank.glb"), body).unwrap();
+        let assets = AssetManager::from_loose_root_for_test(directory.path());
+        let art = IniFile::from_str("[BODY]\nVoxel=yes\nModel=tank.glb\nModelSize=120\n");
+        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
+            &IniFile::from_str(
+                "[VehicleTypes]\n0=TEST\n[TEST]\nImage=BODY\nTurret=yes\nTurretCount=19\nStrength=300\n",
+            ),
+            &art,
+        )
+        .unwrap();
+        rules.install_art_fixture(ArtRegistry::from_ini(&art));
+        let object = rules.object("TEST").unwrap();
+        let (section, decl) = rules.art().resolve_declared_model("TEST", "BODY").unwrap();
+        let mut decoded = BTreeMap::new();
+        let mut admit = |extended| {
+            admit_declared_model(
+                Some((object, extended)),
+                section,
+                decl,
+                &mut decoded,
+                &assets,
+            )
+            .map(|model| model.half_sizes)
+        };
+        assert_eq!(admit(false), Some([5.5, 10.0]));
+        assert_eq!(
+            admit(true),
+            None,
+            "turret18 is required by the extended layout"
+        );
+        assert!(Policy::PresentationAssetsVoxelTurretSlots.authoritative());
+    }
+
     /// A building's voxel guns and a debris type whose art declares
     /// `Model=` take the model in place of their VXL (docs/en/picture-model-art.md,
     /// chain 5): the building's gun from its `TurretAnim=` section, without

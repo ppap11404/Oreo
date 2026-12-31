@@ -454,7 +454,7 @@ registry! {
     GameplayTriggerEvents, "gameplay.trigger.events", "gameplay.trigger", "附加触发事件的可用性", TypedData, false, true;
     GameplayTriggerHouseSelector, "gameplay.trigger.house_selector", "gameplay.trigger", "事件阵营选择器和无效值处理", TypedData, false, true;
     GameplayTriggerRandomWaypoint, "gameplay.trigger.random_waypoint", "gameplay.trigger", "随机路标音效的场景抽签", Ares, false, true;
-    GameplayUiActionCursors, "gameplay.ui.action_cursors", "gameplay.ui", "根据动作、武器和射程覆盖战术画面及雷达指针", Ares, false, false;
+    GameplayUiActionCursors, "gameplay.ui.action_cursors", "gameplay.ui", "按动作、武器与射程选择指针并判断雷达指令能否下达", Ares, false, true;
     GameplayUiBerserkStop, "gameplay.ui.berserk_stop", "gameplay.ui", "发出停止命令前排除狂暴单位", Ares, false, true;
     GameplayUiBuildingStatus, "gameplay.ui.building_status", "gameplay.ui", "建筑状态额外显示伪装和金钱标签", TypedData, false, false;
     GameplayUiBuildingTypeSelection, "gameplay.ui.building_type_selection", "gameplay.ui", "是否允许按类型选中建筑", Ares, false, true;
@@ -475,7 +475,7 @@ registry! {
     GameplayUiGuardAuthority, "gameplay.ui.guard_authority", "gameplay.ui", "区域警戒检查本地控制权限", Ares, false, true;
     GameplayUiHotkeyCatalog, "gameplay.ui.hotkey_catalog", "gameplay.ui", "仅显示本局开放的专项快捷键", Ares, false, true;
     GameplayUiHotkeyRelease, "gameplay.ui.hotkey_release", "gameplay.ui", "界面拦截输入时仍处理按键释放并解除持续滚屏", Fixes, false, true;
-    GameplayUiInfiltrationCursors, "gameplay.ui.infiltration_cursors", "gameplay.ui", "按渗透动作选择指针", Ares, false, false;
+    GameplayUiInfiltrationCursors, "gameplay.ui.infiltration_cursors", "gameplay.ui", "按渗透动作选择指针并判断雷达渗透指令能否下达", Ares, false, true;
     GameplayUiMinerGuard, "gameplay.ui.miner_guard", "gameplay.ui", "禁止向不可控制的矿车下达警戒", Fixes, false, true;
     GameplayUiOrganicRepair, "gameplay.ui.organic_repair", "gameplay.ui", "按有机属性区分步兵、载具治疗和焊接指针", Ares, false, true;
     GameplayUiProductionIcon, "gameplay.ui.production_icon", "gameplay.ui", "建筑被毁时清理生产标记", Ares, false, true;
@@ -484,10 +484,10 @@ registry! {
     GameplayUiSelfDetonation, "gameplay.ui.self_detonation", "gameplay.ui", "狂暴或传送状态仍可按自身引爆规则判断点击", Ares, false, true;
     GameplayUiSelfGuard, "gameplay.ui.self_guard", "gameplay.ui", "医疗兵能否对自己使用区域警戒", Ares, false, true;
     GameplayUiSpawnSelection, "gameplay.ui.spawn_selection", "gameplay.ui", "子机不可单独选中", Fixes, false, true;
-    GameplayUiSuperweaponCursors, "gameplay.ui.superweapon_cursors", "gameplay.ui", "按已选超武选择指针及雷达指向反馈", TypedData, false, false;
+    GameplayUiSuperweaponCursors, "gameplay.ui.superweapon_cursors", "gameplay.ui", "按已选超武选择指针并判断雷达发射指令能否下达", TypedData, false, true;
     GameplayUiSuperweaponHotkey, "gameplay.ui.superweapon_hotkey", "gameplay.ui", "超武快捷键检查拒绝理由并触发相应反馈", TypedData, false, true;
     GameplayUiSuperweaponMessages, "gameplay.ui.superweapon_messages", "gameplay.ui", "显示超武触发时的自定义战场消息", TypedData, false, false;
-    GameplayUiSuperweaponStatus, "gameplay.ui.superweapon_status", "gameplay.ui", "超武图标可见性与发射限制提示", TypedData, false, false;
+    GameplayUiSuperweaponStatus, "gameplay.ui.superweapon_status", "gameplay.ui", "超武图标可见性与侧栏、快捷键发射条件", TypedData, false, true;
     GameplayUiSuperweaponTimer, "gameplay.ui.superweapon_timer", "gameplay.ui", "按持有者和可见性条件过滤超武计时器", TypedData, false, false;
     GameplayUiTriggerMessageSide, "gameplay.ui.trigger_message_side", "gameplay.ui", "按场景阵营选用触发消息样式", ActiveWithData, false, false;
     GameplayUiTurretTooltip, "gameplay.ui.turret_tooltip", "gameplay.ui", "显示武器或多功能步兵车炮塔的专用说明", Ares, false, false;
@@ -587,9 +587,9 @@ registry! {
     PresentationAssetsTechnoTint, "presentation.assets.techno_tint", "presentation.assets", "统一计算 SHP 和体素单位的状态染色", Phobos, false, false;
     PresentationAssetsTooltipColor, "presentation.assets.tooltip_color", "presentation.assets", "按阵营选取提示颜色", Ares, false, false;
     PresentationAssetsVoxelImageSwap, "presentation.assets.voxel_image_swap", "presentation.assets", "按 Art.ImageSwap 选择对象的体素资源 ID", Phobos, false, false;
-    PresentationAssetsVoxelTurretSlots, "presentation.assets.voxel_turret_slots", "presentation.assets", "按扩展武器槽布局绑定体素炮塔模型", TypedData, false, false;
+    PresentationAssetsVoxelTurretSlots, "presentation.assets.voxel_turret_slots", "presentation.assets", "按扩展炮塔槽校验模型并确定模拟使用的车体尺寸", TypedData, false, true;
     PresentationAssetsVoxelWaterImage, "presentation.assets.voxel_water_image", "presentation.assets", "预载载具和卸货模型的水中外观", Ares, false, false;
-    PresentationAssetsWake, "presentation.assets.wake", "presentation.assets", "按单位类型选择并预载常规、缠绕和沉没尾迹", Phobos, false, false;
+    PresentationAssetsWake, "presentation.assets.wake", "presentation.assets", "按单位类型选择、预载并生成常规、缠绕和沉没尾迹动画实体", Phobos, false, true;
     PresentationAssetsWeederEligibility, "presentation.assets.weeder_eligibility", "presentation.assets", "除草建筑状态格的对象准入条件", Ares, false, false;
     PresentationAssetsWeederPips, "presentation.assets.weeder_pips", "presentation.assets", "除草建筑状态格的储存与显示条件", Phobos, false, false;
     PresentationAudioActivation, "presentation.audio.activation", "presentation.audio", "单位放置期间抑制启用和停用音效", Ares, false, false;

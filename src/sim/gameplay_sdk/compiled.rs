@@ -25,6 +25,12 @@ const PRE_FLIGHT_GAME_ABI: [u8; 32] = [
     0xba, 0xe5, 0xfb, 0x1c, 0x6e, 0x72, 0x57, 0xce, 0x2d, 0x16, 0x01, 0x99, 0x33, 0x87, 0xe1, 0xae,
     0xb0, 0x04, 0x90, 0x35, 0x23, 0xd4, 0xbe, 0x1e, 0xd3, 0xf4, 0x52, 0x01, 0xc1, 0x59, 0x2e, 0x94,
 ];
+// SDK before the read-only shield event (1a258a5c31). Already packaged
+// projects carry their own event table. Do not inject the new handler.
+const PRE_SHIELD_GAME_ABI: [u8; 32] = [
+    0xe7, 0xda, 0xdf, 0x40, 0x61, 0xe7, 0x24, 0xe2, 0xe1, 0xaf, 0xc6, 0x98, 0x7a, 0xc3, 0x7c, 0x65,
+    0x95, 0xd4, 0x54, 0xa9, 0x7e, 0xb0, 0x00, 0xc3, 0xc3, 0x60, 0x01, 0x77, 0xe0, 0x71, 0x73, 0xa5,
+];
 // The three shipped Polar Echo previews carried the same base prelude but
 // successive versions of signals.lua. Their complete Lua runs in the HUD VM.
 const STORY_PREVIEW_HUD_IDS: [&str; 3] = [
@@ -92,7 +98,7 @@ fn supported_abi(hud: bool, id: &[u8]) -> bool {
         return true;
     }
     if !hud {
-        return id == CLASSIC_GAME_ABI || id == PRE_FLIGHT_GAME_ABI;
+        return id == CLASSIC_GAME_ABI || id == PRE_FLIGHT_GAME_ABI || id == PRE_SHIELD_GAME_ABI;
     }
     // Classic HUDs have no signal helpers. Never accept an unknown prelude.
     id == framework_id(true, false)
@@ -266,9 +272,12 @@ pub fn campaign_match(
     out.extend_from_slice(data.as_bytes());
     out.push(b'\n');
     out.extend_from_slice(rest);
-    let bytes = frame(false, &out)?;
-    decode_game(&bytes)?;
-    Ok(bytes)
+    // Campaign context changes the payload only. Keep the identity of
+    // the verified framework actually embedded in this package.
+    let mut bound = frame(false, &out)?;
+    bound[8..40].copy_from_slice(&bytes[8..40]);
+    decode_game(&bound)?;
+    Ok(bound)
 }
 
 pub fn decode_hud(v: &[u8], expected: &[(String, String)]) -> Result<Vec<Hud>, String> {
@@ -364,9 +373,12 @@ mod tests {
         // Recreate the exact pre-dataAt runtime without a second copy of all
         // the SDK Lua sources. Derive its compiler ID just as the old writer did.
         let current = FRAMEWORK.replace("\r\n", "\n");
-        // Restore the original dispatcher as well as the pre-dataAt API.
-        // Both IDs are pinned to the shipped bytes, not the current writer.
-        let pre = current.replace("        e.age=e.value\n", "");
+        // Pin each published dispatcher independently. Reading a package
+        // must never grant a new subscription to its embedded rules.
+        let prior = current.replace("    OnShieldBroken=\"ShieldBroken\",\n", "");
+        let prior_id = hash(&[GAME_TAG.as_slice(), API.as_bytes(), prior.as_bytes()].concat());
+        assert_eq!(prior_id, PRE_SHIELD_GAME_ABI);
+        let pre = prior.replace("        e.age=e.value\n", "");
         let begin = pre.find("        -- A later flight step").unwrap();
         let tail = pre[begin..]
             .find("        return\n    end\n    if answer==nil")
@@ -389,18 +401,22 @@ mod tests {
             .windows(current.len())
             .position(|s| s == current.as_bytes())
             .unwrap();
-        let mut previous = payload.clone();
-        previous.splice(at..at + current.len(), pre.bytes());
-        let mut record = frame(false, &previous).unwrap();
-        record[8..40].copy_from_slice(&pre_id);
-        let bound = campaign_match(&record, owner, &serde_json::json!({"stage":"intro"})).unwrap();
-        assert!(
-            decode_game(&bound)
-                .unwrap()
-                .bytes
-                .windows(pre.len())
-                .any(|s| s == pre.as_bytes())
-        );
+        for (framework, expected) in [(&prior, prior_id), (&pre, pre_id)] {
+            let mut previous = payload.clone();
+            previous.splice(at..at + current.len(), framework.bytes());
+            let mut record = frame(false, &previous).unwrap();
+            record[8..40].copy_from_slice(&expected);
+            let bound =
+                campaign_match(&record, owner, &serde_json::json!({"stage":"intro"})).unwrap();
+            assert_eq!(bound[8..40], expected);
+            assert!(
+                decode_game(&bound)
+                    .unwrap()
+                    .bytes
+                    .windows(framework.len())
+                    .any(|s| s == framework.as_bytes())
+            );
+        }
         payload.splice(at..at + current.len(), old.bytes());
         let mut classic = frame(false, &payload).unwrap();
         classic[8..40].copy_from_slice(&id);

@@ -300,6 +300,8 @@ pub use observation::{FrameObserver, ObservedDamage, ObservedDetonation, Receive
 /// simulation or forwarded as gameplay input.
 #[derive(Clone, Copy, Debug)]
 pub struct ObservedEvent {
+    /// Same clock as a module record, not Forge's completed step counter.
+    pub raised_binary_frame: u32,
     pub kind: i32,
     pub subject: u64,
     pub other: u64,
@@ -584,9 +586,14 @@ impl<'a> FrameEffects<'a> {
             observer.damage(phase);
         }
     }
-    pub(crate) fn observe_event(&mut self, v: &crate::sim::ext_modules::ModuleEvent) {
+    pub(crate) fn observe_event(
+        &mut self,
+        raised_binary_frame: u32,
+        v: &crate::sim::ext_modules::ModuleEvent,
+    ) {
         if let Some(f) = self.observation.as_deref_mut() {
             f.event(ObservedEvent {
+                raised_binary_frame,
                 kind: v.kind,
                 subject: v.subject,
                 other: v.other,

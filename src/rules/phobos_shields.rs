@@ -144,6 +144,19 @@ pub struct ShieldType {
     tint_visible_to_houses: AffectedHouse,
 }
 
+/// Fractions scale with capacity after all overrides. Absolute values
+/// truncate toward zero. Round fractional hit points to the nearest integer.
+fn percentage_amount(status: f64, strength: i32) -> i32 {
+    if status == 0.0 {
+        return 0;
+    }
+    if (-1.0..=1.0).contains(&status) {
+        (f64::from(strength) * status).round() as i32
+    } else {
+        status.trunc() as i32
+    }
+}
+
 impl ShieldType {
     fn named(name: &str) -> Self {
         Self {
@@ -213,8 +226,14 @@ impl ShieldType {
         self.powered
     }
 
-    pub(crate) fn respawn(&self) -> f64 {
-        self.respawn
+    pub(crate) fn can_respawn(&self) -> bool {
+        // Even a fraction which rounds to zero blocks replacement of a
+        // spent shield and starts the respawn timer.
+        self.respawn != 0.0
+    }
+
+    pub(crate) fn respawn_points(&self) -> i32 {
+        percentage_amount(self.respawn, self.strength).clamp(0, self.strength.max(0))
     }
 
     pub(crate) fn respawn_rate(&self) -> i32 {
@@ -233,8 +252,8 @@ impl ShieldType {
         self.respawn_weapon.as_deref()
     }
 
-    pub(crate) fn self_healing(&self) -> f64 {
-        self.self_healing
+    pub(crate) fn self_healing_points(&self) -> i32 {
+        percentage_amount(self.self_healing, self.strength)
     }
 
     pub(crate) fn self_healing_rate(&self) -> i32 {
@@ -386,6 +405,12 @@ impl ShieldTypeCatalog {
 
     pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
         self.types.iter().map(|entry| entry.name.as_str())
+    }
+
+    /// Iterate the declarations in lookup order, before case folding and
+    /// removal of any duplicate truncated names.
+    pub(crate) fn entries(&self) -> impl Iterator<Item = (&str, &ShieldType)> {
+        self.types.iter().map(|entry| (entry.name.as_str(), entry))
     }
 
     pub fn entry(&self, name: &str) -> Option<&ShieldType> {
@@ -670,6 +695,31 @@ impl ShieldWarheadRules {
         })
     }
 
+    /// Resolve the same bounds for the receiver and the definition digest.
+    pub(crate) fn damage_limits(&self, ty: &ShieldType) -> (i32, i32) {
+        let min = self
+            .received_minimum
+            .unwrap_or_else(|| ty.received_damage_minimum());
+        let max = self
+            .received_maximum
+            .unwrap_or_else(|| ty.received_damage_maximum());
+        (
+            safe_multiply(min, self.received_min_multiplier),
+            safe_multiply(max, self.received_max_multiplier),
+        )
+    }
+
+    /// Psychedelic hits honor the shield's berserk immunity in place of
+    /// Shield.Penetrate. The type filter applies in either case.
+    pub(crate) fn penetrates(&self, shield_type: &str, ty: &ShieldType, psychedelic: bool) -> bool {
+        self.penetration_allowed(shield_type)
+            && if psychedelic {
+                !ty.immune_to_berserk()
+            } else {
+                self.penetrate
+            }
+    }
+
     /// `Shield.AffectTypes`: whether this warhead reaches the given shield
     /// type. An empty list affects every type.
     pub(crate) fn affects(&self, shield_type: &str) -> bool {
@@ -692,6 +742,19 @@ impl ShieldWarheadRules {
             || list
                 .iter()
                 .any(|name| name.eq_ignore_ascii_case(shield_type))
+    }
+}
+
+/// `GeneralUtils::SafeMultiply(int, double)`: truncate toward zero, clamp to
+/// the signed 32-bit range.
+fn safe_multiply(value: i32, multiplier: f64) -> i32 {
+    let product = f64::from(value) * multiplier;
+    if product > f64::from(i32::MAX) {
+        i32::MAX
+    } else if product < f64::from(i32::MIN) {
+        i32::MIN
+    } else {
+        product as i32
     }
 }
 
@@ -802,6 +865,26 @@ impl ShieldGlobals {
     pub fn pips_building_empty(&self) -> Option<i32> {
         self.pips_building_empty
     }
+}
+
+/// One shared import template for digest and live-damage regressions.
+/// The object Strength is deliberately independent of the shield capacity.
+#[cfg(all(test, any(tests_rules_o_z, tests_sim_p_s)))]
+pub(crate) fn shield_fixture_ini(
+    capacity: &str,
+    strength: i32,
+    shield: &str,
+    warhead: &str,
+) -> String {
+    const VERSES: &str = "Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%";
+    format!(
+        "[VehicleTypes]\n0=TEST\n\
+         [Warheads]\n0=WH\n\
+         [TEST]\nStrength={strength}\nArmor=heavy\nShieldType=TestShield\n\
+         [ShieldTypes]\n0=TestShield\n\
+         [TestShield]\n{capacity}\nArmor=none\n{shield}\n\
+         [WH]\nCellSpread=0\nPercentAtMax=1\n{VERSES}\n{warhead}\n"
+    )
 }
 
 #[cfg(all(test, tests_rules_o_z))]

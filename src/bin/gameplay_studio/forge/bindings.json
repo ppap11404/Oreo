@@ -468,6 +468,13 @@
       "selector": "none",
       "subscribe": "Events.on"
     },
+    "OnShieldBroken": {
+      "optionsRequired": true,
+      "phase": "after",
+      "selector": "targetOrType",
+      "subscribe": "Events.on",
+      "via": "ShieldBroken"
+    },
     "OnSuperWeapon": {
       "optionsRequired": false,
       "phase": "after",
@@ -649,6 +656,13 @@
     },
     "vera.Promoted": {
       "id": 1052,
+      "optionsRequired": true,
+      "phase": "subscription",
+      "selector": "targetOrType",
+      "subscribe": "vera.on"
+    },
+    "vera.ShieldBroken": {
+      "id": 1067,
       "optionsRequired": true,
       "phase": "subscription",
       "selector": "targetOrType",

@@ -233,7 +233,8 @@ impl super::object_health::ObjectHealthHost for ReceiverHealthHost<'_, '_, '_> {
             // No module listening: observe the committed result without
             // creating subscriptions or running event dispatch.
             let event = self.take_damage_event(damage);
-            self.effects.observe_event(&event);
+            self.effects
+                .observe_event(self.world.session.binary_frame(), &event);
         }
         if self
             .world

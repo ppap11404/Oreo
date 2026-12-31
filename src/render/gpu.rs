@@ -164,9 +164,20 @@ impl GpuFrame {
         }
     }
 
+    /// Synchronous loading and splash draws present on the main thread.
+    /// Keep driver submission and presentation distinct from loader stalls.
+    pub(crate) fn submit_and_present(self, queue: &wgpu::Queue, encoder: wgpu::CommandEncoder) {
+        {
+            let _submit = crate::util::heartbeat::Phase::GpuSubmit.enter();
+            queue.submit([encoder.finish()]);
+        }
+        self.present(queue);
+    }
+
     /// Hand the acquired surface texture to the queue. wgpu 30 moved
     /// presentation off `SurfaceTexture`, so the caller passes its queue.
     pub fn present(self, queue: &wgpu::Queue) {
+        let _present = crate::util::heartbeat::Phase::GpuPresent.enter();
         #[cfg(windows)]
         if let Some((presenter, vsync)) = self.dx12_present {
             presenter.present(queue, self.web_present.as_deref(), vsync);
@@ -863,7 +874,6 @@ impl GpuContext {
                 let _submit = crate::util::heartbeat::Phase::GpuSubmit.enter();
                 let _ = submitted.set(queue.submit(std::iter::once(encoder.finish())));
             }
-            let _present = crate::util::heartbeat::Phase::GpuPresent.enter();
             frame.present(&queue);
         });
         super::frame_handoff::FrameSubmission::new(index, self.handoff.waiter())

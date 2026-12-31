@@ -3027,7 +3027,11 @@ fn advance_one_simulation_frame(
             effects
         };
         if let Some(playback) = replay_playback {
-            match playback.advance(rt, &mut effects) {
+            let next = {
+                let _activity = crate::util::heartbeat::Phase::Simulation.enter();
+                playback.advance(rt, &mut effects)
+            };
+            match next {
                 Ok(Some(output)) => output,
                 Ok(None) => return false,
                 Err(error) => {

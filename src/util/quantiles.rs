@@ -44,6 +44,12 @@ impl<const N: usize> Samples<N> {
         self.len
     }
 
+    /// The next prepare will touch the anonymous file. Callers with
+    /// enclosing CPU spans can exclude storage work just at these boundaries.
+    pub fn will_flush(&self) -> bool {
+        N != 0 && self.tail.len() == Self::BYTES * BLOCK
+    }
+
     /// Flush before advancing so even a failed write leaves every completed
     /// frame available. Only complete blocks are read from the file.
     pub fn prepare(&mut self) -> io::Result<()> {
@@ -53,7 +59,7 @@ impl<const N: usize> Samples<N> {
                 "zero sample width",
             ));
         }
-        if self.tail.len() == Self::BYTES * BLOCK {
+        if self.will_flush() {
             let file = match &mut self.file {
                 Some(file) => file,
                 slot => slot.insert(Mutex::new(crate::util::file_system::sample_file()?)),
@@ -199,6 +205,17 @@ impl<const N: usize> Samples<N> {
 #[cfg(all(test, tests_util))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flush_work_is_announced_only_at_full_block_boundaries() {
+        let mut samples = Samples::<1>::default();
+        for i in 0..=(BLOCK * 2) {
+            assert_eq!(samples.will_flush(), i != 0 && i % BLOCK == 0);
+            samples.prepare().unwrap();
+            assert!(!samples.will_flush());
+            samples.push([i as u64]);
+        }
+    }
 
     #[test]
     fn invalid_columns_and_ranks_are_rejected() {

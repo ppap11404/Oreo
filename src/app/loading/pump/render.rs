@@ -115,8 +115,7 @@ pub(super) fn present_blank(
     // Synchronous repaints present outside the frame loop: the shared filter
     // keeps the loading screen corrected like every other presented frame.
     gpu.encode_color_vision(&mut encoder, &output.texture);
-    gpu.queue().submit(std::iter::once(encoder.finish()));
-    output.present(gpu.queue());
+    output.submit_and_present(gpu.queue(), encoder);
     Ok(())
 }
 
@@ -847,8 +846,7 @@ pub(super) fn present_native_loading(
     // Synchronous repaints present outside the frame loop: the shared filter
     // keeps the loading screen corrected like every other presented frame.
     gpu.encode_color_vision(&mut encoder, &output.texture);
-    gpu.queue().submit(std::iter::once(encoder.finish()));
-    output.present(gpu.queue());
+    output.submit_and_present(gpu.queue(), encoder);
     Ok(())
 }
 

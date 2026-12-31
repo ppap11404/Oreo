@@ -283,4 +283,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 if __name__ == '__main__':
+    # With -m this module is __main__. The client imports tools.scale_bench
+    # for its build helpers and must raise the same BenchError main catches.
+    if __spec__ is not None:
+        sys.modules[__spec__.name] = sys.modules[__name__]
     raise SystemExit(main())

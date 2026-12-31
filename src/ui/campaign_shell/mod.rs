@@ -15,7 +15,7 @@
 //! (`0x4D8`, `0x00615A34`); the wrap to frame 0 stops it (`0x0052F3C8`).
 //!
 //! When Ares plays (the front end's `RuleSet::ares`), the emblems come from
-//! uimd.ini's `[UISettings]` campaign buttons ([`CampaignMenu::ares`]): up
+//! uimd.ini's `[UISettings]` campaign buttons ([`CampaignMenu::from_buttons`]): up
 //! to four, numbered by Ares's slots (`Interface::getSlotIndex`), each with
 //! its own campaign, art, caption, status help and hover sound, placed by
 //! `Interface::updateMenu` ([`CampaignLayout::emblem_rect`]). With
@@ -241,7 +241,7 @@ impl CampaignMenu {
     /// and the third and fourth slots the second and third, so three
     /// campaigns stand one above two. A slot whose campaign is not valid
     /// shows none.
-    pub fn ares(buttons: CampaignButtons) -> Self {
+    pub fn from_buttons(buttons: CampaignButtons) -> Self {
         let valid = buttons.valid();
         let order = if valid[3] {
             [Some(0), Some(1), Some(2), Some(3)]
@@ -1008,7 +1008,7 @@ mod tests {
     fn ares_three_campaigns_stand_one_above_two() {
         let uimd = b"[UISettings]\nCampaign3=YURI1\nCampaign3.Image=FSYLG.SHP\n";
         let settings = CampaignMenuSettings::from_uimd_bytes(Some(uimd), |_| true);
-        let menu = CampaignMenu::ares(settings.buttons);
+        let menu = CampaignMenu::from_buttons(settings.buttons);
         let battles: Vec<_> = (0..4)
             .map(|slot| menu.campaign(slot).map(|campaign| campaign.battle))
             .collect();

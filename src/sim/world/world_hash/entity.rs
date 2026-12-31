@@ -237,10 +237,12 @@ pub(super) fn hash_entity_owed(
     {
         b"phobos-techno-placement-v1".hash(hasher);
         entity.seldom.phobos_placement.hash(hasher);
-        if let Some(shield) = &entity.seldom.shield {
-            b"phobos-shield-v1".hash(hasher);
-            shield.hash(hasher);
-        }
+    }
+    // A broken shield can still recover. Its presence, type and timers are
+    // authoritative even at zero HP. An absent component adds no bytes.
+    if let Some(shield) = &entity.seldom.shield {
+        b"combat.shield.state.v1".hash(hasher);
+        shield.hash_state(hasher);
     }
     // The Techno's shared animation interval decides a later detonation, so
     // it is live state in every build even when no Phobos feature is compiled.

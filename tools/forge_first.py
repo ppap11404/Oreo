@@ -51,7 +51,8 @@ TOPICS = {
         r"技能|冷却|连锁|护盾|被动|(?<!超级)(?<!超)武器|弹头|伤害|特性|abilit(y|ies)|(?<![A-Za-z])weapons?(?![A-Za-z])|damage|shield|buff",
         "signatures.Ability.cast signatures.Ability.canCast signatures.Effect.apply "
         "signatures.Targets.select signatures.Timeline.play events.OnAbilityCast "
-        "events.AfterFire events.OnDetonate events.BeforeDamage",
+        "events.AfterFire events.OnDetonate events.BeforeDamage "
+        "events.OnShieldBroken events.vera.ShieldBroken",
         "在插件数据中组合技能、目标、消耗和效果，逻辑脚本验证指令。覆盖合法目标、拒绝和冷却。",
         "examples/gameplay/AegisLab/README.md",
     ),

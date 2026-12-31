@@ -18,8 +18,9 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import time
-from typing import Callable, Sequence
+from typing import Callable
 
 from tools import scale_bench
 
@@ -34,6 +35,13 @@ COMPUTERS = 29
 # simulation's step is named for.
 SEED = 0x5EED0001
 GAME_SPEED = 1
+# The first key gates the overall mean. Each p95/p99 gates its own tail,
+# including wall-clock drawing and the interval between frame hand-offs.
+FRAME_KEYS = (
+    'frame_ms', 'draw_ms', 'service_ms', 'tick_ms',
+    'draw_p95_ms', 'draw_p99_ms', 'tick_p95_ms', 'tick_p99_ms',
+    'draw_wall_p95_ms', 'draw_wall_p99_ms', 'present_p95_ms', 'present_p99_ms',
+)
 
 
 def spawn_ini(computers: int = COMPUTERS, seed: int = SEED) -> str:
@@ -99,7 +107,9 @@ def client_run(binary: Path, folder: Path, frames: tuple[int, int], timeout: flo
     try:
         report = json.loads(result.read_text(encoding='utf-8'))
         cost = report['frame_cost']
-    except (OSError, ValueError, KeyError) as error:
+        if not isinstance(cost, dict):
+            raise ValueError('frame_cost must be a JSON object')
+    except (OSError, ValueError, KeyError, TypeError) as error:
         raise scale_bench.BenchError(
             f'the game left no frame cost (exit {done.returncode}, {error!r}); '
             f'see {folder / "stdout.log"} and {folder / "logs"}') from None
@@ -109,7 +119,8 @@ def client_run(binary: Path, folder: Path, frames: tuple[int, int], timeout: flo
         raise scale_bench.BenchError(
             f'the game exited with {done.returncode}, but reported {report.get("result")} '
             f'with exit code {report.get("exit_code")}')
-    if report.get('result') == 'failed' or cost.get('last_frame', 0) < last:
+    last_frame = cost.get('last_frame')
+    if report.get('result') == 'failed' or type(last_frame) is not int or last_frame < last:
         raise scale_bench.BenchError(
             f'the match ended early ({report.get("result")}, frame {cost.get("last_frame")} of {last}): '
             f'{report.get("reason")}')
@@ -131,8 +142,16 @@ def time_client(map_path: Path, args, quiet_machine: Callable, summarize: Callab
         with quiet_machine(args.wait_seconds):
             # A frame of this battle takes far longer than its 22 ms step
             # until the goal is met, so the bound is generous.
-            runs.append(client_run(binary, folder, frames, timeout=1800.0))
-        scale_bench.note_run('client frame', runs[-1])
-    keys: Sequence[str] = ('frame_ms', 'draw_ms', 'service_ms', 'tick_ms',
-                           'draw_p95_ms', 'draw_p99_ms', 'tick_p95_ms', 'tick_p99_ms')
-    return {'frame': summarize('client frame', runs, keys, args.spread)}
+            run = client_run(binary, folder, frames, timeout=1800.0)
+        # No samples is JSON null, not a zero-duration sample. Reject missing,
+        # nonnumeric and nonfinite timings before logging or computing medians.
+        invalid = [key for key in FRAME_KEYS if type(run.get(key)) not in (int, float)
+                   or not 0 <= run[key] <= sys.float_info.max]
+        if invalid:
+            raise scale_bench.BenchError(
+                f'client frame run {len(runs) + 1}: missing or invalid timings: {", ".join(invalid)}')
+        if run.get('draw_size') != [1920, 1080] or run.get('size_changes') != 0:
+            raise scale_bench.BenchError('client frame needs a verified, fixed 1920x1080 surface')
+        runs.append(run)
+        scale_bench.note_run('client frame', run)
+    return {'frame': summarize('client frame', runs, FRAME_KEYS, args.spread)}

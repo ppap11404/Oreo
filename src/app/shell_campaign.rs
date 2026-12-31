@@ -91,7 +91,7 @@ impl App {
                     let campaigns = process_assets.campaigns();
                     CampaignMenu::AresList(AresCampaignList::new(settings.list, campaigns))
                 } else {
-                    CampaignMenu::ares(settings.buttons)
+                    CampaignMenu::from_buttons(settings.buttons)
                 }
             }
             _ => CampaignMenu::Stock,

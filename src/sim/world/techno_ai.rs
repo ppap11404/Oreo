@@ -1501,14 +1501,16 @@ fn techno_ai_shell(
     // common Techno body's estimated-health recover.
     // OnEarlyUpdate runs UpdateShield first, after the leaf's freeze and
     // death returns. A thawed object can reach it with an erase head.
-    crate::sim::shield::tick(
+    if let Some(notification) = crate::sim::shield::tick(
         &mut sim.substrate.entities,
         &sim.interner,
         &sim.power_states,
         sim.session.binary_frame(),
         id,
         rules,
-    );
+    ) {
+        sim.raise_module_event(rules, &mut ctx.effects, notification);
+    }
     // Phobos `TechnoExt::OnEarlyUpdate -> EatPassengers`
     // (`Ext/Techno/Body.Update.cpp:261`), after the shield update and before
     // the mind-control range limit.

@@ -18,6 +18,12 @@ function on_start()
     assert(v.distance(v.cell(1,2),v.cell(4,6))==1280)
     assert(v.lerp(100,50,1,3)==83 and not v.offset_cell(v.cell(0,0),-1,1))
     assert(select(2,v.on("Birth",function()end))==3)
+    assert(v.supports("Event","ShieldBroken"))
+    assert(v.on("ShieldBroken",function(e)
+        assert(e.subject==42 and e.other==73 and e.frame==55 and e.reason==0)
+        assert(e.hpBefore==40 and e.absorbed==40 and e.overflow==2147483647)
+        v.log("shield")
+    end,{target=42}))
     timer=assert(v.on("Timer",function(e)
         assert(e.trigger==timer and e.name=="Timer" and e.cell==v.cell(1,2))
         called=called+1
@@ -45,8 +51,16 @@ const view=()=>new DataView(instance.memory.buffer);
 const env=Object.fromEntries(WebAssembly.Module.imports(mod).map(i=>[i.name,()=>assert.fail(i.name)]));
 env.frame=()=>now;
 env.log=(p,n)=>logs.push(Buffer.from(instance.memory.buffer,p,n).toString());
+env.has_kind=(scope,id)=>Number(scope===0 && id===1067);
+env.trigger_bind=(h,target)=>{assert.equal(h,121n);assert.equal(target,42n);return 0;};
 env.trigger_create=(p,n,out)=>{
     assert.equal(n,144);
+    if(view().getInt32(p+32,true)===1067){
+        assert.equal(view().getInt32(p+64,true),1036);
+        view().setBigInt64(out,121n,true);
+        created++;
+        return 0;
+    }
     assert.equal(view().getInt32(p+32,true),1023);
     assert.equal(view().getInt32(p+40,true),3);
     view().setBigInt64(out,120n,true);
@@ -82,13 +96,25 @@ for(now=1;now<=4;now++){
         instance.memory.grow((snapshot.length-instance.memory.buffer.byteLength)/65536);
         new Uint8Array(instance.memory.buffer).set(snapshot);
     }
+    if(now===3){
+        // Use the packaged guest after a restore, including the high damage word.
+        view().setInt32(ptr+4,1067,true);
+        view().setBigInt64(ptr+8,121n,true);
+        view().setBigInt64(ptr+24,42n,true);
+        view().setBigInt64(ptr+32,73n,true);
+        view().setBigInt64(ptr+72,40n,true);
+        view().setBigInt64(ptr+80,(2147483647n<<32n)|40n,true);
+        view().setInt32(ptr+88,0,true);
+        view().setInt32(ptr+92,55,true);
+        instance.on_events(ptr,1);
+    }
     view().setInt32(ptr+4,1023,true);
     view().setBigInt64(ptr+8,120n,true);
     view().setBigInt64(ptr+64,(2n<<48n)+65538n,true);
     instance.on_events(ptr,1);
     instance.on_frame();
 }
-assert.deepEqual(logs,['AreaEnter41','AreaIncomplete','AreaEnter42','AreaLeave41','AreaExpired']);
-assert.equal(created,1);
+assert.deepEqual(logs,['AreaEnter41','AreaIncomplete','shield','AreaEnter42','AreaLeave41','AreaExpired']);
+assert.equal(created,2);
 assert.equal(removed,1);
-console.log("PASS 64 KiB source, snapshot, callbacks, unsubscribe, incomplete area, expiry");
+console.log("PASS 64 KiB source, snapshot, shield callback, unsubscribe, incomplete area, expiry");

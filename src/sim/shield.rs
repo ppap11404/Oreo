@@ -1,20 +1,10 @@
-//! Phobos Shields: per-object shield points, damage absorption and recovery.
+//! Unit shields. A single owner commits absorption, forced breaks, recovery
+//! and drain. The receiver consumes the residual packet exactly once.
 //!
-//! Native identity: Phobos `ShieldClass`
-//! (`src/New/Entity/ShieldClass.{h,cpp}`), owned by `TechnoExt`. The damage
-//! entry is the installed hook `0x701900+0x6`
-//! (`src/Ext/Techno/Hooks.ReceiveDamage.cpp`), which runs before gamemd's
-//! `TechnoClass::ReceiveDamage` armour divides and replaces `args->Damage`
-//! with the damage left after absorption. `ShieldClass::AI` runs from
-//! `TechnoClass_AI @ 0x6F9E50+0x5` -> `TechnoExt::OnEarlyUpdate`, i.e. at the
-//! start of each object's own AI turn, which is where [`tick`] runs.
-//!
-//! One owner: this module owns shield points and their timers; the Rules
-//! catalog owns the type values. `GameEntity::shield` is the only copy. The
-//! break/respawn animations, hit animations/falashes, break/respawn weapons,
-//! idle animations, transfer on type conversion and the warhead
-//! `Shield.RemoveTypes` effects are not part of this
-//! chain and remain residuals.
+//! Pre-damage runs after the prone adjustment and before body armour.
+//! Recovery runs in the object's early AI visit. Both can produce the
+//! same read-only break notification, only after the transition commits.
+//! Visual responses belong to the observing project.
 
 use crate::rules::capability::Capability as Policy;
 use crate::rules::phobos_shields::ShieldType;
@@ -22,12 +12,14 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::EntityDamageEvent;
 use crate::sim::combat::damage::DefenceDivisors;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::power_system::PowerStates;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::timer::CdTimer;
+use vera20k_wasm_ext::triggers::ShieldBreakReason;
 
 /// One `CDTimerClass` with the one bit [`CdTimer`] cannot carry: whether it was
 /// ever started. A never-started timer is neither `Completed` nor `InProgress`;
@@ -117,6 +109,31 @@ impl ShieldState {
         }
     }
 
+    /// Match the rules lookup's ASCII case fold without allocating or
+    /// dropping frame anchors, online state or paused recovery timers.
+    pub(crate) fn hash_state<H: std::hash::Hasher>(&self, h: &mut H) {
+        use std::hash::Hash;
+        let Self {
+            type_name,
+            hp,
+            online,
+            temporal,
+            self_healing_enabled,
+            last_break_frame,
+            timers,
+        } = self;
+        (type_name.len() as u64).hash(h);
+        for b in type_name.bytes() {
+            h.write_u8(b.to_ascii_lowercase());
+        }
+        hp.hash(h);
+        online.hash(h);
+        temporal.hash(h);
+        self_healing_enabled.hash(h);
+        last_break_frame.hash(h);
+        timers.hash(h);
+    }
+
     pub fn type_name(&self) -> &str {
         &self.type_name
     }
@@ -135,38 +152,13 @@ impl ShieldState {
 
     /// `ShieldClass::IsBrokenAndNonRespawning`: no points and no recovery.
     pub fn broken_non_respawning(&self, ty: &ShieldType) -> bool {
-        self.hp <= 0 && ty.respawn() == 0.0
+        self.hp <= 0 && !ty.can_respawn()
     }
 }
 
 /// `CDTimerClass::HasStarted`.
 fn timer_started(timer: CdTimer) -> bool {
     timer.start_frame() != crate::sim::timer::PAUSED_START_FRAME
-}
-
-/// `ShieldClass::GetPercentageAmount`.
-fn percentage_amount(status: f64, strength: i32) -> i32 {
-    if status == 0.0 {
-        return 0;
-    }
-    if (-1.0..=1.0).contains(&status) {
-        (f64::from(strength) * status).round() as i32
-    } else {
-        status.trunc() as i32
-    }
-}
-
-/// `GeneralUtils::SafeMultiply(int, double)`: truncate toward zero, clamp to
-/// the signed 32-bit range.
-fn safe_multiply(value: i32, multiplier: f64) -> i32 {
-    let product = f64::from(value) * multiplier;
-    if product > f64::from(i32::MAX) {
-        i32::MAX
-    } else if product < f64::from(i32::MIN) {
-        i32::MIN
-    } else {
-        product as i32
-    }
 }
 
 /// `Math::clamp(value, min, max)`: `value < min` first, then `value > max`.
@@ -250,6 +242,40 @@ pub(crate) struct ShieldReceipt {
     /// 249..255 then exposes the `DecloakDamagedTargets` uncloak to the
     /// caller before the native receiver body runs.
     pub(crate) shield_damage_positive: bool,
+    broken: Option<ShieldBreak>,
+}
+
+impl ShieldReceipt {
+    pub(crate) fn break_event(&self, target: u64, source: Option<u64>) -> Option<ModuleEvent> {
+        self.broken
+            .as_ref()
+            .map(|b| b.event(target, source, self.remaining))
+    }
+}
+
+/// A transition, never a second damage instruction. Absorbed counts
+/// points consumed from the shield, overflow is in pre-body packet units.
+struct ShieldBreak {
+    hp_before: i32,
+    reason: ShieldBreakReason,
+}
+
+impl ShieldBreak {
+    fn event(&self, target: u64, source: Option<u64>, remaining: i32) -> ModuleEvent {
+        let absorbed = if matches!(self.reason, ShieldBreakReason::Damage) {
+            self.hp_before
+        } else {
+            0
+        };
+        ModuleEvent::shield_broken(
+            target,
+            source,
+            self.hp_before,
+            absorbed,
+            remaining.max(0),
+            self.reason,
+        )
+    }
 }
 
 /// `ShieldClass::ReceiveDamage` (`0x701900+0x6`). `receiver_input` is the
@@ -277,13 +303,8 @@ pub(crate) fn pre_receive_damage(
         receiver_input,
         divisors,
     )?;
-    if let Some(target) = entities.get_mut(event.target_id) {
-        target.seldom.shield = Some(result.state);
-    }
-    Some(ShieldReceipt {
-        remaining: result.remaining,
-        shield_damage_positive: result.shield_damage_positive,
-    })
+    entities.get_mut(event.target_id)?.seldom.shield = Some(result.state);
+    Some(result.receipt)
 }
 
 fn shield_stage(
@@ -309,6 +330,7 @@ fn shield_stage(
     // A warhead replaces only a spent, non-respawning shield. The new
     // shield participates in this same damage packet, including zero HP loss.
     let mut current = target.seldom.shield.clone();
+    let mut broken = None;
     let effect = &warhead.shield;
     if (effect.break_active || effect.attach.is_some())
         && rules.allows(Policy::CombatShieldWarheads)
@@ -358,7 +380,7 @@ fn shield_stage(
             && effect.affects(old.type_name())
             && let Some(old_type) = rules.shield_type(old.type_name())
         {
-            break_shield(old, old_type, frame);
+            broken = break_shield(old, old_type, frame, ShieldBreakReason::Forced);
         }
     }
     let mut state = current?;
@@ -447,8 +469,11 @@ fn shield_stage(
                     rules.combat_damage.max_damage,
                 )
             } else {
-                -crate::sim::combat::damage::kernel::apply_warhead_damage(
-                    -receiver_input,
+                // A negative verse or an extreme multiplier can return
+                // i32::MIN from the signed damage kernel. Preserve the low
+                // word (healing), never turn it into a lethal positive hit.
+                crate::sim::combat::damage::kernel::apply_warhead_damage(
+                    receiver_input.saturating_neg(),
                     warhead.cell_spread_f64,
                     warhead.percent_at_max_f64,
                     arms_multiplier,
@@ -456,6 +481,7 @@ fn shield_stage(
                     session.no_damage(),
                     rules.combat_damage.max_damage,
                 )
+                .wrapping_neg()
             };
             // Phobos `ShieldClass::ReceiveDamage`, installed at `0x701900+0x6`:
             // src/New/Entity/ShieldClass.cpp (b90ab4b), applies these coefficients
@@ -486,19 +512,8 @@ fn shield_stage(
         };
 
         let original_shield_damage = shield_damage;
-        let min = warhead
-            .shield
-            .received_minimum
-            .unwrap_or_else(|| ty.received_damage_minimum());
-        let max = warhead
-            .shield
-            .received_maximum
-            .unwrap_or_else(|| ty.received_damage_maximum());
-        let shield_damage = clamp_native(
-            shield_damage,
-            safe_multiply(min, warhead.shield.received_min_multiplier),
-            safe_multiply(max, warhead.shield.received_max_multiplier),
-        );
+        let (min, max) = warhead.shield.damage_limits(ty);
+        let shield_damage = clamp_native(shield_damage, min, max);
 
         if shield_damage > 0 {
             // `ShieldClass.cpp:249..255` gates the firer-visible response and
@@ -507,16 +522,16 @@ fn shield_stage(
             let residue = shield_damage - state.hp;
             if residue >= 0 {
                 if ty.absorb_over_damage() {
-                    break_shield(&mut state, ty, frame);
                     remaining = health_damage;
                 } else {
                     let verses = f64::from_bits(arms_multiplier.bits());
-                    let raw_residue =
-                        f64::from(original_shield_damage - state.hp) * armor_multiplier / verses;
+                    let raw_residue = (f64::from(original_shield_damage) - f64::from(state.hp))
+                        * armor_multiplier
+                        / verses;
                     let actual_residue = raw_residue.max(0.0) as i32;
-                    break_shield(&mut state, ty, frame);
-                    remaining = actual_residue.wrapping_add(health_damage);
+                    remaining = actual_residue.saturating_add(health_damage);
                 }
+                broken = break_shield(&mut state, ty, frame, ShieldBreakReason::Damage);
             } else {
                 state.hp = -residue;
                 remaining = health_damage;
@@ -565,14 +580,17 @@ fn shield_stage(
         warhead,
         restart_armor(rules, &state, ty, warhead, target_type),
     );
-    Some(finish_stage(
+    if restart {
+        restart_recovery_in_combat(&mut state, ty, frame);
+    }
+    Some(ShieldStageResult {
         state,
-        ty,
-        frame,
-        remaining,
-        restart,
-        shield_damage_positive,
-    ))
+        receipt: ShieldReceipt {
+            remaining,
+            shield_damage_positive,
+            broken,
+        },
+    })
 }
 
 /// `GeneralUtils::GetWarheadVersusArmor(WH, Techno, Type)` for the split
@@ -604,14 +622,9 @@ fn can_be_penetrated(
     ty: &ShieldType,
     warhead: &crate::rules::warhead_type::WarheadType,
 ) -> bool {
-    if !warhead.shield.penetration_allowed(state.type_name()) {
-        return false;
-    }
-    if warhead.psychedelic {
-        !ty.immune_to_berserk()
-    } else {
-        warhead.shield.penetrate
-    }
+    warhead
+        .shield
+        .penetrates(state.type_name(), ty, warhead.psychedelic)
 }
 
 /// `GeneralUtils::GetWarheadVersusArmor(WH, Techno, Type)`'s armor for a live
@@ -676,29 +689,7 @@ fn restart_is_due(
 /// damage that continues to the native receiver.
 struct ShieldStageResult {
     state: ShieldState,
-    remaining: i32,
-    /// Post-clamp `shieldDamage > 0`: `ShieldClass.cpp:249..255` gates the
-    /// shield owner's `DecloakDamagedTargets` uncloak on it.
-    shield_damage_positive: bool,
-}
-
-/// Finish the stage's state locally; the committing caller writes it back.
-fn finish_stage(
-    mut state: ShieldState,
-    ty: &ShieldType,
-    frame: i32,
-    remaining: i32,
-    restart: bool,
-    shield_damage_positive: bool,
-) -> ShieldStageResult {
-    if restart {
-        restart_recovery_in_combat(&mut state, ty, frame);
-    }
-    ShieldStageResult {
-        state,
-        remaining,
-        shield_damage_positive,
-    }
+    receipt: ShieldReceipt,
 }
 
 /// The techno armour multiplier `GetCurrentArmorMultiplier` reads for the
@@ -714,13 +705,23 @@ fn divisor_multiplier(divisors: &DefenceDivisors) -> f64 {
 
 /// `ShieldClass::BreakShield`'s state part: clear points, start respawn when
 /// configured, stop self-healing, remember the break frame.
-fn break_shield(state: &mut ShieldState, ty: &ShieldType, frame: i32) {
+fn break_shield(
+    state: &mut ShieldState,
+    ty: &ShieldType,
+    frame: i32,
+    reason: ShieldBreakReason,
+) -> Option<ShieldBreak> {
+    if state.hp <= 0 {
+        return None;
+    }
+    let hp_before = state.hp;
     state.hp = 0;
-    if ty.respawn() != 0.0 {
+    if ty.can_respawn() {
         state.timers.respawn.start(frame, ty.respawn_rate());
     }
     state.timers.self_healing.stop();
     state.last_break_frame = frame as u32;
+    Some(ShieldBreak { hp_before, reason })
 }
 
 /// `SetRespawnRestartInCombat` / `SetSelfHealingRestartInCombat` together,
@@ -789,86 +790,67 @@ pub(crate) fn tick(
     binary_frame: u32,
     id: u64,
     rules: &RuleSet,
-) {
+) -> Option<ModuleEvent> {
     let frame = binary_frame as i32;
-    let Some(entity) = entities.get(id) else {
-        return;
-    };
-    let Some(mut state) = entity.seldom.shield.clone() else {
-        return;
-    };
-    let Some(ty) = rules.shield_type(state.type_name()) else {
-        return;
-    };
-
-    // `InLimbo || IsImmobilized` skips the visit; a dead, removed or sinking
-    // object drops its shield entirely.
+    let entity = entities.get(id)?;
+    let state = entity.seldom.shield.as_ref()?;
+    let ty = rules.shield_type(state.type_name())?;
     if entity.lifecycle.in_limbo() || entity.chrono_warp_latch() {
-        return;
+        return None;
     }
     if entity.health.current() <= 0
         || !entity.lifecycle.object_alive()
         || entity.sinking.is_active()
     {
-        if let Some(entity) = entities.get_mut(id) {
-            entity.seldom.shield = None;
-        }
-        return;
+        // Losing the owner is not a break.
+        entities.get_mut(id)?.seldom.shield = None;
+        return None;
     }
 
-    // Phobos ShieldClass::AI calls TemporalCheck before OnlineCheck. Its
-    // own flag clears even when an erase head still targets this object.
-    state.temporal = false;
-
-    // `OnlineCheck` for a Powered shield type.
-    if ty.powered() {
-        let active = !entity.deactivated.is_offline()
+    let powered = ty.powered().then(|| {
+        !entity.deactivated.is_offline()
             && crate::sim::power_system::is_building_powered(
                 power_states.as_map(),
                 rules,
                 entity,
                 interner,
-            );
+            )
+    });
+
+    // All reads of the parent are done. Mutate the owned state in place
+    // without allocating a fresh type name on every single AI visit.
+    let state = entities.get_mut(id)?.seldom.shield.as_mut()?;
+    state.temporal = false;
+    if let Some(active) = powered {
+        state.online = active;
         if !active {
-            if state.online {
-                state.online = false;
-            }
             if state.hp <= 0 {
                 state.timers.respawn.pause(frame);
             } else {
                 state.timers.self_healing.pause(frame);
             }
-        } else if !state.online {
-            state.online = true;
         }
     }
-
-    if state.online && state.self_healing_enabled {
-        // Resume the recovery timer when it is paused; Resume on a never
-        // started timer leaves it due immediately, and the bodies below start
-        // a fresh one through their `!HasStarted` failsafe.
-        if state.hp <= 0 {
-            state.timers.respawn.resume_if_paused(frame);
-            respawn(&mut state, ty, frame);
-            self_healing(&mut state, ty, frame);
-        } else {
-            state.timers.self_healing.resume_if_paused(frame);
-            self_healing(&mut state, ty, frame);
-        }
+    if !state.online || !state.self_healing_enabled {
+        return None;
     }
 
-    if let Some(entity) = entities.get_mut(id) {
-        entity.seldom.shield = Some(state);
+    // Resume the matching timer only. A never-started timer will be
+    // initialized by the corresponding recovery routine.
+    if state.hp <= 0 {
+        state.timers.respawn.resume_if_paused(frame);
+        respawn(state, ty, frame);
+    } else {
+        state.timers.self_healing.resume_if_paused(frame);
     }
+    self_healing(state, ty, frame).map(|b| b.event(id, None, 0))
 }
 
-/// `ShieldClass::SelfHealing`.
-fn self_healing(state: &mut ShieldState, ty: &ShieldType, frame: i32) {
-    if state.hp <= 0 {
-        return;
-    }
-    if state.timers.self_healing_combat_restart.in_progress(frame) {
-        return;
+/// Positive amounts restore points. A negative amount can exhaust a
+/// shield between hits, using the same transition and timer rules.
+fn self_healing(state: &mut ShieldState, ty: &ShieldType, frame: i32) -> Option<ShieldBreak> {
+    if state.hp <= 0 || state.timers.self_healing_combat_restart.in_progress(frame) {
+        return None;
     }
     let rate = ty.self_healing_rate();
     if state.timers.self_healing_combat_restart.completed(frame) {
@@ -876,23 +858,25 @@ fn self_healing(state: &mut ShieldState, ty: &ShieldType, frame: i32) {
         state.timers.self_healing_combat_restart.stop();
     }
 
-    let amount = percentage_amount(ty.self_healing(), ty.strength());
+    let amount = ty.self_healing_points();
     if amount != 0 {
         if !state.timers.self_healing.has_started() && (state.hp < ty.strength() || amount < 0) {
             state.timers.self_healing.start(frame, rate);
         }
         if state.timers.self_healing.completed(frame) {
-            state.hp = state.hp.wrapping_add(amount);
-            if state.hp > ty.strength() {
-                state.hp = ty.strength();
+            let next = state.hp.saturating_add(amount);
+            if next <= 0 {
+                return break_shield(state, ty, frame, ShieldBreakReason::SelfDrain);
+            }
+            state.hp = next.min(ty.strength());
+            if next > ty.strength() {
                 state.timers.self_healing.stop();
-            } else if state.hp <= 0 {
-                break_shield(state, ty, frame);
             } else {
                 state.timers.self_healing.start(frame, rate);
             }
         }
     }
+    None
 }
 
 #[cfg(all(test, tests_sim_p_s))]
@@ -912,7 +896,7 @@ fn respawn(state: &mut ShieldState, ty: &ShieldType, frame: i32) {
         state.timers.respawn.start(frame, rate);
         state.timers.respawn_combat_restart.stop();
     }
-    let amount = percentage_amount(ty.respawn(), ty.strength());
+    let amount = ty.respawn_points();
     if amount > 0 {
         if !state.timers.respawn.has_started() {
             state.timers.respawn.start(frame, rate);

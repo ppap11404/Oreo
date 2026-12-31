@@ -28,6 +28,9 @@ fn equivalent_capacity_inputs_compile_once_and_keep_all_sources_for_inspection()
         "Shield.Capacity=100",
         "Strength=100",
         "Strength=0100\nShield.Capacity=100",
+        "Strength=$64\nShield.Capacity=100",
+        "Strength=100\nShield.Capacity=64h",
+        "Strength=64H\nShield.Capacity=$64",
         "Shield.Capacity=100\nStrength=100\nStrength=100",
     ] {
         let ini = declared(body);
@@ -85,6 +88,17 @@ fn reject_empty_negative_partial_and_overflow_but_keep_zero_and_i32_max() {
             "-25",
             "10hp",
             "0x10",
+            "$",
+            "h",
+            "$+64",
+            "+64h",
+            "$-1",
+            "-1h",
+            "$64h",
+            "$64tail",
+            "6Gh",
+            "$80000000",
+            "FFFFFFFFh",
             "1.5",
             "2147483648",
             "999999999999999999999999",
@@ -432,4 +446,267 @@ fn diagnostics_do_not_enter_ini_persistence_or_content_identity() {
 fn layout_tracing_does_not_accept_empty_ids_in_a_real_decode() {
     crate::util::save_codec::layout::describe::<Overrides>().expect("trace override layout");
     assert!(serde_json::from_value::<Overrides>(serde_json::json!([["", false]])).is_err());
+}
+
+#[test]
+fn capacity_hex_accepts_only_complete_nonnegative_native_literals() {
+    for mode in [false, true] {
+        let _scope = crate::rules::ares_switch::read_ares_way(mode);
+        for (text, expected) in [
+            ("$0", 0),
+            ("0h", 0),
+            ("$7FFFFFFF", i32::MAX),
+            ("7fFFfFfFH", i32::MAX),
+        ] {
+            let ini = declared(&format!("Shield.Capacity={text}\nStrength={expected}"));
+            let report = inspect_ini_layers(&[("hex.ini", &ini)]);
+            assert_eq!(report["valid"], true, "{report}");
+            assert_eq!(report["definitions"][0]["value"], expected);
+            assert_eq!(report["definitions"][0]["sources"][0]["value"], text);
+            assert_eq!(
+                capacity(&RulesLayerStack::new(ini).process().unwrap()),
+                expected
+            );
+        }
+    }
+}
+
+fn with_inheritance(root: &str, included: Option<&str>) -> IniFile {
+    process_directives(
+        IniFile::from_str(root),
+        "root.ini",
+        |name| {
+            assert_eq!(name, "Sub.INI");
+            Ok(included.map(|text| text.as_bytes().to_vec()))
+        },
+        DirectiveOptions::default(),
+    )
+    .unwrap()
+    .ini
+}
+
+#[test]
+fn inherited_capability_diagnostics_name_the_physical_parent_and_line() {
+    for mode in [false, true] {
+        let _scope = crate::rules::ares_switch::read_ares_way(mode);
+        let target = if mode {
+            "[Capabilities]:[Base]\n"
+        } else {
+            "[Capabilities]\n$Inherits=Base\n"
+        };
+        for (key, value, code) in [
+            ("combat.shield", "maybe", "invalid-value"),
+            ("unrecognized.key", "yes", "unknown-capability"),
+        ] {
+            let text = format!("[Base]\n{key}={value}\n{target}");
+            for (path, ini) in [
+                ("root.ini", with_inheritance(&text, None)),
+                (
+                    "Sub.INI",
+                    with_inheritance("[$Include]\n0=Sub.INI\n", Some(&text)),
+                ),
+            ] {
+                let report = inspect_ini_layers(&[("root.ini", &ini)]);
+                assert_eq!(report["valid"], false, "{report}");
+                let diag = &report["diagnostics"][0];
+                assert_eq!(diag["code"], code, "{report}");
+                assert_eq!(
+                    diag["sources"],
+                    json!([{
+                        "path":path,"section":"Base","field":key,"value":value,"line":2
+                    }])
+                );
+                let error = RulesLayerStack::new(ini).process().unwrap_err().to_string();
+                assert!(
+                    error.contains(&format!(":2 [Base] {key}={value}")),
+                    "{error}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn inherited_capability_override_reports_the_winning_assignment() {
+    for mode in [false, true] {
+        let _scope = crate::rules::ares_switch::read_ares_way(mode);
+        let text = if mode {
+            "[Mid]\ncombat.shield=no\n[Base]:[Mid]\ncombat.shield=bad\n[Capabilities]:[Base]\n"
+        } else {
+            "[Mid]\ncombat.shield=no\n[Base]\n$Inherits=Mid\ncombat.shield=bad\n[Capabilities]\n$Inherits=Base\n"
+        };
+        let ini = with_inheritance("[$Include]\n0=Sub.INI\n", Some(text));
+        let report = inspect_ini_layers(&[("root.ini", &ini)]);
+        let line = if mode { 4 } else { 5 };
+        assert_eq!(
+            report["diagnostics"][0]["sources"],
+            json!([{
+                "path":"Sub.INI","section":"Base","field":"combat.shield","value":"bad","line":line
+            }]),
+            "{report}"
+        );
+    }
+}
+
+fn assert_inherited_capacity(
+    ini: IniFile,
+    field: &str,
+    local: &str,
+    base_path: &str,
+    mid_path: &str,
+) {
+    let report = inspect_ini_layers(&[("root.ini", &ini)]);
+    assert_eq!(report["valid"], true, "{report}");
+    let definition = &report["definitions"][0];
+    assert_eq!(definition["value"], 25, "{report}");
+    let sources = definition["sources"].as_array().unwrap();
+    assert_eq!(sources.len(), 2);
+    for (source, (path, section, key, value)) in sources.iter().zip([
+        (base_path, "Base", field, "10"),
+        (mid_path, "Mid", local, "25"),
+    ]) {
+        assert_eq!(source["path"], path);
+        assert_eq!(source["section"], section);
+        assert_eq!(source["field"], key);
+        assert_eq!(source["value"], value);
+        assert!(source["line"].as_u64().unwrap() > 0);
+    }
+    assert_eq!(capacity(&RulesLayerStack::new(ini).process().unwrap()), 25);
+}
+
+#[test]
+fn inherited_capacity_orders_aliases_by_parent_precedence_across_includes() {
+    for mode in [false, true] {
+        let _scope = crate::rules::ares_switch::read_ares_way(mode);
+        for (first, last) in [
+            ("Strength", "Shield.Capacity"),
+            ("Shield.Capacity", "Strength"),
+        ] {
+            let base = format!("[Base]\n{first}=10\n");
+            let child = if mode {
+                format!("[Mid]:[Base]\n{last}=25\n[Barrier]:[Mid]\n")
+            } else {
+                format!("[Mid]\n$Inherits=Base\n{last}=25\n[Barrier]\n$Inherits=Mid\n")
+            };
+            let header = "[ShieldTypes]\n0=Barrier\n";
+            let ini = with_inheritance(&format!("{header}{base}{child}"), None);
+            assert_inherited_capacity(ini, first, last, "root.ini", "root.ini");
+
+            // Header copies resolve at the point of the copy. The include's
+            // first header does not inherit. Defaults resolve after includes
+            // and must prefer Mid even when Base is physically loaded later.
+            if mode {
+                let root = format!("{header}{base}[$Include]\n0=Sub.INI\n");
+                let included = format!("[Intro]\nKey=1\n{child}");
+                let ini = with_inheritance(&root, Some(&included));
+                assert_inherited_capacity(ini, first, last, "root.ini", "Sub.INI");
+            } else {
+                let root = format!("{header}{child}[$Include]\n0=Sub.INI\n");
+                let ini = with_inheritance(&root, Some(&base));
+                assert_inherited_capacity(ini, first, last, "Sub.INI", "root.ini");
+            }
+        }
+    }
+}
+
+#[test]
+fn inherited_capacity_defaults_prefer_the_first_parent_even_when_it_inherited_the_value() {
+    for mode in [false, true] {
+        let _scope = crate::rules::ares_switch::read_ares_way(mode);
+        for (parents, expected) in [("First,Second", 10), ("Second,First", 25)] {
+            let text = format!(
+                "[ShieldTypes]\n0=Barrier\n[Base]\nStrength=10\n[First]\n$Inherits=Base\n[Second]\nShield.Capacity=25\n[Barrier]\n$Inherits={parents}\n"
+            );
+            let ini = with_inheritance(&text, None);
+            let report = inspect_ini_layers(&[("root.ini", &ini)]);
+            assert_eq!(report["definitions"][0]["value"], expected, "{report}");
+            assert_eq!(
+                capacity(&RulesLayerStack::new(ini).process().unwrap()),
+                expected
+            );
+        }
+    }
+}
+
+#[test]
+fn inherited_capacity_aliases_in_one_parent_still_conflict() {
+    for mode in [false, true] {
+        let _scope = crate::rules::ares_switch::read_ares_way(mode);
+        let child = if mode {
+            "[Barrier]:[Base]\n"
+        } else {
+            "[Barrier]\n$Inherits=Base\n"
+        };
+        let text =
+            format!("[ShieldTypes]\n0=Barrier\n[Base]\nStrength=10\nShield.Capacity=25\n{child}");
+        let ini = with_inheritance(&text, None);
+        let report = inspect_ini_layers(&[("root.ini", &ini)]);
+        let diagnostic = &report["diagnostics"][0];
+        assert_eq!(diagnostic["code"], "same-layer-conflict", "{report}");
+        assert_eq!(diagnostic["sources"][0]["section"], "Base");
+        assert_eq!(diagnostic["sources"][0]["line"], 4);
+        assert_eq!(diagnostic["sources"][1]["line"], 5);
+        assert!(RulesLayerStack::new(ini).process().is_err());
+    }
+}
+
+#[test]
+fn inherited_capability_source_edit_follows_the_selected_value_after_relocation() {
+    for mode in [false, true] {
+        let _scope = crate::rules::ares_switch::read_ares_way(mode);
+        let patch = with_inheritance(
+            "[$Include]\n0=Sub.INI\n",
+            Some("[Base]\n; source edit\ncombat.shield=bad\n"),
+        );
+        for add in [false, true] {
+            let mut root =
+                IniFile::from_str("[Base]\ncombat.shield=yes\n[Capabilities]\n$Inherits=Base\n");
+            root.merge_source_sections(&patch, add);
+            // The expanded patch may still carry its own include list.
+            let options = DirectiveOptions {
+                ares: false,
+                phobos: false,
+                ..DirectiveOptions::default()
+            };
+            let ini = process_directives(root, "root.ini", |_| Ok(None), options)
+                .unwrap()
+                .ini;
+            let report = inspect_ini_layers(&[("root.ini", &ini)]);
+            assert_eq!(
+                report["diagnostics"][0]["sources"],
+                json!([{
+                    "path":"Sub.INI","section":"Base","field":"combat.shield","value":"bad","line":3
+                }]),
+                "{report}"
+            );
+        }
+    }
+}
+
+#[test]
+fn inherited_capability_location_does_not_change_storage_or_content_identity() {
+    for mode in [false, true] {
+        let _scope = crate::rules::ares_switch::read_ares_way(mode);
+        let target = if mode {
+            "[Capabilities]:[Base]\n"
+        } else {
+            "[Capabilities]\n$Inherits=Base\n"
+        };
+        let text = format!("[Base]\ncombat.shield=yes\n{target}");
+        let first = with_inheritance(&text, None);
+        let second = with_inheritance(&format!("; shifted\n{text}"), None);
+        assert_eq!(first.section("Base"), second.section("Base"));
+        assert_eq!(
+            first.section("Capabilities"),
+            second.section("Capabilities")
+        );
+        assert_eq!(first.content_hash(), second.content_hash());
+        let body = serde_json::to_value(&first).unwrap();
+        assert_eq!(body, serde_json::to_value(&second).unwrap());
+        assert_eq!(body["sections"][0]["entries"]["combat.shield"], "yes");
+        let a = inspect_ini_layers(&[("root.ini", &first)]);
+        let b = inspect_ini_layers(&[("root.ini", &second)]);
+        assert_eq!(a["definitions"][0]["sources"][0]["line"], 2);
+        assert_eq!(b["definitions"][0]["sources"][0]["line"], 3);
+    }
 }

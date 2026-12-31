@@ -340,7 +340,7 @@ fn inherited_text_budget(ini: &IniFile) -> usize {
                 section
                     .key_order
                     .iter()
-                    .map(|key| key.len() + section.entries[key].len())
+                    .map(|key| key.len() + section.entries[key].as_str().len())
                     .sum::<usize>()
             })
             .sum(),
@@ -505,9 +505,7 @@ fn load_included(
         return Ok(Some(merged.merge_load(bytes, list, source)));
     }
     let mut child = IniFile::from_bytes(bytes)?;
-    for part in &mut child.import_sources {
-        part.path = Some(source.into());
-    }
+    child.import_sources.set_include_path(source);
     merged.merge(&child);
     Ok(child.section(list).cloned())
 }
@@ -738,7 +736,7 @@ fn inherit(
         // Charge the copy before making it: a parent shared by many children
         // repeats this text once per child. Only keys the child does not author
         // are copied, and directive keys never are.
-        let (entries, copied) = {
+        let (mut entries, copied) = {
             let parent = &ini.sections[parent_index];
             let child = &ini.sections[index];
             let mut entries = Vec::new();
@@ -748,16 +746,21 @@ fn inherit(
                     continue;
                 }
                 let value = &parent.entries[key];
-                copied += key.len() + value.len();
+                copied += key.len() + value.as_str().len();
                 entries.push((key.clone(), value.clone()));
             }
             (entries, copied)
         };
         traversal.reserve_inherited_text(copied)?;
+        ini.import_sources.inherit(
+            &parent,
+            name,
+            &mut entries,
+            super::provenance::SourceKind::Defaults,
+        );
         let child = &mut ini.sections[index];
         for (key, value) in entries {
-            super::ImportSource::inherit(&mut ini.import_sources, &parent, name, &key, &value);
-            child.set(&key, &value);
+            child.set_stored(&key, value);
         }
     }
     if success {

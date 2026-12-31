@@ -95,6 +95,61 @@ fn effective_policy_digest_ignores_presentation_and_unused_override_history() {
 }
 
 #[test]
+fn object_creation_model_admission_and_command_gates_affect_the_policy_digest() {
+    let original = Policies::compile(&rules(""), &[]);
+    let catalog = catalog();
+    for key in [
+        Capability::PresentationAssetsWake,
+        Capability::PresentationAssetsVoxelTurretSlots,
+        Capability::GameplayUiActionCursors,
+        Capability::GameplayUiInfiltrationCursors,
+        Capability::GameplayUiSuperweaponCursors,
+        Capability::GameplayUiSuperweaponStatus,
+    ] {
+        assert!(key.authoritative(), "{}", key.id());
+        assert!(!key.configurable(), "{}", key.id());
+        let row = catalog
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == key.id())
+            .unwrap();
+        assert_eq!(row["authoritative"], true, "{}", key.id());
+        assert_eq!(row["access"], "read-only", "{}", key.id());
+        assert_eq!(row["phases"], json!(["load", "simulation"]), "{}", key.id());
+
+        // Read-only preset bits cannot be toggled by a map. Isolate each bit
+        // here so unrelated changes made by a preset cannot mask an omission.
+        let mut enabled = original.clone();
+        enabled.enabled.set(key, !original.allows(key));
+        assert_ne!(digest(&enabled), digest(&original), "enabled {}", key.id());
+        let mut defined = original.clone();
+        defined.defined.set(key, !original.defines(key));
+        assert_ne!(digest(&defined), digest(&original), "defined {}", key.id());
+    }
+}
+
+#[test]
+fn local_appearance_and_voice_choices_stay_out_of_the_policy_digest() {
+    let original = Policies::compile(&rules(""), &[]);
+    for key in [
+        Capability::GameplayUiEnemyTooltip,
+        Capability::PresentationAssetsTooltipColor,
+        Capability::PresentationAssetsBeamColor,
+        Capability::PresentationAssetsLaserTracking,
+        Capability::PresentationAssetsHealthBarVisibility,
+        Capability::PresentationAssetsAlphaShape,
+        Capability::PresentationAudioAttackVoice,
+    ] {
+        assert!(!key.authoritative(), "{}", key.id());
+        let mut changed = original.clone();
+        changed.enabled.set(key, !original.allows(key));
+        changed.defined.set(key, !original.defines(key));
+        assert_eq!(digest(&changed), digest(&original), "{}", key.id());
+    }
+}
+
+#[test]
 fn toggling_shield_absorption_keeps_the_imported_definition() {
     let on = rules("[ShieldTypes]\n0=Barrier\n[Barrier]\nShield.Capacity=100\n");
     let off = rules(

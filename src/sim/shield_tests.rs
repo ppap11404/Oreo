@@ -1,23 +1,24 @@
-//! Phobos shield damage absorption and recovery regressions.
+//! Shield damage, recovery and one-shot transition regressions.
 
 use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER};
 use crate::sim::game_entity::GameEntity;
+use crate::sim::world::ObservedEvent;
 use crate::sim::world::{FrameEffects, ObjectAiCtx, Simulation};
+use vera20k_wasm_ext::triggers::EVENT_SHIELD_BROKEN;
 
 const VERSES: &str = "Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%";
 
 /// A vehicle whose `TEST` type binds `ShieldType=TestShield`.
 fn rules(shield: &str, warhead: &str) -> RuleSet {
-    let ini = IniFile::from_str(&format!(
-        "[VehicleTypes]\n0=TEST\n\
-         [Warheads]\n0=WH\n\
-         [TEST]\nStrength=200\nArmor=heavy\nShieldType=TestShield\n\
-         [ShieldTypes]\n0=TestShield\n\
-         [TestShield]\nStrength=100\nInitialStrength=100\nArmor=none\n{shield}\n\
-         [WH]\nCellSpread=0\nPercentAtMax=1\n{VERSES}\n{warhead}\n"
+    fixture("Strength=100", 200, shield, warhead)
+}
+
+fn fixture(capacity: &str, strength: i32, shield: &str, warhead: &str) -> RuleSet {
+    let ini = IniFile::from_str(&crate::rules::phobos_shields::shield_fixture_ini(
+        capacity, strength, shield, warhead,
     ));
     RuleSet::from_ini(&ini).expect("shield fixture rules")
 }
@@ -43,20 +44,31 @@ fn scene(rules: &RuleSet) -> (Simulation, u64) {
 }
 
 fn hit(sim: &mut Simulation, rules: &RuleSet, damage: i32) {
+    let _ = observe_hit(sim, rules, damage, RAD_NO_ATTACKER);
+}
+
+fn observe_hit(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    damage: i32,
+    attacker: u64,
+) -> Vec<ObservedEvent> {
+    let mut breaks = Vec::new();
+    let mut observer = |event: ObservedEvent| {
+        if event.kind == EVENT_SHIELD_BROKEN {
+            breaks.push(event);
+        }
+    };
     let warhead = sim.interner.intern("WH");
     sim.commit_noncombat_aoe_hits(
         rules,
         None,
         &[EntityDamageEvent::area(
-            1,
-            damage,
-            0,
-            RAD_NO_ATTACKER,
-            None,
-            warhead,
+            1, damage, 0, attacker, None, warhead,
         )],
-        &mut FrameEffects::default(),
+        &mut FrameEffects::default().with_event_observer(&mut observer),
     );
+    breaks
 }
 
 fn shield(sim: &Simulation) -> &ShieldState {
@@ -89,7 +101,7 @@ fn self_healing_restores_points_on_its_rate() {
         .hp = 40;
     sim.session.set_binary_frame_for_test(0);
 
-    super::tick(
+    let _ = super::tick(
         &mut sim.substrate.entities,
         &sim.interner,
         &sim.power_states,
@@ -99,7 +111,7 @@ fn self_healing_restores_points_on_its_rate() {
     );
     assert_eq!(shield(&sim).hp(), 40, "the first visit starts the timer");
     sim.session.set_binary_frame_for_test(180);
-    super::tick(
+    let _ = super::tick(
         &mut sim.substrate.entities,
         &sim.interner,
         &sim.power_states,
@@ -156,7 +168,7 @@ fn temporal_freeze_preserves_recovery_time_until_the_object_resumes() {
         .as_mut()
         .unwrap()
         .hp = 40;
-    super::tick(
+    let _ = super::tick(
         &mut sim.substrate.entities,
         &sim.interner,
         &sim.power_states,
@@ -190,7 +202,7 @@ fn temporal_freeze_preserves_recovery_time_until_the_object_resumes() {
     );
     sim.object_ai_visit_one(target, Some(&rules), &mut ObjectAiCtx::default());
     sim.session.set_binary_frame_for_test(359);
-    super::tick(
+    let _ = super::tick(
         &mut sim.substrate.entities,
         &sim.interner,
         &sim.power_states,
@@ -200,7 +212,7 @@ fn temporal_freeze_preserves_recovery_time_until_the_object_resumes() {
     );
     assert_eq!(points(&sim), 40, "the saved recovery time has not elapsed");
     sim.session.set_binary_frame_for_test(360);
-    super::tick(
+    let _ = super::tick(
         &mut sim.substrate.entities,
         &sim.interner,
         &sim.power_states,
@@ -215,7 +227,7 @@ fn temporal_freeze_preserves_recovery_time_until_the_object_resumes() {
 fn thawed_target_resumes_shield_recovery_under_a_living_erase_head() {
     let (rules, mut sim, target, warper) = temporal_shield_scene();
     hit(&mut sim, &rules, 60);
-    super::tick(
+    let _ = super::tick(
         &mut sim.substrate.entities,
         &sim.interner,
         &sim.power_states,
@@ -340,7 +352,7 @@ fn absorbed_psychedelic_damage_restarts_both_combat_delays() {
         7,
     );
     sim.session.set_binary_frame_for_test(40);
-    super::tick(
+    let _ = super::tick(
         &mut sim.substrate.entities,
         &sim.interner,
         &sim.power_states,
@@ -349,7 +361,7 @@ fn absorbed_psychedelic_damage_restarts_both_combat_delays() {
         &rules,
     );
     sim.session.set_binary_frame_for_test(129);
-    super::tick(
+    let _ = super::tick(
         &mut sim.substrate.entities,
         &sim.interner,
         &sim.power_states,
@@ -363,7 +375,7 @@ fn absorbed_psychedelic_damage_restarts_both_combat_delays() {
         "the restarted healing rate is not due"
     );
     sim.session.set_binary_frame_for_test(130);
-    super::tick(
+    let _ = super::tick(
         &mut sim.substrate.entities,
         &sim.interner,
         &sim.power_states,
@@ -423,4 +435,186 @@ fn shield_uses_custom_ares_armor_and_versus() {
     let (mut sim, _) = scene(&data);
     hit(&mut sim, &data, 40);
     assert_eq!((shield(&sim).hp(), health(&sim)), (80, 200));
+}
+
+fn check_break(
+    events: &[ObservedEvent],
+    reason: ShieldBreakReason,
+    hp: i32,
+    absorbed: i32,
+    overflow: i32,
+) {
+    let [event] = events else {
+        panic!("expected one shield break, got {events:?}")
+    };
+    assert_eq!(event.kind, EVENT_SHIELD_BROKEN);
+    assert_eq!(event.subject, 1);
+    assert_eq!(event.id, reason as i32);
+    assert_eq!(event.value, i64::from(hp));
+    assert_eq!(event.value2 as i32, absorbed);
+    assert_eq!((event.value2 >> 32) as i32, overflow);
+}
+
+#[test]
+fn minimum_kernel_result_negates_without_overflow() {
+    let ini = crate::rules::phobos_shields::shield_fixture_ini("Strength=100", 200, "", "")
+        .replace(
+            VERSES,
+            "Verses=200%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%",
+        );
+    let data = RuleSet::from_ini(&IniFile::from_str(&ini)).unwrap();
+    let (mut sim, _) = scene(&data);
+    hit(&mut sim, &data, 20);
+    assert_eq!(shield(&sim).hp(), 60);
+    let events = observe_hit(&mut sim, &data, -(1 << 30), RAD_NO_ATTACKER);
+    assert!(events.is_empty());
+    assert_eq!((shield(&sim).hp(), health(&sim)), (100, 200));
+}
+
+#[test]
+fn equivalent_capacities_consume_two_hits_once_then_report_one_committed_break() {
+    for input in [
+        "Strength=100",
+        "Shield.Capacity=100",
+        "Strength=100\nShield.Capacity=100",
+    ] {
+        let data = fixture(input, 500, "", "");
+        let (mut sim, _) = scene(&data);
+        sim.substrate
+            .entities
+            .get_mut(1)
+            .unwrap()
+            .health
+            .set_for_test(500);
+        let mut source = sim.substrate.entities.get(1).unwrap().clone();
+        source.set_stable_id_for_test(2);
+        sim.substrate.entities.insert(source);
+        assert!(observe_hit(&mut sim, &data, 60, 2).is_empty());
+        assert_eq!((shield(&sim).hp(), health(&sim)), (40, 500));
+        let events = observe_hit(&mut sim, &data, 70, 2);
+        assert_eq!((shield(&sim).hp(), health(&sim)), (0, 470));
+        check_break(&events, ShieldBreakReason::Damage, 40, 40, 30);
+        assert_eq!(events[0].other, 2);
+        assert!(observe_hit(&mut sim, &data, 1, 2).is_empty());
+        assert_eq!((shield(&sim).hp(), health(&sim)), (0, 469));
+    }
+}
+
+#[test]
+fn forced_break_and_attached_shield_emit_once_per_positive_to_zero_transition() {
+    let data = rules("", "Shield.AttachTypes=TestShield\nShield.Break=yes");
+    let (mut sim, _) = scene(&data);
+    sim.substrate.entities.get_mut(1).unwrap().seldom.shield = None;
+    let events = observe_hit(&mut sim, &data, 25, RAD_NO_ATTACKER);
+    check_break(&events, ShieldBreakReason::Forced, 100, 0, 25);
+    assert_eq!(events[0].other, 0);
+    assert_eq!((shield(&sim).hp(), health(&sim)), (0, 175));
+    assert!(observe_hit(&mut sim, &data, 25, RAD_NO_ATTACKER).is_empty());
+    assert_eq!(health(&sim), 150);
+
+    let replace = rules(
+        "AbsorbOverDamage=yes",
+        "Shield.AttachTypes=TestShield\nShield.ReplaceNonRespawning=yes",
+    );
+    let again = observe_hit(&mut sim, &replace, 115, RAD_NO_ATTACKER);
+    check_break(&again, ShieldBreakReason::Damage, 100, 100, 0);
+    assert_eq!((shield(&sim).hp(), health(&sim)), (0, 150));
+}
+
+#[test]
+fn penetration_and_disabled_warhead_actions_do_not_fake_a_break() {
+    let data = rules(
+        "",
+        "Shield.Break=yes\nShield.Penetrate=yes\n[Capabilities]\ncombat.shield.warheads=no",
+    );
+    let (mut sim, _) = scene(&data);
+    assert!(observe_hit(&mut sim, &data, 120, RAD_NO_ATTACKER).is_empty());
+    assert_eq!((shield(&sim).hp(), health(&sim)), (100, 80));
+}
+
+#[test]
+fn self_drain_emits_at_zero_only_and_removal_is_silent() {
+    let data = rules("SelfHealing=-0.75\nSelfHealing.Rate=0.1", "");
+    let (mut sim, _) = scene(&data);
+    let visit = |sim: &mut Simulation, frame| {
+        super::tick(
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.power_states,
+            frame,
+            1,
+            &data,
+        )
+    };
+    assert!(visit(&mut sim, 0).is_none());
+    assert!(visit(&mut sim, 90).is_none());
+    assert_eq!(shield(&sim).hp(), 25);
+    let e = visit(&mut sim, 180).expect("exhaustion");
+    assert_eq!(e.kind, EVENT_SHIELD_BROKEN);
+    assert_eq!((e.other, e.subject, e.value, e.value2), (0, 1, 25, 0));
+    assert_eq!(e.id, ShieldBreakReason::SelfDrain as i32);
+    assert_eq!((shield(&sim).hp(), health(&sim)), (0, 200));
+    assert!(visit(&mut sim, 270).is_none());
+
+    let (mut sim, _) = scene(&data);
+    sim.substrate
+        .entities
+        .get_mut(1)
+        .unwrap()
+        .health
+        .set_for_test(0);
+    assert!(visit(&mut sim, 180).is_none());
+    assert!(
+        sim.substrate
+            .entities
+            .get(1)
+            .unwrap()
+            .seldom
+            .shield
+            .is_none()
+    );
+}
+
+#[test]
+fn state_digest_folds_type_case_and_keeps_paused_recovery() {
+    use std::hash::{DefaultHasher, Hasher};
+    let digest = |state: &ShieldState| {
+        let mut h = DefaultHasher::new();
+        state.hash_state(&mut h);
+        h.finish()
+    };
+    let a = ShieldState::new("TestShield".to_owned(), 50, 100);
+    let mut b = ShieldState::new("TESTSHIELD".to_owned(), 50, 100);
+    assert_eq!(digest(&a), digest(&b));
+    b.timers.self_healing.start(50, 20);
+    b.timers.self_healing.pause(60);
+    assert_ne!(digest(&a), digest(&b));
+}
+
+#[test]
+fn respawn_caps_at_capacity_and_observers_can_see_a_second_break() {
+    let data = rules(
+        "Respawn=900\nRespawn.Rate=0.1\nRespawn.RestartInCombat=no",
+        "",
+    );
+    let (mut sim, _) = scene(&data);
+    sim.session.set_binary_frame_for_test(0);
+    for frame in [0, 90] {
+        sim.session.set_binary_frame_for_test(frame);
+        assert!(
+            super::tick(
+                &mut sim.substrate.entities,
+                &sim.interner,
+                &sim.power_states,
+                frame,
+                1,
+                &data,
+            )
+            .is_none()
+        );
+        assert_eq!(shield(&sim).hp(), 100);
+        let events = observe_hit(&mut sim, &data, 100, RAD_NO_ATTACKER);
+        check_break(&events, ShieldBreakReason::Damage, 100, 100, 0);
+        assert_eq!((shield(&sim).hp(), health(&sim)), (0, 200));
+    }
 }

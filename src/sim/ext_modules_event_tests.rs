@@ -492,3 +492,124 @@ fn a_timer_with_an_object_event_latches_on_the_bound_object() {
     let (kind, subject, _, _, _) = first_record(&scene);
     assert_eq!((kind, subject), (EVENT_TAKE_DAMAGE, victim as i64));
 }
+
+#[test]
+fn shield_broken_supports_only_post_commit_subscriptions() {
+    use super::ModuleEvent;
+    use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
+    use vera20k_wasm_ext::triggers::{
+        EVENT_SHIELD_BROKEN, ShieldBreakReason, TriggerDef, shield_break_damage,
+    };
+    let rules = RuleSet::from_ini(&IniFile::empty()).unwrap();
+    assert!(super::events::raises(&rules, EVENT_SHIELD_BROKEN));
+    assert!(super::has_kind(&rules, 0, EVENT_SHIELD_BROKEN));
+    let mut trigger = TriggerDef::parse(&def(0, 2, &[Ev::on(EVENT_SHIELD_BROKEN)], &[])).unwrap();
+    assert_eq!(
+        super::decide::check_decide_key(&trigger, &rules).unwrap(),
+        None
+    );
+    trigger.decide_key = 7;
+    trigger.actions.clear();
+    let refusal = super::decide::check_decide_key(&trigger, &rules).unwrap_err();
+    assert!(refusal.0.contains("no decision form"));
+    for (reason, source, paid, remainder) in [
+        (ShieldBreakReason::Damage, Some(21), 40, 30),
+        (ShieldBreakReason::Forced, Some(21), 0, 7),
+        (ShieldBreakReason::SelfDrain, None, 0, 0),
+    ] {
+        let event = ModuleEvent::shield_broken(18, source, 40, paid, remainder, reason);
+        assert_eq!(
+            (event.kind, event.subject, event.other),
+            (EVENT_SHIELD_BROKEN, 18, source.unwrap_or(0))
+        );
+        assert_eq!(event.id, reason as i32);
+        assert_eq!(event.value, 40);
+        assert_eq!(
+            shield_break_damage(event.value2),
+            (paid as u32, remainder as u32)
+        );
+        assert!(event.at_subject);
+    }
+}
+
+#[test]
+fn shield_broken_map_wasm_cannot_remove_or_damage_mid_settlement() {
+    use vera20k_wasm_ext::{Status, triggers::EVENT_SHIELD_BROKEN};
+    // Submit the binary declarations through the real trigger_create import.
+    // def() already includes a legal queued Module action.
+    for (action, mixed) in [(1004, false), (1005, false), (ACTION_DAMAGE, true)] {
+        let Some(mut scene) = scenario() else { return };
+        let mut events = Vec::new();
+        if mixed {
+            events.push(Ev::on(EVENT_TAKE_DAMAGE));
+        }
+        events.push(Ev::on(EVENT_SHIELD_BROKEN));
+        let trigger = def(0, 2, &events, &[(action, 0, 0, 1)]);
+        scene
+            .runtime
+            .simulation
+            .install_ext_module(
+                &scene.runtime.resources.rules,
+                ModuleSource::Map,
+                &module(&trigger, 0, ""),
+            )
+            .expect("valid module");
+        scene.tick();
+        let m = memory(&scene);
+        assert_eq!(&m[76..80], &(Status::Unsupported as i32).to_le_bytes());
+        assert_eq!(&m[64..72], &[0; 8], "must not create a trigger");
+        assert_eq!(received(&scene), 0);
+    }
+}
+
+/// Drive the ordinary map WASM trigger and delivery paths with a committed
+/// fact. This isolates object filtering and record delivery from shield math.
+#[test]
+fn shield_broken_reaches_only_the_bound_map_wasm_subscription_once() {
+    use super::ModuleEvent;
+    use vera20k_wasm_ext::triggers::{EVENT_SHIELD_BROKEN, ShieldBreakReason};
+    let Some(scene) = scenario() else { return };
+    let victim = sturdy_object(&scene);
+    let other = scene
+        .sim()
+        .entities()
+        .iter_sorted()
+        .find(|(id, e)| *id != victim && !e.lifecycle.in_limbo())
+        .map(|(id, _)| id)
+        .expect("another live object");
+    let trigger = def(0, 2, &[Ev::on(EVENT_SHIELD_BROKEN)], &[]);
+    let mut scene = installed(scene, &module(&trigger, victim as i64, ""));
+    // A break nested in the last legal synchronous action must retain its
+    // original record. It never extends the immediate action chain.
+    scene.runtime.simulation.ext_modules.chain.depth = super::chains::MAX_CHAIN_DEPTH;
+    for bearer in [other, victim] {
+        scene.runtime.simulation.raise_module_event(
+            &scene.runtime.resources.rules,
+            &mut FrameEffects::default(),
+            ModuleEvent::shield_broken(bearer, Some(other), 40, 40, 30, ShieldBreakReason::Damage),
+        );
+    }
+    scene.runtime.simulation.ext_modules.chain.depth = 0;
+    assert_eq!(
+        scene
+            .sim()
+            .trigger_runtime
+            .module_triggers()
+            .queued(ModuleSource::Map),
+        1
+    );
+    assert_eq!(received(&scene), 0);
+    scene.tick();
+    assert_eq!(received(&scene), 1);
+    let (kind, subject, _, before, reason) = first_record(&scene);
+    assert_eq!(
+        (kind, subject, before, reason),
+        (EVENT_SHIELD_BROKEN, victim as i64, 40, 0)
+    );
+    let m = memory(&scene);
+    assert_eq!(m[544..552], (other as i64).to_le_bytes());
+    assert_eq!(m[592..596], 40i32.to_le_bytes());
+    assert_eq!(m[596..600], 30i32.to_le_bytes());
+    scene.tick();
+    assert_eq!(received(&scene), 1);
+}

@@ -48,7 +48,9 @@ pub use action_kinds::{
 };
 
 mod event_kinds;
-pub use event_kinds::{DELIVERED_EVENTS, FIRST_DELIVERED_EVENT, STOCK_EVENTS, event_kind_id};
+pub use event_kinds::{
+    DELIVERED_EVENTS, FIRST_DELIVERED_EVENT, STOCK_EVENTS, event_kind_id, event_kind_name,
+};
 
 /// A simulation module on this platform's runtime: Wasmtime on the
 /// desktop, wasmi on WASI, and the browser's own WebAssembly engine in the

@@ -8,7 +8,7 @@ local events = {
     TransportExited=1013, PassengerAdded=1014, PassengerRemoved=1015,
     Commanded=1016, Crushed=1017, HouseTransferred=1019, ModifierStart=1020,
     ModifierExpire=1021, ModifierStacks=1022, Timer=1023, SuperWeaponLaunched=1024,
-    ProductionComplete=1066, OrderRefused=1043, Deployed=1051, Promoted=1052, ExperienceGained=1053,
+    ShieldBroken=1067, ProductionComplete=1066, OrderRefused=1043, Deployed=1051, Promoted=1052, ExperienceGained=1053,
     Cloaked=1054, Decloaked=1055
 }
 local global = {ProductionComplete=true, Timer=true, SuperWeaponLaunched=true, OrderRefused=true}
@@ -289,6 +289,12 @@ end
 return function(frame) if #watches>0 then sample(frame) end end, function(e)
     local handler = listeners[e.trigger]
     if handler and events[handler.name]==e.kind then
+        if e.kind==events.ShieldBroken then
+            -- Lua 5.4 integers retain both words, including damage above 2^21.
+            -- Expose the same independent fields to plain Lua and the SDK.
+            e.hpBefore,e.reason=e.value,e.id
+            e.absorbed,e.overflow=e.value2 & 0xffffffff,e.value2 >> 32
+        end
         e.name=handler.name
         handler.fn(e)
     end
