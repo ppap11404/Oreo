@@ -3,10 +3,10 @@
 //! position therefore travels with the selected value, even for unknown keys.
 //! Neither source identity nor inheritance order is part of saved game data.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use super::{IniSection, ini_value};
+use super::ini_value;
 use crate::rules::capability::import::CAPABILITIES_SECTION;
 
 /// A boxed value and two indices occupy the same space as a String on 64-bit
@@ -73,6 +73,7 @@ struct Origin {
 /// has many unrelated keys.
 #[derive(Debug, Clone, Default)]
 pub(super) struct ImportSources {
+    assignments: u64,
     origins: Vec<Origin>,
     sections: HashMap<Box<str>, Vec<ImportAssignment>>,
     /// Only build an index for a section used in a copy. Appending another
@@ -82,6 +83,9 @@ pub(super) struct ImportSources {
 
 #[derive(Debug, Clone)]
 struct ImportAssignment {
+    /// Stable for every copy of this physical assignment, local to the
+    /// imported document. Distinct duplicates have distinct receipts.
+    receipt: u64,
     source: u32,
     field: Arc<str>,
     value: Arc<str>,
@@ -98,22 +102,16 @@ impl ImportAssignment {
     }
 }
 
-/// One winning layer per exact spelling. Keep every assignment in that
-/// layer, including equal duplicates and disagreements. Distinct spellings
-/// are resolved together only at import, after their sources are rebased.
-#[derive(Debug, Clone, Default)]
-struct Spelling {
-    positions: Vec<usize>,
-    bytes: usize,
-}
-
+/// Forward complete input layers. Replacing just the exact spelling of
+/// an alias used to delete one side of an inherited conflict. Repeated
+/// paths (including self-headers) keep one highest-precedence copy per
+/// physical assignment. Preserve distinct duplicates within a layer.
 #[derive(Debug, Clone, Default)]
 struct Visible {
     through: usize,
-    fields: HashMap<Arc<str>, Spelling>,
+    fields: HashSet<LogicalKey>,
+    positions: HashMap<u64, usize>,
     bytes: usize,
-    /// Keep one original location per import scope for a bounded failure.
-    /// A limited witness must survive another header or a later write.
     capacity: Option<usize>,
     setting: Option<usize>,
 }
@@ -121,38 +119,32 @@ struct Visible {
 impl Visible {
     fn update(&mut self, rows: &[ImportAssignment], origins: &[Origin]) {
         for (index, row) in rows.iter().enumerate().skip(self.through) {
-            // Keep diagnostics for unknown [Capabilities] fields on the
-            // existing physical path. They have no logical catalog key.
-            let witness = match LogicalKey::parse(&row.field) {
-                Some(LogicalKey::Capacity) => &mut self.capacity,
-                Some(LogicalKey::Setting(_)) => &mut self.setting,
-                None => continue,
+            let Some(key) = LogicalKey::parse(&row.field) else {
+                continue;
+            };
+            self.fields.insert(key);
+            let witness = match key {
+                LogicalKey::Capacity => &mut self.capacity,
+                LogicalKey::Setting(_) => &mut self.setting,
             };
             if row.limited {
-                // Suppress the native fallback for this spelling as the
-                // witness is forwarded through another template.
-                self.fields.entry(row.field.clone()).or_default();
                 *witness = Some(index);
                 continue;
-            }
-            let group = self.fields.entry(row.field.clone()).or_default();
-            if let Some(&prior) = group.positions.first()
-                && rows[prior].source != row.source
-            {
-                if rank(origins, rows[prior].source) > rank(origins, row.source) {
-                    continue;
-                }
-                self.bytes -= group.bytes;
-                group.positions.clear();
-                group.bytes = 0;
             }
             if witness.is_none_or(|i| !rows[i].limited) {
                 *witness = Some(index);
             }
-            let bytes = row.field.len() + row.value.len();
-            self.bytes += bytes;
-            group.bytes += bytes;
-            group.positions.push(index);
+            match self.positions.entry(row.receipt) {
+                std::collections::hash_map::Entry::Vacant(e) => {
+                    e.insert(index);
+                    self.bytes = self.bytes.saturating_add(row.field.len() + row.value.len());
+                }
+                std::collections::hash_map::Entry::Occupied(mut e) => {
+                    if rank(origins, rows[*e.get()].source) < rank(origins, row.source) {
+                        e.insert(index);
+                    }
+                }
+            }
         }
         self.through = rows.len();
     }
@@ -284,10 +276,12 @@ impl ImportSources {
         if !ImportAssignment::tracked(section, field) {
             return;
         }
+        self.assignments += 1;
         self.sections
             .entry(section.into())
             .or_default()
             .push(ImportAssignment {
+                receipt: self.assignments,
                 source,
                 field: field.into(),
                 value: value.into(),
@@ -340,42 +334,27 @@ impl ImportSources {
 
     /// Select the logical parent independently of the physical occurrence
     /// chosen by the native CRC lookup. A header copies all current fields.
-    /// Defaults copy only missing spellings after include expansion.
+    /// Defaults rank below explicit fields. Only the native value copy
+    /// skips existing spellings. The receipt stream retains losing layers
+    /// so equivalent aliases give the same validation and diagnostics.
     /// Charge before visiting the retained duplicates, even for a parent
     /// shared by many children. Only new input advances each index.
     pub(super) fn snapshot(
         &mut self,
         parent: &str,
-        defaults_for: Option<&IniSection>,
         charged: &mut usize,
         budget: usize,
     ) -> Snapshot {
         self.index(parent);
-        if let Some(child) = defaults_for {
-            self.index(&child.name);
-        }
         let Some((current, rows)) = self.visible.get(parent).zip(self.sections.get(parent)) else {
             return Snapshot::default();
         };
-        let existing = defaults_for.and_then(|child| self.visible.get(child.name.as_str()));
-        let fields = current.fields.iter().filter(|(field, _)| {
-            let key: &str = field;
-            !defaults_for.is_some_and(|child| child.entries.contains_key(key))
-                && !existing.is_some_and(|child| child.fields.contains_key(key))
-        });
-        let bytes = if defaults_for.is_none() {
-            current.bytes
-        } else {
-            fields.clone().map(|(_, group)| group.bytes).sum()
-        };
-        let next = charged.saturating_add(bytes);
+        let next = charged.saturating_add(current.bytes);
         let limited = next > budget;
         let mut inputs = Vec::new();
         if !limited {
             *charged = next;
-            let mut indices: Vec<_> = fields
-                .flat_map(|(_, group)| group.positions.iter().copied())
-                .collect();
+            let mut indices: Vec<_> = current.positions.values().copied().collect();
             // Keep input order inside every layer, independent of hash order.
             indices.sort_unstable();
             inputs.extend(indices.into_iter().map(|i| rows[i].clone()));
@@ -409,7 +388,7 @@ impl ImportSources {
 
     /// Native readers keep exactly the text and slots they would have copied.
     /// Rebase both views with the same source order. The importer's snapshot
-    /// supersedes only the matching spellings of the physical occurrence.
+    /// takes precedence over physical candidates for a known logical key.
     pub(super) fn inherit(
         &mut self,
         parent: &str,
@@ -426,13 +405,16 @@ impl ImportSources {
         let selected = self.visible.get(parent);
         let mut inputs = snapshot.0;
         for (field, value) in entries.iter() {
-            if selected.is_some_and(|current| current.fields.contains_key(field.as_str()))
-                || !ImportAssignment::tracked(child, field)
+            if selected.is_some_and(|current| {
+                LogicalKey::parse(field).is_some_and(|k| current.fields.contains(&k))
+            }) || !ImportAssignment::tracked(child, field)
             {
                 continue;
             }
             // Synthetic sections and unknown switches have no indexed row.
+            self.assignments += 1;
             inputs.push(ImportAssignment {
+                receipt: self.assignments,
                 source: value.source,
                 field: field.as_str().into(),
                 value: value.as_str().into(),
@@ -500,6 +482,8 @@ impl super::IniFile {
     /// sparse history and ordinary values by the same offset when merging.
     pub(super) fn append_sources(&mut self, patch: &Self, add_sections: bool) -> usize {
         let offset = self.import_sources.origins.len();
+        let receipt_offset = self.import_sources.assignments;
+        self.import_sources.assignments += patch.import_sources.assignments;
         self.import_sources
             .origins
             .extend(patch.import_sources.origins.iter().cloned());
@@ -510,6 +494,7 @@ impl super::IniFile {
                     .entry(name.clone())
                     .or_default()
                     .extend(rows.iter().cloned().map(|mut row| {
+                        row.receipt += receipt_offset;
                         if row.source != 0 {
                             row.source = u32::try_from(row.source as usize + offset).unwrap_or(0);
                         }

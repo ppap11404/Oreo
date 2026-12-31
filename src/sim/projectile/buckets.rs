@@ -2,7 +2,7 @@
 //! belongs to its worker until commit. All filters, including height, use
 //! the live bullet. A radius search does not infer travel from launch_origin.
 use super::{Projectile, ProjectileStore, Touched};
-use crate::sim::spatial::{Bucket, BucketRange, world_bucket};
+use crate::sim::spatial::{Bucket, BucketRange, SpatialQuery, world_bucket};
 use crate::sim::touch_log::live_read_check_enabled;
 use crate::util::lookup_hash::LookupMap;
 
@@ -49,7 +49,7 @@ struct Grid {
 }
 
 impl Grid {
-    fn refresh(&mut self, id: u64, bullet: Option<&Projectile>) {
+    fn refresh(&mut self, id: u64, bullet: Option<&Projectile>, query: &SpatialQuery) {
         let new = bullet.map(key);
         if let Some(&(old, slot)) = self.slots.get(&id) {
             if new == Some(old) {
@@ -67,7 +67,10 @@ impl Grid {
             if new.is_none() {
                 self.slots.remove(&id);
             }
+        } else if new.is_none() {
+            return;
         }
+        query.updated(1);
         if let Some(bucket) = new {
             let row = self.rows.entry(bucket).or_default();
             self.slots.insert(id, (bucket, row.len()));
@@ -93,7 +96,12 @@ impl Grid {
 impl ProjectileStore {
     /// Do not allocate a grid until a localized read can use it. None
     /// always requests an ordinary scan, never an empty result.
-    pub(crate) fn local_projectiles(&mut self, at: [i32; 2], range: i32) -> Option<Vec<u64>> {
+    pub(crate) fn projectiles_near(
+        &mut self,
+        at: [i32; 2],
+        range: i32,
+        query: &SpatialQuery,
+    ) -> Option<Vec<u64>> {
         if self.len() < 64 {
             return None;
         }
@@ -119,19 +127,30 @@ impl ProjectileStore {
         // A concentrated salvo is cheaper to read sequentially than to
         // sort most ids and look them up again. Both paths keep the same
         // exact predicates and stable visitation order.
-        self.read_projectiles(area, self.len() / 3)
+        self.read_projectiles(area, self.len() / 3, query)
+    }
+
+    #[cfg(test)]
+    fn local_projectiles(&mut self, at: [i32; 2], range: i32) -> Option<Vec<u64>> {
+        self.projectiles_near(at, range, &SpatialQuery::default())
     }
 
     #[cfg(test)]
     fn projectiles_in(&mut self, area: BucketRange) -> Vec<u64> {
-        self.read_projectiles(area, usize::MAX).unwrap()
+        self.read_projectiles(area, usize::MAX, &SpatialQuery::default())
+            .unwrap()
     }
 
-    fn read_projectiles(&mut self, area: BucketRange, limit: usize) -> Option<Vec<u64>> {
+    fn read_projectiles(
+        &mut self,
+        area: BucketRange,
+        limit: usize,
+        query: &SpatialQuery,
+    ) -> Option<Vec<u64>> {
         let grid = match (self.spatial.grid.take(), self.touched.take(SPATIAL)) {
             (Some(mut grid), Touched::Ids(ids)) => {
                 for id in ids {
-                    grid.refresh(id, self.get(id));
+                    grid.refresh(id, self.get(id), query);
                 }
                 grid
             }
@@ -139,7 +158,7 @@ impl ProjectileStore {
                 let mut grid = Box::<Grid>::default();
                 grid.slots.reserve(self.len());
                 for (&id, bullet) in self.iter() {
-                    grid.refresh(id, Some(bullet));
+                    grid.refresh(id, Some(bullet), query);
                 }
                 grid
             }
@@ -153,6 +172,32 @@ impl ProjectileStore {
             "bullet buckets differ from committed positions"
         );
         Some(found)
+    }
+
+    /// A synchronous launch can only create IDs from the shared stable-ID
+    /// cursor onwards. Seek this suffix directly even if older slots contain
+    /// holes. Keep both ends inclusive, including a saturated cursor.
+    pub(crate) fn launch_candidates<'a>(
+        &'a self,
+        first: u64,
+        query: &'a SpatialQuery,
+    ) -> impl Iterator<Item = (u64, &'a Projectile)> + 'a {
+        let all = query
+            .reference()
+            .then(|| self.iter())
+            .into_iter()
+            .flatten()
+            .map(|(&id, shot)| (id, shot));
+        let recent = (!query.reference())
+            .then(|| {
+                self.projectiles
+                    .range_keys_after(first.checked_sub(1), u64::MAX)
+                    .chain(std::iter::once(u64::MAX))
+                    .filter_map(move |id| self.get(id).map(|shot| (id, shot)))
+            })
+            .into_iter()
+            .flatten();
+        all.chain(recent).inspect(move |_| query.candidate())
     }
 
     /// The slice, if present, must contain a frozen stable-id ordered set.

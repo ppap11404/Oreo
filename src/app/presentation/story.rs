@@ -22,6 +22,10 @@ pub(crate) struct Director {
     attempted: bool,
     saved: Option<(Point, f32, f32)>,
     focus: Option<(Point, u64)>,
+    // Camera keys retain observer handles. Only this draw's checked lookup
+    // can turn one into a world ID, including when the simulation is lent.
+    subject_frame: u32,
+    subjects: Vec<(u64, u64)>,
     leave_framed: bool,
     held: Option<Instant>,
     look: Option<Lighting>,
@@ -57,6 +61,52 @@ impl Director {
         self.held = None;
         self.look = None;
     }
+    pub(crate) fn clear_view(&mut self) {
+        self.stop();
+        self.focus = None;
+        self.leave_framed = false;
+        self.subjects.clear();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn bind_subjects(
+        &mut self,
+        frame: u32,
+        mut resolve: impl FnMut(u64) -> Option<u64>,
+    ) {
+        self.subject_frame = frame;
+        self.subjects.clear();
+        let mut bind = |handle: &mut u64| {
+            if *handle == 0 {
+                return;
+            }
+            if let Some(unit) = resolve(*handle) {
+                self.subjects.push((*handle, unit));
+            } else {
+                // Do not let an unissued number become valid at a later key.
+                // Keep the director's authored waypoint and weather timeline.
+                *handle = 0;
+            }
+        };
+        if let Some((_, handle)) = &mut self.focus {
+            bind(handle);
+        }
+        if let Some(shot) = &mut self.shot {
+            for key in &mut shot.spec.camera {
+                bind(&mut key.follow);
+            }
+        }
+    }
+
+    pub(crate) fn subject(&self, handle: u64, frame: u32) -> Option<u64> {
+        if handle == 0 || self.subject_frame != frame {
+            return None;
+        }
+        self.subjects
+            .iter()
+            .find_map(|&(key, unit)| (key == handle).then_some(unit))
+    }
+
     pub fn release_guide(&mut self) {
         if let Some(s) = self.shot.as_mut().filter(|s| s.spec.mode == Mode::Guide) {
             s.released = true;
@@ -213,10 +263,16 @@ pub(crate) fn frame(
     // Consume the jump once, without stealing a different HUD's weather
     // track. A legacy CenterCamera request may still have a multi-frame
     // FocusOn interpolation. Leaving it active would immediately pan back.
-    if let Some((fallback, unit)) = presentation.story.focus.take()
+    let tick = runtime
+        .presentation()
+        .map(|r| r.simulation.session().binary_frame());
+    if let Some((fallback, handle)) = presentation.story.focus.take()
         && !presentation.story.movie()
     {
-        let center = owned_position(presentation, runtime, owner, unit).unwrap_or(fallback);
+        let center = tick
+            .and_then(|t| presentation.story.subject(handle, t))
+            .and_then(|unit| owned_position(presentation, runtime, owner, unit))
+            .unwrap_or(fallback);
         let director = &mut presentation.story;
         director.release_guide();
         director.restore(input);
@@ -242,11 +298,15 @@ pub(crate) fn frame(
             let position = runtime
                 .frame()
                 .and_then(|frame| {
-                    if k.follow == 0 {
-                        return None;
-                    }
-                    let entity = frame.object(k.follow)?;
-                    if entity.in_limbo() {
+                    let id = director.subject(k.follow, tick?)?;
+                    let entity = frame.object(id)?;
+                    if !entity.is_object_alive()
+                        || entity.in_limbo()
+                        || entity.in_tube
+                        || entity.passenger_role.is_inside_transport()
+                        || entity.sinking.is_active()
+                        || entity.seen.fog_concealed
+                    {
                         return None;
                     }
                     Some(
@@ -363,6 +423,31 @@ mod tests {
         assert!(d.focus.is_none() && d.movie() && d.owns(2));
         assert!(!d.needs_focus_owner());
     }
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn hud_identity_focus_only_resolves_issued_subjects_for_the_same_draw() {
+        let jump = |handle: u64| {
+            serde_json::from_value::<Scene>(serde_json::json!({
+                "mode":"focus","camera":[{"at":0,"waypoint":3,"follow":handle}]
+            }))
+            .unwrap()
+        };
+        let mut d = Director::default();
+        let handle = 1u64 << 44;
+        d.accept(1, jump(handle), 25, |_| Some((31., 25.)));
+        d.bind_subjects(25, |id| (id == handle).then_some(7));
+        assert_eq!(d.subject(handle, 25), Some(7));
+        assert_eq!(d.subject(handle, 26), None);
+        assert!(d.needs_focus_owner());
+        d.accept(1, jump(7), 26, |_| Some((31., 25.)));
+        d.bind_subjects(26, |id| (id == handle).then_some(7));
+        assert!(!d.needs_focus_owner());
+        assert_eq!(d.focus, Some(((31., 25.), 0)));
+        assert!(d.subject(7, 26).is_none());
+        d.clear_view();
+        assert!(!d.restoring());
+    }
+
     #[test]
     fn escape_can_be_cancelled_and_fires_once_for_the_active_owner() {
         let mut d = Director::default();

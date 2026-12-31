@@ -13,6 +13,7 @@ use winit::keyboard::KeyCode;
 pub(super) struct Inspector {
     pub open: bool,
     pub paused: bool,
+    pub full_trace: bool,
     owns_pause: bool,
     pub rect: Rect,
     pub micros: u64,
@@ -175,15 +176,16 @@ impl Inspector {
         &mut self,
         out: &mut Vec<Shape>,
         view: &ClientView<'_>,
+        local: &mut super::LocalState,
         canvas: Rect,
         huds: &[Hud],
-        selected: i64,
+        selected: super::Subject,
         mon: u32,
     ) {
         if !self.open {
             return;
         }
-        let sim = &view.runtime.simulation;
+        let sim = &view.frame.runtime.simulation;
         let modules = sim.ext_modules();
         let [x0, y0, cw, ch] = canvas;
         let w = (cw - 20).clamp(240, 390);
@@ -219,6 +221,15 @@ impl Inspector {
             rows.push((title, color));
             if let Some(values) = modules.gameplay_view() {
                 rows.extend(values.fields(scope).take(512).map(|(k, v)| {
+                    let v = super::identity::projection(
+                        view,
+                        local,
+                        selected,
+                        scope,
+                        k,
+                        v,
+                        self.full_trace,
+                    );
                     (
                         format!("  {k}   {v}"),
                         if k.contains(":mod.") { AMBER } else { INK },
@@ -228,14 +239,14 @@ impl Inspector {
         };
         match self.page {
             0 => {
-                if selected > 0
-                    && let Some(unit) = sim.entities().get(selected as u64)
+                if selected.raw > 0
+                    && let Some(unit) = sim.entities().get(selected.raw as u64)
                 {
                     fields(
-                        selected,
+                        selected.raw,
                         format!(
                             "#{}   HP {}   ({}, {})",
-                            selected,
+                            selected.handle,
                             unit.health.current(),
                             unit.position.rx(),
                             unit.position.ry()
@@ -245,13 +256,15 @@ impl Inspector {
                 } else {
                     rows.push(("选中单位以查看属性和修正来源".into(), DIM));
                 }
-                if let Some(values) = modules.gameplay_view() {
+                if self.full_trace
+                    && let Some(values) = modules.gameplay_view()
+                {
                     rows.push(("最近事件".into(), MINT));
                     rows.extend(values.trace().rev().take(8).map(|s| (s.to_owned(), INK)));
                 }
             }
             1 => {
-                fields(view.viewer.house, "当前玩家".into(), MINT);
+                fields(view.frame.viewer.house, "当前玩家".into(), MINT);
                 fields(0, "全局状态".into(), MINT);
                 fields(-2, "模式开关".into(), MINT);
             }
@@ -265,62 +278,73 @@ impl Inspector {
                     ),
                     INK,
                 ));
-                rows.push((
-                    format!("最近一帧模拟消耗  {:?} ops", modules.last_frame_ops()),
-                    INK,
-                ));
-                rows.push(("每 10 帧统计一次    按模拟帧累计操作数".into(), DIM));
-                if let Some(v) = modules.gameplay_view() {
-                    for hud in huds {
-                        let n = |key: &str| v.get(-1, &format!("{}:{key}", hud.id)).unwrap_or(0);
-                        let limit = n("budget").max(1);
-                        let peak = n("peak");
-                        rows.push((hud.id.clone(), MINT));
-                        let failure = match n("disabled") {
-                            1 => Some("运行错误"),
-                            2 => Some("回调超出预算"),
-                            3 => Some("依赖已停用"),
-                            _ => None,
-                        };
-                        if let Some(reason) = failure {
-                            rows.push((
-                                format!("  第 {} 帧已停用 · {reason}", n("failedAt")),
-                                AMBER,
-                            ));
-                        }
-                        rows.push((
-                            format!(
-                                "  调用 {}   帧均 {}   单帧最高 {}",
-                                n("calls"),
-                                n("ops"),
-                                n("maxFrame")
-                            ),
-                            INK,
-                        ));
-                        rows.push((
-                            format!("  单次峰值 {peak}   每帧预算 {limit}"),
-                            if n("ops") > limit * 8 / 10 {
-                                AMBER
-                            } else {
-                                INK
-                            },
-                        ));
-                        if n("skippedCues") > 0 {
-                            rows.push((format!("  已跳过 {} 次附加特效", n("skippedCues")), AMBER));
-                        }
-                        if n("ai.total") > 0 || n("ai.active") > 0 {
+                if self.full_trace {
+                    rows.push((
+                        format!("最近一帧模拟消耗  {:?} ops", modules.last_frame_ops()),
+                        INK,
+                    ));
+                    rows.push(("每 10 帧统计一次    按模拟帧累计操作数".into(), DIM));
+                    if let Some(v) = modules.gameplay_view() {
+                        for hud in huds {
+                            let n =
+                                |key: &str| v.get(-1, &format!("{}:{key}", hud.id)).unwrap_or(0);
+                            let limit = n("budget").max(1);
+                            let peak = n("peak");
+                            rows.push((hud.id.clone(), MINT));
+                            let failure = match n("disabled") {
+                                1 => Some("运行错误"),
+                                2 => Some("回调超出预算"),
+                                3 => Some("依赖已停用"),
+                                _ => None,
+                            };
+                            if let Some(reason) = failure {
+                                rows.push((
+                                    format!("  第 {} 帧已停用 · {reason}", n("failedAt")),
+                                    AMBER,
+                                ));
+                            }
                             rows.push((
                                 format!(
-                                    "  AI {} 单位   本帧 {}   最长等待 {} 帧",
-                                    n("ai.active"),
-                                    n("ai.steps"),
-                                    n("ai.peakLag")
+                                    "  调用 {}   帧均 {}   单帧最高 {}",
+                                    n("calls"),
+                                    n("ops"),
+                                    n("maxFrame")
                                 ),
                                 INK,
                             ));
+                            rows.push((
+                                format!("  单次峰值 {peak}   每帧预算 {limit}"),
+                                if n("ops") > limit * 8 / 10 {
+                                    AMBER
+                                } else {
+                                    INK
+                                },
+                            ));
+                            if n("skippedCues") > 0 {
+                                rows.push((
+                                    format!("  已跳过 {} 次附加特效", n("skippedCues")),
+                                    AMBER,
+                                ));
+                            }
+                            if n("ai.total") > 0 || n("ai.active") > 0 {
+                                rows.push((
+                                    format!(
+                                        "  AI {} 单位   本帧 {}   最长等待 {} 帧",
+                                        n("ai.active"),
+                                        n("ai.steps"),
+                                        n("ai.peakLag")
+                                    ),
+                                    INK,
+                                ));
+                            }
                         }
                     }
+                } else {
+                    rows.push(("当前视角仅显示本地界面统计".into(), DIM));
                 }
+            }
+            _ if !self.full_trace => {
+                rows.push(("完整事件记录仅供全图观察和开发调试".into(), DIM));
             }
             _ => {
                 rows.push(("本局最近 64 条事件    新 → 旧".into(), MINT));

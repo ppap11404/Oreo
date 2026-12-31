@@ -375,6 +375,8 @@ mod tests {
             ("Plugin.trace", 1),
             ("Entity.query", 1),
             ("View.set", 2),
+            ("View.object", 1),
+            ("View.object", 2),
         ] {
             assert_eq!(
                 signatures[method]["params"][index]["optional"], true,

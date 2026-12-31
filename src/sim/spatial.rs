@@ -7,6 +7,9 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::movement::ground_pose::position_world_xy;
 pub(crate) use vera20k_wasm_ext::geometry::{Point, Shape};
 
+mod query;
+pub(crate) use query::{SpatialQuery, SpatialUse};
+
 const SIDE: i64 = 8;
 const WORLD_PER_CELL: i64 = 256;
 
@@ -128,6 +131,9 @@ impl BucketRange {
         (self.lo.0..=self.hi.0).flat_map(move |x| (self.lo.1..=self.hi.1).map(move |y| (x, y)))
     }
 }
+
+#[cfg(test)] // shared by test groups
+pub(crate) mod observation;
 
 #[cfg(all(test, tests_sim_p_s))]
 mod tests {

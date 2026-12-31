@@ -52,9 +52,14 @@ pub(crate) fn object_visible_for_test(
         Some(sim.interner()),
         projection,
         None,
-        None,
-        false,
-    ).visibility.evaluate(true).visible
+        sim.resolved_terrain()
+            .map(crate::map::resolved_terrain::NativeCellQuery::isolated)
+            .as_ref(),
+        sim.effective_fog_of_war(Some(viewer)),
+    )
+    .visibility
+    .evaluate(true)
+    .visible
 }
 mod viewport;
 mod visibility;

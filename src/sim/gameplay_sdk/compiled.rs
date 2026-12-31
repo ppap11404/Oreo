@@ -383,6 +383,14 @@ mod tests {
             .replace("\r\n", "\n");
         assert_eq!(current.matches(&targets).count(), 1);
         let historical = current.replacen(&targets, &published, 1);
+        // View.object is authoring syntax only in the new compiler.
+        // The published dispatcher ended the View table after View.set.
+        let set = "                publish(scope or 0,p.id..\":\"..name,value)\n";
+        let object = historical.find(set).unwrap() + set.len();
+        let end = historical[object..]
+            .find("            end\n        }\n        publish(-1,p.id..")
+            .unwrap();
+        let historical = [&historical[..object], &historical[object + end..]].concat();
         let prior = historical.replace("    OnShieldBroken=\"ShieldBroken\",\n", "");
         let prior_id = hash(&[GAME_TAG.as_slice(), API.as_bytes(), prior.as_bytes()].concat());
         assert_eq!(prior_id, PRE_SHIELD_GAME_ABI);

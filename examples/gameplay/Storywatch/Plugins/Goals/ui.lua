@@ -98,7 +98,7 @@ local function markers()
             end
             pins[#pins+1]={id=d.id,kind="marker",icon=p.icon,text=text,start=0,
                 color=p.color or (d.kind=="side" and "#FFCC85" or "#84DEE4"),
-                waypoint=d.waypoint,bind="global.track"..i,lift=p.lift,edge=p.edge~=false}
+                waypoint=d.waypoint,bind="global.@track"..i,lift=p.lift,edge=p.edge~=false}
         end
     end
     UI.callouts(pins)
@@ -121,7 +121,7 @@ UI.onChange("global.revision",function(_,_,ctx) localTime=ctx.ms redraw() marker
 -- The first sample after opening a save is history, not a new click.
 local focusRow,focusActor
 UI.onChange("house.focusRow",function(n) focusRow=n end)
-UI.onChange("house.focusActor",function(n) focusActor=n end)
+UI.onChange("house.@focusActor",function(n) focusActor=n end)
 UI.onChange("house.focusSerial",function(serial,old)
     local d=book.goals[focusRow]
     if not old or serial<=0 or not d or not d.waypoint then return end

@@ -62,7 +62,9 @@ pub struct Widget {
 #[serde(default, deny_unknown_fields)]
 pub struct Intent {
     pub command: String,
-    pub arg: i32,
+    /// Lua can return an observer handle. The client resolves it at
+    /// dispatch, before building the unchanged signed 32-bit packet.
+    pub arg: i64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -86,9 +88,10 @@ fn binding_name(b: &str) -> bool {
     matches!(b, "frame" | "selection" | "health" | "strength")
         || b.split_once('.').is_some_and(|(prefix, k)| {
             matches!(prefix, "unit" | "house" | "global")
-                && k.len() <= 112
-                && k.bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+                && (k.strip_prefix('@').is_some_and(key)
+                    || k.len() <= 112
+                        && k.bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b)))
         })
 }
 
@@ -324,7 +327,7 @@ impl Hud {
         frame: u32,
         house: i64,
         selection: i64,
-        read: impl Fn(&str, &str) -> i64,
+        mut read: impl FnMut(&str, &str) -> i64,
     ) -> Result<(), String> {
         let pulse = self.due(ms);
         if !pulse && self.signals.fields.is_empty() {

@@ -565,7 +565,7 @@ fn health_bar_drawable_for(
 ) -> bool {
     let (_, draw_pips) =
         health_strip_visibility(sim, entity, hovered_id, player, false, permanent, ares);
-    draw_pips && admitted_techno_observer(sim, entity, player).is_some()
+    draw_pips && admitted_techno_observer(sim, entity, player, false).is_some()
 }
 
 /// DrawExtras' health dispatch: [`status_visibility`], except that a hovered,
@@ -685,6 +685,7 @@ fn admitted_techno_observer(
     sim: &crate::sim::world::Simulation,
     entity: &ObjectRecord,
     local_owner_id: Option<crate::sim::intern::InternedId>,
+    ignore_visibility: bool,
 ) -> Option<crate::render::draw_state::ObserverDrawContext> {
     sim.display_layers().layer_of(entity.stable_id())?;
     // `observer_draw_context` for the frame's local player.
@@ -694,7 +695,7 @@ fn admitted_techno_observer(
         entity,
         local_owner_id,
         sim.fog(),
-        sim.viewer_is_defeated(local_owner_id),
+        ignore_visibility || sim.viewer_is_defeated(local_owner_id),
         sim.session().binary_frame(),
         0,
         observer,
@@ -736,8 +737,14 @@ pub(crate) fn module_status_anchor(
     } else {
         entity.type_ref()
     };
-    admitted_techno_observer(sim, entity, player)?;
-    if let Some(viewer) = player.filter(|viewer| !ignore_visibility && *viewer != entity.owner()) {
+    admitted_techno_observer(sim, entity, player, ignore_visibility)?;
+    // The frame already evaluated the true site, including multi-cell
+    // foundations. A request for a different player needs its own cell test.
+    if let Some(viewer) = player.filter(|viewer| {
+        !ignore_visibility
+            && *viewer != entity.owner()
+            && sim.session().current_house() != Some(*viewer)
+    }) {
         if !sim.fog().shows_objects_to(
             viewer,
             entity.position.rx(),
@@ -1233,6 +1240,7 @@ pub(crate) fn build_building_status_render_instances(
     rules: &RuleSet,
     superweapon_building_timers: bool,
     convenience_help: bool,
+    ignore_visibility: bool,
 ) -> BuildingStatusTextInstances {
     let mut labels = BuildingStatusTextInstances::default();
     // Each family's built-in template (`health_templates`) may hide or move it.
@@ -1249,7 +1257,7 @@ pub(crate) fn build_building_status_render_instances(
     // `body_opportunities`.
     for entity in frame.structures() {
         //6D944D/9458 tests Mark+74 and body-opportunity+99.43E7C7
-        if !entity.lifecycle.cell_marked() {
+        if !entity.lifecycle.cell_marked() || (!ignore_visibility && entity.seen.fog_concealed) {
             continue;
         }
         let allied =
@@ -1266,13 +1274,15 @@ pub(crate) fn build_building_status_render_instances(
         // building the player cannot see draws none: a timer over the shroud
         // would give away a silo scouting has not found. The lines were
         // captured with the frame, so this pass reads no simulation state.
-        let visible = sim.fog().shows_objects_to(
-            current_house_id,
-            entity.position.rx(),
-            entity.position.ry(),
-            sim.effective_fog_of_war(Some(current_house_id)),
-            sim.resolved_terrain(),
-        );
+        let visible = ignore_visibility
+            || !entity.seen.observer.owner_is_allied
+            || sim.fog().shows_objects_to(
+                current_house_id,
+                entity.position.rx(),
+                entity.position.ry(),
+                sim.effective_fog_of_war(Some(current_house_id)),
+                sim.resolved_terrain(),
+            );
         let lines: &[crate::sim::superweapon::SuperChargeLine] =
             if superweapon_building_timers && visible && super_shift.is_some() {
                 entity.hud.super_charges()
@@ -1588,6 +1598,7 @@ pub(crate) fn build_building_status_instances(
         rules,
         match_state.match_presentation.superweapon_building_timers,
         match_state.match_presentation.convenience_help,
+        match_state.sandbox_full_visibility,
     )
 }
 
@@ -2365,7 +2376,10 @@ pub(crate) fn techno_extras_for_parent(
     let mut strip = TechnoExtras::default();
     // DrawExtras6F51AA precedes every status family. Display/lifecycle/body
     // admission remains the existing shared owner, independent of selection.
-    if entity.sinking.is_active() || entity.passenger_role.is_inside_transport() {
+    if entity.sinking.is_active()
+        || entity.passenger_role.is_inside_transport()
+        || (!viewport.ignore_visibility && entity.seen.fog_concealed)
+    {
         return strip;
     }
     // The bomb clock, the 10049FE0 markers and the firestorm wall's bar
@@ -2508,7 +2522,7 @@ pub(crate) fn techno_extras_for_parent(
             );
         }
     }
-    if admitted_techno_observer(sim, entity, local_owner_id).is_none() {
+    if admitted_techno_observer(sim, entity, local_owner_id, viewport.ignore_visibility).is_none() {
         return strip;
     }
     // Tactical6D9676 dispatches Object5F65A0/Building447AC0 GetCoords;

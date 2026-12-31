@@ -384,20 +384,22 @@ fn owned_buildings_are_not_a_client_visibility_or_pagination_shortcut() {
         simulation: sim,
         resources: std::sync::Arc::new(SimResources::new(rules)),
     };
-    let view = ClientView {
-        runtime: &runtime,
-        viewer: Viewer {
+    let view = ClientView::new(
+        &runtime,
+        Viewer {
             house: player,
             spectator: false,
             sees_whole_map: false,
         },
-        local: LocalFacts::default(),
-        source: vera20k_wasm_ext::Source::Mod,
-    };
+        LocalFacts::default(),
+        vera20k_wasm_ext::Source::Mod,
+    );
     let (page, status) = client_reads::find(&view, &q, 8).unwrap();
     assert_eq!(status, Status::Ok);
     assert_eq!(page.found, [(visible, visible)]);
-    assert_eq!((page.scanned, page.skipped), (3, 1));
+    // Only the three visible rows consume client work. The hidden airport
+    // is neither a candidate nor a billed skip, even for a direct filter.
+    assert_eq!((page.scanned, page.skipped), (3, 0));
     for after in [0, other, hidden, visible, own, own + 1] {
         q.after = after;
         for limit in [0, 1, 2, MAX_SCAN] {

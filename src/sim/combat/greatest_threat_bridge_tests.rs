@@ -166,7 +166,7 @@ fn frozen_owner_masks_preserve_real_scan_scores_bridge_priority_and_distributed_
             CellListInsertion::PrependNonBuilding,
         );
     }
-    let scan = |grid: &OccupancyGrid, entities: &EntityStore, terrain: &ResolvedTerrainGrid| {
+    let execute = |grid: &OccupancyGrid, entities: &EntityStore, terrain: &ResolvedTerrainGrid| {
         super::super::combat_targeting::greatest_threat_for_entity(
             entities,
             grid,
@@ -182,6 +182,19 @@ fn frozen_owner_masks_preserve_real_scan_scores_bridge_priority_and_distributed_
             None,
             None,
         )
+    };
+    let scan = |grid: &OccupancyGrid, entities: &EntityStore, terrain: &ResolvedTerrainGrid| {
+        use crate::sim::spatial::observation::measure;
+        let (expected, reference) = measure(true, || execute(grid, entities, terrain));
+        let (answer, samples) = measure(false, || execute(grid, entities, terrain));
+        assert_eq!(answer.target(), expected.target());
+        assert_eq!(answer.collected, expected.collected);
+        assert_eq!(answer.met_idle_disguise(), expected.met_idle_disguise());
+        assert_eq!(answer.drew_scenario_rng(), expected.drew_scenario_rng());
+        assert_eq!((reference.len(), samples.len()), (1, 1));
+        assert_eq!(samples[0].usage, SpatialUse::Threat);
+        assert!(samples[0].candidates > 0);
+        answer
     };
     for (flags, expected) in [(0x100, None), (0x400, Some(2)), (0x100, None)] {
         terrain.write_native_cell_flags(target_cell, flags);
@@ -232,4 +245,95 @@ fn frozen_owner_masks_preserve_real_scan_scores_bridge_priority_and_distributed_
         assert!(masked.collected.as_ref().unwrap().len() > 1);
         grid.finish_threat_scans();
     }
+}
+
+#[test]
+fn spatial_threat_keeps_bridge_rejection_and_flat_hunt_distinct_after_a_transfer() {
+    use super::super::ScanMission::{Guard, Hunt};
+    use crate::sim::spatial::observation::measure;
+
+    let (rules, mut entities, grid, mut terrain) = list_fixture();
+    let deck = NativeCellQuery::canonical(&terrain).lookup((6, 5));
+    let friendly = entities.get(1).unwrap().owner();
+    let hostile = entities.get(3).unwrap().owner();
+    for (flags, owner, guard) in [
+        (0x100, hostile, None),
+        (0x400, hostile, Some(2)),
+        (0x400, friendly, None),
+    ] {
+        entities.change_owner(2, owner);
+        terrain.write_native_cell_flags(deck, flags);
+        for mission in [Guard, Hunt] {
+            let run = || pick(&rules, &entities, &grid, &terrain, mission);
+            let (expected, _) = measure(true, run);
+            let (actual, samples) = measure(false, run);
+            assert_eq!(actual, expected);
+            assert_eq!(samples.len(), 1);
+            assert!(samples[0].candidates > 0);
+            if mission == Guard {
+                assert_eq!(actual, guard, "never retry the ground list");
+            } else if flags == 0x100 {
+                assert_eq!(actual, Some(3));
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "time actual target selection on the same populated rings"]
+fn measure_spatial_threat_rings() {
+    use super::super::ScanMission::Guard;
+    use crate::sim::spatial::observation::{measure, report};
+
+    const TICKS: usize = 128;
+    let (rules, _, _, _) = list_fixture();
+    let terrain = crate::map::resolved_terrain::test_flat_ground_grid(64);
+    let mut entities = EntityStore::new();
+    let mut grid = OccupancyGrid::new();
+    let mut place = |id, x, y, owner: &str| {
+        let kind = if id == 1 { "SCANNER" } else { "TARGET" };
+        let mut actor = GameEntity::test_default(id, kind, owner, x, y);
+        actor.lifecycle.set_in_limbo_for_test(false);
+        actor.lifecycle.set_cell_marked_for_test(true);
+        entities.insert(actor);
+        grid.add(
+            x,
+            y,
+            id,
+            MovementLayer::Ground,
+            None,
+            CellListInsertion::PrependNonBuilding,
+        );
+    };
+    // At radius seven, x=8..15 spans a whole friendly block. The enemy
+    // beside it is the only legal target. Fill the rest outside the square.
+    place(1, 15, 21, "Americans");
+    place(2, 16, 14, "Russians");
+    for x in 8..=15 {
+        place(u64::from(x), x, 14, "Americans");
+    }
+    for i in 0..512u16 {
+        place(100 + u64::from(i), 27 + i % 16, 12 + i / 16, "Americans");
+    }
+    grid.prepare_threat_scans(&entities, Some(&terrain), 512);
+    let friendly = entities.get(1).unwrap().owner();
+    assert!(grid.scan_filter(&entities, |h| h == friendly).is_some());
+    let run = || {
+        (0..TICKS)
+            .map(|_| pick(&rules, &entities, &grid, &terrain, Guard))
+            .collect::<Vec<_>>()
+    };
+    let (actual, hot) = measure(false, run);
+    let (expected, full) = measure(true, run);
+    assert_eq!(actual, expected);
+    assert_eq!(hot.len(), TICKS);
+    assert!(actual.iter().all(|&target| target == Some(2)));
+    assert!(
+        hot.iter()
+            .zip(&full)
+            .all(|(local, all)| local.candidates < all.candidates)
+    );
+    grid.finish_threat_scans();
+    report("rings", &hot, TICKS);
+    report("unskipped", &full, TICKS);
 }

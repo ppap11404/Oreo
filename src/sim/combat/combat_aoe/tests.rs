@@ -809,3 +809,178 @@ fn independent_max_affect_limits_foundation_hits_without_changing_spread_order()
         }
     }
 }
+
+/// Three entries on a single foundation, two independent terrain entries
+/// among mobile units and a building, and a cell with only a tree. Registration
+/// order for the two airborne members deliberately opposes their stable ids.
+fn mixed_spatial_area(
+    reference: bool,
+    height: i32,
+    ticks: usize,
+) -> (
+    Vec<Vec<AreaDamageReceiver>>,
+    Vec<crate::sim::spatial::observation::Sample>,
+) {
+    use crate::map::entities::EntityCategory;
+    use crate::sim::occupancy::air_spatial_bucket_index;
+    use crate::sim::spatial::observation::measure;
+    use crate::sim::terrain_object::TerrainObjectStore;
+
+    let (rules, warhead, _) = wall_aoe_fixture("2", "PercentAtMax=1");
+    let mut entities = EntityStore::new();
+    let mut grid = OccupancyGrid::new();
+    let mut terrain = crate::map::resolved_terrain::test_grid(48, 48, test_terrain_cell);
+    for id in [10, 11] {
+        entities.insert(GameEntity::test_default(id, "MTNK", "Soviet", 20, 20));
+        prepend_ground(&mut grid, 20, 20, id);
+    }
+    entities.insert(GameEntity::test_default_of_category(
+        40,
+        "PLANT",
+        "Soviet",
+        20,
+        20,
+        EntityCategory::Structure,
+    ));
+    for x in 19..=21 {
+        grid.add(
+            x,
+            20,
+            40,
+            MovementLayer::Ground,
+            None,
+            CellListInsertion::AppendBuilding,
+        );
+    }
+    let mut store = TerrainObjectStore::default();
+    let tree = test_intern("TREE01");
+    for (id, y) in [(120, 20), (121, 20), (122, 21)] {
+        store.insert_constructed(TerrainObjectState::for_test(id, tree, 20, y), false);
+        store.add_to_cell(id, (20, y));
+    }
+    let bucket = air_spatial_bucket_index(20, 20, 48, 48);
+    let distant = air_spatial_bucket_index(40, 40, 48, 48);
+    for (id, order, z, bucket) in [
+        (60, 2, 256, bucket),
+        (61, 1, 384, bucket),
+        (62, 3, 4096, bucket),
+        // The actor moved but its tracker registration has not yet changed.
+        (63, 4, 256, distant),
+    ] {
+        let mut actor = GameEntity::test_default(id, "MTNK", "Soviet", 20, 20)
+            .with_air_spatial_membership_for_test(Some(bucket), order);
+        actor.lifecycle.set_object_alive_for_test(true);
+        actor.lifecycle.set_cell_marked_for_test(true);
+        actor.lifecycle.set_in_limbo_for_test(false);
+        actor.position.set_exact_z_leptons_for_test(Some(z));
+        entities.insert(actor);
+    }
+    let mut interner = test_interner();
+    let wh = interner.intern("WH");
+    measure(reference, || {
+        (0..ticks)
+            .map(|_| {
+                apply_aoe_damage_with_terrain(
+                    &mut entities,
+                    20,
+                    20,
+                    30,
+                    &warhead,
+                    &rules,
+                    &mut interner,
+                    (crate::sim::combat::RAD_NO_ATTACKER, wh),
+                    native_lists(&grid, &mut terrain, Some(height)),
+                    Some(TerrainCollectionView { store: &store }),
+                )
+                .receivers
+            })
+            .collect()
+    })
+}
+
+#[test]
+fn spatial_area_keeps_flight_order_tree_only_cells_and_repeated_foundations() {
+    for height in [0, 128] {
+        let (reference, _) = mixed_spatial_area(true, height, 1);
+        let (live, metrics) = mixed_spatial_area(false, height, 1);
+        assert_eq!(live, reference);
+        assert_eq!(metrics.len(), 1);
+        assert!(!metrics[0].fallback);
+        let ids: Vec<_> = live[0]
+            .iter()
+            .map(|record| match record {
+                AreaDamageReceiver::Entity(e) => e.target_id,
+                AreaDamageReceiver::Terrain(e) => e.stable_id,
+            })
+            .collect();
+        let start = ids.iter().position(|&id| id == 11).unwrap();
+        if height == 0 {
+            assert_eq!(start, 0, "impact on the ground must skip the flight pass");
+        } else {
+            assert!(start > 0);
+            assert!(ids[..start].chunks(2).all(|chunk| chunk == [61, 60]));
+            assert!(
+                !ids.contains(&62),
+                "three-dimensional range precedes admission"
+            );
+            assert!(
+                !ids.contains(&63),
+                "membership is not derived from current XY"
+            );
+            assert!(metrics[0].candidates > ids.len());
+        }
+        assert_eq!(&ids[start..start + 5], &[11, 10, 121, 120, 40]);
+        assert_eq!(ids.iter().filter(|&&id| id == 40).count(), 3);
+        assert_eq!(ids.iter().filter(|&&id| id == 122).count(), 1);
+    }
+}
+
+#[test]
+fn spatial_area_freezes_the_selected_bridge_layer_for_the_entire_sweep() {
+    use crate::sim::spatial::observation::measure;
+    let (mut entities, grid, mut terrain, rules, warhead, mut interner) =
+        bridge_layer_test_fixture();
+    let wh = interner.intern("BridgeSplash");
+    let mut trees = crate::sim::terrain_object::TerrainObjectStore::default();
+    trees.insert_constructed(
+        TerrainObjectState::for_test(77, interner.intern("TREE01"), 5, 5),
+        false,
+    );
+    trees.add_to_cell(77, (5, 5));
+    let mut run = |z| {
+        apply_aoe_damage_with_terrain(
+            &mut entities,
+            5,
+            5,
+            30,
+            &warhead,
+            &rules,
+            &mut interner,
+            (crate::sim::combat::RAD_NO_ATTACKER, wh),
+            native_lists(&grid, &mut terrain, Some(z)),
+            Some(TerrainCollectionView { store: &trees }),
+        )
+    };
+    for (z, expected) in [(0, 1), (416, 2), (0, 1)] {
+        let (reference, _) = measure(true, || run(z));
+        let (live, samples) = measure(false, || run(z));
+        assert_eq!(live.object_list_layer, reference.object_list_layer);
+        assert_eq!(live.receivers, reference.receivers);
+        assert_eq!(hit_ids(&live.hits), [expected]);
+        assert_eq!(samples[0].candidates, if z == 0 { 2 } else { 1 });
+        assert_eq!(live.receivers.len(), samples[0].candidates);
+    }
+}
+
+#[test]
+#[ignore = "time live area collection including retained airborne order"]
+fn measure_spatial_mixed_damage_query() {
+    use crate::sim::spatial::observation::report;
+    const TICKS: usize = 128;
+    let (expected, raw) = mixed_spatial_area(true, 128, TICKS);
+    let (actual, hot) = mixed_spatial_area(false, 128, TICKS);
+    assert_eq!(actual, expected);
+    assert_eq!(hot.len(), TICKS);
+    report("mixed", &hot, TICKS);
+    report("reference", &raw, TICKS);
+}

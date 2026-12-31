@@ -463,7 +463,6 @@ pub(crate) fn build_bridge_shadow_instances_inner(
 
 pub(crate) fn build_bridge_shadow_instances(
     platform: &PlatformState,
-    config: &crate::app::config::Config,
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
@@ -504,17 +503,13 @@ pub(crate) fn build_bridge_shadow_instances(
     let zoom = match_state.input.zoom_level.max(f32::EPSILON);
     let (sw, sh) = (width as f32 / zoom, height as f32 / zoom);
     let window = bridge_shadow_window(terrain, atlas.shadow_extent(), cam_x, cam_y, sw, sh);
-    // Translucent fog: the shadow sweep is a second overlay pass, so it needs
-    // the same wall-cell concealment as the body sweep.
-    let concealment = (config.translucent_fog_enabled() && !match_state.sandbox_full_visibility)
-        .then(|| {
-            let viewer = crate::app::input::commands::preferred_local_owner_name(match_state)
-                .as_deref()
-                .and_then(|name| sim.interner().get(name));
+    // Use the same wall-cell test as the body pass, under every shading mode.
+    let concealment = super::helpers::object_fog_viewer(sim, match_state.sandbox_full_visibility)
+        .map(|id| {
             (
-                viewer,
+                Some(id),
                 overlay_registry,
-                super::helpers::effective_fog_of_war(sim, viewer),
+                sim.effective_fog_of_war(Some(id)),
             )
         });
     let shown = |entry: &&OverlayEntry| {
@@ -531,7 +526,7 @@ pub(crate) fn build_bridge_shadow_instances(
             .and_then(|registry| registry.flags(overlay))
             .is_some_and(|flags| flags.wall);
         !(wall
-            && super::helpers::translucent_fog_conceals_cell(
+            && super::helpers::fog_conceals_cell(
                 viewer,
                 Some(sim.fog()),
                 entry.rx,

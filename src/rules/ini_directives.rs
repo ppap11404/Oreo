@@ -757,7 +757,6 @@ fn inherit(
         traversal.reserve_inherited_text(copied)?;
         let snapshot = ini.import_sources.snapshot(
             &parent,
-            Some(&ini.sections[index]),
             &mut traversal.projected_text_bytes,
             traversal.text_budget,
         );

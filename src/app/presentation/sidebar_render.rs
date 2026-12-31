@@ -1109,6 +1109,26 @@ pub(crate) fn is_cursor_over_minimap(
     minimap.contains_screen_point_in_rect(x, y, rect.x, rect.y, rect.w, rect.h)
 }
 
+/// Only after current sight and cloak checks may a radar hit use the
+/// object's navigation words. A sensor dot itself carries no command rights.
+fn radar_object_cell(match_state: &MatchState, id: u64) -> Option<(i16, i16)> {
+    let sim = &match_state.sim_runtime.runtime()?.simulation;
+    let viewer = crate::app::presentation::instances::object_fog_viewer(
+        sim,
+        match_state.sandbox_full_visibility,
+    );
+    if !crate::app::input::entity_pick::radar_admits_object(sim, viewer, id) {
+        return None;
+    }
+    match_state
+        .sim_runtime
+        .frame()?
+        .object(id)?
+        .scene
+        .radar
+        .navigation_cell_words
+}
+
 pub(crate) fn minimap_camera_target(
     platform: &PlatformState,
     renderer: &RendererState,
@@ -1122,8 +1142,7 @@ pub(crate) fn minimap_camera_target(
     let (cursor_x, cursor_y) =
         sidebar_cursor(platform, renderer, &frontend.screen, match_state, settings);
     let minimap = match_state.match_presentation.minimap.as_ref()?;
-    // Input may run before any render: the frame of the current world.
-    let frame = match_state.sim_runtime.frame()?;
+    match_state.sim_runtime.frame()?;
     let runtime = match_state.sim_runtime.presentation();
     let native_facts = runtime.and_then(|runtime| {
         let view = runtime.view();
@@ -1148,7 +1167,7 @@ pub(crate) fn minimap_camera_target(
             rect.y,
             rect.w,
             rect.h,
-            frame,
+            |id| radar_object_cell(match_state, id),
             terrain,
             map_size,
             (tactical_w as i32, tactical_h as i32),
@@ -1168,8 +1187,7 @@ pub(crate) fn minimap_input_target(
 ) -> Option<crate::render::radar::NativeRadarInputTarget> {
     let rect =
         active_minimap_screen_rect(platform, renderer, frontend, match_state, rules, settings);
-    // Input may run before any render: the frame of the current world.
-    let frame = match_state.sim_runtime.frame()?;
+    match_state.sim_runtime.frame()?;
     match_state
         .match_presentation
         .minimap
@@ -1178,7 +1196,7 @@ pub(crate) fn minimap_input_target(
             sidebar_cursor(platform, renderer, &frontend.screen, match_state, settings),
             sidebar_cursor_centre(platform, renderer, &frontend.screen, match_state, settings),
             [rect.x, rect.y, rect.w, rect.h],
-            frame,
+            |id| radar_object_cell(match_state, id),
         )
 }
 
@@ -1191,6 +1209,7 @@ pub(crate) fn minimap_object_click_position(
     settings: &RetailOptionsProfile,
     id: u64,
 ) -> Option<[u32; 2]> {
+    radar_object_cell(match_state, id)?;
     let rect =
         active_minimap_screen_rect(platform, renderer, frontend, match_state, rules, settings);
     let minimap = match_state.match_presentation.minimap.as_ref()?;

@@ -338,11 +338,10 @@ fn queue_context_order(
         .map(|rt| &rt.simulation)
         .and_then(|s| s.interner().get(&owner))
         .unwrap_or_default();
-    let translucent_viewer = match_state.sim_runtime.runtime().and_then(|rt| {
-        crate::app::presentation::instances::translucent_fog_viewer(
-            config,
-            match_state,
+    let object_viewer = match_state.sim_runtime.runtime().and_then(|rt| {
+        crate::app::presentation::instances::object_fog_viewer(
             &rt.simulation,
+            match_state.sandbox_full_visibility,
         )
     });
 
@@ -377,7 +376,7 @@ fn queue_context_order(
                         sim,
                         rules: Some(&resources.rules),
                         unit_motion: Some(&match_state.match_presentation.unit_motion),
-                        translucent_viewer,
+                        object_viewer,
                         high_terrain: config.high_terrain_building_lift(),
                     },
                     world_x,
@@ -390,6 +389,9 @@ fn queue_context_order(
             // by656750, never the tactical object at the camera-clamped cell.
             ContextOrderTarget::Radar(target) => target
                 .tracker_hit
+                .filter(|&id| {
+                    crate::app::input::entity_pick::radar_admits_object(sim, object_viewer, id)
+                })
                 .and_then(|id| crate::app::input::entity_pick::hover_object_by_id(sim, id, &owner)),
         };
         let hover = hover_object.and_then(HoverObject::techno);

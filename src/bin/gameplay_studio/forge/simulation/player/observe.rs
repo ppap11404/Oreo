@@ -138,7 +138,12 @@ impl Player<'_> {
         Value::Array(cells)
     }
 
-    pub(super) fn observe(&self, room: &Room, p: &Value) -> Result<Value> {
+    pub(super) fn observe(
+        &self,
+        room: &Room,
+        p: &Value,
+        mut references: Option<&mut SeatReferences>,
+    ) -> Result<Value> {
         let area = p.get("area").map(Area::parse).transpose()?;
         let actor = p
             .get("actor")
@@ -157,25 +162,52 @@ impl Player<'_> {
         let limit = number(p, "limit", 1, 1024, 256)? as usize;
         let catalog = flag(p, "catalog", true)?;
         let sim = self.sim;
-        let mut entities = Vec::new();
-        let mut cursor = None;
-        let mut last = 0;
+        // Newly visible units may have earlier simulation IDs than the
+        // existing page. Select in the public order, retaining only limit+1.
+        let mut page = BTreeMap::new();
         for (id, e) in sim.entities().iter_sorted() {
-            if id <= after
-                || actor.is_some_and(|n| n != id)
+            if !self.visible(e) {
+                continue;
+            }
+            let key = match references.as_deref_mut() {
+                Some(refs) => refs.expose(id)?,
+                None => id,
+            };
+            if key <= after
+                || actor.is_some_and(|n| n != key)
                 || area.is_some_and(|a| !a.contains(e))
-                || !self.visible(e)
                 || ty.is_some_and(|t| !sim.interner().resolve(e.type_ref()).eq_ignore_ascii_case(t))
                 || relation.is_some_and(|r| self.relation(e) != r)
             {
                 continue;
             }
-            if entities.len() == limit {
-                cursor = Some(last);
+            page.insert(key, e);
+            if page.len() > limit + 1 {
+                page.pop_last();
+            }
+            if references.is_none() && page.len() > limit {
                 break;
             }
-            last = id;
-            entities.push(self.row(e));
+        }
+        let cursor = if page.len() > limit {
+            page.pop_last();
+            page.last_key_value().map(|(&key, _)| key)
+        } else {
+            None
+        };
+        let entities = page
+            .into_iter()
+            .map(|(key, e)| {
+                let mut row = self.row(e);
+                row["id"] = json!(key);
+                row
+            })
+            .collect::<Vec<_>>();
+        let mut groups = self.groups();
+        if let Some(refs) = references.as_deref_mut() {
+            for id in groups.iter_mut().flatten() {
+                *id = refs.expose(*id)?;
+            }
         }
         let (output, drain) = production::power_balance_for_owner(sim, self.rules, self.name());
         let powers = self.supers();
@@ -188,20 +220,38 @@ impl Player<'_> {
         let hud = sim.ext_modules().gameplay_view();
         let mut entries = hud
             .into_iter()
-            .flat_map(|v| v.fields(self.client.viewer.house));
-        let fields = entries.by_ref().take(1024).collect::<BTreeMap<_, _>>();
+            .flat_map(|v| v.fields(self.client.frame.viewer.house));
+        let mut fields = BTreeMap::new();
+        for (key, value) in entries.by_ref().take(1024) {
+            let field = match references.as_deref_mut() {
+                Some(refs) if client_reads::house_object_field(key) => {
+                    if let Ok(id) = u64::try_from(value)
+                        && self.target(id).is_ok()
+                    {
+                        refs.expose(id)? as i64
+                    } else {
+                        0
+                    }
+                }
+                _ => value,
+            };
+            fields.insert(key, field);
+        }
         let map = &room.world.map.header;
         let mut out = json!({
-            "frame":room.frame,"tick":sim.session().tick(),"revision":room.recipe.revision,
+            "frame":room.frame,"tick":sim.session().tick(),
             "ended":room.ended,"result":sim.ready_outcome_for_owner(self.owner).map(|r|r.kind),
             "pendingResult":sim.houses().get(&self.owner).and_then(|h|h.outcome()).map(|r|r.kind),
             "owner":self.name(),"fogOfWar":sim.effective_fog_of_war(Some(self.owner)),
             "map":{"id":room.recipe.map,"size":[map.width,map.height],"local":[map.local_left,map.local_top,map.local_width,map.local_height]},
             "credits":self.credits(),"power":{"output":output,"drain":drain,"balance":output.saturating_sub(drain)},
-            "entities":entities,"after":cursor,"groups":self.groups(),"queue":self.queue(),"superWeapons":supers,
+            "entities":entities,"after":cursor,"groups":groups,"queue":self.queue(),"superWeapons":supers,
             "nextSuper":next_super,"canCancelSuper":sim.paid_super_weapon_selection(self.owner).is_some(),
             "view":hud.map(|_|fields),"viewTruncated":entries.next().is_some()
         });
+        if references.is_none() {
+            out["revision"] = json!(room.recipe.revision);
+        }
         if catalog {
             out["catalog"] = self.catalog();
         }

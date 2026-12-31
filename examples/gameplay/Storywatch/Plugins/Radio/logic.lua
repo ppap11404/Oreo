@@ -151,7 +151,7 @@ local function bubble(id,request)
         for i=1,4 do
             if channels[i] then
                 View.set("phrase"..i,0)
-                View.set("actor"..i,0)
+                View.object("actor"..i,0)
                 channels[i]=nil
             end
         end
@@ -168,7 +168,7 @@ local function bubble(id,request)
             if old and old.expiry<=now then
                 channels[i],old=nil,nil
                 View.set("phrase"..i,0)
-                View.set("actor"..i,0)
+                View.object("actor"..i,0)
             end
             if old and (old.index==index or (old.actor==actor and old.point==b.waypoint)) then
                 -- Normal script lines are explicit cuts. Reactions wait for
@@ -188,7 +188,7 @@ local function bubble(id,request)
         channels[slot]={actor=actor,point=b.waypoint,index=index,priority=priority,expiry=now+(b.frames or 100)}
         View.set("phrase"..slot,index)
         View.set("said"..slot,now)
-        View.set("actor"..slot,actor)
+        View.object("actor"..slot,actor)
     end
     serial=serial%2147483646+1
     View.set("chatter",serial)
@@ -414,7 +414,7 @@ end)
 Plugin.provide("subject",function(binding)
     assert(int(binding.slot,1,4) and int(binding.unit,0,0x7fffffff),"invalid shot subject")
     subjects[binding.slot]=binding.unit
-    View.set("subject"..binding.slot,binding.unit)
+    View.object("subject"..binding.slot,binding.unit)
     return true
 end)
 Plugin.provide("signal",function(name)

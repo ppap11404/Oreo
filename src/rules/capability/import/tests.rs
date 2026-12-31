@@ -1121,3 +1121,124 @@ fn root_skipped_native_header_cannot_republish_an_old_capacity() {
     assert_eq!(error["sources"][0]["line"], 4);
     assert!(RulesLayerStack::new(ini).process().is_err());
 }
+
+#[test]
+fn nested_alias_overrides_do_not_erase_old_errors_or_their_source_lines() {
+    for mode in [true, false] {
+        let _scope = crate::rules::ares_switch::read_ares_way(mode);
+        for field in ["Strength", "STRENGTH", "Shield.Capacity", "shield.capacity"] {
+            for (parent, problem) in [
+                (
+                    "Strength=10\nShield.Capacity=20\n",
+                    Some("same-layer-conflict"),
+                ),
+                ("Strength=bad\n", Some("invalid-value")),
+                ("Strength=20\nShield.Capacity=20\n", None),
+                ("Strength=20\n", None),
+            ] {
+                let chain = if mode {
+                    format!("[Mid]:[Base]\n{field}=30\n[Barrier]:[Mid]\n")
+                } else {
+                    format!("[Mid]\n$Inherits=Base\n{field}=30\n[Barrier]\n$Inherits=Mid\n")
+                };
+                let text = format!("[Base]\n{parent}{chain}[ShieldTypes]\n0=Barrier\n");
+                let ini = with_inheritance(&text, None);
+                let report = inspect_ini_layers(&[("root.ini", &ini)]);
+                if let Some(code) = problem {
+                    let error = &report["diagnostics"][0];
+                    assert_eq!(error["code"], code, "{text} {report}");
+                    let rows = error["sources"].as_array().unwrap();
+                    assert_eq!(rows.len(), parent.lines().count());
+                    for (n, row) in rows.iter().enumerate() {
+                        assert_eq!(row["section"], "Base");
+                        assert_eq!(row["line"], n + 2);
+                    }
+                    assert!(RulesLayerStack::new(ini).process().is_err());
+                } else {
+                    assert_eq!(report["valid"], true, "{text} {report}");
+                    let sources = report["definitions"][0]["sources"].as_array().unwrap();
+                    assert_eq!(sources.len(), parent.lines().count() + 1);
+                    assert_eq!(sources.last().unwrap()["field"], field);
+                    assert_eq!(capacity(&RulesLayerStack::new(ini).process().unwrap()), 30);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn repeated_self_copy_charges_only_distinct_assignment_receipts() {
+    let _scope = crate::rules::ares_switch::read_ares_way(true);
+    let headers = "[Template]:[Template]\n".repeat(256);
+    let text = format!(
+        "[Template]\nStrength=15\nStrength=15\n{headers}[Barrier]:[Template]\n[ShieldTypes]\n0=Barrier\n"
+    );
+    let ini = with_inheritance(&text, None);
+    let report = inspect_ini_layers(&[("root.ini", &ini)]);
+    assert_eq!(report["valid"], true, "{report}");
+    assert_eq!(
+        report["definitions"][0]["sources"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(capacity(&RulesLayerStack::new(ini).process().unwrap()), 15);
+}
+
+#[test]
+fn direct_defaults_do_not_mask_one_half_of_the_parent_layer() {
+    let _scope = crate::rules::ares_switch::read_ares_way(false);
+    for key in ["Strength", "STRENGTH", "Shield.Capacity", "shield.capacity"] {
+        for suffix in [true, false] {
+            let own = format!("{key}=30\n");
+            let inherit = "$Inherits=Base\n";
+            let layer = if suffix {
+                format!("{own}{inherit}")
+            } else {
+                format!("{inherit}{own}")
+            };
+            let text = format!(
+                "[Base]\nStrength=10\nShield.Capacity=20\n[Barrier]\n{layer}[ShieldTypes]\n0=Barrier\n"
+            );
+            let ini = with_inheritance(&text, None);
+            let report = inspect_ini_layers(&[("root.ini", &ini)]);
+            let failure = &report["diagnostics"][0];
+            assert_eq!(failure["code"], "same-layer-conflict", "{text} {report}");
+            let left = &failure["sources"][0];
+            let right = &failure["sources"][1];
+            assert_eq!(left["line"], 2);
+            assert_eq!(right["line"], 3);
+            assert!(RulesLayerStack::new(ini).process().is_err());
+        }
+    }
+}
+
+#[test]
+fn header_reader_still_drops_empty_sections_before_inheritance() {
+    let _scope = crate::rules::ares_switch::read_ares_way(true);
+    for body in ["Strength=\n", "Other=1\nStrength=\n"] {
+        let text =
+            format!("[Template]\n{body}[Barrier]:[Template]\nTag=1\n[ShieldTypes]\n0=Barrier\n");
+        let ini = IniFile::from_str(&text);
+        let report = inspect_ini_layers(&[("root.ini", &ini)]);
+        if body.starts_with("Other=") {
+            assert!(ini.section("Template").is_some());
+            assert_eq!(
+                report["diagnostics"][0]["code"], "invalid-value",
+                "{report}"
+            );
+            assert_eq!(report["diagnostics"][0]["sources"][0]["line"], 3);
+        } else {
+            assert!(ini.section("Template").is_none());
+            assert!(
+                report["diagnostics"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|e| e["code"] != "invalid-value"),
+                "{report}"
+            );
+        }
+    }
+}

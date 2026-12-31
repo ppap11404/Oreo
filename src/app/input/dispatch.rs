@@ -1353,17 +1353,18 @@ fn tactical_left_up(
                     Some(sim.fog())
                 };
                 if held_type_select {
-                    let picked = pick_entity_at_point(
-                        crate::app::input::entity_pick::presented(
-                            config,
-                            match_state,
-                            crate::app::shell_rules::active_rules(
-                                rules_source,
-                                shell_rules,
-                                &match_state.sim_runtime,
-                            ),
-                            sim,
+                    let presented = crate::app::input::entity_pick::presented(
+                        config,
+                        match_state,
+                        crate::app::shell_rules::active_rules(
+                            rules_source,
+                            shell_rules,
+                            &match_state.sim_runtime,
                         ),
+                        sim,
+                    );
+                    let picked = pick_entity_at_point(
+                        presented,
                         &click_order,
                         fog_ref,
                         preferred_local_owner_name(match_state).as_deref(),
@@ -1374,7 +1375,7 @@ fn tactical_left_up(
                     );
                     queued_selection = if let Some(clicked_id) = picked {
                         Some(compute_type_select_click_mutation_with_playfield(
-                            sim,
+                            presented,
                             scope_order,
                             &current_selection,
                             clicked_id,

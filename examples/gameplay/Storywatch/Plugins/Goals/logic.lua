@@ -95,7 +95,7 @@ Plugin.provide("track",function(req)
     assert(type(unit)=="number" and unit%1==0 and unit>=0 and unit<=0x7fffffff,"invalid marker subject")
     if tracked[i]~=unit then
         tracked[i]=unit
-        View.set("track"..i,unit)
+        View.object("track"..i,unit)
     end
     return true
 end)
@@ -116,7 +116,7 @@ Commands.register("focus",{min=1,max=20},function(e)
        or (vera.get(unit,"Health") or 0)<=0 then unit=0 end
     focusSerial=focusSerial%2147483646+1
     View.set("focusRow",e.arg,e.sender)
-    View.set("focusActor",unit,e.sender)
+    View.object("focusActor",unit,e.sender)
     View.set("focusSerial",focusSerial,e.sender)
     return true
 end)

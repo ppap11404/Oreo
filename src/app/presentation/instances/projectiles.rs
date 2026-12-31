@@ -73,7 +73,6 @@ fn geometry(
 /// the buffers the render before it left.
 pub(crate) fn projectile_visitor<'a>(
     platform: &'a PlatformState,
-    config: &'a crate::app::config::Config,
     renderer: &'a RendererState,
     screen: &'a GameScreen,
     match_state: &'a MatchState,
@@ -99,9 +98,8 @@ pub(crate) fn projectile_visitor<'a>(
         .as_deref()
         .and_then(|owner| house_colors.get(owner).copied())
         .unwrap_or(crate::rules::house_colors::NO_REMAP);
-    let viewer = local_owner
-        .as_deref()
-        .and_then(|name| sim.interner().get(name));
+    let viewer = super::helpers::object_fog_viewer(sim, match_state.sandbox_full_visibility);
+    let current_sight_only = sim.effective_fog_of_war(viewer);
     let scheme_rgb = match_state
         .match_presentation
         .lighting
@@ -137,21 +135,15 @@ pub(crate) fn projectile_visitor<'a>(
             })
         });
         let position = projectile.position();
-        // VERA's translucent fog: enemy bullets and their trails would outline
-        // an unseen firing position. Superweapon impact visuals are separate
-        // effect owners and stay visible.
-        if config.translucent_fog_enabled()
-            && !match_state.sandbox_full_visibility
-            && super::helpers::translucent_fog_conceals_bullet(
-                sim,
-                frame,
-                projectile,
-                [position.x, position.y, position.z],
-                local_owner.as_deref(),
-                viewer,
-                super::helpers::effective_fog_of_war(sim, viewer),
-            )
-        {
+        // Keep projectile bodies, shadows and trails on the same sight rule.
+        if super::helpers::fog_conceals_bullet(
+            sim,
+            frame,
+            projectile,
+            [position.x, position.y, position.z],
+            viewer,
+            current_sight_only,
+        ) {
             return;
         }
         // VERA-only, experimental (docs/en/picture-model-art.md): a type whose

@@ -737,8 +737,10 @@ bytes: u32,               // 投递区的字节数
 | 4 | `MapClick` | `ref` 格子，`value` 0 左键 / 1 右键 | 在地图上点击；已产生 `Click` 或 `Dismiss` 的点击除外 | 总是；光标 `CaptureMapClick` 为 1 时点击不再传给游戏 |
 | 5 | `SelectionChanged` | — | 本地选择变化；用带 `Selected=1` 子句的 `client_find` 读取 | 总是 |
 | 6 | `Notify` | `source`，`id` 通知 ID，`data`、`data_len` | 发给本机的通知到达（[RFC 10](0001-wasm-extension-modules.md#10-客户端模块)） | 总是 |
-| 7 | `SimEvent` | `data`、`data_len`：投递区中的一条 `EventRecord` | 本方对象为主体的 `Commanded`、`OrderRefused`、`TakeDamage`、`Killed`、`Birth`、`AttackedBy`，以及发给本方的所属方事件；本玩家看不到的 `other` 填 0；追帧期间不投递（[RFC 10](0001-wasm-extension-modules.md#10-客户端模块)） | 总是 |
+| 7 | `SimEvent` | `data`、`data_len`：投递区中的一条 `EventRecord` | 本方对象为主体的 `Commanded`、`OrderRefused`、`TakeDamage`、`Killed`、`Birth`、`AttackedBy`，以及发给本方的所属方事件；本玩家看不到的 `other` 填 0，投射物句柄填 0。射手不可见时武器槽和弹头编号为 -1，保留己方所受伤害。命令组序号只按本方在该帧接收的连续同类、同目标命令计算，拒绝事件保留原拒绝码；追帧期间不投递（[RFC 10](0001-wasm-extension-modules.md#10-客户端模块)） | 总是 |
 | 8 | `PlacementEnded` | `id` 建筑的 TechnoType ID，`value` 已点击格子（指令已交给模拟）为 1，取消为 0 | 本地的建筑放置结束，无论由谁开始（0.3.0）；重试会再次进入、再次结束 | 总是 |
+
+客户端对象句柄只在本局当前席位内有效。查找结果、分页键、对象属性、事件主体和可见关联对象使用同一套句柄。切换观察方会清空旧事件和对象引用。发令、选择和闪烁使用查找返回的句柄，不能把规则脚本中的对象编号直接交给客户端使用。所属方、地块、类型和超武引用仍使用原有编码。持有历史句柄不能绕过当前可见性。每个接收方仅保留最新 4096 条模拟事件和最新 4096 条通知。
 
 ### 4.7 开局投递记录
 

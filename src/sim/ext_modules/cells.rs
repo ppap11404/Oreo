@@ -134,7 +134,7 @@ impl Reader<'_> {
                 let building = self
                     .occupancy
                     .first_building_on_layer(x, y, MovementLayer::Ground)
-                    .is_some();
+                    .is_some_and(|id| self.gate.is_none_or(|gate| gate.lists(id as i64)));
                 let blocking_overlay = overlay()
                     .and_then(|cell| cell.overlay_id)
                     .and_then(|id| self.rules.overlay_registry().flags(id))
@@ -188,6 +188,17 @@ impl Reader<'_> {
         let Some(owner) = self.interner.try_resolve(house) else {
             return (0, Status::Gone);
         };
+        // An explored origin need not mean the whole footprint is in sight.
+        // Check every tile before asking the live occupation grid anything.
+        if let Some(gate) = self.gate
+            && !object.foundation.cell_offsets().all(|(dx, dy)| {
+                x.checked_add_signed(dx)
+                    .zip(y.checked_add_signed(dy))
+                    .is_some_and(|(rx, ry)| gate.cell_in_sight(rx, ry))
+            })
+        {
+            return (0, Status::Refused);
+        }
         let placeable = crate::sim::production::is_within_build_area(
             self.occupancy,
             self.entities,

@@ -25,7 +25,7 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::StringInterner;
 use crate::sim::map::bridge_topology::{CellBridgeView, ListLayer};
 use crate::sim::movement::locomotor::MovementLayer;
-use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::occupancy::{CellObjectMember, OccupancyGrid};
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::overlay_grid::WallMutation;
 use crate::sim::overlay_grid::{
@@ -34,6 +34,7 @@ use crate::sim::overlay_grid::{
 };
 use crate::sim::pathfinding::zone_incremental::ZoneRepairKind;
 use crate::sim::rng::SimRng;
+use crate::sim::spatial::{SpatialQuery, SpatialUse};
 use crate::util::fixed_math::SimFixed;
 use crate::util::lepton::{CELL_CENTER_LEPTON, LEPTONS_PER_LEVEL, ground_height_leptons};
 use crate::util::native_x87::distance_3d_leptons;
@@ -503,6 +504,7 @@ pub(crate) fn apply_aoe_damage_with_terrain<O: Into<AoEDamageOrigin>>(
 /// Call-local AreaDamage collection cursor. World authorities stay installed
 /// between cells, so synchronous Restore/setter calls can run before capture.
 pub(crate) struct AoECollector {
+    query: SpatialQuery,
     impact_rx: u16,
     impact_ry: u16,
     base_damage: i32,
@@ -613,6 +615,7 @@ impl AoECollector {
         // the bullet path hands it on to its damage events. A run lasts one
         // fire visit, so a buffer kept there would serve only those nested
         // detonations.
+        let query = SpatialQuery::new(SpatialUse::AreaDamage);
         let mut result = AoEDamageResult::default();
         let exact_impact = layer_context
             .air_impact
@@ -665,7 +668,8 @@ impl AoECollector {
                     i32::from(impact_rx as i16),
                     i32::from(impact_ry as i16),
                 );
-                for entity_id in entities.airborne_in_query_order(
+                for entity_id in query.airborne(
+                    entities,
                     &center,
                     cell_spread::whole_cells(cell_spread),
                     layer_context
@@ -700,6 +704,7 @@ impl AoECollector {
         }
 
         Some(Self {
+            query,
             impact_rx,
             impact_ry,
             base_damage,
@@ -814,32 +819,31 @@ impl AoECollector {
         let (rx, ry) = cell
             .real_coord
             .expect("native real cell has its canonical coordinate");
-        let mut terrain_inserted = self.selected_layer() != MovementLayer::Ground;
-        if let Some(cell_occ) = occupancy.get(rx, ry) {
-            for occupant in cell_occ.iter_layer(self.selected_layer()) {
-                // TerrainClass was revealed before map technos. Native
-                // AddContent prepends later nonbuildings and appends
-                // Buildings, so the captured Terrain record sits at this
-                // exact represented boundary.
-                if !terrain_inserted && occupant.is_building {
-                    push_terrain_aoe_damage(
-                        &mut self.result,
-                        terrain_objects,
-                        rx,
-                        ry,
-                        self.impact_rx,
-                        self.impact_ry,
-                        self.exact_impact,
-                        self.spread_leptons,
-                        self.base_damage,
-                        self.origin.warhead_ref,
-                    );
-                    terrain_inserted = true;
-                }
-                push_entity_aoe_damage(
+        // Query the live list only now. Cell callbacks may have changed it.
+        // Terrain can stand alone or lie between mobile and building members.
+        let terrain = terrain_objects.map(|view| view.store);
+        for member in self
+            .query
+            .cell(occupancy, (rx, ry), self.selected_layer(), terrain)
+        {
+            match member {
+                CellObjectMember::Terrain(id) => push_terrain_aoe_damage(
+                    &mut self.result,
+                    terrain.expect("terrain member has an owning store"),
+                    id,
+                    rx,
+                    ry,
+                    self.impact_rx,
+                    self.impact_ry,
+                    self.exact_impact,
+                    self.spread_leptons,
+                    self.base_damage,
+                    self.origin.warhead_ref,
+                ),
+                CellObjectMember::Entity(id) => push_entity_aoe_damage(
                     &mut self.result,
                     entities,
-                    occupant.entity_id,
+                    id,
                     self.impact_rx,
                     self.impact_ry,
                     rx,
@@ -854,24 +858,8 @@ impl AoECollector {
                     self.ground_source_admitted,
                     self.origin.warhead_ref,
                     &self.truce_harvesters,
-                );
+                ),
             }
-        }
-        if !terrain_inserted {
-            // A tree-only cell has no OccupancyGrid entry. Terrain lookup
-            // must remain outside that optional Techno cache.
-            push_terrain_aoe_damage(
-                &mut self.result,
-                terrain_objects,
-                rx,
-                ry,
-                self.impact_rx,
-                self.impact_ry,
-                self.exact_impact,
-                self.spread_leptons,
-                self.base_damage,
-                self.origin.warhead_ref,
-            );
         }
     }
 
@@ -886,7 +874,8 @@ impl AoECollector {
             return finalize_receiver_isolation_metadata(self.result, warhead);
         }
 
-        for entity in entities.values() {
+        self.query.fallback();
+        for (_, entity) in self.query.poses(entities, None) {
             if entity.lifecycle.in_limbo()
                 || crate::sim::occupancy::cell_list_layer_for_entity(
                     entity,
@@ -1376,7 +1365,8 @@ fn push_entity_aoe_damage(
 
 fn push_terrain_aoe_damage(
     result: &mut AoEDamageResult,
-    terrain_objects: Option<TerrainCollectionView<'_>>,
+    store: &crate::sim::terrain_object::TerrainObjectStore,
+    stable_id: u64,
     scan_rx: u16,
     scan_ry: u16,
     impact_rx: u16,
@@ -1386,36 +1376,29 @@ fn push_terrain_aoe_damage(
     base_damage: i32,
     warhead_ref: crate::sim::intern::InternedId,
 ) {
-    let Some(view) = terrain_objects else {
+    let object = &store.objects()[&stable_id];
+    if !object.is_live() {
         return;
-    };
-    // Apply_area_damage489280 walks every Cell member; GetTerrain's first
-    // matching object is insufficient when generated constructors overlap.
-    for stable_id in view.store.members_at((scan_rx, scan_ry)) {
-        let object = &view.store.objects()[&stable_id];
-        if !object.is_live() {
-            continue;
-        }
-        let impact_point = impact.world_point(impact_rx, impact_ry);
-        let target_coord = object.world_coord();
-        let distance_leptons = distance_3d_leptons(
-            [impact_point.x, impact_point.y, impact.z_leptons],
-            [target_coord.x, target_coord.y, target_coord.z],
-        );
-        if i64::from(distance_leptons) > spread_leptons {
-            continue;
-        }
-        result.push_terrain(TerrainDamageEvent {
-            damage_writeback: None,
-            stable_id,
-            rx: scan_rx,
-            ry: scan_ry,
-            damage: base_damage,
-            distance_leptons,
-            warhead_ref,
-            near_center_ic_isolation_eligible: false,
-        });
     }
+    let impact_point = impact.world_point(impact_rx, impact_ry);
+    let target_coord = object.world_coord();
+    let distance_leptons = distance_3d_leptons(
+        [impact_point.x, impact_point.y, impact.z_leptons],
+        [target_coord.x, target_coord.y, target_coord.z],
+    );
+    if i64::from(distance_leptons) > spread_leptons {
+        return;
+    }
+    result.push_terrain(TerrainDamageEvent {
+        damage_writeback: None,
+        stable_id,
+        rx: scan_rx,
+        ry: scan_ry,
+        damage: base_damage,
+        distance_leptons,
+        warhead_ref,
+        near_center_ic_isolation_eligible: false,
+    });
 }
 
 #[cfg(all(test, tests_sim_combat_a_c))]

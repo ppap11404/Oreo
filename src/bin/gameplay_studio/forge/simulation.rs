@@ -221,6 +221,7 @@ impl Recipe {
 
 #[derive(Clone)]
 struct Mark {
+    references: player::SeatReferences,
     frame: u32,
     hash: u64,
     commands: BTreeMap<u32, std::sync::Arc<[Value]>>,
@@ -228,6 +229,7 @@ struct Mark {
     metrics: Value,
 }
 pub(super) struct Room {
+    references: player::SeatReferences,
     pub(super) task: jobs::Task,
     recipe: Recipe,
     world: HeadlessScenario,
@@ -312,6 +314,7 @@ impl Room {
         let mut sources = headless_scenario::RuleObservation::default();
         let world = recipe.start_observed(record.then_some(&mut sources))?;
         Ok(Self {
+            references: player::SeatReferences::default(),
             task: ws.task.clone(),
             sources,
             recipe,
@@ -640,6 +643,7 @@ impl Room {
         self.marks.insert(
             key.into(),
             Mark {
+                references: self.references.clone(),
                 frame: self.frame,
                 hash,
                 commands: self.commands.clone(),
@@ -728,6 +732,7 @@ impl Room {
         }
         self.sources = sources;
         self.commands = mark.commands;
+        self.references.restore(mark.references);
         Ok(self.status())
     }
     fn difference(&self, key: &str) -> Result<Value> {
@@ -857,8 +862,8 @@ impl Service {
                 setup["battle"] = json!({});
             }
             let data = data_dir(&self.ws, self.data.as_deref())?;
-            let scene = Box::new(Room::open(&self.ws, &data, &setup)?);
-            let result = scene.as_player(&json!({}))?;
+            let mut scene = Box::new(Room::open(&self.ws, &data, &setup)?);
+            let result = scene.seat_call("player.observe", &json!({}))?;
             self.world = Some(scene);
             return Ok(result);
         }
@@ -877,7 +882,7 @@ impl Service {
         }
         let room = self.room_mut()?;
         if method.starts_with("player.") {
-            return room.player_call(method, p);
+            return room.seat_call(method, p);
         }
         match method {
             "step" => {

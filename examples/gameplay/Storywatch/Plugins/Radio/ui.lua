@@ -26,7 +26,7 @@ UI.create{id="callSign",kind="label",anchor="bottom",x=-289,y=90,w=112,h=40,colo
 -- plugin. A missing actor always leaves a valid waypoint in the shot.
 local subjects={}
 for slot=1,4 do
-    UI.onChange("global.subject"..slot,function(value) subjects[slot]=value end)
+    UI.onChange("global.@subject"..slot,function(value) subjects[slot]=value end)
 end
 -- Local presentation only. The host follows live actors and applies
 -- visibility, the cinematic mask, collision avoidance and frame expiry.
@@ -43,7 +43,7 @@ if book.bubbles and #book.bubbles>0 then
             if b then
                 list[#list+1]={id=b.id,kind="bubble",text=b.text,speaker=b.speaker,color=b.color,
                     start=times[i] or 0,frames=b.frames,lift=b.lift,waypoint=b.waypoint,
-                    bind=b.subject and ("global.actor"..i) or nil}
+                    bind=b.subject and ("global.@actor"..i) or nil}
             end
         end
         UI.callouts(list)

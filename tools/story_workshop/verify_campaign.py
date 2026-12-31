@@ -419,17 +419,25 @@ def verify_source(install: Path, assets: Path, output: Path, mode: str, source: 
     from tempfile import TemporaryDirectory
     sys.path.insert(0, str(Path(__file__).resolve().parent / "live"))
     try:
-        from authoring import snapshot
+        from authoring import compile_draft, snapshot
         from control import validate_book
         from studio import checked, materialize
+        # Source validation imports the audit and route policy lazily.
+        files = snapshot(source)[1]
+        validate_book(install, files)
+        # validate_book returns a single mission preview. The suite plays
+        # the exported multi-mission campaign, including all branch routes.
+        draft = compile_draft(files)
+        checked(install, draft)
     finally:
         sys.path.pop(0)
 
-    draft = validate_book(install, snapshot(source)[1])
-    checked(install, draft)
     with TemporaryDirectory(dir=install / "Mods", prefix="QaBook") as temporary:
         project = Path(temporary)
         materialize(project, draft.files)
+        # Acceptance inputs are intentionally absent from player exports.
+        materialize(project, {n: b for n, b in files.items()
+                              if n.startswith("Acceptance/") and n.endswith(".json")})
         verify(install, assets, output, mode, project.name)
 
 

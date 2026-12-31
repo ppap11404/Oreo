@@ -89,7 +89,9 @@ with connect(studio, data, project) as call:
 
 工坊内置样例地图使用预置单位，默认关闭基地和快速游戏，初始资金为 0。独立发展的策略应选择正常遭遇战地图。`trace:false` 可以关闭调试事件收集，仍保留指令和最终状态核验。长局建议使用此设置。
 
-`entities` 仅包含己方在场单位和当前可见对象，附带 `id`、`type`、`owner`、`category`、`relation`、`cell`、`health`、`strength`。己方对象另有 `control`，建筑另有 `building`。演员 ID 可能在部署、转化、死亡后失效，要从新观察中重新取得。`groups` 的索引是键盘数字，不需要再换算。
+`entities` 仅包含己方在场单位和当前可见对象，附带 `id`、`type`、`owner`、`category`、`relation`、`cell`、`health`、`strength`。己方对象另有 `control`，建筑另有 `building`。对象编号可能在部署、转化、死亡后失效，要从新观察中重新取得。`groups` 的索引是键盘数字，不需要再换算。
+
+对象编号仅在当前房间的玩家视角有效。观察、分组、下令和分页都使用同一套编号。只向已可见的对象分配编号，未探明的卡车数量不会改变己方基地车的编号。模拟调试接口使用独立编号。玩家结果不返回项目摘要。通过检查点回退后，检查点内的编号仍指向原对象，此后才出现的编号会作废。下令时引擎仍会检查对象是否存活、可见和归属正确。
 
 * `relation` 可选 `self`、`ally`、`enemy`、`neutral`。`actor` 筛选单个实体，`type` 筛选规则 ID。`limit` 默认 256，最多 1024。返回的 `after` 非空时，把它放入同一查询的下页参数。分页间保持暂停。
 * `area:[x,y,width,height]` 使用原生地图格坐标，面积不超过 4096。它同时筛选实体锚点并返回 `cells`。未知格省略，已探索且当前看不到的格仅返回 `cell` 与 `visible:false`。可见格可提供地表、高度、坡面、覆盖物及 `ore.density`。`terrain.blocked` 是地表属性，各单位能否到达仍取决于移动和寻路规则。
@@ -119,7 +121,7 @@ with connect(studio, data, project) as call:
 | `repair`、`sell` | `actor` | 切换建筑维修、出售建筑 |
 | `super` | `type cell` | 发射已充能超武。无目标能力可省略 `cell`。两段式能力先指定源点，下一次用 `nextSuper` 返回的类型指定目的地 |
 | `cancelSuper` | 无 | 取消已付费的两段式超武选择，仅在 `canCancelSuper` 为真时有效 |
-| `command` | `plugin name`，可选 `actor target cell arg` | 走插件面板消息编码，`target` 和 `cell` 二选一，`arg` 为有符号 32 位整数 |
+| `command` | `plugin name`，可选 `actor target cell arg` | 走插件面板消息编码，`target` 和 `cell` 二选一，`arg` 可传有符号 32 位整数或本局当前可见的玩家对象句柄 |
 | `surrender` | 无 | 当前离线玩家投降 |
 
 ### 生产与放置
@@ -138,4 +140,4 @@ with connect(studio, data, project) as call:
 - `observed:false` 表明没有捕获到本次接收结果。消息已送达也不能证明脚本技能生效，需读取相应资源、冷却、HUD 或单位变化。
 - `frames` 每次为 1 至 10000，单局最多 100000 帧和 8192 条动作。终局可能提前结束请求，读取 `advanced`、`ended` 和 `result`，结果是 `Victory` 或 `Defeat`。`pendingResult` 表示引擎仍在处理结算。
 
-可信测试宿主可用 `sim.checkpoint` 和 `sim.restore` 做分支回归，使用 `sim.record` 和 `sim.replay` 检查同一工程版本、地图、种子及输入能否复现。所有调用共用一个模拟世界，`sim.close` 可结束会话。保存的记录包含开局参数和输入，可能包含草稿源代码。只向授权人员共享。
+可信测试宿主可用 `sim.checkpoint` 和 `sim.restore` 做分支回归，使用 `sim.record` 和 `sim.replay` 检查同一工程版本、地图、种子及输入能否复现。所有调用共用一个模拟世界，`sim.close` 可结束会话。回放会重建房间，只重放模拟输入。此前的查询次数和可见顺序不保存在录像中，因此需重新观察并获取新房间的对象编号。示例会检查模拟摘要、全部可见属性、编组顺序与界面引用关系。保存的记录包含开局参数和输入，可能包含草稿源代码。只向授权人员共享。

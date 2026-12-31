@@ -76,7 +76,7 @@ impl Effects {
             self.story.grade = create_pipeline(
                 gpu.device(),
                 gpu.surface_format(),
-                &self.custom_layout,
+                &self.quad_layout,
                 &self.custom_vertex,
                 include_str!("../story_grade.wgsl"),
                 "StoryGrade",
@@ -119,6 +119,13 @@ impl Effects {
         }
     }
 
+    pub(super) fn grade_light(&self) -> Option<Lighting> {
+        self.story.grade.as_ref()?;
+        self.story
+            .light
+            .filter(|v| v.ambient != 1.0 || v.tint != 0.0 || v.fade != 0.0)
+    }
+
     pub(super) fn encode_grade(
         &self,
         gpu: &GpuContext,
@@ -128,10 +135,7 @@ impl Effects {
         batch: &BatchRenderer,
         seconds: f32,
     ) {
-        let Some(v) = self.story.light else { return };
-        if v.ambient == 1.0 && v.tint == 0.0 && v.fade == 0.0 {
-            return;
-        }
+        let Some(v) = self.grade_light() else { return };
         let mut quad = custom_quad(viewport);
         quad.args = [v.ambient, v.tint, v.fade, 0.0];
         self.encode(
@@ -143,12 +147,7 @@ impl Effects {
             batch.camera_uniform(),
             seconds,
             &[quad],
-            Some((
-                self.water_mask.dry(),
-                batch.camera_bind_group(),
-                Default::default(),
-                None,
-            )),
+            None,
         );
     }
 }

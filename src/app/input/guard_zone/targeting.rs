@@ -369,12 +369,7 @@ pub(super) fn visible_hostile_in_radius<'a>(
     {
         return None;
     }
-    if ctx.sim.clicked_cell_is_shrouded(ctx.viewer, cell) == Ok(true)
-        || ctx
-            .sim
-            .fog()
-            .is_object_fogged(ctx.viewer, candidate.stable_id())
-    {
+    if crate::sim::vision::conceals_entity(ctx.sim, ctx.viewer, candidate) {
         return None;
     }
     let fully_cloaked = candidate

@@ -243,6 +243,13 @@ extensions[#extensions+1]={
                 assert(key(name) and (value==nil or integer(value,-0x7fffffff,0x7fffffff)),"bad view value")
                 assert(integer(scope or 0,0,(1<<48)-1),"bad view scope")
                 publish(scope or 0,p.id..":"..name,value)
+            end,
+            -- Only the simulation can label a value as an object. The
+            -- marker is outside the alphabet accepted by View.set.
+            object=function(name,value,scope)
+                assert(key(name) and (value==nil or integer(value,0,0x7fffffff)),"bad view object")
+                assert(integer(scope or 0,0,(1<<48)-1),"bad view scope")
+                publish(scope or 0,p.id..":@"..name,value)
             end
         }
         publish(-1,p.id..":budget",p.budget)

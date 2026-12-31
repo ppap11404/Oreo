@@ -300,3 +300,99 @@ fn concentrated_cold_queries_can_skip_a_build_without_changing_real_hits() {
         );
     }
 }
+
+#[test]
+fn spatial_launch_lookup_excludes_existing_rounds_and_selects_the_first_live_match() {
+    use crate::sim::spatial::SpatialUse;
+    use crate::sim::spatial::observation::measure;
+
+    let mut initial = ProjectileStore::default();
+    for id in 1..=512 {
+        add(&mut initial, id, 1, 0, 0);
+    }
+    for id in (3..=510).step_by(3) {
+        initial.remove(id);
+    }
+    // Synthetic injections beyond the cursor, including an existing
+    // same-source, same-kind shot ahead of the real allocation.
+    add(&mut initial, 701, 1, 0, 0);
+    add(&mut initial, 900, 1, 0, 0);
+    for fire in [false, true] {
+        let run = |reference| {
+            let mut store = initial.clone();
+            measure(reference, || {
+                let probe = SpatialQuery::new(SpatialUse::Launch);
+                let window = probe.before_launch(&store, 700, 7);
+                if fire {
+                    // Wrong source, wrong type, removed before return, then
+                    // two eligible launches in reverse insertion order.
+                    add(&mut store, 700, 1, 0, 0);
+                    store.get_mut(700).unwrap().set_source_id_for_test(8);
+                    add(&mut store, 702, 2, 0, 0);
+                    add(&mut store, 703, 1, 0, 0);
+                    add(&mut store, 711, 1, 0, 0);
+                    add(&mut store, 705, 1, 0, 0);
+                    store.remove(703);
+                }
+                window.first_match(&store, |p| p.position().x == 1)
+            })
+        };
+        let (full, all) = run(true);
+        let (indexed, sample) = run(false);
+        assert_eq!(indexed, full);
+        assert_eq!(full, fire.then_some(705));
+        assert_eq!(sample[0].candidates, if fire { 6 } else { 4 });
+        assert!(all[0].candidates > 680);
+    }
+}
+
+#[test]
+fn spatial_launch_window_handles_empty_first_and_last_possible_ids() {
+    use crate::sim::spatial::SpatialUse;
+    for first in [0, 1, u64::MAX - 1, u64::MAX] {
+        let mut store = ProjectileStore::default();
+        let probe = SpatialQuery::new(SpatialUse::Launch);
+        let before = probe.before_launch(&store, first, 7);
+        add(&mut store, first, 1, 0, 0);
+        assert_eq!(before.first_match(&store, |_| true), Some(first));
+        let before = probe.before_launch(&store, first, 7);
+        assert_eq!(before.first_match(&store, |_| true), None);
+        if first != u64::MAX {
+            let before = probe.before_launch(&store, first, 7);
+            add(&mut store, u64::MAX, 1, 0, 0);
+            assert_eq!(before.first_match(&store, |_| true), Some(u64::MAX));
+        }
+    }
+}
+
+#[test]
+#[ignore = "measure the search around synchronous fire, including insertion"]
+fn measure_spatial_launch_lookup() {
+    use crate::sim::spatial::SpatialUse;
+    use crate::sim::spatial::observation::{measure, report};
+    const TICKS: usize = 128;
+    let mut store = ProjectileStore::default();
+    for id in 1..=2048 {
+        add(&mut store, id, 0, 0, 0);
+    }
+    let mut run = |reference| {
+        measure(reference, || {
+            for tick in 0..TICKS as u64 {
+                let first = 3000 + tick;
+                let probe = SpatialQuery::new(SpatialUse::Launch);
+                let window = probe.before_launch(&store, first, 7);
+                add(&mut store, first, 0, 0, 0);
+                assert_eq!(window.first_match(&store, |_| true), Some(first));
+                drop(probe);
+                store.remove(first);
+            }
+        })
+        .1
+    };
+    let local = run(false);
+    let full = run(true);
+    assert!(local.iter().all(|s| s.candidates == 1));
+    assert!(full.iter().all(|s| s.candidates == 4097));
+    report("suffix", &local, TICKS);
+    report("full", &full, TICKS);
+}

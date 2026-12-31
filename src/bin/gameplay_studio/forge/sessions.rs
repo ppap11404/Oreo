@@ -200,9 +200,13 @@ pub(super) fn dispatch(host: &mut Service, op: &str, p: &Value) -> Result<Value>
             s.serial
         )
     })?;
-    Ok(
-        json!({"id":key,"serial":s.serial,"revision":s.revision,"ok":result["ok"]!=false,"result":result}),
-    )
+    // Setup and list are for the trusted author. A session.call envelope
+    // may be passed straight through to a restricted player.
+    let mut reply = json!({"id":key,"serial":s.serial,"ok":result["ok"]!=false,"result":result});
+    if !s.restricted {
+        reply["revision"] = json!(s.revision);
+    }
+    Ok(reply)
 }
 
 /// An opt-in three-way check. All inputs must validate individually on the

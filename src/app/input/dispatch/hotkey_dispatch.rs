@@ -162,7 +162,18 @@ fn execute_type_select_tap(
         let fog = (!match_state.sandbox_full_visibility)
             .then_some((sim.fog(), sim.house_alliances().as_map()));
         compute_type_select_tap_with_playfield(
-            sim,
+            crate::app::input::entity_pick::PresentedWorld {
+                sim,
+                rules: crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
+                unit_motion: None,
+                object_viewer: crate::app::input::entity_pick::object_viewer(sim, match_state),
+                // The tap consumes a prepared encounter order, never positions.
+                high_terrain: crate::render::locomotor_visual::HighTerrainLift::Native,
+            },
             &screen_order,
             &map_order,
             &current,

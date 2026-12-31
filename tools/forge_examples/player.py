@@ -288,9 +288,15 @@ class Pilot:
 def audit_fog(call, player):
     """Oracle used only to test privacy. The strategy never uses the result."""
     start = call("player.observe")
-    require(not ({"houses", "projectiles", "hash", "score", "eventHash"} & start.keys()),
+    require(not ({"houses", "projectiles", "hash", "score", "eventHash", "revision"} & start.keys()),
             "Debug state in player results")
-    enemy = next(e for e in call("sim.query")["entities"]
+    raw = call("sim.query")["entities"]
+    raw_actor = next(e for e in raw if e["owner"] == start["owner"])
+    require(not call("player.observe", dict(actor=raw_actor["id"]))["entities"],
+            "Disclosed seat accepts the administrator's entity reference")
+    require(not player.check(dict(op="guard", actor=raw_actor["id"]))[0]["allowed"],
+            "Player order bypassed seat reference validation")
+    enemy = next(e for e in raw
                  if e["type"] == "SMCV" and e["owner"] != start["owner"])
     real = enemy["id"]
     fake = 10**10
@@ -353,7 +359,11 @@ def audit_actions(call, out, verbose):
 
     transport = actor("FV")
     infantry = ids(p.own("E1"))
-    barracks = actor("GAPILE", 1)
+    # Observation order follows disclosure, not factory seniority.
+    candidates = [e for e in p.own("GAPILE")
+                  if e["building"]["canSetPrimary"] and not e["building"]["primary"]]
+    require(len(candidates) == 1, f"Expected one alternate factory: {p.own('GAPILE')}")
+    barracks = candidates[0]["id"]
     oil = target("CAOILD")
     house = target("CACHIG03")
     damaged = p.own("GAPOWR")[0]
@@ -372,7 +382,8 @@ def audit_actions(call, out, verbose):
     repaired = p.own("GAPOWR")[0]
     require(repaired["health"] > damaged["health"] and repaired["building"]["repairing"],
             "Damaged plant did not repair")
-    require(p.own("GAPILE")[1]["building"]["primary"], "Primary factory did not switch")
+    require([e["id"] for e in p.own("GAPILE") if e["building"]["primary"]] == [barracks],
+            "Primary factory did not switch")
     require(actor("CAOILD") == oil, "Engineer did not capture the oil derrick")
     require(p.own("FV")[0]["control"]["passengers"] == 1 and
             p.own("CACHIG03")[0]["control"]["occupants"] == 1, "Boarding failed")
@@ -417,12 +428,43 @@ def audit_actions(call, out, verbose):
     return dict(frame=p.state["frame"], result=p.state["result"], stateHash=digest)
 
 
+def replay_view(state):
+    """Compare complete responses up to a bijection of viewer-local handles."""
+    # A replay drives simulation inputs without the original observation calls.
+    # The first exposure of an object can therefore happen on another frame.
+    require(state["after"] is None, "Cannot compare a partial replay observation")
+    rows = {}
+    for row in state["entities"]:
+        ident = row["id"]
+        require(ident > 0 and ident not in rows, "Invalid or duplicate player handle")
+        rows[ident] = (dict(row, id=None), [])
+    for group, members in enumerate(state["groups"]):
+        for slot, ident in enumerate(members):
+            require(ident in rows, "Control group points outside the visible roster")
+            rows[ident][1].append(("group", group, slot))
+    view = state.get("view")
+    if view is not None:
+        view = view.copy()
+        for name, ident in sorted(view.items()):
+            suffix = name.partition(":")[2]
+            if name in ("@headlight", "@follow", "@controlled") or suffix == "hero" or suffix.startswith("@"):
+                if ident:
+                    require(ident in rows, "HUD points outside the visible roster")
+                    rows[ident][1].append(("view", name))
+                    view[name] = "attached"
+    # Include every object field and the exact position of each reference.
+    # Two identical units in one cell still occupy separate rows.
+    entities = sorted(json.dumps(row, sort_keys=True) for row in rows.values())
+    return dict(state, entities=entities, groups=list(map(len, state["groups"])), view=view)
+
+
 def audit_replay(call, out):
     before = call("player.observe")
     record = call("sim.record")
     require(record["setup"]["battle"] == SETUP["battle"], "Lost battle options")
     reply = call("sim.replay", dict(record=record))
-    require(reply["verified"] and before == call("player.observe"), "Player replay mismatch")
+    require(reply["verified"], "Authoritative replay mismatch")
+    require(replay_view(before) == replay_view(call("player.observe")), "Player replay mismatch")
     if out:
         out.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
     return record["expected"]["stateHash"]

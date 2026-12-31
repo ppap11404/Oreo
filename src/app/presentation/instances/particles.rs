@@ -124,6 +124,32 @@ impl ParticleDrawContext {
     }
 }
 
+/// Particles can outlive the emitter. A live ally may still show its own
+/// effect, an unseen hostile actor may not give away its position, and
+/// orphan effects use only the world cell of the drawn particle.
+fn particle_hidden(input: &DisplayEffectInputs<'_>, owner: Option<u64>, x: i32, y: i32) -> bool {
+    let Some(viewer) = input.local_owner else {
+        return false;
+    };
+    if let Some(actor) = owner.and_then(|id| input.frame.object(id)) {
+        if actor.seen.observer.owner_is_allied {
+            return false;
+        }
+        if actor.seen.fog_concealed {
+            return true;
+        }
+    }
+    let (rx, ry) = super::helpers::lepton_cell(x, y);
+    super::helpers::fog_conceals_cell(
+        Some(viewer),
+        Some(input.sim.fog()),
+        rx,
+        ry,
+        input.sim.effective_fog_of_war(Some(viewer)),
+        input.sim.resolved_terrain(),
+    )
+}
+
 /// SystemDraw62E280 owns an immediate Spotlight in its own GROUND Display slot.
 pub(super) fn build_particle_system_instance(
     input: &DisplayEffectInputs<'_>,
@@ -137,7 +163,10 @@ pub(super) fn build_particle_system_instance(
     };
     let coord = system.coords();
     let point = absolute_leptons_to_screen(coord.x, coord.y, coord.z);
-    if system.in_limbo() || !projection_admitted([point.0, point.1], context.admission) {
+    if system.in_limbo()
+        || !projection_admitted([point.0, point.1], context.admission)
+        || particle_hidden(input, system.owner_entity(), coord.x, coord.y)
+    {
         return;
     }
     let kind = input.rules.particle_system_type(system.type_id());
@@ -167,7 +196,9 @@ pub(super) fn build_spotlight_instance(
     };
     let p = light.coord;
     let point = absolute_leptons_to_screen(p[0], p[1], p[2]);
-    if !projection_admitted([point.0, point.1], context.admission) {
+    if !projection_admitted([point.0, point.1], context.admission)
+        || particle_hidden(input, None, p[0], p[1])
+    {
         return;
     }
     let glow = crate::app::presentation::combat_lights::CombatLight {
@@ -225,7 +256,14 @@ pub(super) fn build_particle_instance(
     let axis = context.axis;
     let coord = particle.coords();
     let point = absolute_leptons_to_screen(coord.x, coord.y, coord.z);
-    if !projection_admitted([point.0, point.1], context.admission) {
+    if !projection_admitted([point.0, point.1], context.admission)
+        || particle_hidden(
+            input,
+            system.and_then(|s| s.owner_entity()),
+            coord.x,
+            coord.y,
+        )
+    {
         return;
     }
     let type_id = particle.type_id();
@@ -483,12 +521,6 @@ pub(super) fn build_ares_particle_draws(
         return;
     }
     // ignoreShroud unless FogOfWar (SpecialFlags 0x1000) is on.
-    let fog_viewer = input
-        .local_owner
-        .filter(|_| super::helpers::effective_fog_of_war(sim, input.local_owner));
-    let cells = sim
-        .resolved_terrain()
-        .map(crate::map::resolved_terrain::NativeCellQuery::isolated);
     let viewport = context.point_viewport;
     let mut sequence = 0;
     let mut next_parent = |policy: BlitPolicy| {
@@ -516,18 +548,7 @@ pub(super) fn build_ares_particle_draws(
             if !viewport.clip.contains(screen) {
                 continue;
             }
-            if let (Some(viewer), Some(cells)) = (fog_viewer, cells.as_ref())
-                && crate::sim::vision::point_is_shrouded(
-                    sim.fog(),
-                    cells,
-                    viewer,
-                    crate::sim::components::DriveCoord {
-                        x: coord.x,
-                        y: coord.y,
-                        z: coord.z,
-                    },
-                )
-            {
+            if particle_hidden(input, system.owner_entity(), coord.x, coord.y) {
                 continue;
             }
             let Ok(adjust) = adjust_for_z(coord.z, viewport.adjust_for_z_multiplier) else {
@@ -567,7 +588,9 @@ pub(super) fn build_ares_particle_draws(
             };
             let coord = smoke.location();
             let point = absolute_leptons_to_screen(coord.x, coord.y, coord.z);
-            if !projection_admitted([point.0, point.1], context.admission) {
+            if !projection_admitted([point.0, point.1], context.admission)
+                || particle_hidden(input, system.owner_entity(), coord.x, coord.y)
+            {
                 continue;
             }
             // 100266CE..100266F7: 25, 50 and (unsigned) 75 or more select

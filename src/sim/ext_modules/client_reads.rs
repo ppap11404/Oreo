@@ -20,41 +20,42 @@
 //! | Type, global rules | everything (viewpoint: the own house) | |
 //!
 //! `sim` properties (`Team`, `Tag`, `ControlDomains`, `AiTriggersActive`,
-//! `CellTag`, projectile `Data0`/`Data1`) and the sim-only objects (modifiers,
-//! triggers, tags, teams) answer an empty value and `Refused`, and so do the
-//! sim-only `find` scopes. `Selected` and `ControlGroup` are the client's
-//! own ([`LocalFacts`]), for any object this player sees.
+//! `CellTag`, projectile `Data0`/`Data1`) and sim-only `find` scopes answer an
+//! empty value and `Refused`. A simulation-only object is `Gone`, like any
+//! absent object. References from an owned object or projectile project
+//! unseen objects to the same value as no object. `Selected` and
+//! `ControlGroup` are the client's own ([`LocalFacts`]).
 //!
 //! What this player sees is what its screen shows, read from the same owner
 //! the renderer, the pickers and the simulation's `Visible` use:
 //! `Simulation::object_seen_by` (fog and shroud through
-//! `FogState::shows_objects_to`, current sight under FogOfWar; cloaking,
+//! `FogState::shows_entity_site`, current sight under FogOfWar; cloaking,
 //! sensors and `Invisible=` through the screen GetVisualState). Own objects
 //! always exist for their player, in a transport too. A disguised enemy
 //! (Infantry or Unit that `GameEntity::is_disguised_to` this player, as the
 //! screen and the tooltip ask) reads as its disguise: `Type` and `Category`
 //! of the worn type, `Owner` the worn house (`GameEntity::disguise_house`),
 //! `Strength` the worn type's and `Health` the real `HealthPercent` of that;
-//! one worn as terrain (no worn TechnoType or no worn house) is no object
-//! at all. A spectator has no house: with `Viewer::sees_whole_map` every
+//! terrain disguises and an unresolvable infantry disguise expose no object.
+//! A vehicle with no disguise type and an assigned house retains the type
+//! shown in its tooltip. A spectator has no house: with `Viewer::sees_whole_map` every
 //! object and cell is in sight, as itself, else none is.
 //!
-//! Variables follow their declared visibility (RFC 6e): `Public` for
-//! everyone; `Private` for the holder house's player (an object's: its
-//! owner's); `Allies` also for players mutually allied with that house;
-//! `InSight` also for anyone who sees the object now. A global variable
-//! that is not `Public`, and every Red Alert 2 variable, is `Refused`.
+//! Variables follow their declared visibility (RFC 6e) once their holder
+//! exists for this viewer. `Public` cannot expose a hidden object. A disguise
+//! supplies only the declaration default for a public or in-sight value.
+//! Private and allied data always require actual ownership or permission.
 //!
-//! Residuals:
-//! - The runtime the app lends a client is `SimHost::runtime`, which while
-//!   the simulation ticks elsewhere is the presentation copy: it has no
-//!   objects, so every object reads `Gone` there (see the report on the
-//!   glue's side).
-//! - A `find` page's resume key (`next`) after a scan limit may be the
-//!   serial of an object this player cannot see; it tells nothing of its
-//!   kind, owner or place.
-//! - A spectator in a room that shows a house's details is not modelled:
-//!   spectators read no house's `own` properties.
+//! A view borrows one immutable frame. Its first objects query indexes
+//! visible IDs once across client callbacks. Only those IDs can become
+//! scan candidates, incur work charges or stop a page. In-process readers
+//! use stable IDs. [`find_as`] lists and compares opaque handles instead.
+//!
+//! A spectator in a room that shows a house's details is not modelled:
+//! spectators read no house's `own` properties.
+
+use std::cell::OnceCell;
+use std::rc::Rc;
 
 use vera20k_wasm_ext::client::{client_action, client_event, node_kind};
 use vera20k_wasm_ext::{
@@ -63,12 +64,15 @@ use vera20k_wasm_ext::{
     TABLE_PROPERTY, Visibility, action_kind_id, action_kind_name, property_id, property_name,
 };
 
-use super::vars::FIRST_DECLARED_VAR;
+use super::vars::{FIRST_DECLARED_VAR, Holder};
 use super::{
-    ModuleSource, ReadGate, Reader, Ref, View, decode_ref, house_ref, lookup_name, name_of_id,
-    techno_type, type_ref,
+    ClientObjects, ModuleSource, ReadGate, Reader, Ref, View, decode_ref, house_ref, lookup_name,
+    name_of_id, techno_type, type_ref,
 };
 use crate::map::entities::EntityCategory;
+use crate::rules::object_type::ObjectCategory;
+use crate::rules::ruleset::TypeHandle;
+use crate::sim::combat::TargetKind;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::InternedId;
 use crate::sim::projectile::Projectile;
@@ -189,15 +193,66 @@ pub struct LocalFacts<'a> {
     pub control_groups: &'a [(u64, i32)],
 }
 
-/// One client's view of the world for the duration of a call.
-#[derive(Clone, Copy)]
-pub struct ClientView<'a> {
+/// One immutable world and viewer. Module names differ by source, but
+/// permission to see a row never does. A fresh frame or a different house
+/// gets its own projection, even when the simulation tick did not advance.
+pub struct ClientFrame<'a> {
     pub runtime: &'a SimRuntime,
     pub viewer: Viewer,
+    visible: OnceCell<Vec<u64>>,
+    encoded: OnceCell<Vec<(u64, u64)>>,
+    enemy_positions: OnceCell<Vec<[i32; 2]>>,
+}
+
+/// A module's read-only view. Sharing the frame keeps the index local to
+/// this borrow and out of the authoritative simulation and saved games.
+#[derive(Clone)]
+pub struct ClientView<'a> {
+    pub frame: Rc<ClientFrame<'a>>,
+    encode: Option<&'a dyn Fn(i64) -> i64>,
+    /// Local selection and groups do not participate in visibility.
     pub local: LocalFacts<'a>,
     /// The calling module's source: variable names without a `mod.` or
     /// `map.` prefix are its own (RFC 2, "Names").
     pub source: Source,
+}
+
+impl<'a> ClientView<'a> {
+    pub fn new(
+        runtime: &'a SimRuntime,
+        viewer: Viewer,
+        local: LocalFacts<'a>,
+        source: Source,
+    ) -> Self {
+        Self {
+            frame: Rc::new(ClientFrame {
+                runtime,
+                viewer,
+                visible: OnceCell::new(),
+                encoded: OnceCell::new(),
+                enemy_positions: OnceCell::new(),
+            }),
+            encode: None,
+            local,
+            source,
+        }
+    }
+
+    /// Reconcile the copied selection, never the game's input ledger.
+    /// The HUD and SelectionChanged must observe the same visible members.
+    pub fn set_visible_selection(&mut self, selected: &'a mut Vec<u64>) {
+        selected.retain(|&id| sees_object(self, id as i64));
+        self.local.selected = selected;
+    }
+
+    pub fn for_source(&self, source: Source) -> Self {
+        Self {
+            frame: Rc::clone(&self.frame),
+            encode: self.encode,
+            local: self.local,
+            source,
+        }
+    }
 }
 
 /// This player's house: array index and id; `None` for a spectator.
@@ -208,43 +263,64 @@ struct Me {
 }
 
 impl ClientView<'_> {
-    fn sim(&self) -> &Simulation {
-        &self.runtime.simulation
+    fn visible_ids(&self) -> &[u64] {
+        self.frame.visible.get_or_init(|| {
+            self.sim()
+                .entities()
+                .iter_sorted()
+                .filter_map(|(id, entity)| object_exists(self, entity).then_some(id))
+                .collect()
+        })
     }
 
-    /// The simulation's reader with no gate: for the values, once this
-    /// module decided they may be read.
+    fn sim(&self) -> &Simulation {
+        &self.frame.runtime.simulation
+    }
+
+    /// The simulation's reader for values this module has admitted. Cell
+    /// reads that consult live occupancy also need to check related objects.
     fn reader(&self) -> Reader<'_> {
-        let rules = &self.runtime.resources.rules;
+        let rules = &self.frame.runtime.resources.rules;
         Reader {
-            playfield_bounds: self.runtime.simulation.playfield_bounds(),
-            object_placement_scope_depth: self.runtime.simulation.object_placement_scope_depth(),
-            occupancy: &self.runtime.simulation.substrate.occupancy,
-            raw_occupation: &self.runtime.simulation.substrate.raw_cell_occupation,
-            entities: &self.runtime.simulation.substrate.entities,
-            bombs: &self.runtime.simulation.bombs,
-            voxel_anims: &self.runtime.simulation.substrate.voxel_anims,
-            interner: &self.runtime.simulation.interner,
-            type_tech_levels: &self.runtime.simulation.type_tech_levels,
-            production: &self.runtime.simulation.production,
-            terrain_objects: &self.runtime.simulation.terrain_objects,
-            session: &self.runtime.simulation.session,
-            debug_tools: &self.runtime.simulation.debug_tools,
-            fog: &self.runtime.simulation.fog,
-            alliances: &self.runtime.simulation.house_alliances,
-            projectiles: &self.runtime.simulation.projectiles,
-            active_wave_links: &self.runtime.simulation.active_wave_links,
-            teams: &self.runtime.simulation.team_script_vm,
-            houses: &self.runtime.simulation.houses,
-            map: &self.runtime.simulation.map,
-            power_states: &self.runtime.simulation.power_states,
-            super_weapons: &self.runtime.simulation.super_weapons,
-            lightning_storm: &self.runtime.simulation.lightning_storm,
-            triggers: &self.runtime.simulation.trigger_runtime,
-            ext_modules: &self.runtime.simulation.ext_modules,
+            playfield_bounds: self.frame.runtime.simulation.playfield_bounds(),
+            object_placement_scope_depth: self
+                .frame
+                .runtime
+                .simulation
+                .object_placement_scope_depth(),
+            occupancy: &self.frame.runtime.simulation.substrate.occupancy,
+            raw_occupation: &self.frame.runtime.simulation.substrate.raw_cell_occupation,
+            entities: &self.frame.runtime.simulation.substrate.entities,
+            bombs: &self.frame.runtime.simulation.bombs,
+            voxel_anims: &self.frame.runtime.simulation.substrate.voxel_anims,
+            interner: &self.frame.runtime.simulation.interner,
+            type_tech_levels: &self.frame.runtime.simulation.type_tech_levels,
+            production: &self.frame.runtime.simulation.production,
+            terrain_objects: &self.frame.runtime.simulation.terrain_objects,
+            session: &self.frame.runtime.simulation.session,
+            debug_tools: &self.frame.runtime.simulation.debug_tools,
+            fog: &self.frame.runtime.simulation.fog,
+            alliances: &self.frame.runtime.simulation.house_alliances,
+            projectiles: &self.frame.runtime.simulation.projectiles,
+            active_wave_links: &self.frame.runtime.simulation.active_wave_links,
+            teams: &self.frame.runtime.simulation.team_script_vm,
+            houses: &self.frame.runtime.simulation.houses,
+            map: &self.frame.runtime.simulation.map,
+            power_states: &self.frame.runtime.simulation.power_states,
+            super_weapons: &self.frame.runtime.simulation.super_weapons,
+            lightning_storm: &self.frame.runtime.simulation.lightning_storm,
+            triggers: &self.frame.runtime.simulation.trigger_runtime,
+            ext_modules: &self.frame.runtime.simulation.ext_modules,
             rules,
             overlay_registry: Some(rules.overlay_registry()),
             gate: None,
+        }
+    }
+
+    fn gated_reader(&self) -> Reader<'_> {
+        Reader {
+            gate: Some(self),
+            ..self.reader()
         }
     }
 
@@ -253,10 +329,10 @@ impl ClientView<'_> {
             index: None,
             id: None,
         };
-        if self.viewer.spectator {
+        if self.frame.viewer.spectator {
             return none;
         }
-        let Ok(Some(Ref::House(index))) = decode_ref(self.viewer.house) else {
+        let Ok(Some(Ref::House(index))) = decode_ref(self.frame.viewer.house) else {
             return none;
         };
         match self.sim().houses.order().get(index) {
@@ -290,7 +366,7 @@ impl ClientView<'_> {
                 sim.effective_fog_of_war(Some(viewer)),
                 sim.resolved_terrain(),
             ),
-            None => self.viewer.spectator && self.viewer.sees_whole_map,
+            None => self.frame.viewer.spectator && self.frame.viewer.sees_whole_map,
         }
     }
 
@@ -303,8 +379,40 @@ impl ClientView<'_> {
                     .fog
                     .shows_objects_to(viewer, x, y, false, self.sim().resolved_terrain())
             }
-            None => self.viewer.spectator && self.viewer.sees_whole_map,
+            None => self.frame.viewer.spectator && self.frame.viewer.sees_whole_map,
         }
+    }
+
+    /// A second lazy index supports repeated NearbyEnemyCount reads,
+    /// including a clause evaluated for many of this player's units.
+    fn visible_enemies(&self) -> &[[i32; 2]] {
+        self.frame.enemy_positions.get_or_init(|| {
+            let reader = self.reader();
+            let at = self.own_view();
+            let mut points = self
+                .visible_ids()
+                .iter()
+                .filter_map(|&id| self.sim().entities().get(id))
+                .filter_map(|entity| {
+                    if !entity.lifecycle.object_alive()
+                        || entity.lifecycle.in_limbo()
+                        || self.me().id == Some(entity.owner())
+                    {
+                        return None;
+                    }
+                    let owner = match sight(self, entity) {
+                        Sight::Unseen => return None,
+                        Sight::AsItself => entity.owner(),
+                        Sight::Disguised { house, .. } => *self.sim().houses.order().get(house)?,
+                    };
+                    reader.enemy_of(owner, at).then(|| {
+                        crate::sim::movement::ground_pose::position_world_xy(&entity.position)
+                    })
+                })
+                .collect::<Vec<_>>();
+            points.sort_unstable_by_key(|p| p[0]);
+            points
+        })
     }
 
     /// Whether `a` and `b` count each other as allies.
@@ -322,10 +430,10 @@ enum Sight {
     /// terrain. It does not exist for the reader.
     Unseen,
     AsItself,
-    /// As its disguise: the worn TechnoType ID (`None`: the screen shows
-    /// the real type) and the worn house's index.
+    /// The worn TechnoType (`None` for a vehicle showing its real type)
+    /// and the worn house's index.
     Disguised {
-        worn: Option<u32>,
+        worn: Option<TypeHandle>,
         house: usize,
     },
 }
@@ -334,10 +442,10 @@ enum Sight {
 /// object, for a spectator).
 fn sight(view: &ClientView<'_>, entity: &GameEntity) -> Sight {
     let sim = view.sim();
-    let rules = &view.runtime.resources.rules;
+    let rules = &view.frame.runtime.resources.rules;
     let Some(viewer) = view.me().id else {
-        let shown = view.viewer.spectator
-            && view.viewer.sees_whole_map
+        let shown = view.frame.viewer.spectator
+            && view.frame.viewer.sees_whole_map
             && entity.lifecycle.object_alive()
             && !entity.lifecycle.in_limbo();
         return if shown {
@@ -346,6 +454,9 @@ fn sight(view: &ClientView<'_>, entity: &GameEntity) -> Sight {
             Sight::Unseen
         };
     };
+    if sim.fog.is_object_fogged(viewer, entity.stable_id()) {
+        return Sight::Unseen;
+    }
     if !object_seen_by(
         &sim.interner,
         &sim.session,
@@ -384,10 +495,14 @@ fn sight(view: &ClientView<'_>, entity: &GameEntity) -> Sight {
         entity.stable_id(),
         rules,
     ) {
-        None => Sight::Disguised { worn: None, house },
+        // The infantry tooltip has no type to display without a disguise
+        // or side fallback. The unit tooltip falls through to the real
+        // name if its type is null (see app/input/tooltips.rs).
+        None if entity.category() == EntityCategory::Unit => Sight::Disguised { worn: None, house },
+        None => Sight::Unseen,
         Some(worn) => match sim.interner.type_handle(worn, rules) {
             Some(handle) => Sight::Disguised {
-                worn: Some(handle.0),
+                worn: Some(handle),
                 house,
             },
             // Worn as terrain or an overlay: not an object on screen.
@@ -426,6 +541,30 @@ fn projectile_exists(view: &ClientView<'_>, projectile: &Projectile) -> bool {
     }
 }
 
+/// Typed fields automatically published by the gameplay SDK for a House.
+/// Other names are project-defined integers, even when equal to object IDs.
+pub fn house_object_field(key: &str) -> bool {
+    matches!(key, "@headlight" | "@controlled" | "@follow")
+        || key
+            .split_once(':')
+            .is_some_and(|(_, suffix)| suffix == "hero" || suffix.starts_with('@'))
+}
+
+/// Resolve a player-side read before validating its schema. Otherwise a
+/// malformed property or variable distinguishes an absent handle from a
+/// still-existing object outside sight. Non-object references keep their ABI.
+pub fn read_reference(
+    view: &ClientView<'_>,
+    handles: &crate::sim::vision::ObserverHandles,
+    reference: i64,
+) -> Option<i64> {
+    let Ok(key) = super::client_object(reference) else {
+        return Some(reference);
+    };
+    let raw = i64::try_from(handles.resolve(key)?).ok()?;
+    sees_object(view, raw).then_some(raw)
+}
+
 /// Whether this player can see object `handle` now (fog, shroud,
 /// cloak/detection; spectators per room). Its own objects always count as
 /// seen; a disguise worn as terrain does not.
@@ -440,6 +579,35 @@ pub fn sees_object(view: &ClientView<'_>, handle: i64) -> bool {
             .projectiles
             .get(id)
             .is_some_and(|projectile| projectile_exists(view, projectile)),
+    }
+}
+
+/// Client-readable properties whose value can be an object or projectile
+/// reference. `Target` and `Destination` can also hold a tagged cell.
+/// The other supported reference kinds (house, cell, superweapon, type,
+/// global rules and waypoint) currently publish no object-valued property.
+pub fn returns_object(prop: i32) -> bool {
+    matches!(
+        property_name(prop),
+        Some("Source" | "Target" | "Destination" | "Transport" | "Parasite")
+    )
+}
+
+/// References returned by an owned subject are a second visibility
+/// boundary. A cell is the player's explicit order or a ground aim point.
+/// An unknown object looks the same as an empty target, even in a clause.
+fn visible_link(view: &ClientView<'_>, prop: i32, answer: (i64, Status)) -> (i64, Status) {
+    let (value, status) = answer;
+    if status != Status::Ok || value == 0 || !returns_object(prop) {
+        return answer;
+    }
+    match decode_ref(value) {
+        Ok(Some(Ref::Cell { .. })) => answer,
+        Ok(Some(Ref::Object(_))) if sees_object(view, value) => (
+            view.encode.map_or(value, |encode| encode(value)),
+            Status::Ok,
+        ),
+        _ => (0, Status::Ok),
     }
 }
 
@@ -474,18 +642,14 @@ fn read_gated(
                 if !own && !projectile_exists(view, projectile) {
                     return Ok((0, Status::Gone));
                 }
-                return Ok(
-                    if SIM_PROJECTILE.contains(&name) || !own && !SEEN_PROJECTILE.contains(&name) {
-                        HIDDEN
-                    } else {
-                        reader.read_in(reference, prop, at)?
-                    },
-                );
+                if SIM_PROJECTILE.contains(&name) || !own && !SEEN_PROJECTILE.contains(&name) {
+                    return Ok(HIDDEN);
+                }
+                let answer = reader.read_in(reference, prop, at)?;
+                return Ok(visible_link(view, prop, answer));
             }
-            // Modifiers and module triggers are the simulation's only.
-            let sim_only = sim.ext_modules.modifiers().get(id).is_some()
-                || sim.trigger_runtime.module_triggers().get(id).is_some();
-            if sim_only { HIDDEN } else { (0, Status::Gone) }
+            // A simulation-only handle must not confirm an allocation.
+            (0, Status::Gone)
         }
         Ref::House(index) => {
             if sim.houses.order().get(index).is_none() {
@@ -549,41 +713,69 @@ fn object_read(
     }
     let reader = view.reader();
     if name == "NearbyEnemyCount" {
-        let count = reader.nearby_enemy_count(entity, |other| match sight(view, other) {
-            Sight::Unseen => None,
-            Sight::AsItself => Some(other.owner()),
-            Sight::Disguised { house, .. } => view.sim().houses.order().get(house).copied(),
-        });
+        let count = reader.nearby_enemy_count(entity, Some(view.visible_enemies()));
         return Ok((count, Status::Ok));
     }
     let Sight::Disguised { worn, house } = seen else {
-        return reader.read_in(reference, prop, at);
+        if matches!(name, "TargetInRange" | "CanFireAtTarget")
+            && let Some(TargetKind::Entity(target)) = entity.attack_target.target()
+            && !sees_object(view, target as i64)
+        {
+            return Ok((0, Status::Ok));
+        }
+        let answer = reader.read_in(reference, prop, at)?;
+        return Ok(visible_link(view, prop, answer));
     };
-    // A disguise reads as the worn type and house; the health bar's
-    // fraction stays the real one.
-    let worn = worn.map(|id| type_ref(NAME_TECHNO_TYPE, id));
+    // The projected type determines which display properties exist.
+    // In particular a false door state and Unsupported differ to a guest.
     Ok(match (name, worn) {
-        // The disguise supplies the image this viewer sees.
-        ("ImageOverride", _) => (0, Status::Ok),
+        ("ImageOverride" | "TintColor" | "TintIntensity" | "UnderConstruction", _) => {
+            (0, Status::Ok)
+        }
         ("Owner", _) => (house_ref(house), Status::Ok),
-        ("Type", Some(worn)) => (worn, Status::Ok),
-        ("Category" | "Strength", Some(worn)) => reader.read_in(worn, prop, at)?,
-        ("Health", Some(worn)) => {
+        ("Type", Some(handle)) => (type_ref(NAME_TECHNO_TYPE, handle.0), Status::Ok),
+        ("Category" | "Strength", Some(handle)) => {
+            reader.read_in(type_ref(NAME_TECHNO_TYPE, handle.0), prop, at)?
+        }
+        ("Health", Some(handle)) => {
             let percent = property_id("HealthPercent")
                 .map_or(Ok((0, Status::Unsupported)), |p| {
                     reader.read_in(reference, p, at)
                 })?;
-            let strength = property_id("Strength").map_or(Ok((0, Status::Unsupported)), |p| {
-                reader.read_in(worn, p, at)
-            })?;
-            match (percent, strength) {
-                ((percent, Status::Ok), (strength, Status::Ok)) => {
-                    (percent * strength / 100, Status::Ok)
+            match percent {
+                (percent, Status::Ok) => {
+                    let strength = view
+                        .frame
+                        .runtime
+                        .resources
+                        .rules
+                        .object_by_handle(handle)
+                        .strength;
+                    (percent * i64::from(strength) / 100, Status::Ok)
                 }
-                ((_, Status::Ok), (_, status)) | ((_, status), _) => (0, status),
+                (_, status) => (0, status),
             }
         }
-        _ => reader.read_in(reference, prop, at)?,
+        ("DoorOpen" | "Animating", Some(handle)) => {
+            let object = view.frame.runtime.resources.rules.object_by_handle(handle);
+            let applicable = match object.category {
+                ObjectCategory::Building => {
+                    name == "Animating" || object.weapons_factory || object.gate
+                }
+                ObjectCategory::Vehicle => name == "DoorOpen" && object.passengers > 0,
+                _ => false,
+            };
+            if applicable {
+                (0, Status::Ok)
+            } else {
+                (0, Status::Unsupported)
+            }
+        }
+        ("X" | "Y" | "Z" | "Cell" | "HealthPercent", _)
+        | ("Type" | "Category" | "Strength" | "Health" | "DoorOpen" | "Animating", None) => {
+            reader.read_in(reference, prop, at)?
+        }
+        _ => (0, Status::Unsupported),
     })
 }
 
@@ -597,7 +789,7 @@ fn cell_read(
     name: &str,
     at: View,
 ) -> Result<(i64, Status), Invalid> {
-    let reader = view.reader();
+    let reader = view.gated_reader();
     if PUBLIC_CELL.contains(&name) || name.starts_with("Zone.") {
         return reader.read_in(reference, prop, at);
     }
@@ -643,11 +835,46 @@ pub fn find(
     {
         return Ok(answer);
     }
-    let reader = Reader {
-        gate: Some(view),
-        ..view.reader()
+    view.gated_reader().find(&query, cap)
+}
+
+/// As [`find`] using a seat's opaque, positive object handles. The encoder
+/// must use one stable mapping for this viewer and immutable frame, across
+/// both module sources. A zero handle omits the row. Never encode a hidden
+/// object or a tagged cell. Both cursor keys and property comparisons are
+/// in the guest's namespace, while variable holders remain simulation IDs.
+fn find_as(
+    view: &ClientView<'_>,
+    query: &Query,
+    cap: usize,
+    encode: &dyn Fn(i64) -> i64,
+) -> Result<(FindPage, Status), Invalid> {
+    let encoded = ClientView {
+        frame: Rc::clone(&view.frame),
+        encode: Some(encode),
+        local: view.local,
+        source: view.source,
     };
-    reader.find(&query, cap)
+    find(&encoded, query, cap)
+}
+
+/// Bind initial disclosure order once before filtering on reference
+/// values. Both modules use the match-local table for this viewer.
+pub fn find_for(
+    view: &ClientView<'_>,
+    query: &Query,
+    cap: usize,
+    handles: &mut crate::sim::vision::ObserverHandles,
+) -> Result<(FindPage, Status), Invalid> {
+    if query.scope == SCOPE_OBJECTS && view.frame.encoded.get().is_none() {
+        for &id in view.visible_ids() {
+            handles.expose(id);
+        }
+    }
+    find_as(view, query, cap, &|raw| match super::client_object(raw) {
+        Ok(id) => handles.handle(id).map_or(0, |h| h as i64),
+        Err(_) => raw,
+    })
 }
 
 /// Turns an objects query's `owner` and `type` into leading `Owner =` and
@@ -657,7 +884,7 @@ fn seen_filters(
     view: &ClientView<'_>,
     query: &mut Query,
 ) -> Result<Option<(FindPage, Status)>, Invalid> {
-    let rules = &view.runtime.resources.rules;
+    let rules = &view.frame.runtime.resources.rules;
     if query.type_ref != 0 {
         let techno = match decode_ref(query.type_ref)? {
             Some(Ref::Type {
@@ -704,6 +931,29 @@ fn seen_filters(
 }
 
 impl ReadGate for ClientView<'_> {
+    fn objects(&self) -> ClientObjects<'_> {
+        let Some(encode) = self.encode else {
+            return ClientObjects::Stable(self.visible_ids());
+        };
+        let rows = self.frame.encoded.get_or_init(|| {
+            let mut rows = self
+                .visible_ids()
+                .iter()
+                .filter_map(|&id| {
+                    let key = encode(id as i64);
+                    (key > 0).then_some((key as u64, id))
+                })
+                .collect::<Vec<_>>();
+            rows.sort_unstable_by_key(|&(key, _)| key);
+            rows
+        });
+        ClientObjects::Encoded(rows)
+    }
+
+    fn cell_in_sight(&self, x: u16, y: u16) -> bool {
+        ClientView::cell_in_sight(self, x, y)
+    }
+
     fn lists(&self, reference: i64) -> bool {
         match decode_ref(reference) {
             Ok(Some(Ref::Object(_))) => sees_object(self, reference),
@@ -726,45 +976,79 @@ impl ReadGate for ClientView<'_> {
 /// module docs). A wrong scope or unknown variable is invalid, as in the
 /// simulation.
 pub fn var_get(view: &ClientView<'_>, scope: i64, var: i32) -> Result<(i64, Status), Invalid> {
-    let answer = view.reader().read_var(scope, var)?;
-    let sim = view.sim();
-    let visibility = if var < FIRST_DECLARED_VAR {
-        // The Red Alert 2 variables: global and private.
-        Visibility::Private
-    } else {
-        sim.ext_modules
-            .vars()
-            .visibility(var)
-            .unwrap_or(Visibility::Private)
-    };
-    if visibility == Visibility::Public {
-        return Ok(answer);
+    // Variable lookup errors from the simulation may name the internal
+    // scope. This projection also applies to a failing client_find clause.
+    var_get_inner(view, scope, var).map_err(|error| {
+        if super::client_object(scope).is_ok() {
+            Invalid(format!("variable {var} cannot be read with object scope"))
+        } else {
+            error
+        }
+    })
+}
+
+fn var_get_inner(view: &ClientView<'_>, scope: i64, var: i32) -> Result<(i64, Status), Invalid> {
+    if var < FIRST_DECLARED_VAR {
+        // Validate the index and scope even though stock variables are private.
+        super::stock_variable(scope, var)?;
+        return Ok(HIDDEN);
     }
+    let sim = view.sim();
+    let vars = sim.ext_modules.vars();
+    let Some(holder) =
+        super::module_var_holder(sim.entities(), &sim.houses, &sim.ext_modules, scope, var)?
+    else {
+        return Ok((0, Status::Gone));
+    };
+    let visibility = vars
+        .visibility(var)
+        .ok_or_else(|| Invalid(format!("unknown variable {var}")))?;
     let me = view.me();
-    let shared = |holder: InternedId| {
+    let shared = |house: InternedId| {
         me.id.is_some_and(|me| {
-            me == holder || visibility != Visibility::Private && view.mutually_allied(me, holder)
+            me == house || visibility == Visibility::Allies && view.mutually_allied(me, house)
         })
     };
-    let readable = match decode_ref(scope)? {
-        Some(Ref::House(index)) => sim
-            .houses
-            .order()
-            .get(index)
-            .is_some_and(|&house| shared(house)),
-        Some(Ref::Object(id)) => {
+    let public = visibility == Visibility::Public;
+    let readable = match holder {
+        Holder::Global => public,
+        Holder::House(index) => {
+            public
+                || sim
+                    .houses
+                    .order()
+                    .get(index as usize)
+                    .is_some_and(|&h| shared(h))
+        }
+        Holder::Object(id) => {
             let Some(entity) = sim.entities().get(id) else {
                 return Ok((0, Status::Gone));
             };
-            if !object_exists(view, entity) {
-                return Ok((0, Status::Gone));
+            let exposed = public || visibility == Visibility::InSight;
+            if me.id == Some(entity.owner()) {
+                true
+            } else {
+                match sight(view, entity) {
+                    Sight::Unseen => return Ok((0, Status::Gone)),
+                    // A disguise cannot publish a real object's state, nor
+                    // can a worn house grant access to that house's data.
+                    Sight::Disguised { .. } if exposed => {
+                        let (_, _, default) = vars
+                            .declared(var)
+                            .ok_or_else(|| Invalid(format!("unknown variable {var}")))?;
+                        return Ok((default, Status::Ok));
+                    }
+                    Sight::Disguised { .. } => false,
+                    Sight::AsItself => exposed || shared(entity.owner()),
+                }
             }
-            shared(entity.owner()) || visibility == Visibility::InSight
         }
-        // Global, and anything the simulation's read already refused.
-        _ => false,
     };
-    Ok(if readable { answer } else { HIDDEN })
+    Ok(if readable {
+        (vars.get(var, holder), Status::Ok)
+    } else {
+        HIDDEN
+    })
 }
 
 /// `client_lookup` for every name kind but `Notify` and `Hotkey` (the glue
@@ -780,9 +1064,9 @@ pub fn lookup(view: &ClientView<'_>, kind: i32, name: &str) -> Result<(i32, Stat
         NAME_PROPERTY => found(property_id(name)),
         NAME_ACTION_KIND => found(action_kind_id(name)),
         _ => lookup_name(
-            &view.runtime.simulation.trigger_runtime,
-            &view.runtime.simulation.ext_modules,
-            &view.runtime.resources.rules,
+            &view.frame.runtime.simulation.trigger_runtime,
+            &view.frame.runtime.simulation.ext_modules,
+            &view.frame.runtime.resources.rules,
             module_source(view.source),
             kind,
             name,
@@ -810,9 +1094,9 @@ pub fn name_of(view: &ClientView<'_>, kind: i32, id: i32) -> Result<(String, Sta
             .map(named)
             .ok_or_else(|| Invalid(format!("unknown action kind {id}"))),
         _ => name_of_id(
-            &view.runtime.simulation.trigger_runtime,
-            &view.runtime.simulation.ext_modules,
-            &view.runtime.resources.rules,
+            &view.frame.runtime.simulation.trigger_runtime,
+            &view.frame.runtime.simulation.ext_modules,
+            &view.frame.runtime.resources.rules,
             kind,
             id,
         ),
@@ -824,7 +1108,7 @@ pub fn name_of(view: &ClientView<'_>, kind: i32, id: i32) -> Result<(String, Sta
 /// `Notify` and `Hotkey` name kinds, node kinds, client events and client
 /// actions (`HomeCamera` is `later`).
 pub fn has_kind(view: &ClientView<'_>, table: i32, id: i32) -> bool {
-    let rules = &view.runtime.resources.rules;
+    let rules = &view.frame.runtime.resources.rules;
     match table {
         TABLE_PROPERTY => {
             crate::sim::ext_modules::has_kind(rules, table, id)

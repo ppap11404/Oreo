@@ -538,7 +538,6 @@ pub(crate) fn render_game(
     );
 
     let local_owner = preferred_local_owner_name(&state.match_state);
-    let translucent_fog = state.config.translucent_fog_enabled();
     let sandbox = state.match_state.sandbox_full_visibility;
     // Effective viewport in world pixels — zoom shrinks what's visible.
     let z = state.match_state.input.zoom_level;
@@ -875,7 +874,6 @@ pub(crate) fn render_game(
         &state.settings,
     );
     build_instances::update_minimap(
-        &state.config,
         &state.renderer,
         &mut state.match_state,
         local_owner.as_deref(),
@@ -1046,26 +1044,24 @@ pub(crate) fn render_game(
         .sim_runtime
         .presentation()
         .map(|runtime| runtime.view().simulation());
-    let viewer = local_owner
-        .as_deref()
-        .and_then(|name| sim?.interner().get(name));
+    let viewer =
+        sim.and_then(|sim| crate::app::presentation::instances::object_fog_viewer(sim, sandbox));
+    let current_sight_only = sim.is_some_and(|sim| sim.effective_fog_of_war(viewer));
     // Use the same authoritative cell visibility as object admission. The
     // shaded screen A plane can include edge blends and height projection;
     // its brightness is not a separate visibility decision.
     let effect_hidden = |x: i32, y: i32| {
         let (rx, ry) = crate::app::presentation::instances::lepton_cell(x, y);
-        translucent_fog
-            && !sandbox
-            && sim.is_some_and(|sim| {
-                crate::app::presentation::instances::translucent_fog_conceals_cell(
-                    viewer,
-                    Some(sim.fog()),
-                    rx,
-                    ry,
-                    crate::app::presentation::instances::effective_fog_of_war(sim, viewer),
-                    sim.resolved_terrain(),
-                )
-            })
+        sim.is_some_and(|sim| {
+            crate::app::presentation::instances::fog_conceals_cell(
+                viewer,
+                Some(sim.fog()),
+                rx,
+                ry,
+                current_sight_only,
+                sim.resolved_terrain(),
+            )
+        })
     };
     // Each composite runs Tactical's order: LaserDraw550240 (6D4669) and
     // EBolt (6D466E) request process Main, then the Airstrike shades follow
@@ -1087,7 +1083,7 @@ pub(crate) fn render_game(
         presentation
             .electric_bolts
             .composite(viewport, bolt_palette, &mut main, |birth| {
-                !effect_hidden(birth.to.x, birth.to.y)
+                !effect_hidden(birth.from.x, birth.from.y) && !effect_hidden(birth.to.x, birth.to.y)
             });
         presentation
             .airstrike_shades
@@ -1095,7 +1091,7 @@ pub(crate) fn render_game(
         presentation.line_trails.composite(
             |id| Some(sim?.projectiles().get(id)?.position()),
             |owner, coord| {
-                if !translucent_fog || sandbox {
+                if viewer.is_none() {
                     return true;
                 }
                 let Some(sim) = sim else {
@@ -1105,14 +1101,13 @@ pub(crate) fn render_game(
                     owner.and_then(|id| sim.projectiles().get(id)),
                     state.match_state.sim_runtime.frame(),
                 ) {
-                    return !crate::app::presentation::instances::translucent_fog_conceals_bullet(
+                    return !crate::app::presentation::instances::fog_conceals_bullet(
                         sim,
                         frame,
                         bullet,
                         [coord.x, coord.y, coord.z],
-                        local_owner.as_deref(),
                         viewer,
-                        crate::app::presentation::instances::effective_fog_of_war(sim, viewer),
+                        current_sight_only,
                     );
                 }
                 !effect_hidden(coord.x, coord.y)
@@ -1121,7 +1116,7 @@ pub(crate) fn render_game(
         presentation
             .radiation_beams
             .composite(frame_rate, viewport, &main, |birth| {
-                !effect_hidden(birth.to.x, birth.to.y)
+                !effect_hidden(birth.from.x, birth.from.y) && !effect_hidden(birth.to.x, birth.to.y)
             });
     }
     // The effects above that age or take Main draws in each composite count
@@ -1156,10 +1151,9 @@ pub(crate) fn render_game(
     let gpu = &state.renderer.gpu;
     terrain.begin_surface_lines();
     let laser_draws = || {
-        presentation
-            .lasers
-            .draws()
-            .filter(|draw| !effect_hidden(draw.to.x, draw.to.y))
+        presentation.lasers.draws().filter(|draw| {
+            !effect_hidden(draw.from.x, draw.from.y) && !effect_hidden(draw.to.x, draw.to.y)
+        })
     };
     let mut masks = Vec::new();
     if let Some(atlas) = presentation.sprite_atlas.as_ref() {

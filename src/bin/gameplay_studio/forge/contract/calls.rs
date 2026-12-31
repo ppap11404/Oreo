@@ -26,7 +26,8 @@ fn parameter(method: &str, k: &str, marked: bool) -> Value {
         ("vera.distance", "a" | "b") | (_, "cell" | "home" | "c") => "cellRef",
         (_, "point" | "from" | "to") => "entityRef|cellRef",
         ("vera.var_get" | "vera.var_set", "scope") => "0|houseRef|entityRef",
-        ("View.set", "scope") => "integer",
+        ("View.object", "value") => "entityRef|0",
+        ("View.set" | "View.object", "scope") => "integer",
         ("vera.modify", "source") => "entityRef|0",
         ("UI.onUpdate", "period") => "integer",
         ("UI.onChange", "binding") => "string",
@@ -104,7 +105,7 @@ fn parameter(method: &str, k: &str, marked: bool) -> Value {
         ("Entity.spawn" | "Mode.spawn", "mission") => Some(json!(5)),
         ("Entity.query", "after")
         | ("UI.send", "arg")
-        | ("View.set", "scope")
+        | ("View.set" | "View.object", "scope")
         | ("Plugin.trace", "ref")
         | ("vera.attach_anim", "frames")
         | ("vera.action", "target")
@@ -121,7 +122,7 @@ fn parameter(method: &str, k: &str, marked: bool) -> Value {
         | ("vera.find", "o") => Some(json!({})),
         ("State.get", "default")
         | ("State.set", "v")
-        | ("View.set", "value")
+        | ("View.set" | "View.object", "value")
         | ("UI.set", "value")
         | ("UI.bind", "binding")
         | ("Tags.add" | "Attributes.modify", "duration")
@@ -202,7 +203,8 @@ fn parameter(method: &str, k: &str, marked: bool) -> Value {
             p["see"] = json!("nameKinds")
         }
         ("View.set", "value") => p["range"] = json!([-2147483647, 2147483647]),
-        ("View.set", "scope") => p["range"] = json!([0, (1i64 << 48) - 1]),
+        ("View.object", "value") => p["range"] = json!([0, 2147483647]),
+        ("View.set" | "View.object", "scope") => p["range"] = json!([0, (1i64 << 48) - 1]),
         ("Commands.register", "opts") => p["see"] = json!("commandOptions"),
         ("vera.find", "o") | ("Entity.scan", "options") => p["see"] = json!("queryOptions"),
         ("vera.action", "options") | ("vera.apply_many", "options") => {
@@ -310,8 +312,8 @@ pub(super) fn returns(method: &str) -> &'static [&'static str] {
         | "Entity.define" | "Events.emit" | "Mode.eliminate" | "Mode.headlight" | "Mode.hero"
         | "Mode.join" | "Plugin.log" | "Plugin.trace" | "Plugin.provide" | "Resources.define"
         | "Resources.open" | "State.restore" | "State.set" | "UI.bind" | "UI.on" | "UI.set"
-        | "UI.onChange" | "UI.onUpdate" | "UI.voice" | "UI.scene" | "UI.callouts" | "UI.ground" | "View.set"
-        | "vera.log" => &[],
+        | "UI.onChange" | "UI.onUpdate" | "UI.voice" | "UI.scene" | "UI.callouts" | "UI.ground"
+        | "View.set" | "View.object" | "vera.log" => &[],
         _ => &["unknown"],
     }
 }
@@ -425,7 +427,11 @@ pub(super) fn details(db: &mut Value) {
         ),
         (
             "View.set",
-            "Use nil to unpublish a value. Scope defaults to 0.",
+            "Publish a plain integer. Use View.object for entities. Use nil to unpublish a value. Scope defaults to 0.",
+        ),
+        (
+            "View.object",
+            "Publish an object for global.@name, house.@name or unit.@name. Clients receive a viewer-local handle or 0 outside sight. Use nil to unpublish. Scope defaults to 0.",
         ),
         (
             "UI.send",

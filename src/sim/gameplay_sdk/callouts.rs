@@ -38,7 +38,7 @@ pub struct Callout {
     pub edge: bool,
     #[serde(default)]
     pub object: u64,
-    /// Read an optional subject directly from this plugin's own global view.
+    /// Read a `View.object` subject directly from this plugin's own global view.
     /// A zero binding uses the authored point. An invisible object never does.
     #[serde(default)]
     pub bind: String,
@@ -75,7 +75,7 @@ pub(super) fn validate(list: &[Callout]) -> Result<(), String> {
             || v.object > i64::MAX as u64
             || v.waypoint.is_some_and(|n| n < 0)
             || !(0..=180).contains(&v.lift)
-            || (!v.bind.is_empty() && !v.bind.strip_prefix("global.").is_some_and(super::key))
+            || (!v.bind.is_empty() && !v.bind.strip_prefix("global.@").is_some_and(super::key))
         {
             return Err(format!("invalid field callout anchor {}", v.id));
         }
@@ -116,6 +116,8 @@ mod tests {
         for bad in [
             json!({"id":"bad/id"}),
             json!({"bind":"house.power"}),
+            json!({"bind":"global.lead"}),
+            json!({"bind":"global.@"}),
             json!({"waypoint":-1}),
             json!({"object":123}),
             json!({"frames":0}),
@@ -134,7 +136,7 @@ mod tests {
                 .extend(bad.as_object().unwrap().clone());
             assert!(!valid(json!([v])));
         }
-        let many:Vec<_>=(0..25).map(|i|json!({"id":format!("n{i}"),"kind":"marker","bind":"global.lead","text":"车队"})).collect();
+        let many:Vec<_>=(0..25).map(|i|json!({"id":format!("n{i}"),"kind":"marker","bind":"global.@lead","text":"车队"})).collect();
         assert!(!valid(json!(many)));
         assert!(valid(json!(&many[..24])));
     }

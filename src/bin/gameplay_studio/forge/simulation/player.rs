@@ -21,6 +21,8 @@ use vera20k_core::{
 };
 
 mod commands;
+mod seat_references;
+pub(super) use seat_references::SeatReferences;
 mod economy;
 mod observe;
 pub(super) use economy::strip;
@@ -130,10 +132,11 @@ pub(super) fn describe() -> Value {
             "shortGame":true, "superWeapons":true, "mcvRedeploy":true,"fogOfWar":true
         },"sampleOverrides":{"credits":0,"shortGame":false},"countries":COUNTRIES,"difficulty":["easy","normal","hard"]},
         "params":{"actor":"owned live ID","actors":"distinct selectable owned IDs","target":"visible ID","cell":"[x,y] in native map cells",
-            "group":"keyboard digit 0..9","type":"rules ID","name":"registered command","plugin":"plugin ID","arg":"signed int32","all":"boolean"},
+            "group":"keyboard digit 0..9","type":"rules ID","name":"registered command","plugin":"plugin ID","arg":"signed int32 or an issued, currently visible object handle at a player seat","all":"boolean"},
         "limits":{"credits":[0,100000],"unitCount":[0,10],"techLevel":[1,10],"framesPerStep":10000,"ordersPerStep":32,"groupSize":MAX_GROUP,"areaCells":MAX_CELLS,
             "placeRadius":16,"maxPlacements":128,"maxEntities":1024,"frames":MAX_FRAMES,"orders":MAX_INPUTS},
-        "filters":{"actor":"entity ID","relation":["self","ally","enemy","neutral"],"type":"rules ID",
+        "identity":"Use IDs returned by this room's player API. They are not simulation IDs. Re-observe after restoring a checkpoint. Player results omit the project digest.",
+        "filters":{"actor":"player entity ID","relation":["self","ally","enemy","neutral"],"type":"rules ID",
             "area":"[x,y,width,height] returns only known map cells, live facts require sight. Also filters entity anchors.",
             "limit":"page size, default 256","after":"pass returned after until null","catalog":"include current build choices, default true"},
         "orders":commands::catalog(),
@@ -180,16 +183,16 @@ impl<'a> Player<'a> {
             sim,
             rules: &world.runtime.resources.rules,
             owner,
-            client: client_reads::ClientView {
-                runtime: &world.runtime,
-                viewer: client_reads::Viewer {
+            client: client_reads::ClientView::new(
+                &world.runtime,
+                client_reads::Viewer {
                     house: house_ref(index),
                     spectator: false,
                     sees_whole_map: false,
                 },
-                local: client_reads::LocalFacts::default(),
-                source: vera20k_wasm_ext::Source::Mod,
-            },
+                client_reads::LocalFacts::default(),
+                vera20k_wasm_ext::Source::Mod,
+            ),
             slots,
         })
     }
@@ -234,8 +237,14 @@ impl<'a> Player<'a> {
         // A disguised unit is deliberately absent rather than unmasked.
         // Do not return its actual type or a distinguishable rejection.
         let sim = self.sim;
-        client_reads::sees_object(&self.client, e.stable_id() as i64)
-            && self.knows((e.position.rx(), e.position.ry()), true)
+        !sim.viewer_is_defeated(Some(self.owner))
+            && client_reads::sees_object(&self.client, e.stable_id() as i64)
+            && sim.fog().shows_entity_site(
+                self.owner,
+                e,
+                sim.effective_fog_of_war(Some(self.owner)),
+                sim.resolved_terrain(),
+            )
             && !sim.fog().is_object_fogged(self.owner, e.stable_id())
             && !e.is_disguised_to(
                 self.owner,
@@ -273,26 +282,49 @@ impl<'a> Player<'a> {
         );
         Ok(c)
     }
-    fn inspect(&self, orders: &[Value]) -> (Value, Vec<CommandEnvelope>) {
+    fn inspect(
+        &self,
+        orders: &[Value],
+        references: Option<&SeatReferences>,
+    ) -> (Value, Vec<CommandEnvelope>, Vec<Value>) {
+        let mut decoded = Vec::with_capacity(orders.len());
         let mut batch = Vec::with_capacity(orders.len());
         let mut checks = Vec::with_capacity(orders.len());
         for (index, v) in orders.iter().enumerate() {
-            checks.push(match self.command(v) {
-                Ok((command, advice)) => {
-                    batch.push(command);
-                    json!({"index":index,"allowed":true,"advice":advice})
-                }
-                Err(e) => {
-                    let code = e
-                        .downcast_ref::<Denied>()
-                        .map_or("InvalidOrder", |err| err.0);
-                    json!({"index":index,"allowed":false,"code":code,"reason":e.to_string()})
-                }
-            });
+            let parsed = references.map_or_else(
+                || Ok(v.clone()),
+                |r| {
+                    r.decode_order(v, |id, is_target| {
+                        if is_target {
+                            self.target(id).is_ok()
+                        } else {
+                            self.actor(id).is_ok()
+                        }
+                    })
+                },
+            );
+            checks.push(
+                match parsed
+                    .and_then(|raw| self.command(&raw).map(|(cmd, advice)| (raw, cmd, advice)))
+                {
+                    Ok((raw, command, advice)) => {
+                        decoded.push(raw);
+                        batch.push(command);
+                        json!({"index":index,"allowed":true,"advice":advice})
+                    }
+                    Err(e) => {
+                        let code = e
+                            .downcast_ref::<Denied>()
+                            .map_or("InvalidOrder", |err| err.0);
+                        json!({"index":index,"allowed":false,"code":code,"reason":e.to_string()})
+                    }
+                },
+            );
         }
         (
             json!({"ok":batch.len()==orders.len(),"checks":checks}),
             batch,
+            decoded,
         )
     }
 }
@@ -310,11 +342,31 @@ impl Room {
         Player::new(&self.world, &self.recipe.slots)
     }
     pub(super) fn as_player(&self, p: &Value) -> Result<Value> {
-        self.pilot()?.observe(self, p)
+        self.pilot()?.observe(self, p, None)
     }
+
+    // Trusted cartography and replay keep simulation IDs. Only player RPCs
+    // cross this boundary, and raw orders reach the recorder after validation.
     pub(super) fn player_call(&mut self, method: &str, p: &Value) -> Result<Value> {
+        self.run_player(method, p, None)
+    }
+
+    pub(super) fn seat_call(&mut self, method: &str, p: &Value) -> Result<Value> {
+        let mut refs = std::mem::take(&mut self.references);
+        let result = self.run_player(method, p, Some(&mut refs));
+        refs.sweep(self.world.sim());
+        self.references = refs;
+        result
+    }
+
+    fn run_player(
+        &mut self,
+        method: &str,
+        p: &Value,
+        references: Option<&mut SeatReferences>,
+    ) -> Result<Value> {
         match method {
-            "player.observe" => return self.as_player(p),
+            "player.observe" => return self.pilot()?.observe(self, p, references),
             "player.placeOptions" => return self.pilot()?.placements(p),
             "player.check" | "player.step" => {}
             _ => bail!("unknown player method"),
@@ -330,19 +382,19 @@ impl Room {
         );
         let n = number(p, "frames", 1, 10000, 1)? as u32;
         self.check_run(n, orders)?;
-        let (check, batch) = self.pilot()?.inspect(orders);
+        let (check, batch, decoded) = self.pilot()?.inspect(orders, references.as_deref());
         if check_only {
             return Ok(check);
         }
         let before = self.frame;
         let valid = check["ok"] == true;
         let receipts = if valid && !self.ended {
-            self.advance(n, orders, &batch)?
+            self.advance(n, &decoded, &batch)?
         } else {
             Vec::new()
         };
         let rejection = receipts.iter().any(|r| r["applied"] == false);
-        let mut out = self.as_player(&json!({}))?;
+        let mut out = self.pilot()?.observe(self, &json!({}), references)?;
         out["ok"] = json!(valid && !rejection);
         out["advanced"] = json!(self.frame - before);
         out["requested"] = json!(n);

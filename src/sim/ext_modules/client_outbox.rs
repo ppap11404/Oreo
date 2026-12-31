@@ -25,7 +25,10 @@
 //! machine forwards never changes what it simulates.
 //!
 //! Nobody may drain the outbox (headless runs, a server): it keeps at most
-//! [`MAX_KEPT`] of each list and drops the oldest past that.
+//! MAX_KEPT of each kind per recipient. Only valid houses and the spectator
+//! seat can be addressed. Other houses' traffic never evicts our events.
+
+use std::collections::{BTreeMap, VecDeque};
 
 use vera20k_wasm_ext::EventRecord;
 use vera20k_wasm_ext::client::Source;
@@ -77,11 +80,12 @@ pub struct ClientSimEvent {
     pub record: [u8; EventRecord::SIZE],
 }
 
-/// The frame output for client modules, oldest first.
+/// Separate FIFO per recipient. The simulation validates the address before
+/// enqueueing it. No empty queues or per-house arrays until first delivery.
 #[derive(Debug, Default)]
 pub struct ClientOutbox {
-    pub notifies: Vec<ClientNotify>,
-    pub sim_events: Vec<ClientSimEvent>,
+    notifies: BTreeMap<i64, VecDeque<ClientNotify>>,
+    sim_events: BTreeMap<i64, VecDeque<ClientSimEvent>>,
 }
 
 impl ClientOutbox {
@@ -89,22 +93,62 @@ impl ClientOutbox {
         self.notifies.is_empty() && self.sim_events.is_empty()
     }
 
+    pub fn notifications_for(&self, to: i64) -> impl DoubleEndedIterator<Item = &ClientNotify> {
+        self.notifies.get(&to).into_iter().flatten()
+    }
+
+    pub fn events_for(&self, house: i64) -> impl Iterator<Item = &ClientSimEvent> {
+        self.sim_events.get(&house).into_iter().flatten()
+    }
+
     pub(super) fn push_notify(&mut self, notify: ClientNotify) {
-        push_bounded(&mut self.notifies, notify);
+        push_bounded(self.notifies.entry(notify.to).or_default(), notify)
     }
 
     pub(super) fn push_sim_event(&mut self, event: ClientSimEvent) {
-        push_bounded(&mut self.sim_events, event);
+        push_bounded(self.sim_events.entry(event.house).or_default(), event)
+    }
+
+    /// Several simulation ticks may accumulate before a presentation draw.
+    /// Enforce the same bound on that second queue.
+    pub fn append(&mut self, batch: Self) {
+        if self.is_empty() {
+            *self = batch;
+            return;
+        }
+        append_bounded(&mut self.notifies, batch.notifies);
+        append_bounded(&mut self.sim_events, batch.sim_events);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn for_test(notifies: Vec<ClientNotify>, events: Vec<ClientSimEvent>) -> Self {
+        let mut output = Self::default();
+        for notify in notifies {
+            output.push_notify(notify);
+        }
+        for event in events {
+            output.push_sim_event(event);
+        }
+        output
     }
 }
 
-/// Appends `item`; past [`MAX_KEPT`] plus a quarter the oldest go, down to
-/// [`MAX_KEPT`], so an undrained list costs amortized O(1) per entry.
-fn push_bounded<T>(list: &mut Vec<T>, item: T) {
-    list.push(item);
-    if list.len() > MAX_KEPT + MAX_KEPT / 4 {
-        let excess = list.len() - MAX_KEPT;
-        list.drain(..excess);
+fn push_bounded<T>(list: &mut VecDeque<T>, item: T) {
+    if list.len() == MAX_KEPT {
+        list.pop_front();
+    }
+    list.push_back(item);
+}
+
+fn append_bounded<T>(output: &mut BTreeMap<i64, VecDeque<T>>, batch: BTreeMap<i64, VecDeque<T>>) {
+    for (seat, mut newer) in batch {
+        if let Some(list) = output.get_mut(&seat) {
+            let excess = (list.len() + newer.len()).saturating_sub(MAX_KEPT);
+            list.drain(..excess);
+            list.append(&mut newer);
+        } else {
+            output.insert(seat, newer);
+        }
     }
 }
 

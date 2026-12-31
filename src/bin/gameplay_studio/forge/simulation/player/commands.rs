@@ -61,7 +61,7 @@ actions! {
     Sell "sell" "actor" "Sell a building.";
     Super "super" "type cell?" "Fire a charged sidebar superweapon or supply the second target in nextSuper. Omit cell only for an untargeted power.";
     CancelSuper "cancelSuper" "" "Cancel a paid two-stage superweapon selection.";
-    Command "command" "plugin name actor? cell? target? arg?" "Send an ordinary module command with at most one target and an int32 arg.";
+    Command "command" "plugin name actor? cell? target? arg?" "Send an ordinary module command with at most one target. The argument can be an int32 or an issued visible object handle at a player seat.";
     Surrender "surrender" "" "Surrender this offline battle.";
 }
 

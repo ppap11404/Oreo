@@ -295,7 +295,7 @@ fn section_to_copy(
         // A skipped physical header can otherwise expose a previous layer's
         // capacity. Record only a bounded witness for any affected imports.
         let mut charged = 0;
-        let snapshot = ini.import_sources.snapshot(parent, None, &mut charged, 0);
+        let snapshot = ini.import_sources.snapshot(parent, &mut charged, 0);
         ini.import_sources
             .inherit(parent, name, &mut [], snapshot, Some(layers));
         return None;
@@ -310,7 +310,6 @@ fn section_to_copy(
         .collect();
     let snapshot = ini.import_sources.snapshot(
         &parent.name,
-        None,
         &mut ini.ares_copies.projected,
         super::directives::copied_text_budget(ini.ares_copies.loaded),
     );

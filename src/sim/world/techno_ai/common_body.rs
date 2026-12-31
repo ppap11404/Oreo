@@ -2260,13 +2260,7 @@ pub(crate) fn object_seen_by(
     let own = owner == viewer;
     let shown = own
         || alliances.is_allied(interner, viewer, owner)
-        || fog.shows_objects_to(
-            viewer,
-            entity.position.rx(),
-            entity.position.ry(),
-            session.game_options().fog_of_war,
-            terrain,
-        );
+        || fog.shows_entity_site(viewer, entity, session.game_options().fog_of_war, terrain);
     shown && object_visible_on_known_cell(interner, session, fog, alliances, entity, rules, viewer)
 }
 

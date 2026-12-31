@@ -779,10 +779,10 @@ pub(crate) struct Seen {
     pub(crate) disguised_to_observer: bool,
     /// `GameEntity::disguise_hides_house_from` the local player.
     pub(crate) disguise_hides_house: bool,
-    /// Whether VERA's translucent fog conceals this object from the local
-    /// player, captured against live building foundations so rendering beside
+    /// Whether fog conceals this object from the local player, captured
+    /// against live building foundations so rendering beside
     /// a presentation copy never reads the detached entity store.
-    pub(crate) translucent_fog_concealed: bool,
+    pub(crate) fog_concealed: bool,
 }
 
 impl Seen {
@@ -825,9 +825,9 @@ impl Seen {
                 sim.interner(),
             )
         };
-        let translucent_fog_concealed = !observer.owner_is_allied
+        let fog_concealed = !observer.owner_is_allied
             && at.observer_id.is_some_and(|viewer| {
-                crate::app::presentation::instances::translucent_fog_conceals_hostile_entity(
+                crate::app::presentation::instances::fog_conceals_hostile_entity(
                     sim,
                     viewer,
                     entity,
@@ -839,7 +839,7 @@ impl Seen {
             visual_character,
             disguised_to_observer: at.observer_id.is_some_and(disguised_to),
             disguise_hides_house: at.observer_id.is_some_and(hides_house),
-            translucent_fog_concealed,
+            fog_concealed,
         }
     }
 }

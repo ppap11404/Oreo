@@ -233,12 +233,8 @@ pub(crate) fn drawn_type_uses_voxel(
         .map_or(entity.is_voxel(), |art| art.voxel)
 }
 
-/// Native Building6D9920 ->43CEA0 ->43D290 submits ordinary building bodies
-/// independently of top/center shroud; the existing ABuffer clips their pixels.
-/// Unit73B0B0 and Infantry/Aircraft5F4B10 likewise reach their original
-/// DrawIt entries without querying anchor shroud, and screen selection follows
-/// them; lifecycle and DrawState still own transport/cloak admission.
-/// Native controls: tools/procedural_drawing_oracle/{building_reveal,entity_reveal}.md.
+/// Drawing, extras and screen selection share the frame's world-space
+/// visibility decision. Camera clipping and shroud shading happen later.
 pub(crate) fn tactical_entity_admission(
     purpose: TacticalEntityPurpose,
     entity: &ObjectRecord,
@@ -249,17 +245,12 @@ pub(crate) fn tactical_entity_admission(
     remap_row: u32,
     observer: crate::render::draw_state::ObserverDrawContext,
 ) -> Option<crate::render::draw_state::DrawDecision> {
-    // AddSelectable (0x006D9EF0) tests no shroud, and the object loop
-    // (0x006D8DB0) reaches a Techno's DrawIt, which registers it (UnitClass at
-    // 0x0073CF6B), with no shroud test either: its FogOfWar test,
-    // MapClass::IsFogged 0x005865E0, always answers no. The shroud only masks
-    // the pixels, so screen selection takes what the draw takes.
-    if (entity.category() == EntityCategory::Structure && !entity.lifecycle.object_alive())
-        // Tactical6D9985..6D9996 skips the live building while its frozen
-        // FoggedObjectClass is drawn by the separate4D1890 base pass.
-        || (purpose != TacticalEntityPurpose::ScreenSelection
-            && entity.category() == EntityCategory::Structure
+    if (!ignore_visibility && entity.seen.fog_concealed)
+        || (entity.category() == EntityCategory::Structure && !entity.lifecycle.object_alive())
+        // Frozen art is a memory, never a second selectable live building.
+        || (entity.category() == EntityCategory::Structure
             && !ignore_visibility
+            && !observer.owner_is_allied
             && local_owner_id
                 .is_some_and(|viewer| fog.is_object_fogged(viewer, entity.stable_id())))
         // BuildingClass::DrawIt (gamemd 0x0043D308..0x0043D316, RA2 game.exe
@@ -420,6 +411,9 @@ fn compose_tactical_screen_entity_encounter_order(
         .into_iter()
         .filter(|id| {
             frame.object(*id).is_some_and(|entity| {
+                if !ignore_visibility && entity.seen.fog_concealed {
+                    return false;
+                }
                 let admitted = if bulk_register_live_buildings
                     && entity.category() == EntityCategory::Structure
                 {
@@ -607,17 +601,8 @@ pub(crate) fn apply_shape_z_adjust(depth: f32, z_adjust_px: i32, world_height: f
     (depth + z_adjust_px as f32 / world_height.max(1.0)).clamp(0.001, 0.999)
 }
 
-/// Is `owner`'s object at `pos` shown to the local player? The one rule
-/// VERA's translucent fog and input picking (TypeSelect's screen stage,
-/// translucent pick concealment) share; callers keep their own
-/// full-visibility switch. Screen selection and the band preflight take no
-/// shroud test (`TacticalClass::AddSelectable @ 0x006D9EF0`).
-///
-/// Without a known local player everything is shown. The local player's
-/// allies, as its house counts them, always are (VERA's policy, with no native
-/// ally test). Anyone else's object needs an explored anchor cell no hostile
-/// gap covers; `current_sight_only` (translucent fog under FogOfWar) also
-/// needs the viewer's current sight there.
+/// Ground exploration for type selection. Live selection also checks
+/// current sight in the picker's object admission.
 pub(crate) fn object_shown_to_local_owner(
     local_owner: Option<&str>,
     local_owner_id: Option<InternedId>,
@@ -641,11 +626,9 @@ pub(crate) fn object_shown_to_local_owner(
         )
 }
 
-/// VERA's translucent fog removes the A buffer's native concealment, so what
-/// it used to black out must leave the draw plan instead. Terrain stays
-/// visible, but an enemy cell shows no object until the viewer actually sees
-/// it; friendly and allied objects always draw.
-pub(crate) fn translucent_fog_conceals_cell(
+/// Spatial visibility for effects and map objects without an entity record.
+/// The shaded A buffer and screen coordinates cannot grant visibility.
+pub(crate) fn fog_conceals_cell(
     viewer: Option<InternedId>,
     fog: Option<&FogState>,
     rx: u16,
@@ -656,141 +639,52 @@ pub(crate) fn translucent_fog_conceals_cell(
     let (Some(viewer), Some(fog)) = (viewer, fog) else {
         return false;
     };
-    !fog.shows_objects_to(viewer, rx, ry, fog_of_war, terrain)
+    !fog.cell_knowledge(viewer, rx, ry, terrain)
+        .shows_live_objects(fog_of_war)
 }
 
-/// The local house VERA's translucent fog conceals other houses' unseen
-/// objects from, or `None` under the retail fog or full visibility. The draw
-/// plan and the tactical pickers ([`crate::app::input::entity_pick::presented`])
-/// both read it, so whatever the fog takes out of the plan no pick finds.
-pub(crate) fn translucent_fog_viewer(
-    config: &crate::app::config::Config,
-    match_state: &MatchState,
+/// Use the house that PresentationFrame captures. The match supplies the
+/// full-map override for sandbox and observer views.
+pub(crate) fn object_fog_viewer(
     sim: &crate::sim::world::Simulation,
+    full_visibility: bool,
 ) -> Option<InternedId> {
-    if !config.translucent_fog_enabled() || match_state.sandbox_full_visibility {
-        return None;
+    if full_visibility {
+        None
+    } else {
+        sim.session().current_house()
     }
-    let name = crate::app::input::commands::preferred_local_owner_name(match_state)?;
-    sim.interner().get(&name)
 }
 
-/// [`object_shown_to_local_owner`] as VERA's translucent fog applies it to
-/// one live object: everyone but the viewer's allies follows the viewer's
-/// sight at the anchor cell, current sight under FogOfWar.
-///
-/// Native draws such an object and lets the A buffer darken it: the IsFogged
-/// gates of `Tactical_ObjectRenderingLoop @ 0x006D8DB0` (`0x006D8FDA`,
-/// `0x006D920E`, `0x006D929F`, `0x006D965D`) call `MapClass::IsFogged @
-/// 0x005865E0`, which is `xor al, al; ret 4`. Its click stays pickable too:
-/// `DisplayClass::ProcessClickCoords @ 0x00692300` refuses the pick under
-/// FogOfWar (`0x006924A4..0x006924FA`) only for a fogged Building (`+0x6E7`)
-/// on the clicked cell, and otherwise asks that same stub.
-///
-/// A live building under FogOfWar does not follow current sight: it stays
-/// while its anchor is explored until fog has stamped its whole foundation
-/// (IsAllFogged `0x00457A10`), the moment FreezeInFog swaps in its saved
-/// picture. Following sight hid it from the first unseen frame until that
-/// picture appeared, and on and off at a moving sight edge.
 #[cfg(all(test, tests_app_presentation_instances))]
-pub(crate) fn translucent_fog_conceals(
+pub(crate) fn fog_conceals(
     sim: &crate::sim::world::Simulation,
     viewer: InternedId,
     id: u64,
     position: &Position,
     owner: InternedId,
 ) -> bool {
-    let interner = sim.interner();
-    if owner == viewer || sim.house_alliances().is_allied(interner, viewer, owner) {
-        return false;
+    if let Some(entity) = sim.entities().get(id) {
+        return fog_conceals_entity(sim, viewer, entity);
     }
-    // `gamemd 0x00480249..0x00480290`: a defeated local house (or seated
-    // lobby observer) drops FogOfWar blending and keeps only ground shroud.
-    let fog_of_war = sim.effective_fog_of_war(Some(viewer));
-    let building = fog_of_war
-        .then(|| sim.entities().get(id))
-        .flatten()
-        .filter(|entity| entity.category() == EntityCategory::Structure);
-    translucent_fog_conceals_with_building(sim, viewer, position, building, fog_of_war)
+    owner != viewer
+        && !sim
+            .house_alliances()
+            .is_allied(sim.interner(), viewer, owner)
+        && fog_conceals_cell(
+            Some(viewer),
+            Some(sim.fog()),
+            position.rx(),
+            position.ry(),
+            sim.effective_fog_of_war(Some(viewer)),
+            sim.resolved_terrain(),
+        )
 }
 
-/// Translucent-fog concealment for a live entity without an extra entity-store
-/// lookup (used by picking on the live world).
-pub(crate) fn translucent_fog_conceals_entity(
-    sim: &crate::sim::world::Simulation,
-    viewer: InternedId,
-    entity: &crate::sim::game_entity::GameEntity,
-) -> bool {
-    let interner = sim.interner();
-    let owner = entity.owner();
-    if owner == viewer || sim.house_alliances().is_allied(interner, viewer, owner) {
-        return false;
-    }
-    let fog_of_war = sim.effective_fog_of_war(Some(viewer));
-    translucent_fog_conceals_with_building(
-        sim,
-        viewer,
-        &entity.position,
-        (entity.category() == EntityCategory::Structure).then_some(entity),
-        fog_of_war,
-    )
-}
-
-/// [`translucent_fog_conceals_entity`] when the caller already verified the
-/// entity is neither owned by nor allied to `viewer` and computed
-/// `sim.effective_fog_of_war(Some(viewer))` once for the frame.
-pub(crate) fn translucent_fog_conceals_hostile_entity(
-    sim: &crate::sim::world::Simulation,
-    viewer: InternedId,
-    entity: &crate::sim::game_entity::GameEntity,
-    fog_of_war: bool,
-) -> bool {
-    translucent_fog_conceals_with_building(
-        sim,
-        viewer,
-        &entity.position,
-        (entity.category() == EntityCategory::Structure).then_some(entity),
-        fog_of_war,
-    )
-}
-
-fn translucent_fog_conceals_with_building(
-    sim: &crate::sim::world::Simulation,
-    viewer: InternedId,
-    position: &Position,
-    building: Option<&crate::sim::game_entity::GameEntity>,
-    fog_of_war: bool,
-) -> bool {
-    if fog_of_war && let Some(building) = building {
-        let terrain = sim.resolved_terrain();
-        let mut cells = building
-            .seldom
-            .type_facts
-            .foundation()
-            .cell_offsets()
-            .filter_map(|(dx, dy)| {
-                Some((
-                    building.position.rx().checked_add_signed(dx)?,
-                    building.position.ry().checked_add_signed(dy)?,
-                ))
-            })
-            .peekable();
-        let shown = if cells.peek().is_some() {
-            cells.any(|(x, y)| sim.fog().shows_objects_to(viewer, x, y, false, terrain))
-        } else {
-            sim.fog()
-                .shows_objects_to(viewer, position.rx(), position.ry(), false, terrain)
-        };
-        return !shown || sim.fog().building_all_fogged(viewer, building, terrain);
-    }
-    !sim.fog().shows_objects_to(
-        viewer,
-        position.rx(),
-        position.ry(),
-        fog_of_war,
-        sim.resolved_terrain(),
-    )
-}
+/// Picking can precede drawing. Query the same site on the live entity.
+pub(crate) use crate::sim::vision::{
+    conceals_entity as fog_conceals_entity, conceals_hostile_entity as fog_conceals_hostile_entity,
+};
 
 /// `gamemd 0x00480249..0x00480290`: a defeated local house (or seated
 /// lobby observer) drops `FogOfWar` blending and keeps only ground shroud.
@@ -804,28 +698,27 @@ pub(crate) fn effective_fog_of_war(
 /// Enemy weapon projectiles and their trails are hidden under the same rule.
 /// A bullet without a live source object is treated as hostile, so a stray
 /// tracer cannot outline an unseen firing position.
-pub(crate) fn translucent_fog_conceals_bullet(
+pub(crate) fn fog_conceals_bullet(
     sim: &crate::sim::world::Simulation,
     frame: &crate::app::presentation::frame::PresentationFrame,
     bullet: &crate::sim::projectile::Projectile,
     coord: [i32; 3],
-    local_owner: Option<&str>,
     viewer: Option<InternedId>,
     fog_of_war: bool,
 ) -> bool {
-    let source_owner = frame
-        .object(bullet.source_id())
-        .map(|entity| sim.interner().resolve(entity.owner()));
-    let allied = source_owner.is_some_and(|owner| {
-        local_owner.is_some_and(|local| {
-            crate::map::houses::is_allied_with(sim.house_alliances().as_map(), local, owner)
-        })
-    });
-    if allied {
+    let Some(local) = viewer else {
+        return false;
+    };
+    if frame.object(bullet.source_id()).is_some_and(|source| {
+        source.owner() == local
+            || sim
+                .house_alliances()
+                .is_allied(sim.interner(), local, source.owner())
+    }) {
         return false;
     }
     let cell = lepton_cell(coord[0], coord[1]);
-    translucent_fog_conceals_cell(
+    fog_conceals_cell(
         viewer,
         Some(sim.fog()),
         cell.0,
@@ -1194,10 +1087,8 @@ mod tests {
         );
     }
 
-    /// VERA's translucent fog removes the A buffer's concealment, so the draw
-    /// plan relies on this gate: terrain stays visible but enemy objects are
-    /// withheld over unexplored ground; under FogOfWar they also need current
-    /// sight. Allies always draw. Standard YR keeps explored enemies visible.
+    /// Enemy admission follows the site and scenario. Ground shading and
+    /// the player's chosen fog material cannot grant sight.
     #[test]
     fn translucent_fog_withholds_only_unseen_enemies() {
         use crate::sim::combat::Health;
@@ -1241,7 +1132,7 @@ mod tests {
         assert!(conceal(&fog, &enemy_entity, "Soviet", false));
         assert!(conceal(&fog, &enemy_entity, "Soviet", true));
         assert!(!conceal(&fog, &own_entity, viewer_name, false));
-        assert!(translucent_fog_conceals_cell(
+        assert!(fog_conceals_cell(
             Some(viewer),
             Some(&fog),
             3,
@@ -1258,7 +1149,7 @@ mod tests {
         assert!(!explored.is_cell_visible(viewer, 3, 3));
         assert!(!conceal(&explored, &enemy_entity, "Soviet", false));
         assert!(conceal(&explored, &enemy_entity, "Soviet", true));
-        assert!(!translucent_fog_conceals_cell(
+        assert!(!fog_conceals_cell(
             Some(viewer),
             Some(&explored),
             3,
@@ -1266,7 +1157,7 @@ mod tests {
             false,
             None
         ));
-        assert!(translucent_fog_conceals_cell(
+        assert!(fog_conceals_cell(
             Some(viewer),
             Some(&explored),
             3,
@@ -1281,11 +1172,10 @@ mod tests {
         assert!(!conceal(&explored, &enemy_entity, "Soviet", true));
     }
 
-    /// Under FogOfWar a live enemy building outlasts current sight until fog
-    /// stamps its foundation, when its saved picture takes over; an enemy unit
-    /// on the same unseen cell is withheld at once.
+    /// Losing sight takes live buildings out of the plan immediately.
+    /// Fog stamps can arrive later and only govern the retained picture.
     #[test]
-    fn a_fogged_building_stays_until_the_fog_covers_it() {
+    fn object_fog_never_substitutes_a_live_enemy_for_a_stale_building() {
         use crate::sim::combat::Health;
 
         let mut sim = crate::sim::world::Simulation::new();
@@ -1322,9 +1212,9 @@ mod tests {
         *sim.fog_mut_for_test() = fog;
         let position = Position::new(3, 3, 0, None, Default::default(), Default::default());
         let hidden = |sim: &crate::sim::world::Simulation, id| {
-            translucent_fog_conceals(sim, viewer, id, &position, enemy)
+            fog_conceals(sim, viewer, id, &position, enemy)
         };
-        assert_eq!([hidden(&sim, building), hidden(&sim, unit)], [false, true]);
+        assert_eq!([hidden(&sim, building), hidden(&sim, unit)], [true, true]);
 
         sim.fog_mut_for_test()
             .set_cell_object_fogged_for_test(viewer, (3, 3), true);
@@ -1336,46 +1226,40 @@ mod tests {
             "AMERICANS".to_string(),
             std::collections::BTreeSet::from(["FRENCH".to_string()]),
         );
-        let own_building = sim.entities_mut_for_test().insert(
-            GameEntity::new_at_frame_zero_for_test(
-                3,
-                3,
-                3,
-                0,
-                0,
-                viewer,
-                Health::new(100),
-                crate::sim::intern::test_intern("GAPOWR"),
-                EntityCategory::Structure,
-                0,
-                0,
-                false,
-            ),
-        );
-        let allied_building = sim.entities_mut_for_test().insert(
-            GameEntity::new_at_frame_zero_for_test(
-                4,
-                3,
-                3,
-                0,
-                0,
-                ally,
-                Health::new(100),
-                crate::sim::intern::test_intern("GAPOWR"),
-                EntityCategory::Structure,
-                0,
-                0,
-                false,
-            ),
-        );
-        assert!(!translucent_fog_conceals(
-            &sim,
-            viewer,
-            own_building,
-            &position,
-            viewer,
-        ));
-        assert!(!translucent_fog_conceals(
+        let own_building =
+            sim.entities_mut_for_test()
+                .insert(GameEntity::new_at_frame_zero_for_test(
+                    3,
+                    3,
+                    3,
+                    0,
+                    0,
+                    viewer,
+                    Health::new(100),
+                    crate::sim::intern::test_intern("GAPOWR"),
+                    EntityCategory::Structure,
+                    0,
+                    0,
+                    false,
+                ));
+        let allied_building =
+            sim.entities_mut_for_test()
+                .insert(GameEntity::new_at_frame_zero_for_test(
+                    4,
+                    3,
+                    3,
+                    0,
+                    0,
+                    ally,
+                    Health::new(100),
+                    crate::sim::intern::test_intern("GAPOWR"),
+                    EntityCategory::Structure,
+                    0,
+                    0,
+                    false,
+                ));
+        assert!(!fog_conceals(&sim, viewer, own_building, &position, viewer,));
+        assert!(!fog_conceals(
             &sim,
             viewer,
             allied_building,
@@ -1383,9 +1267,7 @@ mod tests {
             ally,
         ));
 
-        // A multi-cell enemy building scouted from the south-east (anchor still
-        // shrouded) stays visible while any footprint cell is explored and
-        // unfogged, then hides once FogCell stamps every occupied cell.
+        // A single currently visible corner of a multi-cell site suffices.
         let mut big = GameEntity::new_at_frame_zero_for_test(
             5,
             6,
@@ -1409,14 +1291,17 @@ mod tests {
             sim.fog_mut_for_test()
                 .set_cell_object_fogged_for_test(viewer, (x, y), true);
         }
-        // Only the far SE corner is explored and unfogged; anchor (6, 6) stays shrouded.
-        sim.fog_mut_for_test().set_ground_bits_for_test(viewer, 7, 7, 0x08);
+        // Exploration alone must not expose the building before FreezeInFog.
+        sim.fog_mut_for_test()
+            .set_ground_bits_for_test(viewer, 7, 7, 0x08);
         sim.fog_mut_for_test()
             .set_cell_object_fogged_for_test(viewer, (7, 7), false);
-        assert!(!translucent_fog_conceals(&sim, viewer, big_id, &big_pos, enemy));
+        assert!(fog_conceals(&sim, viewer, big_id, &big_pos, enemy));
+        sim.fog_mut_for_test().mark_visible_for_owner(viewer, 7, 7);
+        assert!(!fog_conceals(&sim, viewer, big_id, &big_pos, enemy));
         sim.fog_mut_for_test()
-            .set_cell_object_fogged_for_test(viewer, (7, 7), true);
-        assert!(translucent_fog_conceals(&sim, viewer, big_id, &big_pos, enemy));
+            .set_object_fogged_for_test(viewer, big_id, true);
+        assert!(fog_conceals(&sim, viewer, big_id, &big_pos, enemy));
 
         // A defeated local house (or seated lobby observer) drops FogOfWar
         // concealment while keeping ground shroud, matching shroud_buffer.
@@ -1461,7 +1346,7 @@ mod tests {
         // two shroud cells, only the second of which is lit.
         let hidden = |x, y, level| {
             let position = Position::new(x, y, level, None, Default::default(), Default::default());
-            translucent_fog_conceals(&sim, viewer, 0, &position, enemy)
+            fog_conceals(&sim, viewer, 0, &position, enemy)
         };
         assert_eq!(
             [hidden(11, 11, 10), hidden(6, 6, 10), hidden(10, 10, 9)],
@@ -1534,7 +1419,27 @@ mod tests {
         );
 
         let entity = sim.entities().get(bldg_id).unwrap();
-        let record = ObjectRecord::of_test_in(entity, sim.resolved_terrain(), &rules);
+        let frame = crate::app::presentation::frame::PresentationFrame::of_test(&sim, &rules);
+        let record = frame.object(bldg_id).unwrap().clone();
+        let motion = crate::app::presentation::unit_motion::UnitMotion::default();
+        let [x, y] = record.pose.screen;
+        // Moving the camera cannot resurrect an enemy in the bulk building
+        // registration pass, which bypasses the normal drawing path.
+        for x_offset in [-200.0, -40.0] {
+            let bounds = (x + x_offset, y - 300.0, x + 300.0, y + 200.0);
+            for full in [false, true] {
+                let ids = compose_tactical_screen_entity_encounter_order(
+                    &sim,
+                    &frame,
+                    &motion,
+                    bounds,
+                    Some(viewer),
+                    full,
+                    true,
+                );
+                assert_eq!(ids.contains(&bldg_id), full);
+            }
+        }
         // Living viewer under FogOfWar=true: live fogged building is hidden
         // from tactical draw, radar, and no-selection pick (frozen snapshot draws).
         assert!(effective_fog_of_war(&sim, Some(viewer)));
@@ -1567,6 +1472,8 @@ mod tests {
             .unwrap()
             .set_is_defeated_for_test(true);
         assert!(!effective_fog_of_war(&sim, Some(viewer)));
+        let record = ObjectRecord::of_test_sim(&sim, &rules, bldg_id);
+        assert!(!record.seen.fog_concealed);
         assert!(
             tactical_entity_admission(
                 TacticalEntityPurpose::Drawing,

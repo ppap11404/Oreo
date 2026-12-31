@@ -125,6 +125,17 @@ pub(crate) struct FrameHost<'a, 'v> {
 }
 
 impl FrameHost<'_, '_> {
+    // Keep native UI nodes attached to real objects, without disclosing
+    // simulation identities or carrying one observer's privileges to another.
+    fn anchor_input(&self, prop: i32, value: i64) -> Option<i64> {
+        if vera20k_wasm_ext::property_name(prop) != Some("Anchor")
+            || crate::sim::ext_modules::client_object(value).is_err()
+        {
+            return Some(value);
+        }
+        reads::read_reference(self.view, &self.local.handles, value)
+    }
+
     /// `AutomationAllowed` on the global rules reference, as this client
     /// reads it (7.8).
     fn automation_allowed(&self) -> bool {
@@ -141,7 +152,7 @@ impl ClientHost for FrameHost<'_, '_> {
     /// The latest finished simulation frame. The session's binary frame is
     /// the one about to run, so the last finished one is just before it.
     fn frame(&mut self) -> i32 {
-        let frame = self.view.runtime.simulation.session().binary_frame();
+        let frame = self.view.frame.runtime.simulation.session().binary_frame();
         frame.saturating_sub(1) as i32
     }
 
@@ -157,7 +168,8 @@ impl ClientHost for FrameHost<'_, '_> {
     fn lookup(&mut self, kind: i32, name: &str) -> Result<(i32, Status), Invalid> {
         match lookup_route(kind) {
             LookupRoute::Notify => Ok(
-                match crate::sim::ext_modules::notify_id(&self.view.runtime.simulation, name) {
+                match crate::sim::ext_modules::notify_id(&self.view.frame.runtime.simulation, name)
+                {
                     Some(id) => (id, Status::Ok),
                     None => (-1, Status::NotFound),
                 },
@@ -173,37 +185,71 @@ impl ClientHost for FrameHost<'_, '_> {
 
     fn get(&mut self, reference: i64, prop: i32) -> Result<(i64, Status), Invalid> {
         match ref_route(reference) {
-            RefRoute::Tree => self
-                .tree
-                .get_with(self.gui, reference, prop, Some(self.pictures)),
+            RefRoute::Tree => {
+                let (value, status) =
+                    self.tree
+                        .get_with(self.gui, reference, prop, Some(self.pictures))?;
+                if status == Status::Ok
+                    && vera20k_wasm_ext::property_name(prop) == Some("Anchor")
+                    && crate::sim::ext_modules::client_object(value).is_ok()
+                {
+                    let projected = if reads::sees_object(self.view, value) {
+                        self.local.disclose(value)
+                    } else {
+                        0
+                    };
+                    return Ok((projected, status));
+                }
+                Ok((value, status))
+            }
             RefRoute::LocalGlobal => {
                 self.local
-                    .global_get(self.inputs, self.view.viewer, reference, prop)
+                    .global_get(self.inputs, self.view.frame.viewer, reference, prop)
             }
             RefRoute::UnknownClientGlobal => Ok((0, Status::NotFound)),
-            RefRoute::Reads => reads::get(self.view, reference, prop),
+            RefRoute::Reads => {
+                let Some(raw) = reads::read_reference(self.view, &self.local.handles, reference)
+                else {
+                    return Ok((0, Status::Gone));
+                };
+                let (value, status) = reads::get(self.view, raw, prop)?;
+                let value = if status == Status::Ok && reads::returns_object(prop) {
+                    self.local.disclose(value)
+                } else {
+                    value
+                };
+                Ok((value, status))
+            }
         }
     }
 
     fn find(&mut self, query: &Query, cap: usize) -> Result<(FindPage, Status), Invalid> {
-        reads::find(self.view, query, cap)
+        reads::find_for(self.view, query, cap, &mut self.local.handles)
     }
 
     fn var_get(&mut self, scope: i64, var: i32) -> Result<(i64, Status), Invalid> {
-        reads::var_get(self.view, scope, var)
+        let Some(raw) = reads::read_reference(self.view, &self.local.handles, scope) else {
+            return Ok((0, Status::Gone));
+        };
+        reads::var_get(self.view, raw, var)
     }
 
     fn set(&mut self, reference: i64, prop: i32, value: i64) -> Result<Status, Invalid> {
         match ref_route(reference) {
-            RefRoute::Tree => self.tree.set_with(
-                self.gui,
-                self.source,
-                self.map_ui,
-                reference,
-                prop,
-                value,
-                Some(self.pictures),
-            ),
+            RefRoute::Tree => {
+                let Some(value) = self.anchor_input(prop, value) else {
+                    return Ok(Status::Gone);
+                };
+                self.tree.set_with(
+                    self.gui,
+                    self.source,
+                    self.map_ui,
+                    reference,
+                    prop,
+                    value,
+                    Some(self.pictures),
+                )
+            }
             RefRoute::LocalGlobal => self.local.global_set(self.effects, reference, prop, value),
             RefRoute::UnknownClientGlobal => Ok(Status::NotFound),
             // Clients never write simulation state (RFC 10, "Client reads").
@@ -231,8 +277,15 @@ impl ClientHost for FrameHost<'_, '_> {
         parent: i64,
         init: &[NodeInit],
     ) -> Result<(i64, Status), Invalid> {
+        let mut resolved = init.to_vec();
+        for item in &mut resolved {
+            let Some(raw) = self.anchor_input(item.prop, item.value) else {
+                return Ok((0, Status::Gone));
+            };
+            item.value = raw;
+        }
         self.tree
-            .create(self.gui, self.source, self.map_ui, kind, parent, init)
+            .create(self.gui, self.source, self.map_ui, kind, parent, &resolved)
     }
 
     fn node_remove(&mut self, node: i64) -> Result<Status, Invalid> {
@@ -283,7 +336,7 @@ impl ClientHost for FrameHost<'_, '_> {
     }
 
     fn status_template(&mut self, text: &str) -> Result<Status, Invalid> {
-        let sim = &self.view.runtime.simulation;
+        let sim = &self.view.frame.runtime.simulation;
         let type_id = |name: &str| sim.interner().get(name).map(|id| id.index());
         let names = super::status::Names {
             type_id: &type_id,

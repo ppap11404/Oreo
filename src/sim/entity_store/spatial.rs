@@ -6,7 +6,7 @@
 
 use super::{EntityStore, GameEntity, LookupMap, TouchReader, Touched};
 use crate::sim::movement::ground_pose::position_world_xy;
-use crate::sim::spatial::{Bucket, BucketRange, cell_bucket, world_bucket};
+use crate::sim::spatial::{Bucket, BucketRange, SpatialQuery, cell_bucket, world_bucket};
 use crate::sim::touch_log::live_read_check_enabled;
 
 /// A Walk step may put the subcell offset across a bucket boundary before
@@ -96,7 +96,7 @@ impl StoredPoseIndex {
         index
     }
 
-    fn update(&mut self, store: &EntityStore, mut ids: Vec<u64>) {
+    fn update(&mut self, store: &EntityStore, mut ids: Vec<u64>, query: &SpatialQuery) {
         ids.sort_unstable();
         ids.dedup();
         let batch = ids.len() > 1;
@@ -109,6 +109,7 @@ impl StoredPoseIndex {
             if old == new {
                 continue;
             }
+            query.updated(1);
             let mut edit = |key, insert| {
                 let row = self.buckets.entry(key).or_default();
                 if insert && row.last().is_none_or(|&last| last < id) {
@@ -153,12 +154,18 @@ impl StoredPoseIndex {
         }
     }
 
-    fn candidates(&self, area: BucketRange, after: u64) -> Vec<u64> {
+    fn candidates(&self, area: BucketRange, after: u64, limit: usize) -> Option<Vec<u64>> {
         let mut ids = Vec::new();
         let mut ordered = true;
         for key in area.keys() {
             if let Some(row) = self.buckets.get(&key) {
                 let tail = &row[row.partition_point(|&id| id < after)..];
+                // A concentrated group costs more to copy, sort and look up
+                // than to read directly. Count both bucket memberships here:
+                // an overestimate only takes the ordinary traversal.
+                if tail.len() > limit - ids.len() {
+                    return None;
+                }
                 if let (Some(last), Some(first)) = (ids.last(), tail.first()) {
                     ordered &= last < first;
                 }
@@ -171,7 +178,7 @@ impl StoredPoseIndex {
             ids.sort_unstable();
             ids.dedup();
         }
-        ids
+        Some(ids)
     }
 }
 
@@ -181,19 +188,43 @@ impl EntityStore {
     /// Each subsequent query observes every completed write, including those
     /// in the current callback. An earlier result remains a snapshot of ids.
     pub(crate) fn stored_pose_candidates(&mut self, area: BucketRange, after: u64) -> Vec<u64> {
+        self.read_pose_candidates(area, after, usize::MAX, &SpatialQuery::default())
+            .expect("unlimited pose query")
+    }
+
+    /// Internal gameplay fields alone may abandon a dense query. The export
+    /// reader above retains its original paging and logical work charge.
+    pub(crate) fn local_pose_candidates(
+        &mut self,
+        area: BucketRange,
+        query: &SpatialQuery,
+    ) -> Option<Vec<u64>> {
+        self.read_pose_candidates(area, 0, self.len() / 3, query)
+    }
+
+    fn read_pose_candidates(
+        &mut self,
+        area: BucketRange,
+        after: u64,
+        limit: usize,
+        query: &SpatialQuery,
+    ) -> Option<Vec<u64>> {
         if self.is_empty() {
-            return Vec::new();
+            return Some(Vec::new());
         }
         let touched = self.take_touched(TouchReader::Spatial);
         let index = match (self.spatial.take(), touched) {
             (Some(mut index), Touched::Ids(ids)) => {
-                index.update(self, ids);
+                index.update(self, ids, query);
                 index
             }
             // First use, clone, restore, bulk mutable walk or log overflow.
-            _ => Box::new(StoredPoseIndex::build(self)),
+            _ => {
+                query.updated(self.len());
+                Box::new(StoredPoseIndex::build(self))
+            }
         };
-        let ids = self.spatial.insert(index).candidates(area, after);
+        let ids = self.spatial.insert(index).candidates(area, after, limit)?;
         debug_assert!(
             !live_read_check_enabled()
                 || ids
@@ -207,6 +238,33 @@ impl EntityStore {
                     })),
             "stored-pose buckets disagree with the live entities in {area:?} from {after}"
         );
+        Some(ids)
+    }
+
+    /// Rebuild membership from every record instead of the live tracker.
+    /// Repeated buckets and entry order are part of the observable result.
+    #[cfg(test)]
+    pub(crate) fn reference_airborne(
+        &self,
+        center: &crate::sim::cell_rect::CellRef<'_>,
+        radius: i32,
+        extent: (u16, u16),
+    ) -> Vec<u64> {
+        let point = center.center_coordinate().expect("resolved air center");
+        let all = self.walk_airborne();
+        let mut ids = Vec::new();
+        for bucket in crate::sim::occupancy::air_spatial_query_bucket_order(
+            crate::util::lepton::lepton_to_cell_packed(point.x) as u16,
+            crate::util::lepton::lepton_to_cell_packed(point.y) as u16,
+            radius,
+            extent.0,
+            extent.1,
+        ) {
+            ids.extend(
+                all.iter()
+                    .filter_map(|&(at, _, id)| (at == bucket).then_some(id)),
+            );
+        }
         ids
     }
 }
