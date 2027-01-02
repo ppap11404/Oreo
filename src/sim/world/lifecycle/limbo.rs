@@ -1,6 +1,7 @@
 //! Conceal / Limbo: the common Object Conceal transaction, Techno Limbo,
 //! factory-building limbo and kill-record closing.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 #[cfg(any(test, feature = "test-support"))]
 use crate::rules::ruleset::RuleSet;
@@ -11,7 +12,7 @@ use crate::sim::world::{ObjectSubstrate, Simulation};
 
 #[cfg(any(test, feature = "test-support"))]
 use super::LifecycleTestEvent;
-use super::{ConcealOutcome, LifecycleOutput, UninitContext};
+use super::{ConcealOutcome, FullExpiry, LifecycleOutput, UninitContext};
 use crate::sim::anim_class::clear_building_damage_fire_slots;
 use crate::sim::ares_veterancy::update_ares_academy_membership;
 use crate::sim::bounty::flush_bounty_display;
@@ -19,7 +20,7 @@ use crate::sim::combat::gattling::gattling_limbo;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::limbo_ares_attach_effects;
 use crate::sim::house_threat::spatial_threat_before_limbo;
-use crate::sim::house_tracking::phobos_tracking_before_limbo;
+use crate::sim::house_tracking::track_off_map;
 use crate::sim::movement::foot_stop_driver;
 use crate::sim::movement::locomotor_owner::locomotor_mark_all_occupation_bits;
 use crate::sim::passenger::open_topped_passengers_take_target;
@@ -253,7 +254,7 @@ impl Simulation {
         // itself, so a live spawner's Limbo runs its SpawnManager's owner arm:
         // docked children UnInit with a zero regen timer, and airborne ones
         // turn kamikaze on the wing's target (`0x006B7100`).
-        self.notify_pointer_expired(stable_id, context.reborrow());
+        self.notify_pointer_expired(stable_id, FullExpiry::Detach, context.reborrow());
 
         let unmarked = unmark_entity_remove(
             self.playfield_bounds(),
@@ -369,6 +370,7 @@ impl Simulation {
         );
         if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
             entity.lifecycle.in_limbo = true;
+            self.substrate.note_entry_concealed(stable_id);
         } else if let Some(piece) = self.substrate.voxel_anims.get_mut(stable_id) {
             piece.lifecycle_mut().in_limbo = true;
         } else {
@@ -555,7 +557,7 @@ impl Simulation {
         // Ares 3.0 InfantryClass_Remove_Teleport (1005CD50, hook 0x51DF27),
         // first: a `Teleporter=` man's Teleport locomotor forgets its Marked
         // coordinate (`+0x28`).
-        if context.rules.ares() {
+        if context.rules.allows(Policy::MotionNavigationTeleportReset) {
             let teleporter = self
                 .substrate
                 .entities
@@ -665,7 +667,7 @@ impl Simulation {
                 &self.map.resolved_terrain,
                 stable_id,
                 false,
-                rules.ares_form(),
+                rules.allows(Policy::WorldSpatialOccupationPlane),
             );
         }
         // FootClass::Limbo (0x004DB260) then Locks the locomotor (+0xB0) on
@@ -716,7 +718,7 @@ impl Simulation {
         // Ares Remove1004B140 frees the jammer (UnjamAll) and the PoweredBy
         // source before the attached effects. Only a held source is cleared,
         // so an object without one keeps no Ares part.
-        if context.rules.ares() {
+        if context.rules.allows(Policy::EntityLifecycleLimboCleanup) {
             remove_radar_jammer(
                 &mut self.substrate.entities,
                 &mut self.power_states,
@@ -770,7 +772,7 @@ impl Simulation {
         );
         // Techno Remove6F6AC9 ->1004B140/1004B1A9 flushes even a repeated
         // Limbo, before the base's alive/InLimbo and sight-release branches.
-        if context.rules.ares() {
+        if context.rules.allows(Policy::GameplayEconomyBountyText) {
             flush_bounty_display(
                 &mut self.substrate.entities,
                 &self.interner,
@@ -882,17 +884,28 @@ impl Simulation {
                 context.rules(),
             );
             self.apply_call_follow_ups(context.rules(), context.effects());
+            // A temporary exit preserves a claim. Deletion does not, and
+            // must not suppress a second object's exit in a nested callback.
+            if !self.substrate.spatial_entry_pending(stable_id)
+                && !self
+                    .substrate
+                    .pending_delete
+                    .retirement_in_progress(stable_id)
+            {
+                track_off_map(
+                    &self.substrate.entities,
+                    &mut self.substrate.off_map_tracking,
+                    &mut self.houses,
+                    stable_id,
+                );
+            }
             // 6F6BD1: Removed_From_Game, also only on the first Limbo.
-            phobos_tracking_before_limbo(
-                &self.substrate.entities,
-                &self.substrate.phobos_limbo_control,
-                &mut self.houses,
-                stable_id,
-            );
-            self.house_removed_from_game(stable_id, context.rules(), context.effects());
+            if !self.substrate.house_entry_pending(stable_id) {
+                self.house_removed_from_game(stable_id, context.rules(), context.effects());
+            }
             // Ares BuildingClass_Remove_Academy (hook 0x00445905 ->
             // 10023690) precedes them: a marked academy leaves its owner's list.
-            if context.rules.ares() {
+            if context.rules.allows(Policy::GameplayEconomyAcademy) {
                 update_ares_academy_membership(
                     &self.substrate.entities,
                     &self.interner,
@@ -919,16 +932,18 @@ impl Simulation {
         }
         //6F6C2A/2F removes the retained contribution and clears+508 before
         //ObjectConceal; its result cannot roll these Techno writes back.
-        spatial_threat_before_limbo(
-            &mut self.substrate,
-            &self.interner,
-            &self.house_alliances,
-            &mut self.houses,
-            self.map.resolved_terrain.as_ref(),
-            stable_id,
-            context.rules(),
-            context.terrain(),
-        );
+        if !self.substrate.spatial_entry_pending(stable_id) {
+            spatial_threat_before_limbo(
+                &mut self.substrate,
+                &self.interner,
+                &self.house_alliances,
+                &mut self.houses,
+                self.map.resolved_terrain.as_ref(),
+                stable_id,
+                context.rules(),
+                context.terrain(),
+            );
+        }
         // BuildingClass owns this pass before the common TechnoClass Limbo can
         // clear committed type/cell facts or broadcast another expiry callback.
         Self::invalidate_base_plan_from_building_limbo(
@@ -1047,7 +1062,7 @@ impl Simulation {
         // Ares 3.0 UnitClass_Remove (1005D610, hook 0x7440BD), after a Foot
         // Limbo that removed the Unit: its Tank Bunker lets it go
         // (`BuildingClass::ClearBunker @ 0x00459470`).
-        if context.rules.ares()
+        if context.rules.allows(Policy::EntityRelationsBunker)
             && outcome == ConcealOutcome::Concealed
             && let Some(bunker) = self
                 .substrate
@@ -1093,7 +1108,7 @@ impl Simulation {
         // Ares 3.0 BuildingClass_Remove_FirestormWall (10014A70, hook
         // 0x445DF4) after the base Limbo disconnects a firestorm wall
         // section from its neighbours (`UpdateFirewallLinks`).
-        if context.rules.ares()
+        if context.rules.allows(Policy::CombatFirestormLinks)
             && self
                 .substrate
                 .entities

@@ -74,8 +74,8 @@ impl Simulation {
     ///   its last one, and 1 without any, capped at the free slots (signed:
     ///   a negative count frees slots and makes nothing);
     /// - each one is CreateObject for the owner (a constructor draw), then
-    ///   - an occupiable building appends it to its occupants and refreshes
-    ///     its cell threat (no EVA, raid or garrison art: AddGarrisonOccupant
+    ///   - an occupiable building appends it to its occupants (no EVA,
+    ///     raid or garrison art: AddGarrisonOccupant
     ///     does not run);
     ///   - another building puts it in its cargo: an `InfantryAbsorb=` one
     ///     marks it absorbed (Absorbed `+0x439`, the counted-total latch
@@ -87,20 +87,28 @@ impl Simulation {
     ///     `0x00710470`), Transporter is the transport, and AddPassenger
     ///     (vt+0x394, a `Gunner=` transport's gunner included) runs with
     ///     VocClass::VoicesEnabled cleared, so no EnterTransportSound;
-    /// - after each entry an occupied building refreshes its cell threat
-    ///   again (its UpdatePlacement(Redraw) is presentation).
+    /// - publish the completed garrison once. An opening during discovery
+    ///   leaves the first publication to the enclosing Reveal. A later one
+    ///   replaces the building's existing contribution.
     pub(crate) fn create_ares_initial_payload(
         &mut self,
         id: u64,
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
     ) {
+        // Discovery can resume GrandOpening after a synchronous Tag has
+        // already retired its host. The body still exists until the drain.
+        // InLimbo alone is not a veto: an unplaced live host may open here.
+        if self.substrate.pending_delete.retirement_in_progress(id) {
+            return;
+        }
         // Native always has the type; a call without its rules (a fixture's
         // empty set) leaves the payload pending rather than spend it.
         let Some(object) = self
             .substrate
             .entities
             .get(id)
+            .filter(|entity| entity.is_object_alive())
             .and_then(|entity| entity_object_type(&self.interner, entity, rules))
         else {
             return;
@@ -136,6 +144,7 @@ impl Simulation {
         let owner = entity.owner();
         let location = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
         let mut context = UninitContext::new(rules).with_effects(effects);
+        let mut garrison_changed = false;
         for (index, reference) in types.iter().enumerate() {
             if matches!(
                 reference.category,
@@ -175,17 +184,10 @@ impl Simulation {
                     rules,
                 );
                 if occupiable {
-                    self.substrate.attach_garrison_occupant(id, payload);
-                    refresh_spatial_threat(
-                        &mut self.substrate,
-                        &self.interner,
-                        &self.house_alliances,
-                        &mut self.houses,
-                        self.map.resolved_terrain.as_ref(),
-                        id,
-                        rules,
-                        None,
-                    );
+                    garrison_changed |= self
+                        .substrate
+                        .attach_garrison_occupant(id, payload)
+                        .is_some();
                 } else if building {
                     if infantry_absorb {
                         self.substrate.set_infantry_absorber_entry(payload, true);
@@ -250,24 +252,20 @@ impl Simulation {
                     );
                 }
             }
-            if building
-                && self
-                    .substrate
-                    .entities
-                    .get(id)
-                    .is_some_and(|holder| !holder.passenger_role().occupants().is_empty())
-            {
-                refresh_spatial_threat(
-                    &mut self.substrate,
-                    &self.interner,
-                    &self.house_alliances,
-                    &mut self.houses,
-                    self.map.resolved_terrain.as_ref(),
-                    id,
-                    rules,
-                    None,
-                );
-            }
+        }
+        // Construction and attachment above do not run garrison admission
+        // callbacks. Do not publish a sequence of partial occupant counts.
+        if garrison_changed {
+            refresh_spatial_threat(
+                &mut self.substrate,
+                &self.interner,
+                &self.house_alliances,
+                &mut self.houses,
+                self.map.resolved_terrain.as_ref(),
+                id,
+                rules,
+                None,
+            );
         }
     }
 }

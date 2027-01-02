@@ -17,20 +17,20 @@ fn weapon_wave_visible(
         return true;
     };
     let scenario_fog = sim.effective_fog_of_war(Some(observer));
-    if !scenario_fog {
-        return true;
-    }
     let endpoint_fogged = |point: crate::sim::projectile::ProjectileCoord| {
         let (Ok(x), Ok(y)) = (
             u16::try_from(point.x.div_euclid(256)),
             u16::try_from(point.y.div_euclid(256)),
         ) else {
-            return false;
+            // An off-map endpoint cannot reveal the other end of the wave.
+            return true;
         };
-        !sim.fog().is_cell_revealed(observer, x, y)
+        !sim.fog()
+            .cell_knowledge(observer, x, y, sim.resolved_terrain())
+            .shows_live_objects(scenario_fog)
     };
     wave.visible_through_fog(
-        scenario_fog,
+        true,
         endpoint_fogged(wave.source()),
         endpoint_fogged(wave.target()),
     )
@@ -147,6 +147,10 @@ mod tests {
             crate::sim::projectile::ProjectileCoord::new(-16, 128, 0),
             crate::sim::projectile::ProjectileCoord::new(256, 256, 0),
         );
+        assert!(!weapon_wave_visible(&sim, Some(observer), &edge_wave));
+        assert!(weapon_wave_visible(&sim, None, &edge_wave));
+        sim.fog_mut_for_test()
+            .mark_visible_for_owner(observer, 1, 1);
         assert!(weapon_wave_visible(&sim, Some(observer), &edge_wave));
 
         // Under FogOfWar=yes, both-unrevealed in-bounds waves stay hidden while
@@ -160,6 +164,14 @@ mod tests {
             crate::sim::projectile::ProjectileCoord::new(768, 768, 0),
         );
         assert!(!weapon_wave_visible(&sim, Some(observer), &fogged_wave));
+        assert!(weapon_wave_visible(&sim, Some(observer), &edge_wave));
+        *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(8, 8);
+        sim.fog_mut_for_test()
+            .set_ground_bits_for_test(observer, 1, 1, 0x08);
+        assert!(!weapon_wave_visible(&sim, Some(observer), &edge_wave));
+        sim.session_mut_for_test()
+            .game_options_mut_for_test()
+            .fog_of_war = false;
         assert!(weapon_wave_visible(&sim, Some(observer), &edge_wave));
     }
 }

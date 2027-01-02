@@ -37,6 +37,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
 mod components;
+mod owned;
+mod spatial;
 
 pub(crate) use components::EntitySlot;
 use components::HotComponents;
@@ -110,6 +112,9 @@ pub struct EntityStore {
     /// and the name note the pointer-expiry index alone reads and forgets
     /// ([`Self::take_unread_names`]).
     touched: TouchLogs<{ TouchReader::COUNT }>,
+    /// Created on the first local stored-pose query. Derived only from stored
+    /// ids and positions, never copied into a save, clone or state hash.
+    spatial: Option<Box<spatial::StoredPoseIndex>>,
     /// Which entities may draw differently since the presentation last took
     /// the log ([`Self::take_looks`]): stored, or given a new owner, type or
     /// disguise. [`Self::insert`] and [`Self::change_owner`] note it, and the
@@ -127,6 +132,10 @@ pub struct EntityStore {
     /// VERA-only monotonic counter bumped whenever [`Self::change_owner`] moves
     /// a live entity to a different house. Never saved or hashed.
     owner_changes: u64,
+    /// Non-serialized identity for derived occupancy summaries. A replacement
+    /// store can carry identical counters and different owners. Even its
+    /// first allocation is deferred until a batch publishes that summary.
+    scan_origin: std::sync::OnceLock<std::sync::Arc<()>>,
 }
 
 /// The stored entities by slot and the indexes derived from them.
@@ -191,16 +200,11 @@ struct Columns {
     /// serialized as part of each `"GameEntity"` wire record). Kept in lockstep
     /// with `ids`/`entities` across insert, replace and compaction.
     hot: components::HotComponents,
-    /// VERA-only: the stored ids of each owner's objects of each category,
-    /// ascending ([`EntityStore::owned_ids`]), for walks that want one
-    /// house's objects of one class without loading the others. The
-    /// entities' owners and categories are the source of truth:
-    /// [`EntityStore::insert`] and [`EntityStore::remove`] keep it,
-    /// [`EntityStore::change_owner`], the owners' one live writer, moves an
-    /// id between lists, and compaction changes no id. Rebuilt on load
-    /// ([`EntityStore::rebuild_class_registries`]), never saved or hashed,
-    /// and only looked up, never iterated as a map.
-    owned: LookupMap<(InternedId, EntityCategory), Vec<u64>>,
+    /// Derived owner/category and owner/building-type lists, in stable ID
+    /// order. Insert, removal and owner transfer update both from the same
+    /// rows. Compaction never changes IDs. Cloned with the columns, rebuilt
+    /// on load and never serialized or hashed.
+    owned: owned::Lists,
     /// Derived InfantryClass registry, in monotonic construction-ID order.
     /// Uninit retains an entry; remove compacts it. Class/category is immutable
     /// while stored, like indexed identity (replace through remove/insert).
@@ -264,7 +268,7 @@ impl Default for Columns {
             sleep: Vec::new(),
             steady_summaries: Vec::new(),
             hot: HotComponents::default(),
-            owned: LookupMap::default(),
+            owned: owned::Lists::default(),
             infantry_registry: Vec::new(),
             foot_registry: Vec::new(),
             techno_registry: Vec::new(),
@@ -653,10 +657,12 @@ pub(crate) enum TouchReader {
     ExpiryListeners = 1,
     /// `EntryFacts::blockers` incremental invalidation across phases and ticks.
     EntryBlockers = 2,
+    /// The stored-pose index alone drains this log, at the next local query.
+    Spatial = 3,
 }
 
 impl TouchReader {
-    const COUNT: usize = 3;
+    const COUNT: usize = 4;
 }
 
 impl Clone for EntityStore {
@@ -674,10 +680,12 @@ impl Clone for EntityStore {
             #[cfg(any(test, feature = "test-support"))]
             lookups: Default::default(),
             touched: TouchLogs::everything(),
+            spatial: None,
             looks: TouchLogs::everything(),
             detached: self.detached,
             pass: 0,
             owner_changes: 0,
+            scan_origin: std::sync::OnceLock::new(),
         }
     }
 }
@@ -729,6 +737,17 @@ impl EntityStore {
             broad,
             stored,
         );
+        // Ground commits can cross a logical or world bucket without writing
+        // a pointer. Before first use the spatial log already reports All.
+        if self.spatial.is_some() {
+            self.touched.note_reader_kind_at_unmetered(
+                TouchReader::Spatial as usize,
+                stable_id,
+                slot,
+                broad,
+                stored,
+            );
+        }
     }
 
     /// Note a mutable write to `stable_id` at `slot` for `TouchReader::EntryBlockers`
@@ -870,9 +889,8 @@ impl EntityStore {
     /// still matches its live generation. Leaves `written` untouched.
     #[inline]
     pub(crate) fn owe_visit_at_slot(&mut self, slot: EntitySlot, stable_id: u64) {
-        if self.slot_matches(slot) {
+        if self.slot_names(slot, stable_id) {
             let idx = slot.index();
-            debug_assert_eq!(self.cols.ids[idx], stable_id);
             let cell = &mut self.cols.sleep[idx];
             cell.owed = cell.owed.wrapping_add(1);
             return;
@@ -911,9 +929,8 @@ impl EntityStore {
         frame: u32,
         sleep: Option<(u32, u8)>,
     ) {
-        if self.slot_matches(slot) {
+        if self.slot_names(slot, stable_id) {
             let idx = slot.index();
-            debug_assert_eq!(self.cols.ids[idx], stable_id);
             let cell = &mut self.cols.sleep[idx];
             cell.written = self.pass;
             match sleep {
@@ -1064,7 +1081,7 @@ impl EntityStore {
             return;
         }
         if let Some(slot) = hint
-            && self.slot_matches(slot)
+            && self.slot_names(slot, stable_id)
         {
             let idx = slot.index();
             if self.cols.sleep[idx].wake_at == 0
@@ -1158,8 +1175,7 @@ impl EntityStore {
         if bits == 0 {
             return;
         }
-        let idx = if self.slot_matches(slot) {
-            debug_assert_eq!(self.cols.ids[slot.index()], stable_id);
+        let idx = if self.slot_names(slot, stable_id) {
             slot.index()
         } else if let Some(idx) = self.slot(stable_id) {
             idx as usize
@@ -1338,11 +1354,17 @@ impl EntityStore {
             #[cfg(any(test, feature = "test-support"))]
             lookups: Default::default(),
             touched: TouchLogs::everything(),
+            spatial: None,
             looks: TouchLogs::everything(),
             detached: false,
             pass: 0,
             owner_changes: 0,
+            scan_origin: std::sync::OnceLock::new(),
         }
+    }
+
+    pub(super) fn scan_origin(&self) -> &std::sync::Arc<()> {
+        self.scan_origin.get_or_init(|| std::sync::Arc::new(()))
     }
 
     /// Monotonic counter bumped whenever [`Self::change_owner`] transfers an
@@ -1380,6 +1402,15 @@ impl EntityStore {
         self.cols.generations.get(slot.index()).copied().flatten() == Some(slot.generation())
     }
 
+    /// Generations belong to a single store layout. A restored store can
+    /// issue the same slot and generation to another stable id. Whenever
+    /// the caller has an id, a hit must match both before any read or write.
+    /// Valid hints still touch only the dense columns, never the id map.
+    #[inline]
+    fn slot_names(&self, slot: EntitySlot, stable_id: u64) -> bool {
+        self.slot_matches(slot) && self.cols.ids[slot.index()] == stable_id
+    }
+
     /// Insert an entity with default hot SoA components seeded from its
     /// construction frame and admitted health, replacing one of the same id
     /// (rare — stable_ids are monotonic). Returns its stable_id.
@@ -1401,21 +1432,18 @@ impl EntityStore {
         let infantry = category == EntityCategory::Infantry;
         let owner = entity.owner();
         let foot = category.is_foot();
-        // A replaced entity leaves its owner's list and the airborne set;
-        // this one joins its owner's list, and the airborne set if the
-        // tracker holds it.
-        if let Some((key, entry)) = self.get(id).map(|replaced| {
-            (
-                (replaced.owner(), replaced.category()),
-                airborne_entry(replaced),
-            )
-        }) {
-            self.unlist_owned(id, key);
-            if let Some(entry) = entry {
+        // A same-ID replacement may change owner, category and type together.
+        // Read its old memberships before publishing the new slot generation.
+        let existing = self.slot_entry(id);
+        if let Some(slot) = existing
+            && let Some(replaced) = self.cols.entities[slot.index()].as_deref()
+        {
+            self.cols.owned.remove(id, replaced);
+            if let Some(entry) = airborne_entry(replaced) {
                 self.cols.airborne.remove(&entry);
             }
         }
-        self.list_owned(id, (owner, category));
+        self.cols.owned.insert(id, &entity);
         if let Some(entry) = airborne_entry(&entity) {
             self.cols.airborne.insert(entry);
         }
@@ -1427,7 +1455,7 @@ impl EntityStore {
         let cell = self.fresh_cell();
         let cols = &mut self.cols;
         let mut generation = cols.alloc_generation();
-        let replaced_category = if let Some(&existing) = cols.slot_of.get(&id) {
+        let replaced_category = if let Some(existing) = existing {
             if generation == existing.generation() {
                 generation = cols.alloc_generation();
             }
@@ -1498,13 +1526,6 @@ impl EntityStore {
             None
         };
         self.refocus();
-        let insert_sorted = |vec: &mut Vec<u64>, val: u64| {
-            if vec.last().is_none_or(|&last| last < val) {
-                vec.push(val);
-            } else if let Err(index) = vec.binary_search(&val) {
-                vec.insert(index, val);
-            }
-        };
         if let Some(old_cat) = replaced_category {
             if old_cat != category {
                 let cols = &mut self.cols;
@@ -1564,7 +1585,7 @@ impl EntityStore {
         let removed = self.cols.entities[slot].take().map(|entity| *entity);
         let removed_cat = removed.as_ref().map(|entity| entity.category());
         if let Some(entity) = &removed {
-            self.unlist_owned(stable_id, (entity.owner(), entity.category()));
+            self.cols.owned.remove(stable_id, entity);
             if let Some(entry) = airborne_entry(entity) {
                 self.cols.airborne.remove(&entry);
             }
@@ -1573,6 +1594,10 @@ impl EntityStore {
             }
         }
         self.touched.note(stable_id, self.len());
+        if self.is_empty() && self.spatial.is_some() {
+            self.spatial = None;
+            self.touched.reset_reader(TouchReader::Spatial as usize);
+        }
         if removed_cat == Some(EntityCategory::Infantry) {
             self.remove_infantry_index(stable_id);
         }
@@ -1677,7 +1702,7 @@ impl EntityStore {
     }
 
     /// Resolve `stable_id`'s live generational [`EntitySlot`], accepting an
-    /// optional cached slot hint when its generation still matches so hot grid
+    /// optional slot hint when its generation and id still match so hot grid
     /// walks avoid hashing `stable_id`.
     #[inline]
     pub(crate) fn resolve_slot(
@@ -1687,9 +1712,8 @@ impl EntityStore {
     ) -> Option<EntitySlot> {
         self.check_attached();
         if let Some(slot) = hint
-            && self.slot_matches(slot)
+            && self.slot_names(slot, stable_id)
         {
-            debug_assert_eq!(self.cols.ids[slot.index()], stable_id);
             return Some(slot);
         }
         self.slot_entry(stable_id)
@@ -1703,21 +1727,14 @@ impl EntityStore {
         hint: Option<EntitySlot>,
         stable_id: u64,
     ) -> Option<InternedId> {
-        self.check_attached();
-        if let Some(slot) = hint
-            && self.slot_matches(slot)
-        {
-            let idx = slot.index();
-            debug_assert_eq!(self.cols.ids[idx], stable_id);
-            let owner = self.cols.owners[idx];
-            debug_assert!(
-                !crate::sim::touch_log::live_read_check_enabled()
-                    || self.cols.entities[idx].as_deref().map(GameEntity::owner) == Some(owner),
-                "the owner column disagrees with entity {stable_id}"
-            );
-            return Some(owner);
-        }
-        self.owner_of(stable_id)
+        let idx = self.resolve_slot(hint, stable_id)?.index();
+        let owner = self.cols.owners[idx];
+        debug_assert!(
+            !crate::sim::touch_log::live_read_check_enabled()
+                || self.cols.entities[idx].as_deref().map(GameEntity::owner) == Some(owner),
+            "the owner column disagrees with entity {stable_id}"
+        );
+        Some(owner)
     }
 
     /// Look up `stable_id`'s slot and cold entity using a generational slot
@@ -1728,11 +1745,8 @@ impl EntityStore {
         hint: Option<EntitySlot>,
         stable_id: u64,
     ) -> Option<(EntitySlot, &GameEntity)> {
-        if let Some(slot) = hint
-            && let Some(entity) = self.get_slot(slot)
-        {
-            debug_assert_eq!(self.cols.ids[slot.index()], stable_id);
-            return Some((slot, entity));
+        if let Some(slot) = hint {
+            return self.get_at_slot(slot, stable_id);
         }
         self.get_in_hot_slot(stable_id)
     }
@@ -1784,14 +1798,13 @@ impl EntityStore {
     }
 
     /// Focus `stable_id` at a known `slot`, skipping the id-index hash lookup
-    /// when `slot` still matches its live generation.
+    /// when the generation and stable id still match.
     #[inline]
     pub(crate) fn focus_slot(&mut self, slot: EntitySlot, stable_id: u64) {
         if self.focus.0 == stable_id {
             return;
         }
-        if self.slot_matches(slot) {
-            debug_assert_eq!(self.cols.ids[slot.index()], stable_id);
+        if self.slot_names(slot, stable_id) {
             self.focus = (stable_id, Some(slot));
             return;
         }
@@ -1799,16 +1812,15 @@ impl EntityStore {
     }
 
     /// Direct-slot immutable lookup of `stable_id`, skipping the id-index hash
-    /// lookup when `slot` still matches its live generation.
+    /// lookup when the generation and stable id still match.
     #[inline]
     pub(crate) fn get_at_slot(
         &self,
         slot: EntitySlot,
         stable_id: u64,
     ) -> Option<(EntitySlot, &GameEntity)> {
-        if let Some(entity) = self.get_slot(slot) {
-            debug_assert_eq!(self.cols.ids[slot.index()], stable_id);
-            return Some((slot, entity));
+        if self.slot_names(slot, stable_id) {
+            return Some((slot, self.cols.entities[slot.index()].as_deref()?));
         }
         self.get_in_hot_slot(stable_id)
     }
@@ -2228,16 +2240,15 @@ impl EntityStore {
     }
 
     /// Direct-slot `BodyFrameCounter` mutator avoiding the id index and cold
-    /// `GameEntity` loads when `slot` still matches its live generation.
+    /// `GameEntity` loads when the generation and stable id still match.
     #[inline]
     pub(super) fn body_frame_counter_mut_at_slot(
         &mut self,
         slot: EntitySlot,
         stable_id: u64,
     ) -> Option<&mut BodyFrameCounter> {
-        if self.slot_matches(slot) {
+        if self.slot_names(slot, stable_id) {
             let idx = slot.index();
-            debug_assert_eq!(self.cols.ids[idx], stable_id);
             self.cols.sleep[idx].wake_quiet_only(self.pass);
             return Some(self.cols.hot.body_frame_counter_mut(idx));
         }
@@ -2245,16 +2256,15 @@ impl EntityStore {
     }
 
     /// Direct-slot `MoveSoundState` mutator avoiding the id index and cold
-    /// `GameEntity` loads when `slot` still matches its live generation.
+    /// `GameEntity` loads when the generation and stable id still match.
     #[inline]
     pub(super) fn move_sound_mut_at_slot(
         &mut self,
         slot: EntitySlot,
         stable_id: u64,
     ) -> Option<&mut MoveSoundState> {
-        if self.slot_matches(slot) {
+        if self.slot_names(slot, stable_id) {
             let idx = slot.index();
-            debug_assert_eq!(self.cols.ids[idx], stable_id);
             self.cols.sleep[idx].wake_quiet_only(self.pass);
             return Some(self.cols.hot.move_sound_mut(idx));
         }
@@ -2310,9 +2320,8 @@ impl EntityStore {
         actual_health: i32,
         binary_frame: u32,
     ) -> bool {
-        if self.slot_matches(slot) {
+        if self.slot_names(slot, stable_id) {
             let idx = slot.index();
-            debug_assert_eq!(self.cols.ids[idx], stable_id);
             debug_assert_eq!(
                 self.cols.entities[idx]
                     .as_deref()
@@ -2497,9 +2506,8 @@ impl EntityStore {
     /// Direct-slot variant of [`Self::suspend_foot_occupation`] avoiding id hashing.
     #[inline]
     pub(crate) fn suspend_foot_occupation_at_slot(&mut self, slot: EntitySlot, stable_id: u64) {
-        if self.slot_matches(slot) {
+        if self.slot_names(slot, stable_id) {
             let idx = slot.index();
-            debug_assert_eq!(self.cols.ids[idx], stable_id);
             self.note_entry_blocker_at(stable_id, idx);
             self.cols.sleep[idx].wake_quiet_only(self.pass);
             self.cols.hot.foot_occupation_enabled_mut(idx).suspend();
@@ -2549,9 +2557,8 @@ impl EntityStore {
     /// and cold entity loads.
     #[inline]
     pub(crate) fn clear_ion_blast_lift_at_slot(&mut self, slot: EntitySlot, stable_id: u64) {
-        if self.slot_matches(slot) {
+        if self.slot_names(slot, stable_id) {
             let idx = slot.index();
-            debug_assert_eq!(self.cols.ids[idx], stable_id);
             if self.cols.hot.ion_blast_lift(idx) != 0 {
                 self.cols.sleep[idx].wake_quiet_only(self.pass);
                 self.cols.hot.clear_ion_blast_lift(idx);
@@ -2564,9 +2571,8 @@ impl EntityStore {
     /// Direct-slot `+0x148` turret animation counter advance (`0x007370D5`).
     #[inline]
     pub(crate) fn advance_turret_anim_frame_at_slot(&mut self, slot: EntitySlot, stable_id: u64) {
-        if self.slot_matches(slot) {
+        if self.slot_names(slot, stable_id) {
             let idx = slot.index();
-            debug_assert_eq!(self.cols.ids[idx], stable_id);
             self.cols.sleep[idx].wake_quiet_only(self.pass);
             self.cols.hot.turret_anim_frame_mut(idx).advance();
             return;
@@ -2587,9 +2593,8 @@ impl EntityStore {
         stable_id: u64,
         write: crate::sim::world::unit_post::PureFacingWrite,
     ) {
-        if self.slot_matches(slot) {
+        if self.slot_names(slot, stable_id) {
             let idx = slot.index();
-            debug_assert_eq!(self.cols.ids[idx], stable_id);
             if write.facing_changed() {
                 self.note_hand_out_without_expiry(stable_id, idx);
                 self.wake_slot_preserving_steady(idx);
@@ -2639,8 +2644,7 @@ impl EntityStore {
         if !decrement_fear && !clear_firing_latch && snap_facing.is_none() && action.is_none() {
             return;
         }
-        let idx = if self.slot_matches(slot) {
-            debug_assert_eq!(self.cols.ids[slot.index()], stable_id);
+        let idx = if self.slot_names(slot, stable_id) {
             slot.index()
         } else {
             let Some(found) = self.slot(stable_id) else {
@@ -3056,8 +3060,7 @@ impl EntityStore {
         terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
         f: impl FnOnce(&mut GameEntity) -> R,
     ) -> Option<R> {
-        let idx = if self.slot_matches(slot) {
-            debug_assert_eq!(self.cols.ids[slot.index()], stable_id);
+        let idx = if self.slot_names(slot, stable_id) {
             slot.index()
         } else {
             self.slot(stable_id)? as usize
@@ -3116,8 +3119,7 @@ impl EntityStore {
         now: i32,
         delay: i32,
     ) {
-        let idx = if self.slot_matches(slot) {
-            debug_assert_eq!(self.cols.ids[slot.index()], stable_id);
+        let idx = if self.slot_names(slot, stable_id) {
             slot.index()
         } else {
             let Some(found) = self.slot(stable_id) else {
@@ -3154,8 +3156,7 @@ impl EntityStore {
         stable_id: u64,
         f: impl FnOnce(&mut GameEntity) -> R,
     ) -> Option<R> {
-        let idx = if self.slot_matches(slot) {
-            debug_assert_eq!(self.cols.ids[slot.index()], stable_id);
+        let idx = if self.slot_names(slot, stable_id) {
             slot.index()
         } else {
             self.slot(stable_id)? as usize
@@ -3277,9 +3278,8 @@ impl EntityStore {
     #[cfg(test)]
     #[inline]
     pub(crate) fn count_mission_ai_visit_at_slot(&mut self, slot: EntitySlot, stable_id: u64) {
-        if self.slot_matches(slot) {
+        if self.slot_names(slot, stable_id) {
             let idx = slot.index();
-            debug_assert_eq!(self.cols.ids[idx], stable_id);
             let cell = &mut self.cols.sleep[idx];
             cell.owed = cell.owed.wrapping_add(1);
             return;
@@ -3747,53 +3747,13 @@ impl EntityStore {
             if let Some(e) = self.cols.entities[idx].as_deref_mut()
                 && e.owner() != new_owner
             {
-                let (old_owner, category) = (e.owner(), e.category());
+                self.cols.owned.remove(stable_id, e);
                 e.set_owner_from_store(new_owner, OwnerChangeAuthority(()));
                 self.cols.owners[idx] = new_owner;
-                self.unlist_owned(stable_id, (old_owner, category));
-                self.list_owned(stable_id, (new_owner, category));
+                self.cols.owned.insert(stable_id, e);
                 self.looks.note(stable_id, self.cols.slot_of.len());
                 self.owner_changes = self.owner_changes.wrapping_add(1);
             }
-        }
-    }
-
-    /// The stored ids of `owner`'s objects of `category`, ascending: the ids
-    /// a walk of every entity in stable_id order keeps for that owner and
-    /// category, without loading the others. Debug builds check them against
-    /// that walk (the live-read check).
-    pub(crate) fn owned_ids(&self, owner: InternedId, category: EntityCategory) -> &[u64] {
-        let ids = self
-            .cols
-            .owned
-            .get(&(owner, category))
-            .map_or(&[][..], Vec::as_slice);
-        debug_assert!(
-            !crate::sim::touch_log::live_read_check_enabled()
-                || ids.iter().copied().eq(self
-                    .stored()
-                    .filter(|(_, entity)| entity.owner() == owner && entity.category() == category)
-                    .map(|(id, _)| id)),
-            "the owned index disagrees with the entities of {owner:?}'s {category:?}"
-        );
-        ids
-    }
-
-    /// Put `id` on the `key` owner's list, in order. Ids mostly arrive
-    /// ascending, so this mostly appends.
-    fn list_owned(&mut self, id: u64, key: (InternedId, EntityCategory)) {
-        let ids = self.cols.owned.entry(key).or_default();
-        if let Err(index) = ids.binary_search(&id) {
-            ids.insert(index, id);
-        }
-    }
-
-    /// Take `id` off the `key` owner's list.
-    fn unlist_owned(&mut self, id: u64, key: (InternedId, EntityCategory)) {
-        if let Some(ids) = self.cols.owned.get_mut(&key)
-            && let Ok(index) = ids.binary_search(&id)
-        {
-            ids.remove(index);
         }
     }
 
@@ -3897,14 +3857,9 @@ impl EntityStore {
     /// Owned by Deserialize; synthetic fixtures may also rebuild after raw
     /// setup.
     pub(crate) fn rebuild_class_registries(&mut self) {
-        let mut owned: LookupMap<(InternedId, EntityCategory), Vec<u64>> = LookupMap::default();
-        // Storage iterates in ascending stable_id order, so each list comes
-        // out sorted.
+        let mut owned = owned::Lists::default();
         for (id, entity) in self.stored() {
-            owned
-                .entry((entity.owner(), entity.category()))
-                .or_default()
-                .push(id);
+            owned.insert(id, entity);
         }
         self.cols.owned = owned;
         let infantry: Vec<u64> = self
@@ -4164,6 +4119,16 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
 impl Default for EntityStore {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// The normal construction and restore paths append in ascending order.
+/// Transfers, replacements and a restored earlier ID may insert anywhere.
+fn insert_sorted(ids: &mut Vec<u64>, id: u64) {
+    if ids.last().is_none_or(|&last| last < id) {
+        ids.push(id);
+    } else if let Err(index) = ids.binary_search(&id) {
+        ids.insert(index, id);
     }
 }
 

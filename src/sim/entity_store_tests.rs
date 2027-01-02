@@ -1085,3 +1085,82 @@ fn entity_store_round_trips_seldom_door_and_boxed_rocking_and_low_bridge_tube() 
     assert_eq!(got.low_bridge_tube_state, orig.low_bridge_tube_state);
     assert_eq!(save(&restored), bytes);
 }
+
+/// The oracle follows primary rows, never either owner list. A Unit and a
+/// Structure can have the same interned type name.
+fn verify_owner_lists(store: &EntityStore) {
+    use crate::sim::intern::test_intern;
+
+    for owner in ["Americans", "Russians"].map(test_intern) {
+        for class in [EntityCategory::Structure, EntityCategory::Unit] {
+            let expected = store.iter_sorted().filter_map(|(id, entity)| {
+                (entity.owner() == owner && entity.category() == class).then_some(id)
+            });
+            assert!(store.owned_ids(owner, class).iter().copied().eq(expected));
+        }
+        for kind in ["GAPOWR", "GAAIRC", "AMRADR"].map(test_intern) {
+            let expected: Vec<_> = store
+                .iter_sorted()
+                .filter_map(|(id, entity)| {
+                    (entity.owner() == owner
+                        && entity.category() == EntityCategory::Structure
+                        && entity.type_ref() == kind)
+                        .then_some(id)
+                })
+                .collect();
+            assert_eq!(store.owned_building_ids(owner, kind), expected);
+        }
+    }
+}
+
+#[test]
+fn owned_buildings_follow_replacement_transfer_removal_and_rollback() {
+    use crate::sim::intern::test_intern;
+
+    let mut store = EntityStore::new();
+    let building = |id, kind, owner| {
+        GameEntity::test_default_of_category(id, kind, owner, 5, 5, EntityCategory::Structure)
+    };
+    let americans = test_intern("Americans");
+    let russians = test_intern("Russians");
+    let power = test_intern("GAPOWR");
+    for id in [12, 4, 9, 3] {
+        store.insert(building(id, "gapowr", "Americans"));
+    }
+    store.insert(building(7, "GAPOWR", "Russians"));
+    store.change_owner(7, americans);
+    store.change_owner(7, americans);
+    assert_eq!(store.owned_building_ids(americans, power), [3, 4, 7, 9, 12]);
+    verify_owner_lists(&store);
+    let checkpoint = store.clone();
+    let bytes = save(&store);
+
+    // Replace in place, including both directions across class registries.
+    store.insert(building(3, "GAAIRC", "Americans"));
+    store.insert(GameEntity::test_default(4, "GAPOWR", "Russians", 5, 5));
+    store.change_owner(7, russians);
+    store.remove(9);
+    verify_owner_lists(&store);
+    store.insert(building(4, "AMRADR", "Americans"));
+    store.insert(building(9, "GAAIRC", "Russians"));
+    store.remove(12);
+    store.compact();
+    assert!(store.owned_building_ids(americans, power).is_empty());
+    verify_owner_lists(&store);
+    store.rebuild_class_registries();
+    verify_owner_lists(&store);
+
+    // A clone used for rollback and a current-format reconstruction must
+    // both be independent of the mutations above. No index is serialized.
+    let restored: EntityStore = crate::util::save_codec::deserialize(&bytes).unwrap();
+    for mut restored in [checkpoint, restored] {
+        verify_owner_lists(&restored);
+        assert_eq!(save(&restored), bytes);
+        assert_eq!(
+            restored.owned_building_ids(americans, power),
+            [3, 4, 7, 9, 12]
+        );
+        restored.change_owner(9, russians);
+        verify_owner_lists(&restored);
+    }
+}

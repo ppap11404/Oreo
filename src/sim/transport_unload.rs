@@ -14,6 +14,7 @@
 //!
 //! Depends on `sim/`, `rules/`, `map/` only — never render/ui/audio/net.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::rules::locomotor_type::{MovementZone, SpeedType};
 use crate::rules::ruleset::RuleSet;
@@ -719,7 +720,7 @@ fn eject_head_passenger(
             // Ares UnitClass_Mi_Unload_Decactivated1004CF80 (hook73DBF9): a
             // Deactivated passenger's locomotor is powered off, and an
             // unpowered one only reaches its placement cell.
-            let dest = if rules.ares_form() {
+            let dest = if rules.allows(Policy::EntityRelationsUnload) {
                 if sim
                     .substrate
                     .entities
@@ -1479,7 +1480,7 @@ pub(crate) fn unit_mission_unload(
                 let turreted = sim
                     .object_type(entity.type_ref(), rules)
                     .is_some_and(|obj| {
-                        if rules.ares() {
+                        if rules.allows(Policy::EntityRelationsUnloadGunner) {
                             obj.gunner
                         } else {
                             obj.turret_count > 0
@@ -1748,7 +1749,7 @@ pub(crate) fn mission_unload(
                     // hook 0x415544) clears Transporter (`+0x11C`) too. Its
                     // refusal arm re-adds the passenger and enters idle mode,
                     // as VERA's escape below does in every game.
-                    if rules.ares_form() {
+                    if rules.allows(Policy::EntityRelationsAirdropRelease) {
                         pax.passenger_role_mut().clear_transporter();
                     }
                 }

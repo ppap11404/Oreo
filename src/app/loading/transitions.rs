@@ -2,6 +2,7 @@
 //!
 //! Extracted from app.rs for file-size limits.
 
+use crate::rules::capability::Capability as Policy;
 use crate::app::frontend::shell_art::ShellArt;
 use crate::app::match_runtime::sim_host::SimWrite;
 use std::collections::{BTreeMap, HashMap};
@@ -147,7 +148,7 @@ pub(crate) fn resolve_status_texts(
 ) {
     let ares_status_texts =
         crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
-            .filter(|rules| rules.ares())
+            .filter(|rules| rules.allows(Policy::PresentationAssetsStatusTexts))
             .map(|rules| {
                 crate::app::presentation::sidebar_build::ares_status_texts(rules, |label| {
                     strings.text(label)
@@ -342,7 +343,7 @@ pub(crate) fn install_world_presentation(
     // the process-lifetime slot 0 (`PUDLGBGN`) is not part of the hook, which
     // runs only when Ares plays in the game (`RuleSet::ares`).
     if crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
-        .is_some_and(|rules| rules.ares())
+        .is_some_and(|rules| rules.allows(Policy::PresentationAssetsDialogBackground))
     {
         let side = match_state
             .sim_runtime
@@ -502,7 +503,7 @@ pub(crate) fn build_selection_overlay(
             .sim_runtime
             .runtime()
             .map(|runtime| &runtime.resources.rules)
-        && rules.phobos()
+        && rules.allows(Policy::PresentationAssetsDigitalDisplay)
     {
         selection_overlay.load_digital_display_shapes(
             renderer.gpu.device(),
@@ -537,7 +538,7 @@ pub(crate) fn build_selection_overlay(
             .sim_runtime
             .runtime()
             .map(|runtime| &runtime.resources.rules)
-        && rules.ares_form()
+        && rules.allows(Policy::PresentationAssetsBombIcon)
     {
         selection_overlay.load_ares_bomb_images(
             renderer.gpu.device(),
@@ -562,7 +563,7 @@ pub(crate) fn build_beacon_art(
     // whose Convert Init_Theater rebuilt from UNIT%s.PAL (534D77).
     let beacon_side =
         crate::app::presentation::sidebar_render::current_sidebar_side(match_state, rules);
-    let beacon_ares = rules.is_some_and(|rules| rules.ares());
+    let beacon_ares = rules.is_some_and(|rules| rules.allows(Policy::PresentationAssetsBeacon));
     process_assets.manager().and_then(|assets| {
         let runtime = match_state.sim_runtime.runtime()?;
         let sim = &runtime.simulation;
@@ -751,7 +752,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         &state.shell_rules,
         &state.match_state.sim_runtime,
     )
-    .is_some_and(|rules| rules.npatch_fixes());
+    .is_some_and(|rules| rules.allows(Policy::PresentationAssetsResetCameraShake));
     crate::app::reset_scenario_exit_runtime(
         &mut state.frontend,
         &mut state.match_state,

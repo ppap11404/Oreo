@@ -25,6 +25,7 @@
 //!   sim/mission, sim/world.
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::ext_modules::ModuleEvent;
@@ -192,8 +193,7 @@ fn give_up(sim: &mut Simulation, id: u64, rules: &RuleSet, frame_effects: &mut F
             entity,
             passive_scan,
             None,
-            rules.ares_form(),
-            rules.npatch_fixes(),
+            rules.allows(Policy::CombatBurstRetainOnClear),
         );
     }
     // Wasm module `TargetChanged` (`ext_modules::control`).

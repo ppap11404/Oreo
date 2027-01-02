@@ -39,6 +39,7 @@
 //! ([`crate::app::presentation::tactical_composite::TacticalComposite::animated`])
 //! and no recovery line, which reads the wall clock, shows.
 
+use crate::rules::capability::Capability as Policy;
 use super::frame_pacer::{FRAME_BUCKET, SERVICE_WAKE};
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
@@ -231,7 +232,7 @@ pub(crate) fn still_frame<R>(
                 || detail.threshold_wraps()
                 // Ares' FPS counter line shows each new sample's average.
                 || (presentation.ares_fps_counter
-                    && rules.is_some_and(crate::rules::ruleset::RuleSet::ares))
+                    && rules.is_some_and(|rules| rules.allows(Policy::GameplayUiFpsCounter)))
                 || (crate::app::state::use_software_cursor(platform, renderer, shell_art, frontend, match_state, rules, settings) && input.software_cursor_step_due())
                 || crate::app::presentation::super_timers::blink_due(diag, match_state);
             (!moving).then(|| StillFrame::Battlefield {

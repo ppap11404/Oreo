@@ -19,6 +19,7 @@
 //! their own zero globals (`0x00B1CFE8`, `0x00A8F200`). Any other coordinate
 //! is a source to scatter away from.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::rules::locomotor_type::{LocomotorKind, MovementZone};
 use crate::rules::overlay_types::OverlayTypeRegistry;
@@ -107,7 +108,7 @@ pub(super) fn unit_scatter_admitted(
     binary_frame: u32,
 ) -> bool {
     // Techno CanScatter6F3283 -> Ares10049F90/6F32C5: no driver, no scatter.
-    if rules.ares_form() && unit.driver_killed() {
+    if rules.allows(Policy::MotionNavigationDriverlessScatter) && unit.driver_killed() {
         return false;
     }
     if matches!(unit.mission.effective().raw(), 0 | 6 | 16)

@@ -32,6 +32,7 @@
 //!   one for the three keys retail comments out, which no retail building
 //!   reaches).
 
+use crate::rules::capability::Capability as Policy;
 #[cfg(all(test, tests_sim_superweapon))]
 #[path = "ai_fire_tests.rs"]
 mod tests;
@@ -214,7 +215,7 @@ pub(crate) fn try_fire(
 ) {
     #[cfg(any(test, feature = "test-support"))]
     observe(AiFireEvent::TryFire);
-    let ares = rules.ares_form();
+    let ares = rules.allows(Policy::GameplaySuperweaponAiFire);
     let Some(house) = sim.houses.get(&owner) else {
         return;
     };
@@ -1198,8 +1199,14 @@ fn find_best_rally_target(
             )
         })
         .collect();
-    let ares = ladder == RallyLadder::BestRally && rules.ares_form();
-    pick_best_rally_target(&entries, &mut *rng, ares, rules.npatch_fixes())
+    let ares = ladder == RallyLadder::BestRally
+        && rules.allows(Policy::GameplaySuperweaponBestRallyFilter);
+    pick_best_rally_target(
+        &entries,
+        &mut *rng,
+        ares,
+        rules.allows(Policy::GameplaySuperweaponSkipCloaked),
+    )
 }
 
 /// VERA's Tiberian Sun Ion Cannon arm: Firestorm 2.0's House AI picker

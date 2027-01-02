@@ -7,6 +7,7 @@
 //! Delivery selection and placement keep their existing phase positions and
 //! call settlement only after their successful world effects have committed.
 
+use crate::rules::capability::Capability as Policy;
 use super::CancelOutcome;
 use super::can_build::{check_build_limit, find_factory};
 use super::factory::{
@@ -554,7 +555,7 @@ pub(crate) fn settle_abandoned(
     // NPSE 2.0 AbandonProduction C2EFB4..C2F06D releases the held
     // object's House before refund, even for human factories or while the
     // switch is off. Later choice cleanup keeps the Factory's own House.
-    if rules.npatch()
+    if rules.allows(Policy::GameplayAiSeparateNavalQueues)
         && let Some((owner, category, naval)) = abandoned.entity_id.and_then(|id| {
             let entity = entities.get(id)?;
             let ty = entity_object_type(interner, entity, rules)?;
@@ -599,7 +600,7 @@ pub(crate) fn settle_abandoned(
         && let Some(house) = houses.get_mut(&owner_id)
         && !house.is_controlled_by_human(session.rule_policy())
     {
-        match UnitChoiceKind::of(category, naval, rules.npatch()) {
+        match UnitChoiceKind::of(category, naval, rules.allows(Policy::GameplayAiNavalQueue)) {
             Some(kind) => house.ai_unit_choices_mut().clear(kind),
             None => house.ai_production_mut().clear_building_choice(),
         }
@@ -1257,7 +1258,8 @@ pub(in crate::sim) fn update_factory_queue(
     // Ares 3.0 HouseClass_Update_Factories_Queues 10025100 (hook 0x00509140)
     // first runs the BuildingType/DontCare call again for BuildCat::Combat,
     // so the defense strip's queue follows its construction yards too.
-    if rules.ares_form() && category == ProductionCategory::Building {
+    if rules.allows(Policy::GameplayEconomyDefenseQueue) && category == ProductionCategory::Building
+    {
         update_factory_queue(sim, rules, owner, ProductionCategory::Defense, effects);
     }
     let queued: Vec<_> = sim

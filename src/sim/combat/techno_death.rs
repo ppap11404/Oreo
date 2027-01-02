@@ -2,6 +2,7 @@
 //! death weapon, voxel debris and death sounds, the `Death_Announcement`
 //! input, and the fatal lifecycle stages the world runs around them.
 
+use crate::rules::capability::Capability as Policy;
 use super::*;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::anim_class::EffectAnims;
@@ -145,7 +146,7 @@ pub(crate) fn building_death_announcement(
     unit_lost_suppressed: bool,
     rules: &crate::rules::ruleset::RuleSet,
 ) {
-    if rules.ares_form()
+    if rules.allows(Policy::EntityLifecycleUnitLost)
         && !unit_lost_suppressed
         && let Some(entity) = entities.get(id)
         && let Some(object) = interner.object_type(entity.type_ref(), rules)

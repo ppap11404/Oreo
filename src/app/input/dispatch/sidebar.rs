@@ -1,6 +1,7 @@
 //! Sidebar input: wheel notches, build-strip scrolling, cameo presses and
 //! sidebar actions, plus the local production-queue and EVA helpers they use.
 
+use crate::rules::capability::Capability as Policy;
 use super::{
     centre_placement_on_factory, is_alt_held, is_ctrl_held, open_pause_menu, press_super_weapon,
     queue_deploy_undeploy_for_selected, queue_selection_snapshot_command,
@@ -825,7 +826,7 @@ fn apply_sidebar_action_inner(
                     shell_rules,
                     &match_state.sim_runtime,
                 )
-                .is_some_and(|rules| rules.npatch_fixes())
+                .is_some_and(|rules| rules.allows(Policy::GameplayUiCancelArmedSuperweapon))
                     && match_state.input.armed_super_weapon_type().is_some()
                 {
                     match_state.input.targeting_mode = None;

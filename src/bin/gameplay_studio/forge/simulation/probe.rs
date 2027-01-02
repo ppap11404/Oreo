@@ -239,7 +239,11 @@ impl Room {
         if let Some(v) = p.get("cell") {
             position(v)?;
         }
-        let kind = p.get("kind").map(|_| field(p, "kind")).transpose()?;
+        let kind = p
+            .get("kind")
+            .map(|_| field(p, "kind"))
+            .transpose()?
+            .map(event_filter);
         let limit = number(p, "limit", 1, 256, 64)? as usize;
         let mut from = number(p, "from", 0, MAX_FRAMES.into(), 0)?;
         let mut through = number(p, "through", 0, MAX_FRAMES.into(), self.frame.into())?;

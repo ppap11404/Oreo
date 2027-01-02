@@ -69,6 +69,43 @@ pub const EVENT_CLOAKED: i32 = 1054;
 pub const EVENT_DECLOAKED: i32 = 1055;
 /// Factory progress entered the paid, ready state (once per product).
 pub const EVENT_PRODUCTION_COMPLETE: i32 = 1066;
+/// One committed transition from a positive shield to a broken shield.
+/// Only queued Module actions are allowed, including on mixed triggers.
+/// Object or TechnoType binding. No decision form. The subject is the
+/// shield bearer and other is the source (zero when unknown). The existing
+/// 120-byte record keeps its position, frame and trigger fields unchanged.
+pub const EVENT_SHIELD_BROKEN: i32 = 1067;
+
+/// Wire discriminants for ShieldBroken's id. These are independent of any
+/// particular shield type, weapon or rules source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(i32)]
+pub enum ShieldBreakReason {
+    Damage = 0,
+    Forced = 1,
+    SelfDrain = 2,
+}
+
+impl ShieldBreakReason {
+    /// Pack the two nonnegative amounts into EventRecord.value2. The low
+    /// word counts HP paid by the shield for this hit. Forced breaks and
+    /// self drain never absorb a hit. The high word counts damage passed
+    /// on to the unit, including any direct penetration.
+    pub fn pack_damage(self, absorbed: i32, overflow: i32) -> i64 {
+        let paid = match self {
+            Self::Damage => absorbed.max(0),
+            Self::Forced | Self::SelfDrain => 0,
+        };
+        (i64::from(overflow.max(0)) << 32) | i64::from(paid)
+    }
+}
+
+/// Decode ShieldBroken's value2 as (absorbed, overflow). Both words are
+/// available independently at offsets 80 and 84 of the little-endian record.
+/// The value field at offset 72 is the HP immediately before the break.
+pub const fn shield_break_damage(value2: i64) -> (u32, u32) {
+    (value2 as u32, (value2 as u64 >> 32) as u32)
+}
 
 /// The stock event kinds (appendix 4.1).
 pub const STOCK_EVENTS: std::ops::RangeInclusive<i32> = 0..=61;

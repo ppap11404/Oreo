@@ -2,6 +2,7 @@
 //! remove, derived house assessment, build-const lists and owner changes with
 //! their docking and mission consequences.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::house_state::HouseState;
@@ -39,7 +40,7 @@ use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::house_threat::spatial_threat_after_owner_change;
 use crate::sim::house_threat::spatial_threat_before_owner_change;
-use crate::sim::house_tracking::phobos_tracking_change_owner;
+use crate::sim::house_tracking::transfer_off_map;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::assign_null_destination;
 use crate::sim::powered_unit::powered_center_removed;
@@ -226,7 +227,7 @@ pub(crate) fn house_added_to_game(
     // When the money takes its Ares form (`RuleSet::ares_form`, the one
     // switch of Ares' stores): the building's store joins the House's
     // (`0x00502B83`, `sim::ares_tiberium_storage`).
-    if rules.ares_form() {
+    if rules.allows(Policy::GameplayEconomyOreStorage) {
         ares_storage_added_to_game(entities, interner, houses, stable_id, rules);
     }
 }
@@ -274,7 +275,7 @@ impl Simulation {
         // When the money takes its Ares form (`RuleSet::ares_form`): the
         // building's store leaves the House's (`0x00502801..0x00502821`,
         // `sim::ares_tiberium_storage`).
-        if rules.ares_form() && structure {
+        if rules.allows(Policy::GameplayEconomyOreStorage) && structure {
             ares_storage_removed_from_game(
                 &mut self.substrate.entities,
                 &mut self.houses,
@@ -700,6 +701,9 @@ impl Simulation {
         let Some(entity) = self.substrate.entities.get(stable_id) else {
             return;
         };
+        if entity.uninit_complete() {
+            return;
+        }
         let category = entity.category();
         // NPATCH (#2969, NPExt changelog item 68): an owner change on a
         // mind-controlled building dissolves the controller's link first.
@@ -708,7 +712,7 @@ impl Simulation {
         // and count. `mind_control` marks the release's own transfer.
         if !mind_control
             && category == EntityCategory::Structure
-            && rules.npatch_fixes()
+            && rules.allows(Policy::EntityRelationsControlRelease)
             && let Some(controller) = entity.seldom.mind_control.controller()
         {
             self.free_unit(controller, stable_id, rules, registry, effects);
@@ -737,6 +741,9 @@ impl Simulation {
                 log::warn!("UnitChangeOwner7463A0 references missing follower {id}");
                 return;
             };
+            if entity.uninit_complete() {
+                return;
+            }
             if entity.category() != EntityCategory::Unit {
                 log::warn!("UnitChangeOwner7463A0 references non-Unit follower {id}");
                 return;
@@ -752,6 +759,11 @@ impl Simulation {
             }
             current = entity.unit_follower();
             pending.push((id, current));
+        }
+        // Validate the entire prefix before the first write. There are no
+        // intervening callbacks during descent. Keep the original clear
+        // order and the reverse transfer order once the chain is valid.
+        for &(id, _) in &pending {
             self.substrate
                 .entities
                 .get_mut(id)
@@ -759,9 +771,13 @@ impl Simulation {
                 .set_is_unit_follower(false);
         }
         for (id, peer) in pending.into_iter().rev() {
-            if !self.substrate.entities.contains(id)
-                || peer.is_some_and(|peer| !self.substrate.entities.contains(peer))
-            {
+            let retired = |id| {
+                self.substrate
+                    .entities
+                    .get(id)
+                    .is_none_or(|entity| entity.uninit_complete())
+            };
+            if retired(id) || peer.is_some_and(retired) {
                 // A native retained pointer would now be dangling. Do not
                 // resurrect a retired object or invent its callback result.
                 log::warn!("UnitChangeOwner7463A0 receiver/follower retired during callbacks");
@@ -794,8 +810,12 @@ impl Simulation {
         effects: &mut FrameEffects<'_>,
         mind_control: bool,
     ) {
-        let Some((old_owner, category, has_spawn_manager, build_const_eligible)) =
-            self.substrate.entities.get(stable_id).map(|entity| {
+        let Some((old_owner, category, has_spawn_manager, build_const_eligible)) = self
+            .substrate
+            .entities
+            .get(stable_id)
+            .filter(|entity| !entity.uninit_complete())
+            .map(|entity| {
                 (
                     entity.owner(),
                     entity.category(),
@@ -817,6 +837,14 @@ impl Simulation {
             rules,
             "BEFORE",
         );
+        // UnInit retires the object before the slot disappears. Each
+        // synchronous callback can also transfer the same object. In both
+        // cases the old house is no longer entitled to finish this capture.
+        let lost = |entities: &EntityStore| {
+            entities
+                .get(stable_id)
+                .is_none_or(|entity| entity.uninit_complete() || entity.owner() != old_owner)
+        };
         // FootChangeOwner4DBEFB removes at the current cell before its
         // Techno delegate, including the same-owner refusal at7014A0.
         remove_unit_sensors_at_current(
@@ -833,6 +861,9 @@ impl Simulation {
             registry,
         );
         self.apply_call_follow_ups(rules, effects);
+        if lost(&self.substrate.entities) {
+            return;
+        }
         if old_owner == new_owner {
             // Foot4DBFB7 restores the current owner's circle on failure;
             // it does not replace LastMapCoords in this arm.
@@ -858,7 +889,7 @@ impl Simulation {
         // Ares hook448277 (100163B0) first kicks out a Hospital's or
         // Armory's first passenger (BuildingExt::KickOutHospitalArmory
         // 10012920), with the old owner still in place.
-        if rules.ares() && category == EntityCategory::Structure {
+        if rules.allows(Policy::EntityRelationsArmory) && category == EntityCategory::Structure {
             ares_kick_out_hospital_armory(
                 &self.substrate.entities,
                 &mut self.substrate.call_follow_ups,
@@ -867,11 +898,14 @@ impl Simulation {
                 rules,
             );
             self.apply_call_follow_ups(rules, effects);
+            if lost(&self.substrate.entities) {
+                return;
+            }
         }
         // It then takes the building out of its Prism network unless it is
         // a `ToAllies` supporter whose network stays allied, and then
         // forgets its radar jammers.
-        if rules.ares()
+        if rules.allows(Policy::CombatPrismNetwork)
             && category == EntityCategory::Structure
             && ares_prism_change_owner(
                 &mut self.substrate.entities,
@@ -887,7 +921,7 @@ impl Simulation {
         // Ares BuildingClass_ChangeOwner_PrismForwardAndLeaveBomb (100163B0)
         // always resumes at 0x448293, past the defuse: a captured building
         // keeps its bomb.
-        if !rules.ares()
+        if !rules.allows(Policy::CombatAttachedBombOwnerChange)
             && category == EntityCategory::Structure
             && let Some(entity) = self.substrate.entities.get(stable_id)
             && !self
@@ -904,7 +938,7 @@ impl Simulation {
         }
         // Ares ChangeOwnership_SensorArrayA10016CA0 (hook448B70) removes an
         // active sensor array for the old owner before the gap removal.
-        if rules.ares() && category == EntityCategory::Structure {
+        if rules.allows(Policy::WorldSpatialSensorArray) && category == EntityCategory::Structure {
             ares_sensor_array_dispatch(
                 &self.substrate.occupancy,
                 &mut self.substrate.entities,
@@ -921,6 +955,9 @@ impl Simulation {
                 registry,
             );
             self.apply_call_follow_ups(rules, effects);
+            if lost(&self.substrate.entities) {
+                return;
+            }
         }
         if category == EntityCategory::Structure {
             //448260: gap removal precedes ordinary sight release and owner
@@ -985,7 +1022,7 @@ impl Simulation {
         // before and after the owner swap): the new owner's spy bit goes
         // (`sim::spy_infiltration::DisplayProductionTo`); nothing re-adds it
         // between the two.
-        if rules.ares()
+        if rules.allows(Policy::GameplayUiProductionIcon)
             && let Some(building) = self.substrate.entities.get_mut(stable_id)
         {
             building.seldom.ares.display_production_to.remove(new_owner);
@@ -999,6 +1036,9 @@ impl Simulation {
             rules,
         );
         self.apply_call_follow_ups(rules, effects);
+        if lost(&self.substrate.entities) {
+            return;
+        }
         // `0x00448559..0x004486C8`: the objects docked at a building go along
         // with it or are sent off.
         let taken_along = if category == EntityCategory::Structure {
@@ -1006,6 +1046,9 @@ impl Simulation {
         } else {
             Vec::new()
         };
+        if lost(&self.substrate.entities) {
+            return;
+        }
         // `0x004486DF..0x00448701`: the building's own factory is abandoned
         // for its old owner.
         if category == EntityCategory::Structure {
@@ -1015,6 +1058,9 @@ impl Simulation {
                 stable_id,
             );
             self.apply_call_follow_ups(rules, effects);
+            if lost(&self.substrate.entities) {
+                return;
+            }
         }
         // gamemd-derived: `BuildingClass::ChangeOwner @ 0x00448260` removes
         // this pointer from the old House BuildConst vector before delegating
@@ -1026,7 +1072,7 @@ impl Simulation {
             self.houses.leave_house_base_lists(stable_id, old_owner);
             // Ares BuildingClass_ChangeOwnership_Remove_Academy (hook
             // 0x00448AB2 -> 10023690) follows the House+68 removal.
-            if rules.ares() {
+            if rules.allows(Policy::GameplayEconomyAcademy) {
                 update_ares_academy_membership(
                     &self.substrate.entities,
                     &self.interner,
@@ -1050,7 +1096,7 @@ impl Simulation {
         // Ares7014D5 ->10049FB0 unjams the object's radar jammer, then
         //10049FD7 displays the old owner's queued sum before
         // target/destination callbacks and the actual owner store.
-        if rules.ares() {
+        if rules.allows(Policy::EntityRelationsOwnerCleanup) {
             unjam_all(
                 &mut self.substrate.entities,
                 &mut self.power_states,
@@ -1089,6 +1135,9 @@ impl Simulation {
                 .object_type(entity.type_ref(), rules)
                 .is_some_and(|object| object.is_simple_deployer);
         let _ = self.assign_target_represented(stable_id, None, rules, effects);
+        if lost(&self.substrate.entities) {
+            return;
+        }
         assign_null_destination(
             self.playfield_bounds(),
             self.playfield_size_height(),
@@ -1117,6 +1166,9 @@ impl Simulation {
             rules,
         );
         self.apply_call_follow_ups(rules, effects);
+        if lost(&self.substrate.entities) {
+            return;
+        }
         if !unit_deploying && let Some(entity) = self.substrate.entities.get_mut(stable_id) {
             entity.set_archive_target(None);
         }
@@ -1160,6 +1212,9 @@ impl Simulation {
                 UninitContext::new(rules).with_effects(effects),
             );
         }
+        if lost(&self.substrate.entities) {
+            return;
+        }
         // Techno701585 -> Planning638840 removes this actor's path before
         // the house swap. Already generated command events remain queued.
         planning_change_owner(
@@ -1176,8 +1231,43 @@ impl Simulation {
             .entities
             .get(stable_id)
             .is_some_and(|entity| !entity.lifecycle.in_limbo());
-        if on_map {
+        // A nested Limbo during the synchronous destruction tag owns the
+        // exit, but must not charge the same old house twice. The outermost
+        // placement/transfer owns the matching publication.
+        let withdraw = on_map && !self.substrate.house_entry_pending(stable_id);
+        if withdraw {
+            self.substrate.begin_house_withdrawal(stable_id);
             self.house_removed_from_game(stable_id, rules, effects);
+        }
+        let cancelled = |sim: &mut Self| {
+            let concealed = sim.substrate.house_entry_interrupted(stable_id);
+            if !concealed && !lost(&sim.substrate.entities) {
+                return false;
+            }
+            if withdraw {
+                // A nested transfer may have won the owner write. It used
+                // our withdrawal and therefore did not publish active counts.
+                // A nested Limbo, in contrast, owns the entire remaining exit.
+                if !concealed
+                    && sim.substrate.entities.get(stable_id).is_some_and(|e| {
+                        !e.uninit_complete() && !e.lifecycle.in_limbo() && e.owner() != old_owner
+                    })
+                {
+                    house_added_to_game(
+                        &mut sim.substrate.entities,
+                        &sim.interner,
+                        &mut sim.houses,
+                        &mut sim.power_states,
+                        stable_id,
+                        rules,
+                    );
+                }
+                sim.substrate.finish_house_withdrawal(stable_id);
+            }
+            true
+        };
+        if cancelled(self) {
+            return;
         }
         //7015A8 calls RecordTheKill(NULL) while the old owner is still
         //installed, then7015D2 adds CostOf(oldHouse) to the new owner's
@@ -1188,80 +1278,8 @@ impl Simulation {
             crate::sim::combat::KillCallback::OwnerChange,
             UninitContext::new(rules).with_effects(effects),
         );
-        let cost = self
-            .substrate
-            .entities
-            .get(stable_id)
-            .and_then(|entity| self.object_type(entity.type_ref(), rules))
-            .map_or(0, |object| {
-                cost_of(&self.interner, &self.houses, old_owner, object, rules)
-            });
-        if let Some(house) = self.houses.get_mut(&new_owner) {
-            house.economy_mut().add_score(cost);
-        }
-        // `TechnoClass_Captured_UpdateTracking @ 0x7015C9`'s AutoDeath block
-        // (`Ext/House/Hooks.cpp:231-259`), before the tracking transfer.
-        Self::check_auto_death_owner_change(
-            &mut self.substrate.entities,
-            &self.interner,
-            &self.houses,
-            self.session.rule_policy(),
-            stable_id,
-            new_owner,
-            rules,
-        );
-        phobos_tracking_change_owner(
-            &self.substrate.entities,
-            &self.substrate.phobos_limbo_control,
-            &mut self.houses,
-            stable_id,
-            new_owner,
-        );
-        // 7015E6 adds the object to its new House before the actor's owner store.
-        HouseTracking::transfer_registration(
-            &mut self.substrate,
-            &mut self.houses,
-            stable_id,
-            new_owner,
-        );
-        crate::sim::ra2_all02_diagnostic::on_owner_change(
-            &self.substrate.entities,
-            &self.interner,
-            &self.houses,
-            self.session.binary_frame(),
-            stable_id,
-            old_owner,
-            new_owner,
-            rules,
-            "AFTER",
-        );
-        // Ares3.0 ChangeOwner7015EB ->1004E7F0 follows the two tracking
-        // calls and precedes both the capture stats and owner pointer store.
-        // Buildings retain their own existing44936E/449379 recheck tail.
-        if rules.ares()
-            && category != EntityCategory::Structure
-            && self
-                .substrate
-                .entities
-                .get(stable_id)
-                .is_some_and(|entity| {
-                    rules.is_ares_prerequisite_alternate(
-                        entity.category().into(),
-                        self.interner.resolve(entity.type_ref()),
-                    )
-                })
-        {
-            self.houses.request_house_tech_tree_recheck(old_owner);
-            self.houses.request_house_tech_tree_recheck(new_owner);
-        }
-        if let Some(entity) = self.substrate.entities.get(stable_id)
-            && let Some(house) = self.houses.get_mut(&new_owner)
-        {
-            //701607..70164D: DontScore suppresses this captured-object
-            //count, not the preceding old-House price addition.
-            if !entity.tracking_facts().dont_score() {
-                house.stats_mut().record_kill(category);
-            }
+        if cancelled(self) {
+            return;
         }
         //701674 Mark(UP),70D4A0 detach and701691 Mark(DOWN) all precede
         //the owner store. PlaceDown's Cell discovery therefore observes the
@@ -1295,20 +1313,34 @@ impl Simulation {
             rules,
             mark_context.effects(),
         );
+        if cancelled(self) {
+            return;
+        }
         if on_map {
-            self.mark_entity_put(stable_id, mark_context);
+            self.mark_entity_put(
+                stable_id,
+                crate::sim::world::lifecycle::CellPut::Relink,
+                mark_context,
+            );
+        }
+        if cancelled(self) {
+            return;
         }
         //Techno701701..719 removes from the old owner using the retained
         //Cell. The same Cell survives the owner write for701774..780.
-        let spatial_threat_cell = spatial_threat_before_owner_change(
-            &mut self.substrate,
-            &self.interner,
-            &self.house_alliances,
-            &mut self.houses,
-            self.map.resolved_terrain.as_ref(),
-            stable_id,
-            rules,
-        );
+        let spatial_threat_cell = if self.substrate.spatial_entry_pending(stable_id) {
+            None
+        } else {
+            spatial_threat_before_owner_change(
+                &mut self.substrate,
+                &self.interner,
+                &self.house_alliances,
+                &mut self.houses,
+                self.map.resolved_terrain.as_ref(),
+                stable_id,
+                rules,
+            )
+        };
         // Techno70172F: `ReReveal(0, 0, 0, 0)` before the owner store takes
         // the sight off every map the old owner's reveal wrote. A building
         // released it at 448BD9 and an object in limbo at its Limbo, so for
@@ -1334,6 +1366,87 @@ impl Simulation {
             stable_id,
             UninitContext::new(rules).with_effects(effects),
         );
+        if cancelled(self) {
+            return;
+        }
+        // Commit the score, registration and owner together. A callback
+        // from detaching targets or rediscovering this actor may have
+        // removed it while all registrations still named the old house.
+        let cost = self
+            .substrate
+            .entities
+            .get(stable_id)
+            .and_then(|entity| self.object_type(entity.type_ref(), rules))
+            .map_or(0, |object| {
+                cost_of(&self.interner, &self.houses, old_owner, object, rules)
+            });
+        if let Some(house) = self.houses.get_mut(&new_owner) {
+            house.economy_mut().add_score(cost);
+        }
+        // `TechnoClass_Captured_UpdateTracking @ 0x7015C9`'s AutoDeath block
+        // (`Ext/House/Hooks.cpp:231-259`), before the tracking transfer.
+        Self::check_auto_death_owner_change(
+            &mut self.substrate.entities,
+            &self.interner,
+            &self.houses,
+            self.session.rule_policy(),
+            stable_id,
+            new_owner,
+            rules,
+        );
+        transfer_off_map(
+            &self.substrate.entities,
+            &mut self.substrate.off_map_tracking,
+            &mut self.houses,
+            stable_id,
+            new_owner,
+        );
+        // 7015E6 adds the object to its new House before the actor's owner store.
+        HouseTracking::transfer_registration(
+            &mut self.substrate,
+            &mut self.houses,
+            stable_id,
+            new_owner,
+        );
+        crate::sim::ra2_all02_diagnostic::on_owner_change(
+            &self.substrate.entities,
+            &self.interner,
+            &self.houses,
+            self.session.binary_frame(),
+            stable_id,
+            old_owner,
+            new_owner,
+            rules,
+            "AFTER",
+        );
+        // Ares3.0 ChangeOwner7015EB ->1004E7F0 follows the two tracking
+        // calls and precedes both the capture stats and owner pointer store.
+        // Buildings retain their own existing44936E/449379 recheck tail.
+        if rules.allows(Policy::GameplayEconomyPrerequisites)
+            && category != EntityCategory::Structure
+            && self
+                .substrate
+                .entities
+                .get(stable_id)
+                .is_some_and(|entity| {
+                    rules.is_ares_prerequisite_alternate(
+                        entity.category().into(),
+                        self.interner.resolve(entity.type_ref()),
+                    )
+                })
+        {
+            self.houses.request_house_tech_tree_recheck(old_owner);
+            self.houses.request_house_tech_tree_recheck(new_owner);
+        }
+        if let Some(entity) = self.substrate.entities.get(stable_id)
+            && let Some(house) = self.houses.get_mut(&new_owner)
+        {
+            //701607..70164D: DontScore suppresses this captured-object
+            //count, not the preceding old-House price addition.
+            if !entity.tracking_facts().dont_score() {
+                house.stats_mut().record_kill(category);
+            }
+        }
         self.substrate.entities.change_owner(stable_id, new_owner);
         #[cfg(feature = "phobos")]
         phobos_attach_effects_on_owner_change(
@@ -1441,7 +1554,7 @@ impl Simulation {
                 .classify_owner(self.session.current_house() == Some(new_owner));
         }
         // Techno701757..70178E: Added_To_Game on the new house (not in limbo).
-        if on_map {
+        if withdraw {
             house_added_to_game(
                 &mut self.substrate.entities,
                 &self.interner,
@@ -1450,6 +1563,7 @@ impl Simulation {
                 stable_id,
                 rules,
             );
+            self.substrate.finish_house_withdrawal(stable_id);
         }
         // TechnoChangeOwner7017A0 clears only the trigger-held original
         // House; the controlling House+2CC survives an ordinary capture.
@@ -1461,7 +1575,10 @@ impl Simulation {
             // NPATCH (#2969): an ordinary capture also drops the +2CC house
             // controller; a mind-control release (mind_control) keeps the
             // native write order for its own links.
-            if !mind_control && category == EntityCategory::Structure && rules.npatch_fixes() {
+            if !mind_control
+                && category == EntityCategory::Structure
+                && rules.allows(Policy::EntityRelationsControlRelease)
+            {
                 entity.seldom.mind_control.clear_house_controller();
             }
         }
@@ -1490,7 +1607,7 @@ impl Simulation {
             );
             // Ares BuildingClass_ChangeOwnership_Add_Academy (hook 0x004491D5
             // -> 10023650) follows the new House+68 append.
-            if rules.ares() {
+            if rules.allows(Policy::GameplayEconomyAcademy) {
                 update_ares_academy_membership(
                     &self.substrate.entities,
                     &self.interner,
@@ -1548,7 +1665,7 @@ impl Simulation {
         if category == EntityCategory::Structure {
             // Ares ChangeOwnership_SensorArrayB10016CD0 (hook448C3E) adds the
             // array for the new owner before448C69's primary factory.
-            if rules.ares() {
+            if rules.allows(Policy::WorldSpatialSensorArray) {
                 ares_sensor_array_dispatch(
                     &self.substrate.occupancy,
                     &mut self.substrate.entities,
@@ -1973,7 +2090,7 @@ impl Simulation {
         // everyone's current attack target. Native only resets the captured
         // object's own orders, so a Tanya or Boris keeps walking its stale
         // Target into a building its house now owns.
-        if rules.npatch_fixes() {
+        if rules.allows(Policy::CombatTargetOwnerChange) {
             let attackers: Vec<u64> = self
                 .live_object_order_snapshot()
                 .into_iter()

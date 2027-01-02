@@ -339,7 +339,11 @@ fn spotlight_tracking_selects_first_nearest_enemy_and_expiry_clears_the_pointer(
         2,
     );
     assert_eq!(sim.substrate.spotlights.get(id).unwrap().target, Some(4));
-    sim.notify_pointer_expired(4, UninitContext::new(&rules));
+    sim.notify_pointer_expired(
+        4,
+        crate::sim::world::lifecycle::FullExpiry::Retire,
+        UninitContext::new(&rules),
+    );
     assert_eq!(sim.substrate.spotlights.get(id).unwrap().target, None);
     // AI436321: a lost target goes through SetBehaviour(1); the pose stays.
     let light = sim.substrate.spotlights.get_mut(id).unwrap();

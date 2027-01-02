@@ -85,6 +85,7 @@
 //! - Part of sim/ — depends on rules/, map/ and sim/ only.
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
+use crate::rules::capability::Capability as Policy;
 use std::ops::ControlFlow;
 
 use super::combat_targeting::AttackerSnapshot;
@@ -132,6 +133,7 @@ use crate::sim::power_system::PowerStates;
 use crate::sim::projectile::{ProjectileCoord, cell_ref_target_coord};
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
+use crate::sim::spatial::{SpatialQuery, SpatialUse};
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
@@ -712,6 +714,7 @@ impl OwnerMemo {
 /// shared by every worker that scores them side by side ([`flat_scores`]).
 /// What the scan changes as it goes is its [`ScanState`].
 struct ScanContext<'a> {
+    query: SpatialQuery,
     entities: &'a EntityStore,
     /// The live scanner, `Greatest_Threat`'s `this`.
     scanner: &'a GameEntity,
@@ -941,11 +944,6 @@ impl<'a> ScanWorld<'a> {
 
     fn display_layer_of(&self, id: u64) -> Option<crate::sim::world::display_layers::DisplayLayer> {
         self.display.layer_of(id)
-    }
-
-    /// The terrain objects in cell `(rx, ry)`.
-    fn terrain_members_at(self, cell: (u16, u16)) -> impl Iterator<Item = u64> + 'a {
-        self.terrain_objects.members_at(cell)
     }
 
     /// [`nearby_passable_cell`] on the live map.
@@ -1241,7 +1239,8 @@ impl ScanContext<'_> {
         // TechnoClass_CanAutoTargetObject_Heal (1004E490, hook 0x6F7FC5)
         // jumps past it to 0x006F7FDF, so a healing vehicle may take any
         // damaged ally.
-        !self.rules.ares() && !vehicle_like(self, candidate, candidate_obj)
+        !self.rules.allows(Policy::CombatTargetHealing)
+            && !vehicle_like(self, candidate, candidate_obj)
     }
 
     /// The candidate's owner is `MultiplayPassive` (HouseType `+0x1A6`).
@@ -1586,7 +1585,7 @@ pub(crate) fn greatest_threat(
     // has `CanPassiveAquire.Guard=no`, or `CanPassiveAquire.Cloak=no` while
     // it can cloak (IsCloakable vt+0x288, or the rank's CLOAK ability),
     // returns no target before the latch and the scan.
-    if rules.ares()
+    if rules.allows(Policy::CombatTargetPassive)
         && foot_wrapper_entered
         && standing.human
         && scanner.mission.effective().known() == Some(crate::sim::mission::MissionType::Guard)
@@ -1597,7 +1596,7 @@ pub(crate) fn greatest_threat(
                 && (crate::sim::world::techno_ai_cloak::ares_foot_is_cloakable(
                     scanner,
                     attacker_obj,
-                    rules.ares(),
+                    rules.allows(Policy::CombatCloakIntrinsic),
                 )
                 .unwrap_or(false)
                     || crate::sim::combat::veterancy::has_weapon_ability(
@@ -1715,6 +1714,7 @@ pub(crate) fn greatest_threat(
         (index, selected)
     });
     let ctx = ScanContext {
+        query: SpatialQuery::new(SpatialUse::Threat),
         entities,
         scanner,
         los,
@@ -1829,7 +1829,7 @@ pub(crate) fn greatest_threat(
     let airborne = air_center
         .as_ref()
         .zip(air_extent)
-        .map(|(center, extent)| entities.airborne_in_query_order(center, radius, extent))
+        .map(|(center, extent)| ctx.query.airborne(entities, center, radius, extent))
         .into_iter()
         .flatten();
     for candidate_id in airborne {
@@ -1898,7 +1898,7 @@ pub(crate) fn greatest_threat(
         && ctx.fire_world.is_some()
         && ctx.terrain.is_some();
     let interior_cells = ctx.terrain.and_then(ResolvedTerrainGrid::interior_cells);
-    let dense_filled = if !can_destroy_walls {
+    let dense_filled = if !can_destroy_walls && !ctx.query.reference() {
         ctx.cells.dense_filled()
     } else {
         None
@@ -1975,6 +1975,23 @@ pub(crate) fn greatest_threat(
             }
         }
     };
+    // Skipping a friendly list must also be free of visible zone-query
+    // side effects. Resolving high bridges can touch a shared map dummy.
+    let filter = if rings > 1
+        && dense_filled.is_some()
+        && interior_cells.is_some()
+        && ctx.offers_first_non_ally()
+        && (ctx.attacker.owner.index() as usize) < ctx.interner.len()
+        && (scanner_zone.is_none() || ctx.zone_grid.is_none_or(|z| z.bridge_records().is_empty()))
+    {
+        ctx.cells.scan_filter(entities, |owner| {
+            owner == ctx.attacker.owner
+                || ((owner.index() as usize) < ctx.interner.len()
+                    && is_ally_by_object(ctx.alliances(), ctx.interner, ctx.attacker.owner, owner))
+        })
+    } else {
+        None
+    };
     for ring in 0..rings {
         if ring >= 1
             && let Some(interior) = interior_cells
@@ -1991,37 +2008,51 @@ pub(crate) fn greatest_threat(
             if interior.row_all_allocated(y_n, x_w, x_e)
                 && interior.row_all_allocated(y_s, x_w, x_e)
             {
-                let y_n_usize = usize::from(y_n);
-                let y_s_usize = usize::from(y_s);
-                for rx in usize::from(x_w)..=usize::from(x_e) {
-                    let col_base = rx << shift;
-                    let sn = col_base | y_n_usize;
-                    if filled[sn >> 6] & (1u64 << (sn & 63)) != 0
-                        && let Some(occ) = ctx.cells.get_dense_slot(sn)
-                    {
+                if let Some(filter) = &filter {
+                    filter.rows([x_w, x_e], [y_n, y_s], |rx, ry, occ| {
                         visit_occupied(
-                            rx as u16,
-                            y_n,
+                            rx,
+                            ry,
                             occ,
                             &mut state,
                             &mut best,
                             &mut best_score,
                             &mut collected,
                         );
-                    }
-                    let ss = col_base | y_s_usize;
-                    if filled[ss >> 6] & (1u64 << (ss & 63)) != 0
-                        && let Some(occ) = ctx.cells.get_dense_slot(ss)
-                    {
-                        visit_occupied(
-                            rx as u16,
-                            y_s,
-                            occ,
-                            &mut state,
-                            &mut best,
-                            &mut best_score,
-                            &mut collected,
-                        );
+                    });
+                } else {
+                    let y_n_usize = usize::from(y_n);
+                    let y_s_usize = usize::from(y_s);
+                    for rx in usize::from(x_w)..=usize::from(x_e) {
+                        let col_base = rx << shift;
+                        let sn = col_base | y_n_usize;
+                        if filled[sn >> 6] & (1u64 << (sn & 63)) != 0
+                            && let Some(occ) = ctx.cells.get_dense_slot(sn)
+                        {
+                            visit_occupied(
+                                rx as u16,
+                                y_n,
+                                occ,
+                                &mut state,
+                                &mut best,
+                                &mut best_score,
+                                &mut collected,
+                            );
+                        }
+                        let ss = col_base | y_s_usize;
+                        if filled[ss >> 6] & (1u64 << (ss & 63)) != 0
+                            && let Some(occ) = ctx.cells.get_dense_slot(ss)
+                        {
+                            visit_occupied(
+                                rx as u16,
+                                y_s,
+                                occ,
+                                &mut state,
+                                &mut best,
+                                &mut best_score,
+                                &mut collected,
+                            );
+                        }
                     }
                 }
             } else {
@@ -2061,6 +2092,13 @@ pub(crate) fn greatest_threat(
                     {
                         let ww = filled[w_word_base + rel_word] & mask;
                         let we = filled[e_word_base + rel_word] & mask;
+                        let (ww, we) = match &filter {
+                            Some(filter) => (
+                                filter.column(x_w, rel_word, ww),
+                                filter.column(x_e, rel_word, we),
+                            ),
+                            None => (ww, we),
+                        };
                         let mut both = ww | we;
                         while both != 0 {
                             let bit = both.trailing_zeros() as usize;
@@ -2304,7 +2342,7 @@ fn scanner_mask<'r>(
             attacker.category,
             healer,
             attacker_obj.engineer,
-            rules.ares(),
+            rules.allows(Policy::CombatTargetScanMask),
         ),
         foot_wrapper_entered,
     ))
@@ -2417,7 +2455,7 @@ fn global_list_scan(
         // `0x006F9B99..0x006F9BD2`: the aircraft walk's ally test spares
         // only the `AttackFriendlies=`, berserk and mind-controlled-transport
         // scanners.
-        for candidate in ctx.entities.values_of_category(EntityCategory::Aircraft) {
+        for candidate in ctx.query.class(ctx.entities, EntityCategory::Aircraft) {
             if (ctx.is_ally(state, candidate) && !ctx.attacks_allies())
                 || !ctx.house_gates_admit(state, candidate)
             {
@@ -2442,9 +2480,9 @@ fn global_list_scan(
     // than [`SIDE_BY_SIDE_CANDIDATES`] is gathered inline and scored one by
     // one; only a longer one, which [`flat_scores`] may score side by side,
     // is collected.
-    let mut admitted = ctx
-        .entities
-        .values_of_owners(|id, owner| flat_walk_admits(ctx, state, id, owner));
+    let mut admitted = ctx.query.by_owner(ctx.entities, |id, owner| {
+        flat_walk_admits(ctx, state, id, owner)
+    });
     let mut short: [Option<&GameEntity>; SIDE_BY_SIDE_CANDIDATES] = [None; SIDE_BY_SIDE_CANDIDATES];
     let mut gathered = 0;
     for (slot, candidate) in short.iter_mut().zip(admitted.by_ref()) {
@@ -2704,15 +2742,15 @@ fn scan_occupied_cell_for_target(
     } else {
         MovementLayer::Bridge
     };
-    if !ctx.offers_first_non_ally() {
-        return walk_cell_list(ctx, state, rx, ry, layer).map(|id| (None, id));
+    if !ctx.offers_first_non_ally() || ctx.query.reference() {
+        return walk_cell_list(ctx, state, rx, ry, layer, &ctx.query).map(|id| (None, id));
     }
     // VERA-only: an ordinary scanner's walk ends at the first non-ally and
     // offers it, so it asks only whose each member is, from the owner column
     // and not the members' records. A terrain member only drops what the walk
     // holds, which is an ally it would not offer. Debug builds compare the
     // answer with the full walk (the live-read check).
-    let offered = occupancy.iter_layer(layer).find_map(|occ| {
+    let offered = ctx.query.residents(occupancy, layer).find_map(|occ| {
         if occ.entity_id == ctx.attacker.stable_id {
             return None;
         }
@@ -2724,7 +2762,7 @@ fn scan_occupied_cell_for_target(
     // The cross-check walks the list again and so writes `state`'s memos and
     // counters a second time: debug builds with the live-read check only.
     if cfg!(debug_assertions) && crate::sim::touch_log::live_read_check_enabled() {
-        let full = walk_cell_list(ctx, state, rx, ry, layer);
+        let full = walk_cell_list(ctx, state, rx, ry, layer, &SpatialQuery::default());
         assert!(
             offered.map(|(_, id)| id) == full,
             "the owner-column walk disagrees with the full walk at ({rx}, {ry})"
@@ -2742,13 +2780,11 @@ fn walk_cell_list(
     rx: u16,
     ry: u16,
     layer: MovementLayer,
+    query: &SpatialQuery,
 ) -> Option<u64> {
-    let terrain = ctx
-        .fire_world
-        .into_iter()
-        .flat_map(|world| world.terrain_members_at((rx, ry)));
+    let terrain = ctx.fire_world.map(|world| world.terrain_objects);
     let mut held = None;
-    for member in ctx.cells.cell_objects(rx, ry, layer, terrain) {
+    for member in query.cell(ctx.cells, (rx, ry), layer, terrain) {
         let CellObjectMember::Entity(id) = member else {
             // `0x006F8A2A`: not a Techno.
             held = None;
@@ -2827,7 +2863,7 @@ fn zone_admits(
             )
         })
     };
-    if !ctx.rules.phobos() {
+    if !ctx.rules.allows(Policy::CombatTargetZone) {
         let coords = object_get_coords(candidate, ctx.terrain);
         let cell = (
             lepton_to_cell_packed(coords.x),
@@ -3170,7 +3206,7 @@ fn evaluate_candidate(
     // dumps fire into curtained units and every shot is wasted. The capture
     // and occupy scans (mask `0x200` engineer, `0x8000` occupiable, `0x10000`
     // tech buildings) fire nothing and keep native.
-    if ctx.rules.npatch_fixes() && ctx.mask & 0x18200 == 0 {
+    if ctx.rules.allows(Policy::CombatTargetInvulnerable) && ctx.mask & 0x18200 == 0 {
         let frame = ctx.fire_world.map_or(0, |world| world.binary_frame());
         if crate::sim::superweapon::invulnerability::is_invulnerable(
             candidate.invulnerability.as_ref(),
@@ -3429,7 +3465,7 @@ fn evaluate_candidate(
     // target the scanner's house is allied with while `[CombatDamage]
     // AutoRepel` (`PlayerAutoRepel` for a human scanner) is set, is an enemy:
     // the passive-house and Insignificant gates are skipped (`0x006F8483`).
-    let considered_enemy = ctx.rules.ares()
+    let considered_enemy = ctx.rules.allows(Policy::CombatTargetCivilianEnemy)
         && (candidate_obj.techno_combat().combat().civilian_enemy()
             || (candidate
                 .attack_target

@@ -73,16 +73,45 @@ pub const DELIVERED_EVENTS: &[&str] = &[
     "Decloaked",
 ];
 
+/// Later extensions can have gaps between their IDs. Keep the dense table
+/// intact so existing indices retain their meaning, including reserved slots.
+const SPARSE_EVENTS: &[(i32, &str)] = &[(crate::triggers::EVENT_SHIELD_BROKEN, "ShieldBroken")];
+
+/// The inverse of the name lookup, including sparse event numbers. The
+/// caller can still encounter private or unregistered kinds in a raw trace.
+pub fn event_kind_name(kind: i32) -> Option<&'static str> {
+    if kind < FIRST_DELIVERED_EVENT {
+        return STOCK_EVENTS
+            .get(usize::try_from(kind).ok()?)
+            .copied()
+            .flatten();
+    }
+    DELIVERED_EVENTS
+        .get((kind - FIRST_DELIVERED_EVENT) as usize)
+        .copied()
+        .or_else(|| {
+            SPARSE_EVENTS
+                .iter()
+                .find_map(|&(id, name)| (kind == id).then_some(name))
+        })
+}
+
 /// An event kind's number by name, ASCII case-insensitive.
 pub fn event_kind_id(name: &str) -> Option<i32> {
     let stock = STOCK_EVENTS
         .iter()
         .position(|n| n.is_some_and(|n| n.eq_ignore_ascii_case(name)))
         .map(|i| i as i32);
-    stock.or_else(|| {
-        DELIVERED_EVENTS
-            .iter()
-            .position(|n| n.eq_ignore_ascii_case(name))
-            .map(|i| FIRST_DELIVERED_EVENT + i as i32)
-    })
+    stock
+        .or_else(|| {
+            DELIVERED_EVENTS
+                .iter()
+                .position(|n| n.eq_ignore_ascii_case(name))
+                .map(|i| FIRST_DELIVERED_EVENT + i as i32)
+        })
+        .or_else(|| {
+            SPARSE_EVENTS
+                .iter()
+                .find_map(|&(id, key)| key.eq_ignore_ascii_case(name).then_some(id))
+        })
 }

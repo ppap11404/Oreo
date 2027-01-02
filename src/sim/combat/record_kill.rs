@@ -2,6 +2,7 @@
 //! and its score and House statistics. The world owner runs its synchronous
 //! concrete-class and base Tag prefixes before the arithmetic/accounting continuation.
 
+use crate::rules::capability::Capability as Policy;
 use super::*;
 use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::trigger_runtime::TriggerRuntime;
@@ -59,7 +60,7 @@ fn award_kill_experience(
     }
     let cost_of = |object: &ObjectType| rules.cost_of(object, victim_house);
     let recipient_cost = |recipient_id: u64, object: &ObjectType| -> i32 {
-        if rules.npatch_fixes() {
+        if rules.allows(Policy::CombatVeterancyOwnerCost) {
             let house = entities
                 .get(recipient_id)
                 .map(|entity| entity.owner())
@@ -100,7 +101,7 @@ fn award_kill_experience(
         // NPATCH (#2982, NPExt changelog item 66): FireAt already advanced the
         // index past the shooter, so stock pays the NEXT one in line. The
         // shooter is the rotation slot one step back.
-        let occupant = if rules.npatch_fixes() {
+        let occupant = if rules.allows(Policy::CombatVeterancyGarrison) {
             combat_weapon::garrison_shooter_id(killer, killer_type)
         } else {
             combat_weapon::firing_occupant_id(killer, killer_type)
@@ -445,7 +446,7 @@ fn record_kill_and_award(
     if matches!(source, KillSource::Techno(_)) && victim.tracking_facts().dont_score() {
         return None;
     }
-    if rules.ares()
+    if rules.allows(Policy::GameplayEconomyBounty)
         && let KillSource::Techno(Some(attacker)) = source
     {
         // Ares RegisterDestruction_Bounty702E64 ->1004B100 precedes the
@@ -486,7 +487,7 @@ fn record_kill_and_award(
     let allied = asker.is_some_and(|asker| alliances.is_allied(interner, asker, victim_owner));
     let points =
         super::veterancy::kill_award_points(victim_cost, victim.veterancy.rank_kind(), allied);
-    let promote_now = if rules.ares() {
+    let promote_now = if rules.allows(Policy::CombatVeterancyKillCredit) {
         killer_id.and_then(|killer_id| {
             award_ares_kill_experience(
                 entities, houses, interner, alliances, rules, killer_id, victim_id, points, gained,
@@ -632,7 +633,7 @@ impl crate::sim::world::Simulation {
                     // (100506D0, hook 0x744745): with a destroyer, 85
                     // (destroyed by House) precedes 7, its source the
                     // destroyer's House; no Alive test.
-                    if rules.ares()
+                    if rules.allows(Policy::GameplayTriggerDestroyedByHouse)
                         && kind == 7
                         && let KillSource::Techno(Some(destroyer)) = source
                     {
@@ -776,7 +777,9 @@ impl crate::sim::world::Simulation {
         // Ares 3.0 TechnoClass_RegisterLoss_Trigger (10050690, hook 0x7032B0):
         // E4 raises 85 with its incoming House after 4 and before the RTTI
         // test below, so for every class, while the object is alive.
-        if context.rules().ares()
+        if context
+            .rules()
+            .allows(Policy::GameplayTriggerDestroyedByHouse)
             && let KillSource::House(Some(house)) = source
             && self
                 .substrate
@@ -804,7 +807,9 @@ impl crate::sim::world::Simulation {
         // Ares 3.0 TechnoClass_RegisterDestruction_Trigger (10050650, hook
         // 0x702DD6): past the RTTI test, E0 raises 85 with the destroyer's
         // House before 7.
-        if context.rules().ares()
+        if context
+            .rules()
+            .allows(Policy::GameplayTriggerDestroyedByHouse)
             && let KillSource::Techno(Some(destroyer)) = source
         {
             raise_ares_destroyed_by_house(
@@ -848,9 +853,8 @@ fn raise_ares_destroyed_by_house(
     let house = entities
         .get(destroyer)
         .map(|destroyer| crate::sim::trigger_runtime::AresEventSource::House(destroyer.owner()));
-    call_follow_ups.tag(crate::sim::trigger_runtime::TagNote::ares(
-        victim, 85, house,
-    ));
+    call_follow_ups
+        .tag(crate::sim::trigger_runtime::TagNote::object_with_event_source(victim, 85, house));
 }
 
 /// The object's kill bookkeeping:

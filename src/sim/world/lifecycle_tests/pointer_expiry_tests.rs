@@ -87,6 +87,216 @@ fn lifecycle_authority_transport_uninits_passengers_in_cargo_order_before_carrie
 }
 
 #[test]
+fn auxiliary_navigation_survives_live_detach_but_not_destination_destruction() {
+    let mut sim = Simulation::new();
+    for id in [1, 2, 3] {
+        insert_entity(&mut sim, id, EntityCategory::Unit);
+    }
+    assert!(matches!(
+        sim.try_reveal_entity(2, common_raw_request(9, 11, 0, 128, 128)),
+        RevealOutcome::Revealed { .. }
+    ));
+    let primary = NavTargetRef::Object { id: 3 };
+    let auxiliary = NavTargetRef::Object { id: 2 };
+    let listener = sim.substrate.entities.get_mut(1).unwrap();
+    listener.navigation.set_nav_com_for_test(Some(primary));
+    // Build before publishing the auxiliary so the incremental path must
+    // report its new object even though the primary destination is unchanged.
+    assert!(
+        sim.expiry_listeners
+            .targeters(
+                &mut sim.substrate.entities,
+                &sim.substrate.spawn_managers,
+                2,
+            )
+            .is_empty()
+    );
+    let listener = sim.substrate.entities.get_mut(1).unwrap();
+    let note = listener.note_names();
+    listener.navigation.set_nav_com_aux(Some(auxiliary), note);
+    sim.detach_all(2, false, UninitContext::default());
+    let nav = &sim.substrate.entities.get(1).unwrap().navigation;
+    assert_eq!(nav.nav_com(), Some(primary));
+    assert_eq!(nav.nav_com_aux(), Some(auxiliary));
+
+    // Conceal bypasses the explicit Detach_All method. It also sends
+    // control 1 while the object is still alive and marked.
+    assert_eq!(sim.techno_limbo(2), ConcealOutcome::Concealed);
+    let hidden = sim.substrate.entities.get(2).unwrap();
+    assert!(hidden.lifecycle.object_alive() && hidden.lifecycle.in_limbo());
+    assert!(!sim.object_is_pending_delete(2));
+    assert_navigation_pair(&sim, 1, Some(3), Some(2));
+    assert!(matches!(
+        sim.try_reveal_entity(2, common_raw_request(10, 11, 0, 128, 128)),
+        RevealOutcome::Revealed { .. }
+    ));
+    assert_navigation_pair(&sim, 1, Some(3), Some(2));
+
+    sim.uninit(2);
+    assert!(sim.object_is_pending_delete(2));
+    assert_navigation_pair(&sim, 1, Some(3), None);
+    // A new reference can arrive before the class destructor. Its own
+    // retirement broadcast must reach that listener on the late drain.
+    let before = sim.state_hash();
+    let listener = sim.substrate.entities.get_mut(1).unwrap();
+    let note = listener.note_names();
+    listener.navigation.set_nav_com_aux(Some(auxiliary), note);
+    assert_ne!(sim.state_hash(), before);
+    sim.process_pending_delete();
+    assert!(!sim.substrate.entities.contains(2));
+    assert_navigation_pair(&sim, 1, Some(3), None);
+}
+
+#[cfg(test)]
+fn publish_navigation_pair(sim: &mut Simulation, actor: u64, primary: u64, auxiliary: u64) {
+    let listener = sim.substrate.entities.get_mut(actor).unwrap();
+    let note = listener.note_names();
+    listener
+        .navigation
+        .publish_nav_com(Some(NavTargetRef::object(primary)), note);
+    let note = listener.note_names();
+    listener
+        .navigation
+        .set_nav_com_aux(Some(NavTargetRef::object(auxiliary)), note);
+}
+
+#[cfg(test)]
+fn assert_navigation_pair(
+    sim: &Simulation,
+    actor: u64,
+    primary: Option<u64>,
+    auxiliary: Option<u64>,
+) {
+    let nav = &sim.substrate.entities.get(actor).unwrap().navigation;
+    assert_eq!(nav.nav_com(), primary.map(NavTargetRef::object));
+    assert_eq!(nav.nav_com_aux(), auxiliary.map(NavTargetRef::object));
+}
+
+#[test]
+fn auxiliary_navigation_full_detach_still_drops_primary_pair_and_attack_target() {
+    let mut sim = Simulation::new();
+    for id in 1..=4 {
+        insert_entity(&mut sim, id, EntityCategory::Unit);
+    }
+    assert!(matches!(
+        sim.try_reveal_entity(2, common_raw_request(9, 11, 0, 128, 128)),
+        RevealOutcome::Revealed { .. }
+    ));
+    publish_navigation_pair(&mut sim, 1, 3, 2);
+    publish_navigation_pair(&mut sim, 4, 2, 3);
+    sim.substrate
+        .entities
+        .get_mut(4)
+        .unwrap()
+        .attack_target
+        .set_for_test(Some(TargetKind::Entity(2)));
+    sim.detach_all(2, true, UninitContext::default());
+    assert_navigation_pair(&sim, 1, Some(3), Some(2));
+    assert_navigation_pair(&sim, 4, None, None);
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(4)
+            .unwrap()
+            .attack_target
+            .target(),
+        None
+    );
+
+    publish_navigation_pair(&mut sim, 4, 2, 3);
+    assert_eq!(sim.techno_limbo(2), ConcealOutcome::Concealed);
+    assert_navigation_pair(&sim, 4, None, None);
+    assert_navigation_pair(&sim, 1, Some(3), Some(2));
+    sim.uninit(2);
+    assert_navigation_pair(&sim, 1, Some(3), None);
+}
+
+#[cfg(test)]
+fn navigation_world() -> (Simulation, crate::rules::ruleset::RuleSet) {
+    let (mut sim, rules, _) = crate::sim::world::entry_test_fixture::fixture_with_rules(
+        "[Countries]\n0=Americans\n[VehicleTypes]\n0=SCOUT\n1=CARRIER\n\
+         [SCOUT]\nStrength=100\nSpeed=6\nSize=1\nSpeedType=Track\nMovementZone=Normal\n\
+         Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n\
+         [CARRIER]\nStrength=300\nSpeed=5\nPassengers=2\nSizeLimit=2\nROT=5\n\
+         SpeedType=Track\nMovementZone=Normal\nLocomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n",
+    );
+    let owner = sim.interner.intern("Americans");
+    sim.houses
+        .register(HouseState::new(owner, 0, Some(owner), true, 0, 10));
+    sim.session.set_current_house_for_test(Some(owner));
+    (sim, rules)
+}
+
+#[test]
+fn auxiliary_navigation_direct_limbo_disposal_retires_both_destructor_families() {
+    let (mut sim, rules) = navigation_world();
+    let watcher = sim
+        .spawn_object("SCOUT", "Americans", 13, 16, 0, &rules)
+        .unwrap();
+    let primary = sim
+        .spawn_object("SCOUT", "Americans", 16, 16, 0, &rules)
+        .unwrap();
+    for kind in ["SCOUT", "ENGINEER", "HORNET", "CABHUT"] {
+        let auxiliary = sim
+            .spawn_object_limbo_at_height(kind, "Americans", 15, 16, 0, 0, &rules)
+            .expect("constructor-complete limbo object");
+        publish_navigation_pair(&mut sim, watcher, primary, auxiliary);
+        assert!(!sim.object_is_pending_delete(auxiliary));
+        assert!(sim.discard_constructed_limbo(auxiliary, &rules, &mut FrameEffects::default()));
+        assert!(!sim.substrate.entities.contains(auxiliary));
+        assert_navigation_pair(&sim, watcher, Some(primary), None);
+    }
+}
+
+#[test]
+fn auxiliary_navigation_survives_boarding_and_vehicle_unload() {
+    use crate::sim::passenger::{BoardingArm, board_passenger};
+    use crate::sim::transport_unload::unit_mission_unload;
+
+    let (mut sim, rules) = navigation_world();
+    let place = |sim: &mut Simulation, kind: &str, x| {
+        let id = sim
+            .spawn_object(kind, "Americans", x, 16, 0, &rules)
+            .unwrap();
+        sim.house_added_to_game(id, &rules);
+        id
+    };
+    let watcher = place(&mut sim, "SCOUT", 13);
+    let passenger = place(&mut sim, "SCOUT", 15);
+    let carrier = place(&mut sim, "CARRIER", 16);
+    publish_navigation_pair(&mut sim, watcher, carrier, passenger);
+    let mut effects = FrameEffects::default();
+    assert!(board_passenger(
+        &mut sim,
+        &rules,
+        passenger,
+        carrier,
+        BoardingArm::UnitTransport,
+        None,
+        &mut effects,
+    ));
+    let hidden = sim.substrate.entities.get(passenger).unwrap();
+    assert!(hidden.lifecycle.object_alive() && hidden.lifecycle.in_limbo());
+    assert_eq!(hidden.passenger_role().transporter(), Some(carrier));
+    assert_navigation_pair(&sim, watcher, Some(carrier), Some(passenger));
+
+    // Drive only the turretless carrier's pick, turn and eject states. An
+    // unrelated AI turn must not issue another destination to the watcher.
+    for _ in 0..3 {
+        unit_mission_unload(&mut sim, &rules, carrier, &mut effects);
+    }
+    let returned = sim.substrate.entities.get(passenger).unwrap();
+    assert!(returned.lifecycle.object_alive() && !returned.lifecycle.in_limbo());
+    assert_eq!(returned.passenger_role().transporter(), None);
+    assert_navigation_pair(&sim, watcher, Some(carrier), Some(passenger));
+    sim.uninit_with_context(
+        passenger,
+        UninitContext::new(&rules).with_effects(&mut effects),
+    );
+    assert_navigation_pair(&sim, watcher, Some(carrier), None);
+}
+
+#[test]
 fn pointer_expiry_clears_live_target_and_navigation_refs() {
     let mut sim = Simulation::new();
     insert_entity(&mut sim, 1, EntityCategory::Unit);

@@ -3238,6 +3238,10 @@ impl App {
                 state.external_launch.count_cost(
                     crate::app::spawn_frame_cost::Sample::Battlefield {
                         at: presented_at,
+                        size: [
+                            state.renderer.gpu.config().width,
+                            state.renderer.gpu.config().height,
+                        ],
                         motion: &state.match_state.match_presentation.unit_motion,
                         buffered: state.renderer.unit_frame.buffered_draws(),
                         population: &population,

@@ -1,6 +1,7 @@
 //! FootAI4DA692..4DA7AA: admitted high-flying sight refresh before Process.
 //! Per-viewer clocks preserve the original local-player admission boundary;
 //! House/view-cache reconciliation never advances these clocks or emits events.
+use crate::rules::capability::Capability as Policy;
 use super::{FrameEffects, Simulation, UninitContext};
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
@@ -3509,7 +3510,8 @@ fn transition_house_map(
     // (docs/en/original-bug-fixes.md): the bulk stores neither thaw nor
     // stamp, so the original leaves every building a reveal exposes frozen
     // and lets none freeze again after a reset.
-    let fixes_fog = session.game_options().fog_of_war && rules.npatch_fixes();
+    let fixes_fog =
+        session.game_options().fog_of_war && rules.allows(Policy::WorldVisibilityFogReset);
     if fixes_fog && reset {
         // Before the sight walk below, whose reveals clean the cells in view.
         fog.stamp_unmapped_objects_fogged(owner);

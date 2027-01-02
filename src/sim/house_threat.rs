@@ -8,6 +8,7 @@
 //! Executed signed indices and wrapped nine-slot arithmetic:
 //! tools/spatial_oracle/astar_threat_inputs.json, spatial controls.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::cell_rect::PlayfieldBounds;
@@ -192,14 +193,15 @@ impl HouseSpatialThreat {
     /// kernel and Ares's rows past 508, whose scaled index runs off the
     /// grid, are skipped too. A crash guard, not a rule change: a normal
     /// game never reaches it.
-    pub(super) fn adjust(&mut self, cell: (i16, i16), delta: i32, ares: bool) {
+    /// Returns true only when at least one retained value actually changed.
+    pub(super) fn adjust(&mut self, cell: (i16, i16), delta: i32, ares: bool) -> bool {
         let base = Self::caller_index(self.grid(), cell, ares);
         // Validate every slot before the first write, so a skipped kernel
         // leaves the grid as it was.
         let first = base - (i32::from(self.grid().side()) / 4 + 3);
         let last = base + (i32::from(self.grid().side()) / 4 + 3);
         if first < 0 || last >= self.0.len() as i32 {
-            return;
+            return false;
         }
         // 4FA2E7 tests sign BEFORE NEG. MIN remains negative after wrapped NEG;
         // each SAR and ADD/SUB is signed32, followed by its own zero clamp.
@@ -216,16 +218,20 @@ impl HouseSpatialThreat {
             side,
             side + 1,
         ];
+        let mut changed = false;
         for (offset, shift) in offsets.into_iter().zip(SHIFTS) {
             let value = &mut self.0[(base + offset) as usize];
             let part = magnitude >> shift;
+            let previous = *value;
             *value = if delta < 0 {
                 value.wrapping_sub(part)
             } else {
                 value.wrapping_add(part)
             }
             .max(0);
+            changed |= previous != *value;
         }
+        changed
     }
 }
 
@@ -326,7 +332,7 @@ fn add_spatial_threat_at(
         owner,
         cell,
         value,
-        rules.ares_form(),
+        rules.allows(Policy::GameplayAiSpatialThreat),
     );
 }
 
@@ -422,7 +428,7 @@ pub(crate) fn spatial_threat_before_limbo(
             &mut *houses,
             id,
             cell,
-            rules.ares_form(),
+            rules.allows(Policy::GameplayAiSpatialThreat),
         );
     }
 }
@@ -458,7 +464,7 @@ pub(crate) fn spatial_threat_before_owner_change(
         &mut *houses,
         id,
         cell,
-        rules.ares_form(),
+        rules.allows(Policy::GameplayAiSpatialThreat),
     );
     Some(cell)
 }
@@ -503,7 +509,7 @@ pub(crate) fn spatial_threat_at_per_cell(
         return;
     }
     let current = (actor.position.rx() as i16, actor.position.ry() as i16);
-    let ares = rules.ares_form();
+    let ares = rules.allows(Policy::GameplayAiSpatialThreat);
     if HouseSpatialThreat::caller_index(
         cell_grid(playfield_bounds, playfield_size_height, resolved_terrain),
         old,
@@ -555,6 +561,13 @@ pub(crate) fn refresh_spatial_threat(
     rules: &RuleSet,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
 ) {
+    // A discovery callback can release the garrison before a Reveal
+    // commits. A previous visit may have left a cached zero, which must
+    // not count as permission to republish the old or new contribution.
+    if substrate.spatial_entry_pending(id) || substrate.entities.cached_spatial_threat(id).is_none()
+    {
+        return;
+    }
     if let Some(cell) =
         spatial_threat_current_cell(&substrate.entities, resolved_terrain_grid, id, terrain)
     {
@@ -565,7 +578,7 @@ pub(crate) fn refresh_spatial_threat(
             &mut *houses,
             id,
             cell,
-            rules.ares_form(),
+            rules.allows(Policy::GameplayAiSpatialThreat),
         );
         add_spatial_threat_at(
             &mut substrate.entities,
@@ -600,7 +613,7 @@ pub(crate) fn rebuild_house_spatial_threat(
     let house = houses.get_mut(&owner).unwrap();
     house.clear_spatial_threat();
     for (cell, value) in contributions {
-        house.adjust_spatial_threat(cell, value, rules.ares_form());
+        house.adjust_spatial_threat(cell, value, rules.allows(Policy::GameplayAiSpatialThreat));
     }
 }
 

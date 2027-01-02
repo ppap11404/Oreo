@@ -100,6 +100,7 @@
 //! ## Dependency rules
 //! - Part of sim/; sim/ never depends on render/, ui/, audio/, net/.
 
+use crate::rules::capability::Capability as Policy;
 use super::ObjectAiCtx;
 use super::target_scan::{can_fire_at, fire_error_at, select_weapon, weapon_at_index};
 use crate::map::entities::EntityCategory;
@@ -641,7 +642,7 @@ fn mission_unload(
     // Ares 3.0 BuildingClass_UnloadPassengers_Unload 100145B0 (hook
     // 0x0044D8A1): a `Hospital=` or `Armory=` building kicks out its first
     // passenger (BuildingExt::KickOutHospitalArmory, `sim::ares_transports`).
-    if rules.ares() {
+    if rules.allows(Policy::EntityRelationsArmory) {
         ares_kick_out_hospital_armory(
             &sim.substrate.entities,
             &mut sim.substrate.call_follow_ups,
@@ -653,7 +654,7 @@ fn mission_unload(
     }
     // Ares 3.0 100174A0 (hook 0x0044D8A7): a loaded tunnel entrance unloads
     // one member of its owner's network (`sim::ares_tunnel`).
-    if rules.ares()
+    if rules.allows(Policy::EntityRelationsTunnel)
         && let Some((owner, tunnel, member)) =
             crate::sim::transport_unload::ares_tunnel_unload_member(
                 &sim.substrate.entities,
@@ -1138,6 +1139,8 @@ pub(crate) fn queue_and_commence(
 /// being the MissionControl entry of the building's current mission
 /// (`0x005B3A00`).
 fn rate_delay(scenario_rng: &mut SimRng, frames: i32, multiplier: i32) -> i32 {
+    #[cfg(all(test, tests_sim_world_techno))]
+    let _scope = crate::sim::rng::TraceScope::enter("rate_delay");
     let base = frames;
     let jitter = scenario_rng.next_range_u32_inclusive(0, 2) as i32;
     base.wrapping_mul(multiplier).wrapping_add(jitter)
@@ -2013,7 +2016,9 @@ pub(super) fn gattling_idle(
     // Ares reloads by its own clock, so there every refilling type is taken.
     let Some(entity) = substrate.entities.get_mut_if(id, |entity| {
         obj.is_gattling
-            || (refills && (rules.ares() || entity.ammo().is_some_and(TechnoAmmo::is_empty)))
+            || (refills
+                && (rules.allows(Policy::CombatAmmoReload)
+                    || entity.ammo().is_some_and(TechnoAmmo::is_empty)))
     }) else {
         return None;
     };
@@ -2026,8 +2031,8 @@ pub(super) fn gattling_idle(
     // Ares 3.0 BuildingClass_Update_Reload (100478E0, hook 0x43FE8E) calls
     // TechnoClass::Reload (vt+0x424) there instead, with its clock and
     // `ReloadAmount`.
-    let previous_ammo = if refills && rules.ares() {
-        entity.reload_techno_ammo(obj, now, rules.ares())
+    let previous_ammo = if refills && rules.allows(Policy::CombatAmmoReload) {
+        entity.reload_techno_ammo(obj, now, rules.allows(Policy::CombatAmmoReload))
     } else {
         if refills && let Some(ammo) = entity.ammo_mut() {
             ammo.refill_empty_from_type(obj.ammo);
@@ -2127,7 +2132,7 @@ fn fire_arm(
     else {
         return;
     };
-    if rules.ares() {
+    if rules.allows(Policy::CombatPrismNetwork) {
         // Ares BuildingClass_Mi_Attack_IsPrism (100167E0, hook 0x44B2FE) takes
         // the arm for a `PrismForwarding=` tower in place of the PrismType test.
         if ares_prism_forwarding::mission_attack_prism(
@@ -2528,7 +2533,8 @@ fn prism_supporter(
             && candidate.drain.draining_me().is_none()
             && candidate.mission.effective() != attack
             && candidate_id != id
-            && !(rules.npatch_fixes() && candidate.in_construction_bstate());
+            && !(rules.allows(Policy::CombatPrismConstruction)
+                && candidate.in_construction_bstate());
         if !admitted {
             continue;
         }
@@ -2575,7 +2581,7 @@ pub(super) fn process_delayed_fire(
     if entity.death.is_dying() || entity.health.current() == 0 {
         return;
     }
-    if rules.ares() {
+    if rules.allows(Policy::CombatPrismNetwork) {
         ares_prism_forwarding::update_prism(sim, id, rules, ctx, bridge_state_changed);
     } else if let Some(shot) = stock_delayed_fire(
         &sim.substrate.occupancy,
@@ -3014,7 +3020,7 @@ impl crate::sim::world::ObjectSubstrate {
     /// Ares BuildingClass_Update_Prism (100169A0) writes the reserves'
     /// multiplier instead and clears them after the shot.
     pub(crate) fn take_support_bonus(&mut self, id: u64, rules: &RuleSet) -> i32 {
-        if rules.ares() {
+        if rules.allows(Policy::CombatPrismSupportModifier) {
             self.ares_prism_shot_multiplier(id)
         } else {
             self.stock_support_bonus(id, rules)

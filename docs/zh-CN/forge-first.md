@@ -25,6 +25,59 @@ python -m tools.forge_first "map.decorate" --sdk-dir "$Game/Forge/docs"
 {"jsonrpc":"2.0","id":1,"method":"engine.describe","params":{"section":"events","key":"OnSuperWeapon"}}
 ```
 
+## 查对局定义和覆盖顺序
+
+先用 `engine.describe` 的 `capabilities` 区段查稳定 ID。`owner` 是负责实现的模块，`authoritative` 表示该策略可能影响对局。`access=definition` 的布尔开关可在项目规则或指定地图的 `[Capabilities]` 中设置。`access=read-only` 表示不能直接写开关，查看 `fields` 了解相应的输入。不要将编译选项或查询结果中的枚举序号写入项目。
+
+```powershell
+python -m tools.forge_first "护盾 Shield.Capacity" --studio "$Game/OreoStudio.exe" --project "$Game/Mods/AegisLab" --map "project/range.map" --json
+```
+
+需要原始定义和诊断时，用同一工坊进程查询。用 `project.index` 取得当前项目支持的地图 ID。`mode` 可指定项目内的模式 INI，未选的模式和地图不参与预检。
+
+```jsonl
+{"jsonrpc":"2.0","id":1,"method":"engine.describe","params":{"section":"capabilities","key":"combat.shield"}}
+{"jsonrpc":"2.0","id":2,"method":"project.index","params":{"map":"project/range.map","capability":"combat.shield"}}
+```
+
+如果用 `mod.ini` 指定了自定义规则名，还要把该文件、包含文件和模式文件列入插件数据的 `files` 数组。这样工坊才能把它们纳入项目版本、预检和导出。未声明的文件会在覆盖报告中标为 `outside-managed-image`。只声明交付所需的项目文件。
+
+例如在项目根规则中写入以下片段。`Barrier` 是项目自定的护盾名，在单位定义里用 `ShieldType=Barrier` 绑定。`Strength` 只有在已注册的护盾类型节中才是容量别名，普通单位的生命值不变。
+
+```ini
+[ShieldTypes]
+0=Barrier
+[Barrier]
+Shield.Capacity=100
+
+[Capabilities]
+combat.shield=yes
+combat.burst.retain_on_clear=no
+```
+
+在选中的地图里写 `[Barrier]` 和 `Shield.Capacity=125` 后，检查 `capabilityReport.definitions` 的最终值和 `sources`。同一层重复写入等价值只结算一次，冲突会拒绝该层并在 `diagnostics` 中返回字段、来源和值。文件行号从 1 开始，合成脚本写入的行号为 0。未设置的开关沿用规则读入得到的默认值。
+
+### 监听破盾
+
+在逻辑插件中用 `Events.on("OnShieldBroken", callback, {target=unit})`。底层 Lua 对应 `vera.ShieldBroken`，同一段逻辑选一个入口即可。事件编号为 1067，`engine.describe` 的 `events` 节列出完整字段。通知在盾量写回后入队，每次盾量从正值降至零，每个匹配的订阅收到一次。回调返回值不会改变结算。恢复正盾量后可以再次破盾。
+
+地图 WASM 订阅只允许使用排队的 `Module` 动作。即使与其他事件组合，携带同步删除、伤害等动作的整条触发器也会在注册时返回 `Unsupported`。这样护盾耗尽后的剩余伤害能先交给单位结算。
+
+| 字段 | 含义 |
+| --- | --- |
+| `subject`、`other` | 受盾保护的对象、来源对象。没有来源时后者为 0 |
+| `hpBefore` | 破盾前一刻的盾量 |
+| `raisedBinaryFrame` | 工坊试运行、事件日志和溯源记录中的发生帧，对应 Lua 的 `e.frame`。工坊的 `frame` 仍是已完成步数，回调可在后续步骤投递 |
+| `absorbed` | 本次命中耗尽的盾量。强制破盾和自耗为 0 |
+| `overflow` | 交给机体的非负伤害，包含直通部分，后续仍受护甲等影响 |
+| `reason` | 0 为受击耗尽，1 为强制破盾，2 为持续自耗 |
+
+例如盾量 100、生命 500、无其他减免的单位先后受到 60 和 70 点伤害。第一次命中后余盾 40，第二次命中后余盾 0、生命 470。唯一的通知中 `hpBefore=40`、`absorbed=40`、`overflow=30`。项目可以用它更新表现，无需再对该单位扣血。监听期间若还有其他动作，回调里的实时查询可能看到更晚的状态，判定当次受击请用事件字段。
+
+`combat.shield` 控制护盾是否生效。`combat.shield.warheads` 控制弹头附盾和强制破盾。弹头穿透及吸收比例各自按命中规则计算。
+
+先检查 `valid`，再检查 `coverage.complete` 和 `coverage.gaps`。限定查询 ID 只筛选返回项，其他 ID 的错误也会令该次预检失败。预检只读取工坊管理的静态规则和所选地图，不会运行项目脚本，也不会查找安装目录里的额外文件。要验证实际对局还应使用同一项目和地图运行模拟，核对脚本和对局资源生效后的结果。
+
 ## 选实现层
 
 | 需求 | 优先落点 | 验证 |

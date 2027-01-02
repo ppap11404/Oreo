@@ -8,6 +8,7 @@
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
 
+use crate::rules::capability::Capability as Policy;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::presentation::unit_motion::UnitMotion;
 use crate::app::types::HoverTargetKind;
@@ -62,9 +63,8 @@ pub(crate) trait PickSource: Copy {
     fn object_fog_active(&self, _player: InternedId) -> bool {
         true
     }
-    /// Has the presentation left this object out of the draw plan? No pick
-    /// may find what is not drawn. Only VERA's translucent fog does this;
-    /// native draws every object and lets the A buffer darken it.
+    /// The presented world checks the object's site before either direct
+    /// picking or occupancy fallback, even when ground shading is disabled.
     fn conceals(&self, _entity: &crate::sim::game_entity::GameEntity) -> bool {
         false
     }
@@ -166,8 +166,8 @@ pub(crate) struct PresentedWorld<'a> {
     pub sim: &'a crate::sim::world::Simulation,
     pub rules: Option<&'a RuleSet>,
     pub unit_motion: Option<&'a UnitMotion>,
-    /// [`crate::app::presentation::instances::translucent_fog_viewer`].
-    pub translucent_viewer: Option<InternedId>,
+    /// [`crate::app::presentation::instances::object_fog_viewer`].
+    pub object_viewer: Option<InternedId>,
     /// Where buildings on high terrain are drawn, and so picked
     /// ([`crate::app::config::Config::high_terrain_building_lift`]).
     pub high_terrain: HighTerrainLift,
@@ -204,8 +204,8 @@ impl PickSource for PresentedWorld<'_> {
         PickSource::object_fog_active(&self.sim, player)
     }
     fn conceals(&self, entity: &crate::sim::game_entity::GameEntity) -> bool {
-        self.translucent_viewer.is_some_and(|viewer| {
-            crate::app::presentation::instances::translucent_fog_conceals_entity(self.sim, viewer, entity)
+        self.object_viewer.is_some_and(|viewer| {
+            crate::app::presentation::instances::fog_conceals_entity(self.sim, viewer, entity)
         })
     }
     fn selection_control(&self) -> Option<ControlProjection<'_>> {
@@ -236,6 +236,13 @@ impl PickWorld for PresentedWorld<'_> {
         self.rules
     }
 }
+pub(crate) fn object_viewer(
+    sim: &crate::sim::world::Simulation,
+    match_state: &MatchState,
+) -> Option<crate::sim::intern::InternedId> {
+    crate::app::presentation::instances::object_fog_viewer(sim, match_state.sandbox_full_visibility)
+}
+
 pub(crate) fn presented<'a>(
     config: &'a crate::app::config::Config,
     match_state: &'a MatchState,
@@ -246,11 +253,7 @@ pub(crate) fn presented<'a>(
         sim,
         rules,
         unit_motion: Some(&match_state.match_presentation.unit_motion),
-        translucent_viewer: crate::app::presentation::instances::translucent_fog_viewer(
-            config,
-            match_state,
-            sim,
-        ),
+        object_viewer: crate::app::input::entity_pick::object_viewer(sim, match_state),
         high_terrain: config.high_terrain_building_lift(),
     }
 }
@@ -451,6 +454,25 @@ fn tactical_hover_object_at_point(
         local_owner,
         ignore_visibility,
     )
+}
+
+/// A radar echo can be a useful estimate without identifying a live target.
+/// Recheck the exact identity both at the hit and when dispatching the order.
+pub(crate) fn radar_admits_object(
+    sim: &crate::sim::world::Simulation,
+    viewer: Option<InternedId>,
+    id: u64,
+) -> bool {
+    let Some(entity) = sim.entities().get(id) else {
+        return false;
+    };
+    let fog = viewer.map(|_| sim.fog());
+    pick_admits_object(entity, fog, viewer)
+        && !viewer.is_some_and(|v| {
+            crate::app::presentation::instances::fog_conceals_entity(sim, v, entity)
+        })
+        && (entity.seldom.discovery.owned_by_current_house()
+            || !faded_out_unsensed(entity, fog, viewer))
 }
 
 /// Classify an identity already picked by a retained input source (radar or
@@ -730,15 +752,7 @@ pub(crate) fn band_rect_contains_drawn_object(
         if !(sx >= min_x && sx <= max_x && sy >= min_y && sy <= max_y) {
             return false;
         }
-        if entity.category() == EntityCategory::Structure {
-            // Bulk-registered, shroud or no shroud, frozen in fog or not:
-            // AppendVisibleBuildingSelectables 0x006D9CE0 tests only +0x90,
-            // +0x74 and InvisibleInGame (Type+0x1701, 0x006D9D5E..0x006D9D6C).
-            // Translucent fog leaves that alone; a frozen building's
-            // FoggedObject still draws in both fog modes.
-            return !source.invisible_in_game_building(entity);
-        }
-        !source.conceals(entity)
+        !source.conceals(entity) && !source.invisible_in_game_building(entity)
     })
 }
 
@@ -1027,7 +1041,7 @@ fn type_selection_matches(
     interner: Option<&crate::sim::intern::StringInterner>,
 ) -> bool {
     if let (Some(rules), Some(interner)) = (rules, interner)
-        && rules.ares()
+        && rules.allows(Policy::GameplayUiTypeSelectionGroup)
     {
         return rules
             .type_selection_key(left.1.into(), interner.resolve(left.0))
@@ -1111,6 +1125,7 @@ fn type_select_candidates(
             let owner = interner.map_or("", |i| i.resolve(entity.owner()));
             let type_id = interner.map_or("", |i| i.resolve(entity.type_ref()));
             if !entity.lifecycle.object_alive()
+                || source.conceals(entity)
                 || !type_select_owner_admits(control, local_owner, entity, interner)
                 || !seeds.iter().any(|&seed| {
                     type_selection_matches(
@@ -1196,7 +1211,11 @@ pub(crate) fn compute_type_select_click_mutation_with_playfield(
     interner: Option<&crate::sim::intern::StringInterner>,
     require_playfield_membership: bool,
 ) -> SelectionMutation {
-    let Some(clicked) = source.entities().get(clicked_id) else {
+    let Some(clicked) = source
+        .entities()
+        .get(clicked_id)
+        .filter(|e| !source.conceals(e))
+    else {
         return SelectionMutation::default();
     };
     let clicked_type = (clicked.type_ref(), clicked.category());
@@ -1397,6 +1416,7 @@ fn matching_type_group(
             let type_id = interner.map_or("", |i| i.resolve(entity.type_ref()));
             if !entity.lifecycle.object_alive()
                 || entity.lifecycle.in_limbo()
+                || (selecting && source.conceals(entity))
                 || !type_selection_matches(
                     (entity.type_ref(), entity.category()),
                     type_ref,
@@ -1437,7 +1457,9 @@ fn entities_in_rect(
             // Rectangle first, the way the native walk does it: the per-object
             // filter only runs for objects the box actually covers.
             let (sx, sy) = source.screen_position(entity);
-            if !(sx >= min_x && sx <= max_x && sy >= min_y && sy <= max_y) {
+            if !(sx >= min_x && sx <= max_x && sy >= min_y && sy <= max_y)
+                || source.conceals(entity)
+            {
                 return None;
             }
             let owner_str = interner.map_or("", |i| i.resolve(entity.owner()));
@@ -1626,7 +1648,7 @@ pub(crate) fn pick_entity_at_point<'a>(
 /// building over its whole foundation, a unit standing beyond the ellipse, or
 /// a Terrain object. The bridge-deck list (`+0xE8`) is never read. An
 /// unadmitted head picks nothing; the pick never looks behind it. An object
-/// VERA's translucent fog leaves undrawn ([`PickSource::conceals`]) is not
+/// hidden from the viewer ([`PickSource::conceals`]) is not
 /// admitted either. An InvisibleInGame building is never registered
 /// ([`PickSource::invisible_in_game_building`]): only the cell fallback can
 /// reach one, and the TypeInvisible gate below then refuses it.
@@ -1809,6 +1831,10 @@ fn is_local_band_candidate(
 #[cfg(all(test, tests_app_input_d_z))]
 #[path = "entity_pick_reveal_tests.rs"]
 mod reveal_tests;
+
+#[cfg(all(test, tests_app_input_d_z))]
+#[path = "entity_pick_fog_tests.rs"]
+mod object_fog_tests;
 
 #[cfg(all(test, tests_app_input_d_z))]
 #[path = "entity_pick_building_type_select_tests.rs"]

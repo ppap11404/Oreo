@@ -36,6 +36,7 @@
 //! that TeamTypeClass::Can_Recruit admits (the membership owner). The later
 //! TeamClass recruitment, script execution and cleanup keep their existing owners.
 
+use crate::rules::capability::Capability as Policy;
 use crate::sim::world::FrameEffects;
 use std::hash::{Hash, Hasher};
 
@@ -475,9 +476,9 @@ fn draw_ai_trigger(
 /// house's side index. NPatch uses that same mapping without Ares; NPatch
 /// supplies the extra Side registry. A game with neither extension keeps the
 /// stock three-token domain.
-fn side_admits(trigger_side: i32, house_side: i32, ares: bool, npatch: bool) -> bool {
-    if ares || npatch {
-        trigger_side == 0 || house_side == trigger_side - 1
+fn side_admits(trigger_side: i32, house_side: i32, all_sides: bool) -> bool {
+    if all_sides {
+        trigger_side == 0 || trigger_side.checked_sub(1) == Some(house_side)
     } else {
         match trigger_side {
             1 => house_side == 0,
@@ -594,8 +595,7 @@ fn is_eligible(
     if !side_admits(
         trigger.side,
         house.side_index(),
-        rules.ares_form(),
-        rules.npatch(),
+        rules.allows(Policy::GameplayAiTriggerSide),
     ) || house.tech_level() < trigger.threshold
     {
         return false;
@@ -897,7 +897,7 @@ fn factories_admit(
         );
         // Ares 3.0 HouseClass_CanInstantiateTeam 100240D0 (hook 0x0050965E)
         // fails an entry without a type (0x005096F1).
-        let ares = rules.ares_form();
+        let ares = rules.allows(Policy::GameplayAiTeamFactories);
         if ares && object.is_none() {
             return false;
         }

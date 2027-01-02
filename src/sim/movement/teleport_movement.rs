@@ -22,6 +22,7 @@
 //! - Part of sim/ — depends on sim/game_entity, sim/entity_store, sim/locomotor.
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::locomotor_type::LocomotorKind;
@@ -792,7 +793,7 @@ pub(crate) fn teleport_move_to(
     // (1005D3E0, hook 0x71810D), first: a deactivated owner, or one whose
     // locomotor is powered off, refuses too. Then the owner's vt+0x37C
     // (`0x0071810D`), its vt+0x380 and the warp bytes.
-    let ares_refuses = rules.ares_form()
+    let ares_refuses = rules.allows(Policy::MotionNavigationTeleportPower)
         && (actor.deactivated.is_offline()
             || !actor
                 .locomotor
@@ -842,7 +843,7 @@ pub(crate) fn teleport_move_to(
             id,
             previous,
             false,
-            rules.ares_form(),
+            rules.allows(Policy::WorldSpatialOccupationPlane),
         );
         crate::sim::world::Simulation::object_raw_receiver_at(
             &mut *substrate,
@@ -851,7 +852,7 @@ pub(crate) fn teleport_move_to(
             id,
             marked.unwrap_or(DriveCoord { x: 0, y: 0, z: 0 }),
             true,
-            rules.ares_form(),
+            rules.allows(Policy::WorldSpatialOccupationPlane),
         );
         if let Some(marked) = marked {
             crate::sim::world::Simulation::object_raw_receiver_at(
@@ -861,7 +862,7 @@ pub(crate) fn teleport_move_to(
                 id,
                 marked,
                 true,
-                rules.ares_form(),
+                rules.allows(Policy::WorldSpatialOccupationPlane),
             );
             if let Some(runtime) = substrate
                 .entities
@@ -880,7 +881,7 @@ pub(crate) fn teleport_move_to(
             id,
             physical,
             true,
-            rules.ares_form(),
+            rules.allows(Policy::WorldSpatialOccupationPlane),
         );
         assign_null_destination(
             playfield_bounds,
@@ -945,7 +946,7 @@ pub(crate) fn teleport_move_to(
             id,
             previous,
             false,
-            rules.ares_form(),
+            rules.allows(Policy::WorldSpatialOccupationPlane),
         );
         let terrain = resolved_terrain.as_ref().unwrap();
         let cells = NativeCellQuery::canonical(terrain);
@@ -1148,7 +1149,7 @@ pub(crate) fn teleport_move_to(
             id,
             physical,
             true,
-            rules.ares_form(),
+            rules.allows(Policy::WorldSpatialOccupationPlane),
         );
         assign_null_destination(
             playfield_bounds,
@@ -1188,7 +1189,7 @@ pub(crate) fn teleport_move_to(
         id,
         resolved,
         true,
-        rules.ares_form(),
+        rules.allows(Policy::WorldSpatialOccupationPlane),
     );
     Ok(arm_teleport(
         substrate.entities.get_mut(id).unwrap(),
@@ -1570,7 +1571,7 @@ fn teleport_unit_marked(
         id,
         marked.unwrap_or(super::foot_coordinate::NULL_COORD),
         false,
-        rules.ares_form(),
+        rules.allows(Policy::WorldSpatialOccupationPlane),
     );
     let cells = NativeCellQuery::canonical(
         resolved_terrain
@@ -1590,7 +1591,7 @@ fn teleport_unit_marked(
         id,
         resolved,
         true,
-        rules.ares_form(),
+        rules.allows(Policy::WorldSpatialOccupationPlane),
     );
     Ok(Some(resolved))
 }

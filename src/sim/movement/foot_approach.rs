@@ -9,6 +9,7 @@
 //! computer and OmniCrusher crush arms ([`ApproachCrush`]) and its
 //! BalloonHover arm, ahead of the Foot body.
 
+use crate::rules::capability::Capability as Policy;
 use super::foot_path::{chebyshev, coord_cell};
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::NativeCellQuery;
@@ -381,7 +382,8 @@ fn approach_crush(
         // Ares UnitClass_ApproachTarget_OmniCrusher (Ares.dll 1004BC10,
         // hook 0x741613): `OmniCrusher.Aggressive=no` skips the arm.
         omni: object.omni_crusher
-            && (!rules.ares_form() || object.techno_combat().combat().omni_crusher_aggressive()),
+            && (!rules.allows(Policy::MotionNavigationCrushAggression)
+                || object.techno_combat().combat().omni_crusher_aggressive()),
         is_human: houses
             .get(&actor.owner())
             .is_some_and(|house| house.is_human()),
@@ -1325,7 +1327,7 @@ pub(crate) fn approach_target_is_noop(
     let human = houses
         .get(&actor.owner())
         .is_none_or(|h| h.is_controlled_by_human(session.rule_policy()));
-    let passive_target = rules.ares_form()
+    let passive_target = rules.allows(Policy::CombatTargetPassiveApproach)
         && entities
             .passive_scan(id)
             .is_some_and(|scan| scan.acquired());
@@ -1507,7 +1509,7 @@ impl Simulation {
         // Ares 3.0 FootClass_ApproachTarget_Passive (1005C9F0, hook
         // 0x4D5782): a passively acquired Target (`+0x50C`) is not chased
         // either.
-        let passive_target = rules.ares_form()
+        let passive_target = rules.allows(Policy::CombatTargetPassiveApproach)
             && self
                 .substrate
                 .entities
@@ -2819,7 +2821,7 @@ fn build_approach_key(
         drain_active: actor.drain.target().is_some(),
         in_bunker: actor.bunker.link().installed_in().is_some(),
         in_open_transport: actor.passenger_role().in_open_transport(),
-        passive_acquired: rules.ares_form()
+        passive_acquired: rules.allows(Policy::CombatTargetPassiveApproach)
             && entities.passive_scan(id).is_some_and(|scan| scan.acquired()),
         house_threat_gen,
         coeff_bits,
@@ -2926,7 +2928,7 @@ fn plan_foot_approach_readonly(
     let weapon = selected.map(|s| s.weapon);
     // Single-object deferral for Ares `SubjectToBuildings=yes` weapons, whose
     // LoS checks live gate traversability (`BuildingClass::IsTraversable`).
-    if rules.ares()
+    if rules.allows(Policy::CombatProjectileSolid)
         && weapon.is_some_and(|w| {
             rules
                 .weapon_projectile(w)
@@ -2987,8 +2989,8 @@ fn plan_foot_approach_readonly(
     let human = houses
         .get(&actor.owner())
         .is_none_or(|h| h.is_controlled_by_human(session.rule_policy()));
-    let passive_target =
-        rules.ares_form() && entities.passive_scan_at(slot).acquired();
+    let passive_target = rules.allows(Policy::CombatTargetPassiveApproach)
+        && entities.passive_scan_at(slot).acquired();
     let may_approach = object.can_approach_target
         && actor.drain.target().is_none()
         && actor.bunker.link().installed_in().is_none()

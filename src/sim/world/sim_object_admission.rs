@@ -2,6 +2,7 @@
 //! construction, logic-membership and lifecycle consistency checks, the live
 //! object walk, and debris voxel admission.
 
+use crate::rules::capability::Capability as Policy;
 #[cfg(debug_assertions)]
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
@@ -342,7 +343,7 @@ impl Simulation {
                     .push((stable_id, inviso, projectile));
             }
             if inviso {
-                let placement = if rules.ares() {
+                let placement = if rules.allows(Policy::CombatProjectileInstant) {
                     let placement = ares_shrapnel_flak_placement(
                         &self.interner,
                         &mut self.scenario_rng,

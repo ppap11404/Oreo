@@ -12,6 +12,7 @@
 //! ## Dependency rules
 //! - Part of sim/ — depends on rules/, util/, sim/combat, sim/movement.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
@@ -990,7 +991,7 @@ fn open_topped_port_coordinate(
     // NPatch (#2974): a fortress riding inside another hull keeps the port
     // offset but takes the outermost hull's live position.
     let outer = rules
-        .npatch_fixes()
+        .allows(Policy::CombatMuzzleTransport)
         .then(|| outermost_transporter(entity_store, transport_id))
         .flatten()
         .and_then(|id| entities.get(id));

@@ -12,6 +12,7 @@
 //! - Part of sim/ — depends on sim/components, sim/combat, rules/.
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
@@ -249,7 +250,7 @@ fn facing_update_with_hot(
         turret_destination_is_idle_return: false,
     };
     // A temporary Kratos freeze also suspends aim and idle return.
-    if rules.kratos() && entity.kratos_frozen() {
+    if rules.allows(Policy::MotionNavigationFreeze) && entity.kratos_frozen() {
         return out;
     }
     let obj = interner.object_type(entity.type_ref(), rules);
@@ -293,7 +294,8 @@ fn facing_update_with_hot(
     // `src/Hooks/TechnoExtHook.cpp`). `0x00736AD5` is arm C's latch clear, so
     // the spin arm is skipped and the ordinary idle path still runs — the
     // turret stops spinning rather than freezing in place.
-    let frozen = rules.kratos() && obj.is_some_and(|object| object.kratos_freeze().frozen());
+    let frozen = rules.allows(Policy::MotionNavigationFreeze)
+        && obj.is_some_and(|object| object.kratos_freeze().frozen());
     if has_turret && obj.is_some_and(|object| object.turret_spins) && !frozen {
         out.turret_spins = true;
         return out;

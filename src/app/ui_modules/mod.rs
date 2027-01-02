@@ -419,6 +419,18 @@ impl UiModules {
         }
     }
 
+    /// Bind this pass to its viewer before callbacks can consume queued
+    /// references. Input delivery may arrive independently of a render.
+    fn begin_view(&mut self, viewer: Viewer) {
+        if self.local.begin_view(viewer) {
+            self.outbox = ClientOutbox::default();
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(hud) = &mut self.gameplay {
+                hud.reset_view();
+            }
+        }
+    }
+
     /// Runs `call` on every loaded module, mod first. A fault disables that
     /// module: its nodes go and its player is told.
     fn call_each(
@@ -442,10 +454,7 @@ impl UiModules {
         for (index, slot) in slots.iter_mut().enumerate() {
             let mut log = Vec::new();
             // Names without a `mod.`/`map.` prefix are the caller's own.
-            let view = ClientView {
-                source: slot.source,
-                ..*base
-            };
+            let view = base.for_source(slot.source);
             let result = {
                 let mut host = FrameHost {
                     source: slot.source,
@@ -769,12 +778,8 @@ pub(crate) fn install(state: &mut AppState, sources: UiModuleSources) {
             .sim_runtime
             .runtime()
             .expect("checked above");
-        let view = ClientView {
-            runtime,
-            viewer,
-            local: LocalFacts::default(),
-            source: Source::Mod,
-        };
+        let view = ClientView::new(runtime, viewer, LocalFacts::default(), Source::Mod);
+        ui.begin_view(view.frame.viewer);
         let mut out = CallOutput::default();
         let gui = state.match_state.match_presentation.dialog_ui.gui_mut();
         ui.call_each(gui, &view, &inputs, &mut out, |module, host| {
@@ -835,7 +840,7 @@ pub(crate) fn install(state: &mut AppState, sources: UiModuleSources) {
 /// (`reset_scenario_exit_runtime`) and [`install`]. A load in the middle of
 /// a match keeps that `Gui`, so the nodes would outlive their modules.
 pub(crate) fn drop_modules(match_state: &mut MatchState) {
-    match_state.match_presentation.story.stop();
+    match_state.match_presentation.story.clear_view();
     match_state
         .match_presentation
         .story
@@ -881,8 +886,7 @@ pub(crate) fn collect_sim_outbox(match_state: &mut MatchState) {
     if catching_up {
         return;
     }
-    ui.outbox.notifies.extend(outbox.notifies);
-    ui.outbox.sim_events.extend(outbox.sim_events);
+    ui.outbox.append(outbox);
 }
 
 pub(super) enum HudPass {
@@ -911,19 +915,13 @@ pub(super) fn render_frame(state: &mut AppState, pass: HudPass) {
                 let Some(ui) = &mut state.match_state.ui_modules else {
                     return;
                 };
-                let view = ClientView {
-                    runtime,
-                    viewer,
-                    local: LocalFacts {
-                        selected: &[],
-                        control_groups: &[],
-                    },
-                    source: Source::Mod,
-                };
+                let view = ClientView::new(runtime, viewer, LocalFacts::default(), Source::Mod);
+                ui.begin_view(view.frame.viewer);
                 let mut out = CallOutput::default();
                 // Only drain the input just injected. Invoking HUD callbacks
                 // again would duplicate the frame and shift the command tick.
                 hud_delivery::drain(ui, &view, &mut out, &mut state.external_launch.trial);
+                drop(view);
                 post_lines(state, out.lines);
                 apply_effects(state, out.effects);
             }
@@ -944,7 +942,7 @@ pub(super) fn render_frame(state: &mut AppState, pass: HudPass) {
         .unwrap_or_default();
     post_lines(state, pending);
     if catching_up(&state.match_state) {
-        state.match_state.match_presentation.story.stop();
+        state.match_state.match_presentation.story.clear_view();
         if let Some(ui) = state.match_state.ui_modules.as_mut() {
             ui.started = false;
             ui.outbox = ClientOutbox::default();
@@ -969,9 +967,13 @@ pub(super) fn render_frame(state: &mut AppState, pass: HudPass) {
                     .filter(|id| *id > 0)
                     .map(|id| id as u64)
                     .filter(|&id| {
-                        sim.entities()
-                            .get(id)
-                            .is_some_and(|e| !e.lifecycle.in_limbo())
+                        sim.entities().get(id).is_some_and(|e| {
+                            Some(e.owner()) == sim.session().current_house()
+                                && e.is_alive()
+                                && e.is_object_alive()
+                                && !e.in_limbo()
+                                && !e.passenger_role().is_inside_transport()
+                        })
                     })
             };
             ui.follow_target = target("@follow");
@@ -987,7 +989,7 @@ pub(super) fn render_frame(state: &mut AppState, pass: HudPass) {
         &state.shell_rules,
         &state.match_state.sim_runtime,
     );
-    let selected = crate::app::input::dispatch::selected_in_order(&state.match_state, rules);
+    let mut selected = crate::app::input::dispatch::selected_in_order(&state.match_state, rules);
     let playback = state.match_state.match_diagnostics.is_replay_playback();
     #[cfg(not(target_arch = "wasm32"))]
     let viewport = crate::app::input::camera::tactical_layout_px(
@@ -1033,15 +1035,9 @@ pub(super) fn render_frame(state: &mut AppState, pass: HudPass) {
             .last_render
             .map_or(0.0, |last| now.duration_since(last).as_secs_f32().min(1.0));
         ui.last_render = Some(now);
-        let view = ClientView {
-            runtime,
-            viewer,
-            local: LocalFacts {
-                selected: &selected,
-                control_groups: &[],
-            },
-            source: Source::Mod,
-        };
+        let mut view = ClientView::new(runtime, viewer, LocalFacts::default(), Source::Mod);
+        view.set_visible_selection(&mut selected);
+        ui.begin_view(view.frame.viewer);
         ui.local.set_playback(playback);
         #[cfg(not(target_arch = "wasm32"))]
         if ui.gameplay.is_some() {
@@ -1051,7 +1047,10 @@ pub(super) fn render_frame(state: &mut AppState, pass: HudPass) {
                 match_state.input.cursor_x as i32,
                 match_state.input.cursor_y as i32,
             ];
-            hud.mirror_pause(match_state.debug_pause);
+            hud.mirror_pause(
+                match_state.debug_pause,
+                match_state.sandbox_full_visibility || (viewer.spectator && viewer.sees_whole_map),
+            );
             hud.observe_controls(
                 state.external_launch.trial.controls_active()
                     || state.external_launch.trial.visual_active(),
@@ -1059,6 +1058,7 @@ pub(super) fn render_frame(state: &mut AppState, pass: HudPass) {
             let movie = match_state.match_presentation.story.movie();
             hud.update(
                 &view,
+                &mut ui.local,
                 viewport,
                 at,
                 ms,
@@ -1066,7 +1066,11 @@ pub(super) fn render_frame(state: &mut AppState, pass: HudPass) {
                 local_scene,
                 &mut match_state.match_presentation.story,
             );
-            hud.queue_fx(&mut match_state.match_presentation.battle_fx);
+            hud.queue_fx(
+                &mut match_state.match_presentation.battle_fx,
+                &view,
+                &ui.local,
+            );
             if !movie && match_state.match_presentation.story.movie() {
                 match_state.input.cancel_tactical_drag();
                 match_state.input.keys_held.clear();
@@ -1074,7 +1078,7 @@ pub(super) fn render_frame(state: &mut AppState, pass: HudPass) {
             hud.voice(state.audio.sfx_player.as_mut());
             hud_delivery::drain(ui, &view, &mut out, &mut state.external_launch.trial);
         }
-        ui.run_frame(gui, &view, &inputs, &selected, dt, &mut out);
+        ui.run_frame(gui, &view, &inputs, view.local.selected, dt, &mut out);
     }
     post_lines(state, out.lines);
     apply_effects(state, out.effects);

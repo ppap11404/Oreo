@@ -18,6 +18,7 @@
 //! (`install_fresh_process_main`). These selection controls alone do not
 //! establish its device/queue behavior.
 
+use crate::rules::capability::Capability as Policy;
 use super::Simulation;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
@@ -301,7 +302,7 @@ fn attack_voice_request<'a>(
     // `FV` VoiceIFVRepair; then the rank's slot override, an elite one
     // falling back to the rookie one; then a `RandomRanged(0, n - 1)`
     // Main draw over VoiceAttack. Each unset tier falls through.
-    if rules.ares() {
+    if rules.allows(Policy::PresentationAudioAttackVoice) {
         let set = |voice: Option<&'a str>| voice.filter(|voice| !voice.is_empty());
         let repair = weapon.is_some_and(|weapon| weapon.damage < 0);
         let voice = repair

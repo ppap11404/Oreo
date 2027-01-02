@@ -9,6 +9,7 @@
 //! merged rules/ART plus the active theater's asset search path, so graphical
 //! and headless matches receive the same immutable inputs.
 
+use crate::rules::capability::Capability as Policy;
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
 
@@ -546,7 +547,7 @@ pub fn anim_class_roots(rules: &RuleSet) -> Vec<String> {
     // `Wake.Sinking`, and the two `[General]` fallbacks, are ordinary
     // AnimType constructors even when no other producer names them. The
     // keys are ignored while Phobos is off, so their art stays unbound then.
-    if rules.phobos() {
+    if rules.allows(Policy::PresentationAssetsWake) {
         for name in [
             rules.general.wake_grapple.as_deref(),
             rules.general.wake_sinking.as_deref(),
@@ -580,14 +581,14 @@ pub fn anim_class_roots(rules: &RuleSet) -> Vec<String> {
     }
     // NPSE ObjectClass::Paradrop C2F939..C2F94D substitutes Rules+400
     // for non-infantry. It needs the same physical bounds as Parachute.
-    if rules.npatch()
+    if rules.allows(Policy::MotionNavigationParachute)
         && let Some(name) = rules.general.vehicle_parachute.as_deref()
     {
         insert(name);
     }
     // Ares Type/Country/Side `Parachute.Anim=`: an attached canopy needs the same
     // physical animation bounds before the simulator creates it.
-    if rules.ares() {
+    if rules.allows(Policy::MotionNavigationParachuteHouse) {
         for name in rules.parachute_animations() {
             insert(name);
         }

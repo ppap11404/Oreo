@@ -80,6 +80,8 @@ impl RuleSet {
         rules.npatch_fixes = npatch_inputs.fixes(npatch_global);
         rules.clear_npatch_superweapon_actions();
         rules.reads_ares_way = processed.native_registry_state().reads_ares_way();
+        rules.policies =
+            crate::rules::capability::Policies::compile(&rules, processed.capability_overrides());
         #[cfg(any(test, feature = "test-support"))]
         rules.apply_ra2(crate::util::ra2_launch::enabled());
         Ok(rules)
@@ -296,6 +298,7 @@ impl RuleSet {
             verses,
             ares_verses,
             web,
+            cell_spread_max_affect,
         ) in processed.warhead_read_states()
         {
             if let Some(warhead) = rules.warhead_mut(name) {
@@ -307,6 +310,7 @@ impl RuleSet {
                 warhead.debris_types = debris_types.to_vec();
                 warhead.verses_f64 = verses.map(|value| f64::from_bits(value.bits()));
                 warhead.install_ares_verses(ares_verses);
+                warhead.cell_spread_max_affect = cell_spread_max_affect;
             }
         }
         for (name, particle_system) in processed.warhead_particle_states() {
@@ -345,6 +349,12 @@ impl RuleSet {
                 rules.object_list[handle.0 as usize].bind_techno_combat_rules(retained);
             }
         }
+        // The input policy decides whether to use the retained name.
+        for (category, name, group) in processed.selection_group_states() {
+            if let Some(handle) = rules.object_category_index.get(category, name) {
+                rules.object_list[handle.0 as usize].bind_selection_group(group);
+            }
+        }
         if crate::rules::ares_switch::ares_way() {
             for (category, name, enabled, options) in processed.ares_spotlight_states() {
                 if let Some(handle) = rules.object_category_index.get(category, name) {
@@ -354,11 +364,6 @@ impl RuleSet {
             for (category, name, retained) in processed.super_weapon_techno_states() {
                 if let Some(handle) = rules.object_category_index.get(category, name) {
                     rules.object_list[handle.0 as usize].bind_super_weapon_techno_rules(retained);
-                }
-            }
-            for (category, name, group) in processed.selection_group_states() {
-                if let Some(handle) = rules.object_category_index.get(category, name) {
-                    rules.object_list[handle.0 as usize].bind_selection_group(group);
                 }
             }
             for (category, name, driver) in processed.driver_states() {
@@ -2080,6 +2085,7 @@ impl RuleSet {
             ares_armors: processed.ares_armors().cloned(),
             emp_sparkles: None,
             // Decided by `from_processed_rules` once its readers ran.
+            policies: Default::default(),
             ares: false,
             ares_kept_off: false,
             phobos: false,

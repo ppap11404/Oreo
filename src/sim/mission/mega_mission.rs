@@ -441,8 +441,7 @@ impl Simulation {
         if drop_tarcom {
             let before = module_target_before(&self.substrate.entities, &self.trigger_runtime, id);
             let entity = self.substrate.entities.get_mut(id).unwrap();
-            let note = entity.note_names();
-            entity.attack_target.set(None, note);
+            entity.store_attack_target(None);
             if let Some(event) = ModuleEvent::target_changed(
                 &self.trigger_runtime,
                 &self.substrate.entities,
@@ -466,8 +465,7 @@ impl Simulation {
                 && let Some(entity) = self.substrate.entities.get_mut(id)
             {
                 // `0x004DF4A5`.
-                let note = entity.note_names();
-                entity.attack_target.set(target, note);
+                entity.store_attack_target(target);
             }
             if let Some(event) = ModuleEvent::target_changed(
                 &self.trigger_runtime,

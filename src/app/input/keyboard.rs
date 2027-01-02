@@ -1,4 +1,5 @@
 //! Shared A3 lifecycle/input. Original5FBEF0/5FB320 and command assignment5FBB38.
+use crate::rules::capability::Capability as Policy;
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
@@ -90,7 +91,7 @@ pub(crate) fn in_game_key_edge(
         &state.shell_rules,
         &state.match_state.sim_runtime,
     )
-    .is_some_and(|rules| rules.npatch_fixes())
+    .is_some_and(|rules| rules.allows(Policy::GameplayUiHotkeyRelease))
         && !edge.state.is_pressed()
     {
         state.match_state.input.keys_held.remove(&edge.physical);
@@ -573,7 +574,7 @@ pub(crate) fn open(
     // for a game Ares plays.
     let ares =
         crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
-            .is_some_and(crate::rules::ruleset::RuleSet::ares);
+            .is_some_and(|rules| rules.allows(Policy::GameplayUiHotkeyCatalog));
     let commands = registered_commands()
         .iter()
         .enumerate()

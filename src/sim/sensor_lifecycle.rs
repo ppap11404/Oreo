@@ -7,6 +7,7 @@
 //! is gated on Is_Operational and the remove is not, so a building whose
 //! opening stamped nothing still debits its owner when it leaves the map.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::object_type::{ObjectCategory, ObjectType};
@@ -463,7 +464,7 @@ pub(crate) fn add_building_sensor_circles_at_opening(
     // mission the build path still holds, so the circle was never stamped.
     // Stamp both circles here, ignoring only that mission, and remember the
     // deposit for the paired removal.
-    if rules.npatch_fixes() {
+    if rules.allows(Policy::WorldSpatialSensorDeposit) {
         if building_sensor_deposit(fog, stable_id).is_some()
             || (sight.is_none() && detect_radius.is_none())
         {
@@ -511,7 +512,7 @@ pub(crate) fn add_building_sensor_circles_at_opening(
     }
     // Ares SensorArrayActivate10016D60 (hook455828) replaces the array's
     // Is_Operational gate with its own, counted one.
-    let sight = if rules.ares_form() {
+    let sight = if rules.defines(Policy::WorldSpatialSensorArray) {
         if sight.is_some() {
             ares_sensor_array_activate(
                 occupancy,
@@ -606,7 +607,7 @@ pub(crate) fn remove_building_sensor_before_limbo(
     // captor instead of the builder). A building that stamped nothing
     // removes nothing. The builder keeps its circle after a capture —
     // the native owner asymmetry, recorded as a residual.
-    if rules.npatch_fixes() {
+    if rules.allows(Policy::WorldSpatialSensorDeposit) {
         let Some(deposit) = building_sensor_deposit(fog, stable_id) else {
             return;
         };
@@ -651,7 +652,7 @@ pub(crate) fn remove_building_sensor_before_limbo(
     };
     // Ares SensorArrayDeactivate10016DB0 (hook4556E1) removes only an
     // active array, with the SensorsSight its add used.
-    let cloak_radius = if rules.ares_form() {
+    let cloak_radius = if rules.defines(Policy::WorldSpatialSensorArray) {
         if cloak_radius.is_some() {
             ares_sensor_array_deactivate(
                 occupancy,
@@ -712,7 +713,7 @@ pub(crate) fn ares_sensor_array_activate(
 ) {
     // NPATCH (#2972) owns the building array's circles through its stamped
     // deposit; do not also run Ares' counted slot.
-    if rules.npatch_fixes() {
+    if rules.allows(Policy::WorldSpatialSensorDeposit) {
         return;
     }
     if building_operational_state(
@@ -779,7 +780,7 @@ pub(crate) fn ares_sensor_array_deactivate(
 ) {
     // NPATCH (#2972): the building removes through its stamped deposit in
     // limbo; the Ares counted slot is not in use.
-    if rules.npatch_fixes() {
+    if rules.allows(Policy::WorldSpatialSensorDeposit) {
         return;
     }
     let Some(entity) = entities.get_mut(stable_id) else {

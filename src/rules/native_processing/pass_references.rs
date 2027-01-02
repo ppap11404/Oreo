@@ -681,16 +681,6 @@ impl RulesPassProcessor {
         }
     }
 
-    /// Phobos `ShieldTypeClass::LoadFromINIList` + each type's `LoadFromINI`.
-    pub(super) fn allocate_shield_types(&mut self, pass: &IniFile) {
-        if pass.section("ShieldTypes").is_some() && self.phobos_shield_types.is_none() {
-            self.phobos_shield_types = Some(Default::default());
-        }
-        if let Some(catalog) = self.phobos_shield_types.as_mut() {
-            catalog.apply_pass(pass);
-        }
-    }
-
     /// Phobos `InsigniaTypeClass::LoadFromINIList` + each type's
     /// `LoadFromINI`, reached on every Rules pass. The readers open the
     /// per-game switch; a retail pass adds no entry.

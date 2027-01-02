@@ -132,6 +132,7 @@
 //! writers clear it when a game ends. Trigger: a building limboed after the
 //! game ended. Effect: none VERA can show; its simulation stops there.
 
+use crate::rules::capability::Capability as Policy;
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -146,15 +147,11 @@ use crate::sim::intern::InternedId;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
 
-mod phobos;
-pub(crate) use phobos::begin_phobos_map_objects;
-pub(crate) use phobos::finish_phobos_map_objects;
-pub(crate) use phobos::phobos_tracking_before_limbo;
-pub(crate) use phobos::phobos_tracking_before_unlimbo;
-pub(crate) use phobos::phobos_tracking_begin_uninit;
-pub(crate) use phobos::phobos_tracking_change_owner;
-pub(crate) use phobos::phobos_tracking_end_uninit;
-pub(crate) use phobos::{PhobosLimboControl, PhobosPlacement};
+mod off_map;
+pub(crate) use off_map::{
+    OffMapTracking, PlacementHistory, begin_map_tracking, commit_placement, finish_map_tracking,
+    retire_off_map, track_off_map, transfer_off_map,
+};
 
 /// House counts and the infantry latches that gate them are written together.
 pub(super) struct TrackingWrite(());
@@ -236,7 +233,7 @@ impl TrackingFacts {
         let Some(ty) = ty else {
             return Self::default();
         };
-        let ares = rules.ares_form();
+        let ares = rules.allows(Policy::GameplayEconomyHouseTracking);
         let unit_like_building = category == EntityCategory::Structure
             && (ty.is_1x1_with_undeploy()
                 || ty
@@ -433,7 +430,10 @@ pub(crate) fn retained_plant_multiplier(
     ty: Option<&ObjectType>,
     rules: &RuleSet,
 ) -> Option<crate::util::native_x87::NativeF64Bits> {
-    let ty = ty.filter(|_| rules.ares_form() && category != EntityCategory::Structure)?;
+    let ty = ty.filter(|_| {
+        rules.allows(Policy::GameplayEconomyPlantMultiplier)
+            && category != EntityCategory::Structure
+    })?;
     let multiplier = ty.ares_production().factory_plant_multiplier();
     (multiplier != crate::util::native_x87::NativeF64Bits::ONE).then_some(multiplier)
 }
@@ -518,9 +518,9 @@ impl ForceValues {
 /// the module doc).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HouseTracking {
-    /// Phobos HouseExt's separate limbo counters, in Unit/Infantry/Building/Aircraft order.
+    /// Concealed object claims, in unit / infantry / structure / aircraft order.
     #[serde(default)]
-    phobos_limbo_counts: [BTreeMap<InternedId, i32>; 4],
+    off_map_counts: [BTreeMap<InternedId, i32>; 4],
     /// `HouseClass+0x2F0`.
     buildings: i32,
     /// `HouseClass+0x2E8`: the tracked vehicles and the buildings tracked
@@ -893,9 +893,9 @@ impl HouseTracking {
     /// the gatherer count joined it (schema `HouseDefeatTracking`).
     pub(crate) fn hash_defeat_counters(&self, hasher: &mut impl std::hash::Hasher) {
         use std::hash::Hash;
-        if self.phobos_limbo_counts != <[BTreeMap<InternedId, i32>; 4]>::default() {
-            b"phobos-house-limbo-v1".hash(hasher);
-            self.phobos_limbo_counts.hash(hasher);
+        if self.off_map_counts != <[BTreeMap<InternedId, i32>; 4]>::default() {
+            b"off-map.counts.v2".hash(hasher);
+            self.off_map_counts.hash(hasher);
         }
         self.buildings.hash(hasher);
         self.unit_types.hash(hasher);

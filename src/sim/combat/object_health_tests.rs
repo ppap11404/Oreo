@@ -11,7 +11,7 @@ struct LocalHealthHost<'a, F> {
 }
 
 impl<F: FnMut(&mut GameEntity, HealthCallback)> ObjectHealthHost for LocalHealthHost<'_, F> {
-    fn npatch_fixes(&self) -> bool {
+    fn yellow_includes_boundary(&self) -> bool {
         self.npatch
     }
 

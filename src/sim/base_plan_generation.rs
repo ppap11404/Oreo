@@ -3,6 +3,7 @@
 //! This is the bounded `AI_RecalcBuildOptions` transaction only. Runtime plan
 //! insertion, selection, placement, takeover, and Recenter remain separate.
 
+use crate::rules::capability::Capability as Policy;
 use crate::rules::object_type::{ObjectCategory, ObjectType};
 use crate::rules::prerequisite::{Prerequisite, PrerequisiteGroup};
 use crate::rules::ruleset::RuleSet;
@@ -127,7 +128,7 @@ pub(crate) fn recalc_base_plan(
         )
         .is_ok()
     );
-    let ares = rules.ares_form();
+    let ares = rules.allows(Policy::GameplayAiBasePlan);
 
     let country = CountryBuildMasks::for_country(rules, country_name);
     let mut eligible: Vec<&ObjectType> = rules
@@ -389,7 +390,7 @@ pub(crate) fn recalc_base_plan(
 /// byte CMP/JL (`0xC2C35A..0xC2C361`) is signed, so 0 and high-bit counts
 /// keep one entry. Source: author-linked NPSE 2.0 #359 release.
 fn planning_repeats(candidate: &ObjectType, rules: &RuleSet) -> usize {
-    if rules.npatch() {
+    if rules.allows(Policy::GameplayAiPlanningRepeats) {
         (candidate.ai_planning_count as i8).max(1) as usize
     } else {
         1
@@ -487,7 +488,7 @@ pub(crate) fn prerequisites_satisfied(
     present: &[&ObjectType],
     rules: &RuleSet,
 ) -> bool {
-    let ares = rules.ares_form();
+    let ares = rules.defines(Policy::GameplayEconomyPrerequisites);
     let listed = |entry: &Prerequisite| {
         if ares && let Some(group) = rules.ares_prerequisite_group(*entry) {
             // Ares3.0 hook505360 -> ListContainsAll10008370 inspects only

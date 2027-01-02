@@ -10,14 +10,15 @@
 //!   retail, refuses.
 
 use super::fire_error::{
-    CellFacts, FireError, FireFacts, FireQuery, FireTargetKind, FirerCell, FirerClass, FirerFacts,
-    FirerTypeFacts, Link, ProjectileFacts, RadioLink, SpawnCounts, TargetFacts, TargetTypeFacts,
-    Transporter, WarheadFacts, WeaponFacts,
+    CellFacts, FireCheck, FireChecks, FireError, FireFacts, FireQuery, FireTargetKind, FirerCell,
+    FirerClass, FirerFacts, FirerTypeFacts, Link, ProjectileFacts, RadioLink, SpawnCounts,
+    TargetFacts, TargetTypeFacts, Transporter, WarheadFacts, WeaponFacts,
 };
 use super::{TargetKind, combat_weapon, in_range, line_of_fire};
 use crate::map::cell_index::NativeCellIdentity;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
+use crate::rules::capability::Capability as Policy;
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::warhead_type::WarheadType;
@@ -76,10 +77,7 @@ pub(crate) struct FireSubject<'a> {
 /// it compares with the target.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct FirerPart {
-    ares: bool,
-    npatch: bool,
-    kratos: bool,
-    phobos: bool,
+    checks: FireChecks,
     class: FirerClass,
     frame: i32,
     /// Every link to the target unset: [`Self::facts`] sets them.
@@ -119,10 +117,7 @@ impl FirerPart {
         firer.locomotor_target = link(self.locomotor_target);
         firer.temporal = self.temporal_target.map(link);
         FireFacts {
-            ares: self.ares,
-            npatch: self.npatch,
-            kratos: self.kratos,
-            phobos: self.phobos,
+            checks: self.checks,
             class: self.class,
             frame: self.frame,
             weapon_index,
@@ -385,6 +380,62 @@ impl<'a> FireSubject<'a> {
         self.firer_part_with_slot(None)
     }
 
+    /// Resolve once per firer. All targets in a cached scan use these same
+    /// admission checks without carrying a rules reference through the kernel.
+    #[inline]
+    fn fire_checks(&self) -> FireChecks {
+        let rules = self.rules;
+        let mut checks = FireChecks::default();
+        checks.include_if(
+            FireCheck::Healing,
+            rules.allows(Policy::CombatTargetHealing),
+        );
+        checks.include_if(
+            FireCheck::TemporalGunner,
+            rules.allows(Policy::CombatWeaponTemporalGunner),
+        );
+        checks.include_if(
+            FireCheck::PrismSupport,
+            rules.allows(Policy::CombatPrismNetwork),
+        );
+        checks.include_if(
+            FireCheck::WeaponLock,
+            rules.allows(Policy::CombatWeaponLock),
+        );
+        checks.include_if(
+            FireCheck::Crashing,
+            rules.allows(Policy::CombatFireCrashing),
+        );
+        checks.include_if(FireCheck::AirOnly, rules.allows(Policy::CombatFireAaOnly));
+        checks.include_if(FireCheck::Funds, rules.allows(Policy::CombatFireCost));
+        checks.include_if(
+            FireCheck::TransportGunner,
+            rules.allows(Policy::CombatFireGunnerTransport),
+        );
+        checks.include_if(
+            FireCheck::LandObject,
+            rules.allows(Policy::CombatFireLandTargeting),
+        );
+        checks.include_if(
+            FireCheck::WaterCell,
+            rules.allows(Policy::CombatFireNavalTargeting),
+        );
+        checks.include_if(
+            FireCheck::AmmoCost,
+            rules.allows(Policy::CombatAmmoWeaponCost),
+        );
+        checks.include_if(
+            FireCheck::CloakedTransport,
+            rules.allows(Policy::CombatFireCloakedTransport),
+        );
+        checks.include_if(
+            FireCheck::BombDetachment,
+            rules.allows(Policy::CombatAttachedBombDetachable),
+        );
+        checks.include_if(FireCheck::Airstrike, rules.allows(Policy::CombatAirstrike));
+        checks
+    }
+
     fn firer_part_with_slot(
         &self,
         firer_slot_hint: Option<crate::sim::entity_store::EntitySlot>,
@@ -423,12 +474,13 @@ impl<'a> FireSubject<'a> {
             .resolve_slot(firer_slot_hint, firer.stable_id())
             .expect("firer is stored");
         let body_facing_now = firer.body_facing_current(frame);
+        let checks = self.fire_checks();
         let firer_facts = FirerFacts {
             enslaved: firer.seldom.slave.owner().is_some(),
             warped_out: firer.is_warped_out(),
             warping_in: firer.is_warping_in(),
             robot_offline: firer.deactivated.is_offline(),
-            weapons_disabled: self.rules.ares()
+            weapons_disabled: checks.has(FireCheck::WeaponLock)
                 && firer.seldom.ares.ares_disable_weapons.start_frame()
                     != crate::sim::timer::PAUSED_START_FRAME
                 && firer
@@ -459,13 +511,13 @@ impl<'a> FireSubject<'a> {
                 }
                 Some(_) => Transporter::Plain,
             },
-            transporter_gunner_open_topped: self.rules.ares()
+            transporter_gunner_open_topped: checks.has(FireCheck::TransportGunner)
                 && transport.is_some_and(|transport| {
                     self.interner
                         .object_type(transport.type_ref(), self.rules)
                         .is_some_and(|object| object.gunner && object.open_topped)
                 }),
-            transporter_cloaked: self.rules.ares()
+            transporter_cloaked: checks.has(FireCheck::CloakedTransport)
                 && transport.is_some_and(|transport| {
                     transport.cloak().is_some_and(|cloak| cloak.state() != 0)
                 }),
@@ -564,10 +616,7 @@ impl<'a> FireSubject<'a> {
             ..FirerTypeFacts::default()
         };
         FirerPart {
-            ares: self.rules.ares(),
-            npatch: self.rules.npatch_fixes(),
-            kratos: self.rules.kratos(),
-            phobos: self.rules.phobos(),
+            checks,
             class,
             frame: frame as i32,
             firer: firer_facts,
@@ -1358,7 +1407,7 @@ impl FireQuery for WorldQuery<'_, '_> {
     }
 
     fn firer_prism_breaks_support(&mut self, _fallback: bool) -> bool {
-        self.subject.rules.ares()
+        self.subject.rules.allows(Policy::CombatPrismNetwork)
             && ares_prism_breaks_support(
                 self.subject.entities,
                 self.subject.interner,
@@ -1371,22 +1420,24 @@ impl FireQuery for WorldQuery<'_, '_> {
         let subject = self.subject;
         let obj = subject.obj;
         let firer = subject.firer;
-        subject.rules.ares() && obj.turret_count > 0 && !obj.is_gattling && {
-            let entities = subject.entities;
-            let interner = subject.interner;
-            let slot = combat_weapon::what_weapon_should_i_use(
-                subject.rules,
-                obj,
-                &combat_weapon::attacker_facts(firer, obj),
-                None,
-                |slot| {
-                    combat_weapon::get_weapon(firer, obj, slot, entities, subject.rules, interner)
-                },
-            );
-            combat_weapon::get_weapon(firer, obj, slot, entities, subject.rules, interner)
-                .and_then(|weapon| subject.rules.weapon_warhead(weapon))
-                .is_some_and(|warhead| warhead.temporal)
+        if !subject.rules.allows(Policy::CombatWeaponTemporalGunner)
+            || obj.turret_count <= 0
+            || obj.is_gattling
+        {
+            return false;
         }
+        let entities = subject.entities;
+        let interner = subject.interner;
+        let slot = combat_weapon::what_weapon_should_i_use(
+            subject.rules,
+            obj,
+            &combat_weapon::attacker_facts(firer, obj),
+            None,
+            |slot| combat_weapon::get_weapon(firer, obj, slot, entities, subject.rules, interner),
+        );
+        combat_weapon::get_weapon(firer, obj, slot, entities, subject.rules, interner)
+            .and_then(|weapon| subject.rules.weapon_warhead(weapon))
+            .is_some_and(|warhead| warhead.temporal)
     }
 
     fn weapon_damage(&mut self, index: i32) -> Option<i32> {
@@ -1419,13 +1470,11 @@ impl FireQuery for WorldQuery<'_, '_> {
             .entity
             .zip(self.target.obj)
             .is_some_and(|(entity, target_obj)| {
-                // Ares TechnoClass_CanFire_PsionicsImmune (10049EF0, hook
-                // 0x6FC417): the rank's PSIONICSIMMUNE joins the type flag and
-                // `ImmuneToBerserk` overrides both. A module's `ImmunityFlags`
-                // bit 6 (berserk) replaces it.
+                // Type and promotion supply the default. ImmuneToBerserk
+                // overrides it before any module modifier is applied.
                 entity.module_immune(
                     crate::sim::ext_modules::modifiers::Immunity::Berserk,
-                    if self.subject.rules.ares() {
+                    if self.subject.rules.allows(Policy::CombatImmunityBerserk) {
                         target_obj.techno_combat().combat().immune_to_berserk(
                             target_obj.immune_to_psionics
                                 || target_obj.promotion_abilities().is_some_and(|abilities| {
@@ -1447,7 +1496,7 @@ impl FireQuery for WorldQuery<'_, '_> {
 
     fn target_bomb_fixed(&mut self, _fallback: bool) -> bool {
         let subject = self.subject;
-        subject.rules.ares()
+        subject.rules.allows(Policy::CombatAttachedBombDetachable)
             && self.target.entity.is_some_and(|entity| {
                 subject.bombs.has_bomb(entity.stable_id())
                     && !bomb_detachable(
@@ -1622,5 +1671,92 @@ mod terrain_target_tests {
             crate::sim::world::rng_state(&world.scenario_rng, &world.main_rng, &world.mapgen_rng),
             before_rng
         );
+    }
+}
+
+#[cfg(all(test, tests_sim_combat_d_z))]
+mod fire_policy_tests {
+    use super::*;
+    use crate::rules::ini_parser::IniFile;
+    use crate::sim::combat::fire_error::get_fire_error;
+    use crate::sim::world::Simulation;
+
+    /// The three targeting policies used to share one decision. Try every
+    /// combination through the ordinary, cached and pre-resolved scan paths.
+    #[test]
+    fn independent_target_checks_survive_cached_firer_and_resolved_target() {
+        for bits in 0..8 {
+            let crashing = bits & 1 != 0;
+            let land = bits & 2 != 0;
+            let naval = bits & 4 != 0;
+            let ini = IniFile::from_str(&format!(
+                "[Capabilities]\ncombat.fire.crashing={crashing}\n\
+                 combat.fire.land_targeting={land}\ncombat.fire.naval_targeting={naval}\n\
+                 [VehicleTypes]\n0=TANK\n[InfantryTypes]\n[BuildingTypes]\n[AircraftTypes]\n\
+                 [TANK]\nStrength=300\nArmor=heavy\nPrimary=Gun\n\
+                 [Gun]\nDamage=50\nROF=30\nRange=6\nWarhead=AP\nOmniFire=yes\n\
+                 [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
+            ));
+            let rules = RuleSet::from_ini(&ini).expect("independent fire policy definitions");
+            let mut sim = Simulation::new();
+            for (id, owner, x) in [(1, "Soviet", 5), (2, "Americans", 6)] {
+                let mut unit = GameEntity::test_default(id, "TANK", owner, x, 5);
+                unit.set_category_for_test(EntityCategory::Unit);
+                unit.health.set_for_test(300);
+                unit.lifecycle.set_in_limbo_for_test(false);
+                unit.crash.set_crashing_for_test(id == 2);
+                sim.substrate.entities.insert(unit);
+            }
+            sim.interner = crate::sim::intern::test_interner();
+            let obj = rules.object("TANK").unwrap();
+            let target = sim.substrate.entities.get(2).unwrap();
+            let subject = FireSubject {
+                occupancy: &sim.substrate.occupancy,
+                entities: &sim.substrate.entities,
+                bombs: &sim.bombs,
+                voxel_anims: &sim.substrate.voxel_anims,
+                interner: &sim.interner,
+                terrain_objects: &sim.terrain_objects,
+                session: &sim.session,
+                alliances: &sim.house_alliances,
+                active_wave_links: &sim.active_wave_links,
+                houses: &sim.houses,
+                terrain: sim.map.resolved_terrain.as_ref(),
+                overlays: sim.map.overlay_grid.as_ref(),
+                power_states: &sim.power_states,
+                rules: &rules,
+                fog: None,
+                firer: sim.substrate.entities.get(1).unwrap(),
+                obj,
+                target: Some(TargetKind::Entity(2)),
+                weapon_index: 0,
+            };
+            let cached = subject.firer_part();
+            let mut facts = subject.whole_facts();
+            assert_eq!(cached.checks, facts.checks);
+            assert_eq!(facts.checks.has(FireCheck::Crashing), crashing);
+            assert_eq!(facts.checks.has(FireCheck::LandObject), land);
+            assert_eq!(facts.checks.has(FireCheck::WaterCell), naval);
+
+            let direct = subject.fire_error(true);
+            assert_eq!(direct == FireError::Illegal, crashing, "bits={bits}");
+            assert_eq!(subject.fire_error_with(&cached, true), direct);
+            assert_eq!(
+                subject.fire_error_with_entity_target(&cached, target, Some(obj), None, true),
+                direct
+            );
+            assert_eq!(
+                subject.fire_error_with_resolved_hints(None, Some((target, Some(obj))), None, true),
+                direct
+            );
+
+            // An active weapon lock must still win before target legality.
+            facts.firer.weapons_disabled = true;
+            facts.checks.include_if(FireCheck::WeaponLock, true);
+            assert_eq!(
+                get_fire_error(&facts, &mut WorldQuery::new(&subject), true),
+                FireError::Rearm
+            );
+        }
     }
 }

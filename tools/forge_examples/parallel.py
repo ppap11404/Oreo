@@ -58,6 +58,9 @@ def example(studio, data, root, game=None):
         def ask(sid, serial, method, **params):
             reply = call("session.call", dict(id=sid, serial=serial, method=method, params=params))
             require(reply["serial"] == serial + 1, "No sequence receipt")
+            if sid == player:
+                require("revision" not in reply and "revision" not in reply["result"],
+                        "Player envelope exposes privileged project digest")
             return reply["result"]
 
         call("session.call", dict(id=player, method="sim.query"), reject=True)

@@ -55,6 +55,8 @@ fn a_trigger_definition_parses_and_its_breaches_are_invalid() {
 #[derive(Default)]
 struct Triggers {
     created: Vec<TriggerDef>,
+    bound: Vec<(i64, i64)>,
+    logs: Vec<String>,
 }
 
 impl SimHost for Triggers {
@@ -64,9 +66,15 @@ impl SimHost for Triggers {
     fn random(&mut self, lo: i32, _hi: i32) -> i32 {
         lo
     }
-    fn log(&mut self, _line: &str) {}
-    fn has_kind(&mut self, _table: i32, _id: i32) -> bool {
-        false
+    fn log(&mut self, line: &str) {
+        self.logs.push(line.to_owned());
+    }
+    fn has_kind(&mut self, table: i32, id: i32) -> bool {
+        table == 0 && id == crate::triggers::EVENT_SHIELD_BROKEN
+    }
+    fn trigger_bind(&mut self, trigger: i64, target: i64) -> Result<Status, Invalid> {
+        self.bound.push((trigger, target));
+        Ok(Status::Ok)
     }
     fn lookup(&mut self, _kind: i32, _name: &str) -> Result<(i32, Status), Invalid> {
         Ok((-1, Status::NotFound))
@@ -308,4 +316,152 @@ fn control_point_event_numbers_match_the_event_kind_table() {
     ] {
         assert!(!DECISION_ONLY_EVENTS.contains(&delivered));
     }
+}
+
+#[test]
+fn shield_broken_keeps_reserved_ids_and_has_no_decision_form() {
+    use crate::triggers::{EVENT_PRODUCTION_COMPLETE, EVENT_SHIELD_BROKEN};
+    assert_eq!(EVENT_SHIELD_BROKEN, 1067);
+    assert_eq!(EVENT_PRODUCTION_COMPLETE, 1066);
+    assert!(!crate::decide::DECIDABLE_EVENTS.contains(&EVENT_SHIELD_BROKEN));
+    assert!(!crate::decide::DECISION_ONLY_EVENTS.contains(&EVENT_SHIELD_BROKEN));
+    assert_eq!(
+        crate::event_kind_id("sHiElDbRoKeN"),
+        Some(EVENT_SHIELD_BROKEN)
+    );
+    assert_eq!(
+        crate::event_kind_name(EVENT_SHIELD_BROKEN),
+        Some("ShieldBroken")
+    );
+    assert_eq!(crate::event_kind_name(i32::MIN), None);
+    assert_eq!(crate::event_kind_name(i32::MAX), None);
+    for (i, &name) in crate::DELIVERED_EVENTS.iter().enumerate() {
+        let kind = crate::FIRST_DELIVERED_EVENT + i as i32;
+        assert_eq!(crate::event_kind_id(name), Some(kind));
+        assert_eq!(crate::event_kind_name(kind), Some(name));
+        assert_ne!(kind, EVENT_SHIELD_BROKEN);
+    }
+}
+
+#[test]
+fn shield_broken_preserves_record_offsets_and_full_precision() {
+    use crate::triggers::{EVENT_SHIELD_BROKEN, ShieldBreakReason::*, shield_break_damage};
+    for (reason, absorbed, overflow, expected) in [
+        (
+            Damage,
+            i32::MAX,
+            i32::MAX,
+            (i32::MAX as u32, i32::MAX as u32),
+        ),
+        (Damage, 40, 30, (40, 30)),
+        (Forced, 40, 5, (0, 5)),
+        (SelfDrain, 40, 0, (0, 0)),
+        (Damage, -1, -1, (0, 0)),
+    ] {
+        let fact = EventRecord {
+            subject: 19,
+            other: 22,
+            value: i64::from(i32::MAX),
+            value2: reason.pack_damage(absorbed, overflow),
+            id: reason as i32,
+            ..EventRecord::empty(EVENT_SHIELD_BROKEN)
+        };
+        assert_eq!(shield_break_damage(fact.value2), expected);
+        let bytes = fact.to_bytes();
+        assert_eq!(bytes.len(), 120);
+        assert_eq!(bytes[4..8], 1067i32.to_le_bytes());
+        assert_eq!(bytes[24..32], 19i64.to_le_bytes());
+        assert_eq!(bytes[32..40], 22i64.to_le_bytes());
+        assert_eq!(bytes[72..80], i64::from(i32::MAX).to_le_bytes());
+        assert_eq!(bytes[80..84], expected.0.to_le_bytes());
+        assert_eq!(bytes[84..88], expected.1.to_le_bytes());
+        assert_eq!(bytes[88..92], (reason as i32).to_le_bytes());
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn shield_broken_plain_lua_requires_a_selector_and_ignores_unrelated_records() {
+    use crate::triggers::{EVENT_SHIELD_BROKEN, ShieldBreakReason};
+    let source = br#"
+        function on_start()
+            assert(vera.supports("Event","ShieldBroken"))
+            local bad,rc = vera.on("ShieldBroken",function() end)
+            assert(bad == nil and rc == 3)
+            local h = vera.on("ShieldBroken",function(e)
+                assert(e.name == "ShieldBroken" and e.subject == 17 and e.other == 0)
+                assert(e.hpBefore == 123 and e.absorbed == 123 and e.overflow == 2147483647)
+                assert(e.reason == 0 and e.frame == 42)
+                vera.log("broken")
+                return false
+            end,{target=17})
+            assert(h == 99)
+        end
+    "#;
+    let bytes = [crate::NATIVE_LUA_TAG, source.as_slice()].concat();
+    let mut vm = SimModule::load_lua(&bytes, None).unwrap();
+    let mut host = Triggers::default();
+    vm.call(Export::Init, 5_000_000, &mut host).unwrap();
+    vm.call(Export::ScenarioStart, 5_000_000, &mut host)
+        .unwrap();
+    assert_eq!(host.created.len(), 1);
+    assert_eq!(host.created[0].events[0].kind, EVENT_SHIELD_BROKEN);
+    assert_eq!(host.created[0].decide_key, -1);
+    assert_eq!(host.bound, [(99, 17)]);
+    let record = EventRecord {
+        trigger: 99,
+        subject: 17,
+        value: 123,
+        value2: ShieldBreakReason::Damage.pack_damage(123, i32::MAX),
+        id: ShieldBreakReason::Damage as i32,
+        frame: 42,
+        ..EventRecord::empty(EVENT_SHIELD_BROKEN)
+    };
+    vm.deliver(
+        &[
+            EventRecord {
+                kind: EVENT_TAKE_DAMAGE,
+                ..record
+            },
+            EventRecord {
+                trigger: 88,
+                ..record
+            },
+            record,
+        ],
+        500_000,
+        &mut host,
+    )
+    .unwrap();
+    assert_eq!(host.logs, ["broken"]);
+}
+
+#[test]
+fn shield_broken_map_wasm_reads_one_complete_little_endian_record() {
+    use crate::triggers::{EVENT_SHIELD_BROKEN, ShieldBreakReason};
+    let bytes = wat::parse_str(format!(
+        r#"(module
+            (@custom "vera.delivery" "{}")
+            (memory (export "memory") 1)
+            (func (export "on_events") (param $ptr i32) (param $count i32)
+                (i32.store (i32.const 32) (local.get $count))
+                (memory.copy (i32.const 64) (local.get $ptr) (i32.const 120))))"#,
+        wat_bytes(&delivery(1024, 120))
+    ))
+    .unwrap();
+    let mut vm = SimModule::load(&bytes, Limits::MAP).unwrap();
+    let event = EventRecord {
+        subject: 42,
+        other: 73,
+        value: 41,
+        id: ShieldBreakReason::Damage as i32,
+        value2: ShieldBreakReason::Damage.pack_damage(41, i32::MAX),
+        frame: 77,
+        ..EventRecord::empty(EVENT_SHIELD_BROKEN)
+    };
+    vm.deliver(&[event], 100_000, &mut Triggers::default())
+        .unwrap();
+    let memory = vm.memory();
+    assert_eq!(&memory[32..36], &1i32.to_le_bytes());
+    assert_eq!(&memory[64..184], &event.to_bytes());
 }

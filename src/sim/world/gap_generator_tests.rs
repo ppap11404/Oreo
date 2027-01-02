@@ -96,7 +96,11 @@ fn insert(
     }
     // Occupancy can discover a Building immediately on a revealed cell, so
     // bind the same Rules that its Type registry lookup requires.
-    let _ = sim.mark_entity_put(id, UninitContext::new(rules));
+    let _ = sim.mark_entity_put(
+        id,
+        crate::sim::world::lifecycle::CellPut::Relink,
+        UninitContext::new(rules),
+    );
     if kind == EntityCategory::Structure {
         // Supply a discovered Building prior for these operational/map controls;
         // the actual campaign discovery admission is tested separately.

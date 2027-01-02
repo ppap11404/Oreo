@@ -38,6 +38,10 @@
 
 mod cell_reveal;
 mod fog_objects;
+mod knowledge;
+mod references;
+pub use references::ObserverHandles;
+pub use knowledge::{CellKnowledge, conceals_entity, conceals_hostile_entity};
 pub use fog_objects::{FoggedDrawKind, FoggedDrawRecord, FrozenBuilding};
 mod map_journal;
 mod map_reveal;
@@ -2220,32 +2224,8 @@ impl FogState {
         current_sight_only: bool,
         terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     ) -> bool {
-        let Some(view) = self.by_owner.get(&viewer) else {
-            return false;
-        };
-        let required = if current_sight_only {
-            FLAG_VISIBLE
-        } else {
-            FLAG_REVEALED
-        };
-        let shown = |x, y| {
-            view.index(x, y)
-                .is_some_and(|i| view.cells[i] & (required | FLAG_GAP_COVERED) == required)
-        };
-        let Some(terrain) = terrain else {
-            return shown(rx, ry);
-        };
-        let (first, next) = cell_shroud_lattice(terrain, (rx, ry));
-        let sees = |cell| match cell {
-            crate::map::cell_index::NativeCellIdentity::Real(index) => {
-                let cell = &terrain.cells()[index];
-                shown(cell.rx, cell.ry)
-            }
-            crate::map::cell_index::NativeCellIdentity::Dummy => {
-                !current_sight_only && self.is_dummy_ground_unshrouded(viewer)
-            }
-        };
-        sees(first) || next.is_some_and(sees)
+        self.cell_knowledge(viewer, rx, ry, terrain)
+            .shows_live_objects(current_sight_only)
     }
 
     /// Returns true if the cell is covered by a friendly gap generator for this owner.

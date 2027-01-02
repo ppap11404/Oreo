@@ -1,6 +1,7 @@
 //! Command admission: which House and grant source may command which object, and
 //! how a command or native record resolves to the subject it acts on.
 
+use crate::rules::capability::Capability as Policy;
 use super::CommandSubject;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
@@ -166,14 +167,14 @@ pub(super) fn command_entity_allowed(
     stable_id: u64,
     capability: CommandCapability,
 ) -> bool {
-    entities.get(stable_id).is_some_and(|entity| {
+    entities.owner_of(stable_id).is_some_and(|owner| {
         command_house_allowed(
             interner,
             session,
             houses,
             command_owner,
             granted_source,
-            entity.owner(),
+            owner,
             capability,
         )
     })
@@ -722,7 +723,9 @@ fn resolve_native_command_subject(
             }),
         // The source trench and heads that will transfer are ordered.
         // The destination Cell is still governed by native traverse admission.
-        crate::sim::command::ARES_TRENCH_REDIRECT_OPCODE if rules.ares() => {
+        crate::sim::command::ARES_TRENCH_REDIRECT_OPCODE
+            if rules.allows(Policy::EntityRelationsTrench) =>
+        {
             AresTrenchRedirectRecord::decode(record)
                 .and_then(|event| {
                     let MegaMissionTarget::Object { id } = event.source else {

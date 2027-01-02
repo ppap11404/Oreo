@@ -2,6 +2,7 @@
 //! null-coordinate arm and the away-from-a-coordinate arm. The walk both arms
 //! end in is the shared Foot one (`scatter_cell`); class entry and navigation
 //! keep their owners.
+use crate::rules::capability::Capability as Policy;
 use super::infantry_action::DO_UNDEPLOY;
 use super::scatter::{ScatterFlags, mission_permits_scatter};
 use crate::map::resolved_terrain::NativeCellQuery;
@@ -224,7 +225,7 @@ pub(super) fn infantry_scatter_admitted(
         .ok_or("Scatter lost its infantryman")?;
     // Ares InfantryClass_Scatter1004CC60 (hook51D0DD): a Deactivated
     // infantryman returns before the Doing test.
-    if rules.ares_form() && infantry.deactivated.is_offline() {
+    if rules.allows(Policy::MotionNavigationOfflineScatter) && infantry.deactivated.is_offline() {
         return Ok(false);
     }
     let doing = infantry

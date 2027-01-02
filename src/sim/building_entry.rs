@@ -72,6 +72,7 @@
 //! Infantry51973C..519948 and Unit739F7D..73A234 share the Eaten arrival
 //! transaction below; Unit additionally consumes cargo and releases parasites.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
@@ -391,7 +392,7 @@ impl Simulation {
             .is_some_and(|object| object.grinding);
         // Ares 3.0 100498D0 (hook 0x5198AD) / 1004C460 (hook 0x73A1BC), first
         // in the Grinding arm: reverse engineering and the hijacker refund.
-        if rules.ares_form() && grinding {
+        if rules.allows(Policy::GameplayEconomyGrinder) && grinding {
             ares_entered_grinder(
                 &self.substrate.entities,
                 &mut self.substrate.call_follow_ups,
@@ -786,7 +787,7 @@ pub(crate) fn foot_enter_nearest_occupiable(
     rules: &RuleSet,
 ) -> bool {
     // Installed Ares Foot4DFE00 hook10049130 redirects only Ext+B0.
-    if rules.ares_form()
+    if rules.defines(Policy::EntityRelationsVehicleCapture)
         && entities
             .get(id)
             .is_some_and(|foot| foot.seldom.ares.vehicle_driver.vehicle_seek())

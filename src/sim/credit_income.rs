@@ -15,6 +15,7 @@
 //! - Part of sim/ — depends on rules/ and sim/ only. NEVER on render/, ui/,
 //!   audio/ or net/.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
@@ -249,7 +250,7 @@ pub(crate) fn produce_cash_on_owner_change(
     new_owner: InternedId,
     rules: &RuleSet,
 ) {
-    if rules.ares_form() {
+    if rules.allows(Policy::GameplayEconomyCashProduction) {
         ares_produce_cash_on_owner_change(
             interner, session, substrate, houses, stable_id, old_owner, new_owner, rules,
         );
@@ -466,7 +467,7 @@ pub(crate) fn produce_cash_step(
     stable_id: u64,
     rules: &RuleSet,
 ) {
-    if rules.ares_form() {
+    if rules.allows(Policy::GameplayEconomyCashProduction) {
         ares_produce_cash_step(
             substrate,
             interner,

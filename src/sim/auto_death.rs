@@ -691,24 +691,13 @@ impl Simulation {
         let transport = entity.passenger_role().transporter();
         // `Absorbed` is Techno `+0x439` (`set_infantry_absorber_entry`).
         let absorbed = entity.house_tracking_latches().is_absorbed();
-        let type_ref = entity.type_ref();
-        let counts_tracking = entity.tracking_facts().counts_toward_limbo_tracking();
         // `:723-728`: a parasite leaves its victim first, so the delete cannot
         // strand the host linked to a gone rider. `ExitUnit 0x0062A4A0`.
         if category != crate::map::entities::EntityCategory::Structure {
             self.parasite_exit_unit(id, rules, effects);
         }
-        // `:730-737`: a limboed Building is not truly in limbo, so its
-        // `AddToLimboTracking` entry leaves here — the same
-        // `RemoveFromLimboTracking` owner `sim::superweapon::limbo` uses for a
-        // delivered building. A `!Insignificant && !DontScore` type never
-        // entered the count in the first place.
-        if category == crate::map::entities::EntityCategory::Structure
-            && counts_tracking
-            && let Some(house) = self.houses.get_mut(&owner)
-        {
-            house.remove_limbo_delivered_tracking(category, type_ref);
-        }
+        // Retirement releases any registered off-map claim once, for every
+        // category, including structures that temporarily left the map.
         // `:739-743`: an absorbed passenger's `ExtraPower=` leaves with it, so
         // the absorber's owner reassesses power (House `+0x5778`). An absorbed
         // Infantry carries no Cargo link (the absorber pulls it out of the

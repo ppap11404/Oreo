@@ -170,11 +170,15 @@ fn a_drive_wake_default_produces_the_stock_anim() {
     let (mut sim, rules, _) = moving_drive_boat_with("", "");
     crate::sim::arena_fixture::supply_native_map(&mut sim);
     sim.session.set_binary_frame_for_test(10);
+    let next_id = sim.next_stable_object_id();
     sim.advance_tick(&[], Some(&rules), None, Some(rules.overlay_registry()), 33);
-    let wake = sim
+    let (wake_id, wake) = sim
         .anims()
-        .find_map(|(_, anim)| (sim.interner.resolve(anim.type_id()) == "WAKE1").then_some(anim))
+        .find(|(_, anim)| sim.interner.resolve(anim.type_id()) == "WAKE1")
         .expect("the stock drive wake must still appear when no switch turns it off");
+    // A runtime wake consumes a shared ID even if the image is never drawn.
+    assert!((next_id..sim.next_stable_object_id()).contains(wake_id));
+    assert!(crate::rules::capability::Capability::PresentationAssetsWake.authoritative());
     assert!(wake.is_movement_wake());
     assert_eq!(wake.draw_flags(), 0x600);
     assert!(!wake.full_bright_weapon_flash());

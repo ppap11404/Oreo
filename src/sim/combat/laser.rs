@@ -2,6 +2,7 @@
 //! coordinates to presentation; lasers have no simulation object or pointer
 //! registration. Original: SpawnLaser6FD210, support44ABD0, ctor54FE60.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
@@ -62,7 +63,7 @@ impl LaserTracking {
                 return None;
             }
             if hull.in_limbo() {
-                if !rules.npatch_fixes() {
+                if !rules.allows(Policy::PresentationAssetsLaserTracking) {
                     return None;
                 }
                 let outer = crate::sim::capture_manager::outermost_transporter(entities, id)?;
@@ -197,7 +198,7 @@ pub(crate) fn fired(
     // it), thickens by `-Intensity` (a negative one) or `Intensity` per link
     // (a positive one) and is always supported. Any other firer's beam is it
     // (supported above 3) or 2.
-    let (width, supported) = if rules.ares() {
+    let (width, supported) = if rules.allows(Policy::PresentationAssetsLaserThickness) {
         if source.category() == EntityCategory::Structure {
             let forwarding = obj.building_type_ext().prism_forwarding();
             let base = if thickness < 0 { 3 } else { thickness };
@@ -286,7 +287,8 @@ pub(crate) fn create<'w>(
     from: Option<ProjectileCoord>,
 ) -> Option<&'w mut LaserBirth> {
     let source = entities.get(source_id)?;
-    let single_color = rules.phobos() && weapon.phobos_laser_is_single_color;
+    let single_color = rules.allows(Policy::PresentationAssetsLaserSingleColor)
+        && weapon.phobos_laser_is_single_color;
     let color = if weapon.is_house_color {
         LaserColor::House(source.owner())
     } else if single_color {
@@ -352,7 +354,9 @@ pub(crate) fn create<'w>(
     birth.beam_light = weapon.beam_light;
     // Ares 3.0 TechnoClass_FireLaser (100563A0, hook 0x6FD438): a
     // `LaserThickness=` above 1 replaces the constructed width.
-    if rules.ares() && weapon.ares_visuals.laser_thickness > 1 {
+    if rules.allows(Policy::PresentationAssetsLaserThickness)
+        && weapon.ares_visuals.laser_thickness > 1
+    {
         birth.width = weapon.ares_visuals.laser_thickness;
     }
     Some(birth)
@@ -557,7 +561,7 @@ pub(crate) fn support_beam(
     birth.width = 3;
     // 10016490 gives a support weapon's beam its `LaserThickness=` when it
     // is not negative (the unset -1 keeps 3).
-    if rules.ares()
+    if rules.allows(Policy::PresentationAssetsLaserThickness)
         && let Some(weapon) = weapon
         && weapon.ares_visuals.laser_thickness >= 0
     {

@@ -66,7 +66,7 @@ collected on each installer’s target to its final game binary.
 - **The simulation tick.** `sim-bench --scenario battle` plays 3,000 frames at
   the client's 22 ms step and times each `SimRuntime` frame. The first 300
   frames, in which the armies arrive and meet, are left out. It reports the
-  mean, median, 99th percentile and largest frame of the other 2,700, with
+  mean, median, 95th and 99th percentiles and largest frame of the other 2,700, with
   every CPU thread in the worker pool and again with four (`--threads 4`), the
   cores an older PC has.
 - **The client frame.** The game itself plays the same map from a launcher's
@@ -76,15 +76,25 @@ collected on each installer’s target to its final game binary.
   costs, and what the match service of one simulation frame costs (the tick's
   tail and the frame and world copy the next tick leaves for drawing, without
   the tick itself). Their sum is the client frame: one picture of one
-  simulation frame, whatever the picture and tick rates were. The picture is
-  1024x768 at the default zoom: the hidden window opens at VERA's launch size
-  (`VERA_LAUNCH_WINDOW_SIZE`), and a match draws at its window's size.
+  simulation frame, whatever the picture and tick rates were. The benchmark requests a muted
+  1920×1080 window. Verify the actual draw size when comparing runs. The
+  historical window measurements below used 1024×768.
 
-Each figure is taken three times, each run under the build lock
-`tools.cargo_run` uses, so no cooperating Cargo build runs beside it. The
-report gives the median and the spread of the runs, and the benchmark fails
-when the runs of a figure differ by more than 5%. Every run of the battle must
-end in the same state hash, whatever the thread count.
+Timing and hash streams keep up to 32,768 records per block. Completed blocks
+spill to an anonymous temporary file on longer runs. Percentiles select the
+same nanosecond samples as sorting the entire series. Storage errors invalidate
+the measurement.
+
+Pass `--state-owners new-file.json` to `sim-bench` for a hex digest by
+subsystem at the end of the run. The file must be new. The interner digest
+is diagnostic only. Native clients with local file logging record stalls
+and recoveries for the main loop, simulation, graphics and audio services.
+Idle time and modal dialogs are exempt. Set `OREO_WATCHDOG=0` to disable it.
+
+Each figure is measured three times under the build lock used by
+`tools.cargo_run`. The benchmark checks spread separately for the primary
+metric, p95 and p99. Repeat a run if any exceeds 5%. Identical inputs must
+produce the same final simulation hash at every thread count.
 
 ## Numbers
 

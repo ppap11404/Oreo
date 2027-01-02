@@ -2,6 +2,7 @@
 //! live Tag/Trigger construction and timer resets, map classification,
 //! object/team/cell Tag attachment and deferred deletion.
 
+use crate::rules::capability::Capability as Policy;
 #[cfg(any(test, feature = "dev-overlays"))]
 use super::TriggerTraceEvent;
 use super::{
@@ -647,7 +648,7 @@ pub fn classify_map_triggers(
     if triggers.classified {
         return;
     }
-    let ares = rules.ares_form();
+    let ares = rules.allows(Policy::GameplayTriggerEvents);
     for type_index in 0..triggers.definitions.tag_types.len() {
         let flags = triggers.definitions.classification(type_index, ares);
         if flags & 4 != 0 {
@@ -843,7 +844,7 @@ pub(crate) fn delete_live_tag(
     // Find=-1 therefore still decrements the signed cursor.
     let flags = trigger_runtime
         .definitions
-        .classification(typ, rules.ares_form());
+        .classification(typ, rules.allows(Policy::GameplayTriggerEvents));
     trigger_runtime.adjust_tag_destructor_cursors(flags, game_state, started);
     if (game_state as u8) != 0 && started && trigger_runtime.definitions.has_action(typ, 15) {
         // Destructor uses the live reversed-chain head's owner.

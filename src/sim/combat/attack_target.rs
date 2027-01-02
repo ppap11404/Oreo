@@ -1,6 +1,8 @@
 //! What an attacker holds as its target ([`TarCom`], [`TargetKind`])
 //! and the coordinates and distances read from it.
 
+#[cfg(any(test, feature = "test-support"))]
+use crate::rules::capability::Capability as Policy;
 use super::*;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::terrain_object::TerrainObjectStore;
@@ -363,8 +365,7 @@ pub fn install_entity_attack_target_for_test(
         passive_scan,
         Some(TargetKind::Entity(target_id)),
         Some(TargetKind::Entity(target_id)),
-        RuleSet::empty_for_test().ares_form(),
-        RuleSet::empty_for_test().npatch_fixes(),
+        RuleSet::empty_for_test().allows(Policy::CombatBurstRetainOnClear),
     );
 
     true
@@ -414,8 +415,7 @@ pub fn install_cell_attack_target_for_test(
         passive_scan,
         Some(TargetKind::Cell(target_rx, target_ry)),
         // An armed attacker was read from these rules above.
-        rules.is_some_and(RuleSet::ares_form),
-        rules.is_some_and(RuleSet::npatch),
+        rules.is_some_and(|rules| rules.allows(Policy::CombatBurstRetainOnClear)),
     );
     true
 }

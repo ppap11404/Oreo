@@ -6,6 +6,7 @@
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
 
+use crate::rules::capability::Capability as Policy;
 #[cfg(feature = "telemetry-dashboard")]
 use crate::util::time::Instant;
 use std::path::Path;
@@ -2491,6 +2492,7 @@ impl FrameResume {
         tick_lane: TickLane,
         effects: &mut FrameEffects<'_>,
     ) -> Result<SimFrameOutput, crate::sim::world::FrameAdvanceError> {
+        let _activity = crate::util::heartbeat::Phase::Simulation.enter();
         match self {
             Self::Client(InterruptedFrame::ChecksumModal) => {
                 rt.resume_after_network_failure(effects)
@@ -3025,7 +3027,11 @@ fn advance_one_simulation_frame(
             effects
         };
         if let Some(playback) = replay_playback {
-            match playback.advance(rt, &mut effects) {
+            let next = {
+                let _activity = crate::util::heartbeat::Phase::Simulation.enter();
+                playback.advance(rt, &mut effects)
+            };
+            match next {
                 Ok(Some(output)) => output,
                 Ok(None) => return false,
                 Err(error) => {
@@ -3279,7 +3285,7 @@ fn frame_hud_messages(
 ) -> Vec<crate::app::input::messages::HudMessage> {
     let events = &output.sound_events;
     let mut messages = super::sound_dispatch::hud_messages(events, sim.interner(), local_owner);
-    if rules.ares_form() {
+    if rules.allows(Policy::GameplayUiSuperweaponMessages) {
         messages.extend(super::sound_dispatch::ares_superweapon_messages(
             events,
             sim,
@@ -3753,7 +3759,7 @@ fn finish_simulation_frame(
             &state.shell_rules,
             &state.match_state.sim_runtime,
         )
-        .is_some_and(crate::rules::ruleset::RuleSet::ares);
+        .is_some_and(|rules| rules.allows(Policy::GameplayUiProductionPrediction));
         for output in drained_lifecycle_outputs {
             if let Some(cursor_clear) = state
                 .match_state

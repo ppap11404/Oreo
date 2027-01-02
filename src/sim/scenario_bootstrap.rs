@@ -6,6 +6,7 @@
 //! RNG and native-ID owners then continue through terrain and map objects.
 //! Opening forces, shroud, AI credits and diplomacy retain their shared owners.
 
+use crate::rules::capability::Capability as Policy;
 #[cfg(all(test, tests_sim_p_s))]
 #[path = "campaign_house_bootstrap_tests.rs"]
 mod campaign_house_bootstrap_tests;
@@ -16,7 +17,7 @@ mod scenario_launch_identity_retail_tests;
 
 #[cfg(all(test, tests_sim_p_s))]
 #[path = "building_ai_sale_tag_retail_tests.rs"]
-mod building_ai_sale_tag_retail_tests;
+pub(in crate::sim) mod building_ai_sale_tag_retail_tests;
 
 #[cfg(all(test, tests_sim_p_s))]
 #[path = "scenario_vera_ai_retail_tests.rs"]
@@ -709,7 +710,7 @@ pub fn initialize_map_roster_houses(
         let country_name = house_state
             .country()
             .map(|country| sim.interner.resolve(country));
-        if rules.ares() {
+        if rules.allows(Policy::GameplayEconomyProductionOwners) {
             house_state.read_scenario_factory_plan(country_name.and_then(|country| {
                 crate::sim::factory_owners::parent_or_self_country(rules, country)
             }));
@@ -735,7 +736,7 @@ pub fn initialize_map_roster_houses(
                 .team_creation_mut()
                 .read_scenario_ratio(ini.section_or_empty(&house.name));
             // Ares hook 0x0050114D at the end of Read_Scenario_INI.
-            if rules.ares() {
+            if rules.allows(Policy::GameplayEconomyHouseDecay) {
                 house_state.read_ares_degrades(ini.section_or_empty(&house.name));
             }
             let temporary_delay = house_state

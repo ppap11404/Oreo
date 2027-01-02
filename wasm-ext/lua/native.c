@@ -224,6 +224,15 @@ static int plugin_publish(lua_State *L) {
     if (rc) return luaL_error(L,"too many published values");
     return 0;
 }
+/* Pure integer query. Run it during replay as well as normal dispatch. */
+static int plugin_target_distance(lua_State *L) {
+    int64_t args[8] = {0};
+    for (int i = 0; i < 6; ++i) args[i] = luaL_checkinteger(L, i + 1);
+    int distance = invoke(L, 23, args);
+    if (distance < 0) return 0;
+    lua_pushinteger(L, distance);
+    return 1;
+}
 static int plugin_trace(lua_State *L) {
     size_t n;
     const char *message=luaL_checklstring(L,1,&n);
@@ -256,6 +265,7 @@ static void initialize(lua_State *L,VM *v) {
         lua_pushcfunction(L,plugin_remaining); lua_setglobal(L,"_sdk_remaining");
         lua_pushcfunction(L,plugin_decide); lua_setglobal(L,"_sdk_decide");
         lua_pushcfunction(L,plugin_publish); lua_setglobal(L,"_sdk_publish");
+        lua_pushcfunction(L,plugin_target_distance); lua_setglobal(L,"_sdk_target_distance");
         lua_pushcfunction(L,plugin_trace); lua_setglobal(L,"_sdk_trace");
         lua_pushcfunction(L,unsubscribe); lua_setglobal(L,"_sdk_off");
     }

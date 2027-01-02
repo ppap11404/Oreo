@@ -235,7 +235,7 @@ UI.create{id="note",text="keep",w=120,h=22}
 UI.onChange("global.page",function(v)
     if v==1 then
         UI.callouts{{id="t",kind="bubble",speaker="甲",text="到站",object=24},
-            {id="g",kind="marker",text="车队",waypoint=4,bind="global.truck",icon="escort",edge=true}}
+            {id="g",kind="marker",text="车队",waypoint=4,bind="global.@truck",icon="escort",edge=true}}
     elseif v==2 then UI.callouts{}
     else UI.callouts{{id="bad",kind="bubble",text="无位置"}} end
 end)
@@ -253,7 +253,7 @@ end)
         assert_eq!(h.callouts.len(), 2);
         assert_eq!(h.callouts[0].start, Some(9));
         assert_eq!(h.callouts[0].frames, Some(100));
-        assert_eq!(h.callouts[1].bind, "global.truck");
+        assert_eq!(h.callouts[1].bind, "global.@truck");
         h.refresh(30, 11, 3, 0, |_, _| 1).unwrap();
         assert_eq!(h.callouts[0].start, Some(9));
         h.refresh(40, 12, 3, 0, |_, _| 2).unwrap();
@@ -272,6 +272,8 @@ fn gameplay_sdk_ui_observer_failure_cannot_enqueue_an_order() {
     let path = plugin(tmp.path(), "hud", "test.comms", "");
     for invalid in [
         "UI.onChange('private.secret',function() end)",
+        "UI.onChange('global.@',function() end)",
+        "UI.onChange('house.@@lead',function() end)",
         "UI.onUpdate(0,function() end)",
         "for i=1,25 do UI.onChange('global.v'..i,function() end) end",
     ] {
@@ -445,7 +447,7 @@ fn gameplay_sdk_storywatch_voice_changes_only_with_a_page_or_explicit_replay() {
     let refresh = |h: &mut Hud, ts, page| {
         h.refresh(ts, 2, 1, 0, |_, key| match key {
             "global.page" | "global.serial" => page,
-            "global.subject1" => 207,
+            "global.@subject1" => 207,
             "global.log1" => page * 4,
             "global.log2" if page > 2 => (page - 1) * 4,
             _ => 0,

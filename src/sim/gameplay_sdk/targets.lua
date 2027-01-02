@@ -1,28 +1,8 @@
 -- Coordinates here are map cells. Geometry intentionally uses only integers.
 -- Equal distances break by stable simulation ID, never by a table's iteration
 -- order, viewport or rendering state. Never choose from an incomplete page.
-local function distance2(a,b)
-    local x,y=vera.cell_xy(a)
-    local u,v=vera.cell_xy(b)
-    return (x-u)*(x-u)+(y-v)*(y-v)
-end
-local half_cos_squared={[30]=933013,[45]=853553,[60]=750000,[90]=500000,[120]=250000,[180]=0}
-local function within_shape(def,origin,aim,point)
-    local shape=def.shape
-    if shape=="circle" then return distance2(aim,point)<=def.radius*def.radius end
-    local x,y=vera.cell_xy(origin)
-    local u,v=vera.cell_xy(aim)
-    local a,b=vera.cell_xy(point)
-    local dx,dy,px,py=u-x,v-y,a-x,b-y
-    local along=dx*px+dy*py
-    local axis,squared=dx*dx+dy*dy,px*px+py*py
-    if along<0 or axis==0 then return false end
-    if shape=="line" then
-        local cross=dx*py-dy*px
-        return along<=axis and cross*cross<=def.width*def.width*axis
-    end
-    return squared<=def.range*def.range and along*along*1000000>=half_cos_squared[def.angle]*axis*squared
-end
+local target_distance = _sdk_target_distance
+_sdk_target_distance = nil
 local function targeting(p,env,data)
     local function allowed(unit,d)
         if not d.targetRequired and not d.targetBlocked then return true end
@@ -33,6 +13,8 @@ local function targeting(p,env,data)
         local circle=chain or d.shape=="circle"
         local center=circle and aim or origin
         local radius=circle and d.radius or d.range+(d.width or 0)
+        local shape=circle and 1 or d.shape=="line" and 2 or 3
+        local extent=circle and d.radius or d.shape=="line" and d.width or d.range
         local filters={{"Health",">",0},{"Visible","==",1}}
         if relation=="friendly" then
             filters[3]={"Relation","<=",1}
@@ -49,9 +31,8 @@ local function targeting(p,env,data)
             if status~=0 then return nil,"query" end
             for _,r in ipairs(found) do
                 if not excluded[r.ref] and r.Cell~=0 then
-                    local dist=distance2(center,r.Cell)
-                    if (chain and dist<=d.radius*d.radius or not chain and within_shape(d,origin,aim,r.Cell))
-                        and allowed(r.ref,d) then rows[#rows+1]={id=r.ref,cell=r.Cell,dist=dist} end
+                    local dist=target_distance(shape,origin,aim,r.Cell,extent,d.angle or 0)
+                    if dist and allowed(r.ref,d) then rows[#rows+1]={id=r.ref,cell=r.Cell,dist=dist} end
                 end
             end
             if selection_complete(q,after,page) then
@@ -81,7 +62,7 @@ local function targeting(p,env,data)
             end
             aim=target
         end
-        if not aim or aim==0 or (kind~="self" and distance2(origin,aim)>d.range*d.range) then return nil,"range" end
+        if not aim or aim==0 or (kind~="self" and not target_distance(1,origin,origin,aim,d.range,0)) then return nil,"range" end
         if (shape=="line" or shape=="cone") and origin==aim then return nil,"direction" end
         local limit=d.limit or 8
         if shape=="single" or shape=="chain" then

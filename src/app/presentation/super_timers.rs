@@ -9,6 +9,7 @@
 //! Text is drawn in the scheme's 8-bit colour, not packed to the native
 //! RGB565 surface's.
 
+use crate::rules::capability::Capability as Policy;
 use std::collections::HashMap;
 
 use crate::app::diagnostics::state::DiagnosticsState;
@@ -560,7 +561,7 @@ pub(crate) fn update_super_timers(
     // When the Rules were read the Ares way (`RuleSet::ares_form`), Ares hook
     // 0x6D49D1 (10035A80) asks SW.TimerVisibility at the head of each Super's
     // line test; a hidden Super takes no line.
-    let supers: Vec<_> = if rules.ares_form() {
+    let supers: Vec<_> = if rules.allows(Policy::GameplayUiSuperweaponTimer) {
         supers
             .into_iter()
             .filter(|view| {

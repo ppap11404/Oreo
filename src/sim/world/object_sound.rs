@@ -55,6 +55,7 @@
 //! - Anim, Bullet and Wave types do not bind AmbientSound
 //!   (dormant: no retail one sets it).
 
+use crate::rules::capability::Capability as Policy;
 use super::{FrameEffects, SimSoundEvent, Simulation, TriggerSoundTarget};
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::{RuleSet, SoundName};
@@ -237,7 +238,7 @@ pub(crate) fn trigger_play_sound_at_random_waypoint(
     // Ares 3.0 TActionClass_PlayAudioAtRandomWP (10039B60, hook 0x6E1780,
     // #1004906) replaces the scan: every defined slot is a candidate,
     // without the 400 cap, and no candidate means no draw and no sound.
-    let ares = rules.ares();
+    let ares = rules.allows(Policy::GameplayTriggerRandomWaypoint);
     let limit = if ares { usize::MAX } else { 400 };
     let candidates: Vec<_> = session.defined_waypoint_cells().take(limit).collect();
     if ares && candidates.is_empty() {

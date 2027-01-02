@@ -442,3 +442,106 @@ fn crash_stops_when_a_real_tag_action_uninits_before_or_during_record_kill() {
         );
     }
 }
+
+/// RecordTheKill(NULL) can synchronously run a tag action on the very
+/// vehicle being captured. A retained record is not a transferable actor.
+fn check_transfer_retirement(kind: u8, capture: bool) {
+    let (mut sim, rules, overlays, houses) =
+        super::tests::event_ingress_fixture_with_rules("Cost=440\n");
+    let (old, new) = (houses[0], houses[1]);
+    assert_eq!(
+        sim.cost_of(old, rules.object("TAGUNIT").unwrap(), &rules),
+        440,
+        "fixture price"
+    );
+    let victim = spawn_event_ingress_unit(&mut sim, &rules, old, (15, 15));
+    let vehicle = sim.entities().get(victim).unwrap();
+    let category = vehicle.category();
+    let ty = vehicle.type_ref();
+    assert_eq!(sim.houses[&old].tracking().active_count(category, ty), 1);
+    assert_eq!(sim.houses[&new].tracking().active_count(category, ty), 0);
+    let score = sim.houses[&new].economy().score();
+    let owned = sim.houses[&new].tracking().owned_count(category, ty);
+    if kind != 0 {
+        let action = if capture { "14,0,7" } else { "32,0,0" };
+        install_event_ingress_map(
+            &mut sim,
+            &rules,
+            &format!(
+                "[Triggers]\nKILL=Country0,<none>,Kill,0,1,1,1,0\n\
+                 [Events]\nKILL=1,{kind},0,0\n\
+                 [Actions]\nKILL=1,{action},0,0,0,0,A\n[Tags]\nTAG=2,Kill,KILL\n",
+            ),
+        );
+        attach_object_trigger_tag(
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.trigger_runtime,
+            victim,
+            Some("TAG"),
+        );
+    }
+    sim.change_owner_with_rules(
+        victim,
+        new,
+        &rules,
+        Some(&overlays),
+        &mut FrameEffects::default(),
+    );
+    let vehicle = sim.entities().get(victim).unwrap();
+    if kind == 0 || capture {
+        assert_eq!(vehicle.owner(), new);
+        assert!(vehicle.is_object_alive());
+        assert_eq!(sim.houses[&new].economy().score(), score + 440);
+        assert_eq!(sim.houses[&new].tracking().active_count(category, ty), 1);
+        assert_eq!(sim.houses[&old].tracking().active_count(category, ty), 0);
+        assert_eq!(
+            sim.houses[&new].tracking().owned_count(category, ty),
+            owned + 1
+        );
+        assert!(sim.substrate.occupancy.contains_entity(15, 15, victim));
+        return;
+    }
+    assert!(
+        !vehicle.is_object_alive() && vehicle.death.is_dying(),
+        "event {kind} must dispatch action 32"
+    );
+    assert_eq!(vehicle.owner(), old, "event {kind} retired before transfer");
+    assert_eq!(
+        sim.houses[&new].economy().score(),
+        score,
+        "event {kind} price"
+    );
+    assert_eq!(sim.houses[&new].tracking().owned_count(category, ty), owned);
+    assert!(!sim.substrate.occupancy.contains_entity(15, 15, victim));
+    sim.process_pending_delete();
+    assert!(sim.entities().get(victim).is_none());
+    for owner in [old, new] {
+        assert_eq!(sim.houses[&owner].tracking().owned_count(category, ty), 0);
+        assert_eq!(
+            sim.houses[&owner].tracking().active_count(category, ty),
+            0,
+            "active registration"
+        );
+    }
+}
+
+#[test]
+fn transfer_retirement_stops_at_event29_before_price_or_tracking() {
+    check_transfer_retirement(29, false);
+}
+
+#[test]
+fn transfer_retirement_stops_at_event48_before_price_or_tracking() {
+    check_transfer_retirement(48, false);
+}
+
+#[test]
+fn transfer_retirement_without_a_callback_charges_and_tracks_once() {
+    check_transfer_retirement(0, false);
+}
+
+#[test]
+fn transfer_retirement_reentrant_capture_has_one_owner_and_one_active_registration() {
+    check_transfer_retirement(29, true);
+}

@@ -1,5 +1,6 @@
 //! Original BulletClass::DetonateAtCoord Airburst tail469EBA..46A290.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::cell_index::NativeCellIdentity;
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
@@ -28,7 +29,7 @@ use crate::sim::world::WorldMap;
     expect(dead_code, reason = "Phobos owns Airburst=")
 )]
 pub(super) fn emit(world: &mut Simulation, rules: &RuleSet, detonation: &ProjectileDetonation) {
-    if rules.ares() {
+    if rules.allows(Policy::CombatProjectileAirburst) {
         ares_emit(
             &mut world.substrate,
             &mut world.interner,
@@ -408,7 +409,7 @@ fn spawn_ares_child(
     // CreateBullet sets Range to the weapon's ProjectileRange, which only a
     // `Ranged=` type spends (as Fire_CreateBullet 1001ADE0 does), in a game
     // read the Ares way.
-    let payload = if rules.ares_form() {
+    let payload = if rules.allows(Policy::CombatProjectileRange) {
         payload.with_ares_range(child.ranged.then_some(weapon.ares_projectile_range))
     } else {
         payload

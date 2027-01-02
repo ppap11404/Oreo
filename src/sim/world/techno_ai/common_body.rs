@@ -3,6 +3,7 @@
 //! drops and reach checks, the pre/post-mission bracket around the `+0xC4`
 //! mission counter, and the passive-target clear on a mission change.
 
+use crate::rules::capability::Capability as Policy;
 use super::FrameEffects;
 use super::ObjectAiCtx;
 use super::ObjectAiOutcome;
@@ -379,7 +380,7 @@ pub(super) fn self_heal_step(
     };
     // Ares 3.0 1004B820 (hook 0x6FA743) adds GetSelfHealAmount (10044E80)
     // in place of the eligibility virtual and its `+1`.
-    let amount = if rules.ares() {
+    let amount = if rules.allows(Policy::CombatVeterancySelfHeal) {
         crate::sim::combat::veterancy::ares_self_heal_amount(
             entity,
             object,
@@ -559,7 +560,7 @@ pub(super) fn mission_counter_step(
 ) -> bool {
     sim.substrate.entities.count_mission_ai_visit(id);
     // Ares' `ObjectClass_Update_AlphaLight` hooks ObjectClass::AI's entry.
-    if rules.ares() {
+    if rules.allows(Policy::PresentationAssetsAlphaShape) {
         sim.update_alpha_shape(id, crate::sim::world::substrate::ObjectKind::Entity, rules);
     }
     // The sound block (`0x005F3E78..0x005F3F0C`) runs before the fall block
@@ -646,7 +647,7 @@ pub(super) fn techno_common_steps(
     // surface before the same visit updates self-attached effects1004B434.
     // The hook reads the type before converting and keeps it for the
     // PassengerTurret step after.
-    if rules.ares() {
+    if rules.allows(Policy::EntityLifecycleMobileUpdate) {
         let hook_type = sim
             .substrate
             .entities
@@ -702,7 +703,7 @@ pub(super) fn techno_common_steps(
     // phase and the animation check for every AttachEffect on this object.
     #[cfg(feature = "phobos")]
     sim.update_phobos_attach_effects_with(id, rules, effects, overlay_registry);
-    if rules.ares() {
+    if rules.allows(Policy::EntityLifecycleOperability) {
         update_ares_operator_operability(
             &sim.substrate.occupancy,
             &sim.substrate.entities,
@@ -856,7 +857,7 @@ pub(super) fn techno_common_steps(
             );
         }
     }
-    if rules.ares() {
+    if rules.allows(Policy::CombatVeterancyPromotion) {
         // Ares TechnoClass_Update_Veterancy1004F2E0 (hook6FA054..6FA14B).
         sim.update_ares_veterancy(id, false, true, rules, effects);
     } else if !quiet
@@ -1298,7 +1299,7 @@ pub(in crate::sim::world) fn illegal_target_drops(
     );
     // Ares TechnoClass_Update_ZeroOutTarget (10056D80, hook 0x6FA4C6) skips
     // the clear for an Aircraft, resuming at 0x6FA4D1.
-    if rules.ares()
+    if rules.allows(Policy::CombatTargetAircraft)
         && entities
             .get(id)
             .is_some_and(|entity| entity.category() == EntityCategory::Aircraft)
@@ -1685,7 +1686,7 @@ pub(in crate::sim::world) fn allied_target_drops_entity(
     let allied = target_slot.is_some_and(|slot| {
         combat_weapon::is_ally_by_object(Some(alliances), interner, house, entities.owner_at(slot))
     });
-    if !rules.ares() && !allied {
+    if !rules.allows(Policy::CombatTargetHealing) && !allied {
         return false;
     }
     let Some(obj) = interner.object_type(entity.type_ref(), rules) else {
@@ -1695,7 +1696,7 @@ pub(in crate::sim::world) fn allied_target_drops_entity(
     // healer (`0x006F3970(-1) < 0`) keeps an allied target and takes a
     // non-allied one, a cell included, to the drop below (0x006FA39D);
     // anything else keeps the stock test.
-    let drops = if rules.ares() {
+    let drops = if rules.allows(Policy::CombatTargetHealing) {
         allied != (combat_weapon::weapon_damage_value(entity, obj, entities, rules, interner) < 0)
     } else {
         allied
@@ -1826,7 +1827,7 @@ pub(super) fn techno_after_acquisition(
     }
     // Ares 3.0 1004B820 (hook 0x6FA743): a crashing or sinking techno skips
     // both pulses, resuming at the cloak tick (0x6FA941).
-    let heals = if rules.ares() {
+    let heals = if rules.allows(Policy::CombatHealthSelfHeal) {
         !entity.crash.is_crashing() && !entity.sinking.is_active()
     } else {
         !quiet
@@ -2259,13 +2260,7 @@ pub(crate) fn object_seen_by(
     let own = owner == viewer;
     let shown = own
         || alliances.is_allied(interner, viewer, owner)
-        || fog.shows_objects_to(
-            viewer,
-            entity.position.rx(),
-            entity.position.ry(),
-            session.game_options().fog_of_war,
-            terrain,
-        );
+        || fog.shows_entity_site(viewer, entity, session.game_options().fog_of_war, terrain);
     shown && object_visible_on_known_cell(interner, session, fog, alliances, entity, rules, viewer)
 }
 
@@ -2519,7 +2514,7 @@ pub(super) fn techno_common_post(
     );
     // Installed Ares6FAF0D ->10053DF0, after the ordinary Techno tail.
     // No global frame sweep: limbo/skipped/dead visits never reach this slot.
-    if rules.ares() {
+    if rules.allows(Policy::CombatEmpDuration) {
         sim.tick_ares_emp(id, rules, effects);
     }
 }

@@ -7,6 +7,7 @@
 //! `fly_height`, the target speed in `fly_target_speed`, the whole Process
 //! in `fly_process`.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::sim::components::DriveCoord;
 use crate::util::native_x87::{NativeF64Bits, X87Chop53 as X};
@@ -450,7 +451,7 @@ pub(crate) fn update_fly_height(
             is_dropship: object.is_some_and(|o| o.is_dropship),
             flight_level,
             hunter_seeker: rules_context
-                .filter(|(rules, _)| rules.ares_form())
+                .filter(|(rules, _)| rules.allows(Policy::MotionNavigationHunterSeekerClimb))
                 .and_then(|(rules, _)| {
                     let o = object.filter(|o| o.hunter_seeker)?;
                     Some(o.techno_combat().hunter_seeker_climb(rules.ares_general()))

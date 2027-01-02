@@ -4,6 +4,7 @@
 //! loaded from map `[Terrain]`. TIBTRE ore spawners are a derived index of this
 //! live state, not the lifecycle owner.
 
+use crate::rules::capability::Capability as Policy;
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::Hash;
 
@@ -1083,7 +1084,7 @@ impl TerrainObjectStore {
         // Ares ObjectClass_ReceiveDamage_Relative (10053A80, hook 0x5F53E5)
         // runs for TerrainClass too: RelativeDamage.Terrain of the type's
         // Strength or the current Health, with the packet's sign.
-        if rules.ares_form()
+        if rules.defines(Policy::CombatDamageRelative)
             && let Some(relative) = warhead.ares_combat().and_then(|combat| {
                 combat.relative_damage(
                     Some(crate::rules::ares_warhead::RelativeDamageKind::Terrain),

@@ -54,7 +54,7 @@ pub(crate) fn observe_ground_cover(
     let visible = |x, y| {
         unrestricted
             || (viewer.is_some()
-                && !instances::translucent_fog_conceals_cell(
+                && !instances::fog_conceals_cell(
                     viewer,
                     Some(sim.fog()),
                     x,
@@ -113,7 +113,7 @@ pub(crate) fn observe_ground_cover(
             || e.in_tube
             || e.sinking.is_active()
             || e.seen.visual_character == 5
-            || (!unrestricted && e.seen.translucent_fog_concealed)
+            || (!unrestricted && e.seen.fog_concealed)
         {
             continue;
         }
@@ -237,7 +237,7 @@ pub(super) fn update(
                 EntityCategory::Unit | EntityCategory::Aircraft
             ) || e.on_bridge()
                 || e.on_carryall
-                || e.seen.translucent_fog_concealed
+                || (!unrestricted && e.seen.fog_concealed)
                 || e.seen.visual_character == 5
                 || !e.is_object_alive()
                 || e.sinking.is_active()
@@ -274,7 +274,7 @@ pub(super) fn update(
         // Always require current sight, even if remembered terrain is visible.
         if !unrestricted
             && (viewer.is_none()
-                || instances::translucent_fog_conceals_cell(
+                || instances::fog_conceals_cell(
                     viewer,
                     Some(sim.fog()),
                     rx,

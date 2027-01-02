@@ -2,6 +2,7 @@
 //! gameplay state is duplicated here: occupancy, power, alliances and fog
 //! stay with their existing VERA owners.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
@@ -289,7 +290,7 @@ pub(super) fn check(
     cell: (u16, u16),
     automatic: bool,
 ) -> Result<(), TargetReject> {
-    if !rules.ares_form() {
+    if !rules.allows(Policy::GameplaySuperweaponTargeting) {
         return if sw.kind.is_extension() {
             Err(TargetReject::InvalidPayload)
         } else {

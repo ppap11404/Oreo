@@ -7,6 +7,7 @@
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
 
+use crate::rules::capability::Capability as Policy;
 use crate::app::PlatformState;
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::state::FrontendState;
@@ -270,7 +271,7 @@ fn tactical_world_tip_text(
     let source = crate::app::input::entity_pick::PresentedWorld {
         sim: view.simulation(),
         rules: Some(rules),
-        translucent_viewer: None,
+        object_viewer: None,
         unit_motion: None,
         high_terrain: crate::render::locomotor_visual::HighTerrainLift::Native,
     };
@@ -348,7 +349,7 @@ fn tactical_world_tip_text_for_viewer(
     if !entity.seldom.discovery.owned_by_current_house() && object.invisible {
         return String::new();
     }
-    let ares = rules.ares();
+    let ares = rules.allows(Policy::GameplayUiEnemyTooltip);
     match entity.category() {
         // InfantryClass::GetUIName @0x0051F2C0: the shared crew marker
         // takes precedence over disguise. Type.Nominal alone does not.
@@ -466,7 +467,7 @@ fn unit_turret_tip_text(
     // When Ares plays in the game (`RuleSet::ares`), Ares
     // UnitGetUIName746B89 ->1004BF20 returns the configured full weapon-mode
     // name before the original passenger/turret formatter.
-    let ares = rules.ares();
+    let ares = rules.allows(Policy::GameplayUiTurretTooltip);
     if ares
         && let Some(label) = object
             .gunner_turrets

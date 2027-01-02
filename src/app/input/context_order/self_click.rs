@@ -1,6 +1,7 @@
 //! Clicks on the selection's own object: deploy, self-detonation, Ares deactivated
 //! actions and the self-click command a lone foot unit or building sends.
 
+use crate::rules::capability::Capability as Policy;
 use super::{
     LeftRelease, ReleaseAction, context_actor_viewer, context_owns_actor, left_release,
     move_click_command, object_guard_command,
@@ -75,7 +76,8 @@ pub(in crate::app::input) fn self_detonates(
     // let Detonate through (0x51F1D8, 0x7388EB, 0x4D74EC: 10056BF0,
     // 10056DA0, 1004CBC0).
     let exits = |entity: &crate::sim::game_entity::GameEntity| {
-        !rules.ares() && (entity.berserk.is_active() || entity.is_warped_out())
+        !rules.allows(Policy::GameplayUiSelfDetonation)
+            && (entity.berserk.is_active() || entity.is_warped_out())
     };
     selected_ids == [target]
         && sim.entities().get(target).is_some_and(|entity| {
@@ -110,7 +112,7 @@ pub(in crate::app::input) fn ares_deactivated_action(
     actor: u64,
     target: u64,
 ) -> Option<AresDeactivatedAction> {
-    if !rules.ares() {
+    if !rules.allows(Policy::GameplayUiDeactivatedActions) {
         return None;
     }
     let actor = sim
@@ -143,7 +145,7 @@ pub(in crate::app::input) fn ares_emp_deployer_refuses_itself(
     actor: u64,
     target: u64,
 ) -> bool {
-    rules.ares()
+    rules.allows(Policy::GameplayUiEmpDeploy)
         && actor == target
         && sim.entities().get(actor).is_some_and(|entity| {
             entity.category() == EntityCategory::Infantry
@@ -180,7 +182,7 @@ pub(super) fn ares_head_hook_selection_click(
     cell: (u16, u16),
 ) -> Option<Result<LeftRelease, u64>> {
     use crate::app::input::cursor::ActionDistanceTarget;
-    if !rules.ares() {
+    if !rules.allows(Policy::GameplayUiDeactivatedActions) {
         return None;
     }
     let target = hover.map_or(ActionDistanceTarget::CellCentre(cell.0, cell.1), |target| {
@@ -265,7 +267,7 @@ pub(in crate::app::input) fn self_click_command(
     // Deactivated object's What_Action over itself with GetDeactivatedAction
     // 10044AD0 (Detonate or Select), never Self, so it neither deploys nor
     // repacks.
-    if rules.ares()
+    if rules.allows(Policy::GameplayUiDeactivatedActions)
         && sim
             .entities()
             .get(target.stable_id)

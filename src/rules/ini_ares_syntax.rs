@@ -74,6 +74,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 
 use super::ini_value::truncate_native_bytes;
+use super::provenance::{HeaderWrites, StoredIniValue};
 use super::{
     IniFile, IniSection, NativeLine, find_crc_index_slot, ini_name_crc, lex_line, read_lines,
 };
@@ -177,14 +178,14 @@ fn replace_entry(
     section: &mut IniSection,
     by_crc: &mut HashMap<i32, String>,
     key: &str,
-    value: &str,
+    value: StoredIniValue,
 ) {
     if let Some(old) = by_crc.insert(ini_name_crc(key), key.to_owned()) {
         section.entries.remove(&old);
         section.key_order.retain(|stored| *stored != old);
     }
     section.key_order.push(key.to_owned());
-    section.entries.insert(key.to_owned(), value.to_owned());
+    section.entries.insert(key.to_owned(), value);
 }
 
 /// `INIClass::PutString` (`0x00528660`) with a nonempty value: the section
@@ -196,7 +197,7 @@ fn put_string(
     written: &mut WrittenSections,
     section: &str,
     key: &str,
-    value: &str,
+    value: StoredIniValue,
 ) {
     let crc = ini_name_crc(section);
     let at = match index.find(crc) {
@@ -251,6 +252,9 @@ fn pre_process(index: &mut LiveSectionIndex, tail: &str) -> Option<usize> {
 pub(super) struct CopyBudget {
     loaded: usize,
     copied: usize,
+    /// Capability evidence has its own allowance under the same ceiling.
+    /// Using it cannot prevent a later native section copy.
+    projected: usize,
 }
 
 impl CopyBudget {
@@ -270,23 +274,48 @@ impl CopyBudget {
 }
 
 /// Admit the base's physical entries against the shared inheritance budget.
-fn section_to_copy<'a>(ini: &'a mut IniFile, base: usize, name: &str) -> Option<&'a IniSection> {
+fn section_to_copy(
+    ini: &mut IniFile,
+    base: usize,
+    name: &str,
+    layers: &mut HeaderWrites,
+) -> Option<Vec<(String, StoredIniValue)>> {
     let bytes = ini.sections[base]
         .physical_entries()
         .map(|(key, value)| key.len() + value.len())
         .sum();
     if !ini.ares_copies.charge(bytes) {
-        // Log only: every INI the game reads comes through this parser,
-        // which cannot fail and has no channel to the player. Telling the
-        // player takes a notice carried from the rules load to the loading
-        // screen, which is the rules stack's to add (`retail_sources`).
+        // Ordinary INI parsing is infallible. Import rejection belongs to
+        // the later capability pass, once it knows the registered sections.
+        let parent = &ini.sections[base].name;
         log::warn!(
             "Section '{name}' does not inherit from '{}': the INI's inherited sections exceed VERA's copy limit.",
-            ini.sections[base].name
+            parent
         );
+        // A skipped physical header can otherwise expose a previous layer's
+        // capacity. Record only a bounded witness for any affected imports.
+        let mut charged = 0;
+        let snapshot = ini.import_sources.snapshot(parent, &mut charged, 0);
+        ini.import_sources
+            .inherit(parent, name, &mut [], snapshot, Some(layers));
         return None;
     }
-    Some(&ini.sections[base])
+    let parent = &ini.sections[base];
+    let mut entries: Vec<_> = parent
+        .physical_slots()
+        .map(|slot| {
+            let (key, value) = parent.stored_entry(slot);
+            (key.to_owned(), value.clone())
+        })
+        .collect();
+    let snapshot = ini.import_sources.snapshot(
+        &parent.name,
+        &mut ini.ares_copies.projected,
+        super::directives::copied_text_budget(ini.ares_copies.loaded),
+    );
+    ini.import_sources
+        .inherit(&parent.name, name, &mut entries, snapshot, Some(layers));
+    Some(entries)
 }
 
 /// `IniSectionIncludes::CopySection` (Ares.dll `10065380`): PutString each
@@ -297,16 +326,13 @@ fn copy_section(
     written: &mut WrittenSections,
     base: usize,
     name: &str,
+    layers: &mut HeaderWrites,
 ) {
-    let Some(base) = section_to_copy(ini, base, name) else {
+    let Some(entries) = section_to_copy(ini, base, name, layers) else {
         return;
     };
-    let entries: Vec<_> = base
-        .physical_entries()
-        .map(|(key, value)| (key.to_owned(), value.to_owned()))
-        .collect();
-    for (key, value) in &entries {
-        put_string(ini, index, written, name, key, value);
+    for (key, value) in entries {
+        put_string(ini, index, written, name, &key, value);
     }
 }
 
@@ -324,31 +350,43 @@ fn iterator_key<'a>(key: &'a str, counter: &mut i32) -> Cow<'a, str> {
 /// `LoadFromStraw`'s fresh arm with Ares's hooks.
 pub(super) fn load_fresh(text: &str) -> IniFile {
     let mut ini = IniFile::empty();
+    let mut layers = HeaderWrites::new(&mut ini.import_sources, None);
     ini.ares_copies.load(text.len());
     let mut index = LiveSectionIndex::new();
     // The section being read, linked only once it ends.
     let mut current: Option<(IniSection, HashMap<i32, String>)> = None;
-    for line in read_lines(text) {
+    for (index_in_file, line) in read_lines(text).enumerate() {
         match lex_line(&line) {
             Some(NativeLine::Header { name, tail }) => {
                 link(&mut ini, &mut index, current.take());
                 let mut section = IniSection::new(name.to_owned());
                 let mut by_crc = HashMap::new();
                 if let Some(base) = pre_process(&mut index, tail)
-                    && let Some(base) = section_to_copy(&mut ini, base, name)
+                    && let Some(entries) = section_to_copy(&mut ini, base, name, &mut layers)
                 {
-                    for (key, value) in base.physical_entries() {
-                        replace_entry(&mut section, &mut by_crc, key, value);
+                    for (key, value) in entries {
+                        replace_entry(&mut section, &mut by_crc, &key, value);
                     }
                 }
                 current = Some((section, by_crc));
             }
             Some(NativeLine::Entry { key, value }) => {
                 if let Some((section, by_crc)) = &mut current {
+                    let source = layers.at(&section.name, key);
+                    ini.import_sources
+                        .note(source, &section.name, key, value, index_in_file + 1);
+                    if key.is_empty() || value.is_empty() {
+                        continue;
+                    }
                     // `_IteratorChar1` renames the new entry's key, then the
                     // override deletes the entry it repeats.
                     let key = iterator_key(key, &mut ini.next_iterator_key);
-                    replace_entry(section, by_crc, &key, value);
+                    replace_entry(
+                        section,
+                        by_crc,
+                        &key,
+                        StoredIniValue::new(value, source, index_in_file + 1),
+                    );
                 }
             }
             None => {}
@@ -383,7 +421,9 @@ fn link(
 
 /// `LoadFromStraw`'s merge arm with Ares's hooks, into `ini`. Returns the
 /// entries this file put under `list`, a later key replacing an earlier one.
-pub(super) fn load_into(ini: &mut IniFile, data: &[u8], list: &str) -> IniSection {
+pub(super) fn load_into(ini: &mut IniFile, data: &[u8], list: &str, source: &str) -> IniSection {
+    let mut layers = HeaderWrites::new(&mut ini.import_sources, Some(source));
+    let mut line_number = 0usize;
     // This arm puts the entry an unterminated last line holds before it
     // tests the end flag (`0x00525D33`, `0x00525D40`).
     let complete = data
@@ -402,6 +442,7 @@ pub(super) fn load_into(ini: &mut IniFile, data: &[u8], list: &str) -> IniSectio
     'load: for (part, bytes) in lines.into_iter().enumerate() {
         let text = crate::util::native_string::widen_bytes(bytes);
         for line in read_lines(&text) {
+            line_number += 1;
             match lex_line(&line) {
                 Some(NativeLine::Header { name, tail }) => {
                     let base = if first_header {
@@ -417,7 +458,7 @@ pub(super) fn load_into(ini: &mut IniFile, data: &[u8], list: &str) -> IniSectio
                     }
                     // `_CopySection1`, before the name is copied for PutString.
                     if let Some(base) = base {
-                        copy_section(ini, &mut index, &mut written, base, name);
+                        copy_section(ini, &mut index, &mut written, base, name, &mut layers);
                     }
                     section = Some(name.to_owned());
                 }
@@ -425,6 +466,12 @@ pub(super) fn load_into(ini: &mut IniFile, data: &[u8], list: &str) -> IniSectio
                     let Some(name) = &section else {
                         continue;
                     };
+                    let source = layers.at(name, key);
+                    ini.import_sources
+                        .note(source, name, key, value, line_number);
+                    if key.is_empty() || value.is_empty() {
+                        continue;
+                    }
                     // `_IteratorChar2` writes `var_%d` over the line buffer and
                     // copies the value behind it into the 0x1FF bytes left.
                     let renamed = iterator_key(key, &mut ini.next_iterator_key);
@@ -432,9 +479,21 @@ pub(super) fn load_into(ini: &mut IniFile, data: &[u8], list: &str) -> IniSectio
                         Cow::Owned(renamed) => truncate_native_bytes(value, 0x1FE - renamed.len()),
                         Cow::Borrowed(_) => value,
                     };
-                    put_string(ini, &mut index, &mut written, name, &renamed, value);
+                    put_string(
+                        ini,
+                        &mut index,
+                        &mut written,
+                        name,
+                        &renamed,
+                        StoredIniValue::new(value, source, line_number),
+                    );
                     if name.as_str() == list {
-                        replace_entry(&mut listed.0, &mut listed.1, &renamed, value);
+                        replace_entry(
+                            &mut listed.0,
+                            &mut listed.1,
+                            &renamed,
+                            StoredIniValue::new(value, source, line_number),
+                        );
                     }
                 }
                 None => {}

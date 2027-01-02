@@ -166,7 +166,7 @@ def inventory():
         if not item:
             raise ValueError("unmapped skill field " + key)
         item.setdefault("type", "enum" if "enum" in item else "int")
-    for name in ["Ability.cast", "AI.stats", "View.set", "Timer.after", "State.get",
+    for name in ["Ability.cast", "AI.stats", "View.object", "View.set", "Timer.after", "State.get",
                  "Commands.register", "Targets.select", "UI.send", "Entity.get", "Plugin.data"]:
         if name not in sdk:
             raise ValueError("missing export " + name)

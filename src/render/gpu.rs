@@ -164,9 +164,21 @@ impl GpuFrame {
         }
     }
 
+    /// Synchronous loading and splash draws present on the main thread.
+    /// Keep driver submission and presentation distinct from loader stalls.
+    pub(crate) fn submit_and_present(self, queue: &wgpu::Queue, encoder: wgpu::CommandEncoder) {
+        let _blocking = crate::util::heartbeat::Phase::GpuWait.enter();
+        {
+            let _submit = crate::util::heartbeat::Phase::GpuSubmit.enter();
+            queue.submit([encoder.finish()]);
+        }
+        self.present(queue);
+    }
+
     /// Hand the acquired surface texture to the queue. wgpu 30 moved
     /// presentation off `SurfaceTexture`, so the caller passes its queue.
     pub fn present(self, queue: &wgpu::Queue) {
+        let _present = crate::util::heartbeat::Phase::GpuPresent.enter();
         #[cfg(windows)]
         if let Some((presenter, vsync)) = self.dx12_present {
             presenter.present(queue, self.web_present.as_deref(), vsync);
@@ -859,7 +871,10 @@ impl GpuContext {
         let index = Arc::new(std::sync::OnceLock::new());
         let submitted = Arc::clone(&index);
         self.handoff.send(move || {
-            let _ = submitted.set(queue.submit(std::iter::once(encoder.finish())));
+            {
+                let _submit = crate::util::heartbeat::Phase::GpuSubmit.enter();
+                let _ = submitted.set(queue.submit(std::iter::once(encoder.finish())));
+            }
             frame.present(&queue);
         });
         super::frame_handoff::FrameSubmission::new(index, self.handoff.waiter())
@@ -1107,6 +1122,7 @@ impl GpuContext {
         // A surface gives out one frame at a time, and drawing keeps plain
         // queue clones that do not wait for themselves (`HandoffQueue`).
         self.handoff.waiter().wait();
+        let _acquire = crate::util::heartbeat::Phase::GpuAcquire.enter();
         let mut surface = self.surface.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(target) = &self.capture_target {
             return Ok(Some(target.frame()));

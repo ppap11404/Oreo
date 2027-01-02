@@ -300,17 +300,17 @@ fn a_tanya_ordered_to_sabotage_walks_in_and_plants_the_charge() {
     let (planted, draws) =
         crate::sim::rng::trace_draws(|| step_until_planted(&mut sim, &rules, &grid, building));
 
-    let plant_draws: Vec<&str> = draws
+    use crate::sim::rng::TraceScope;
+    let plant_draws: Vec<_> = draws
         .iter()
-        .filter_map(|draw| draw["callers"].as_str())
-        .filter(|callers| callers.contains("infantry_per_cell_c4"))
+        .filter(|draw| TraceScope::contains(draw, "infantry_per_cell_c4"))
         .collect();
     assert!(!plant_draws.is_empty(), "the plant draws for its rearm");
     assert!(
         plant_draws
             .iter()
-            .all(|callers| callers.contains("rearm_c4_planter")
-                && !callers.contains("scatter_from_building")),
+            .all(|draw| TraceScope::contains(draw, "rearm_c4_planter")
+                && !TraceScope::contains(draw, "scatter_from_building")),
         "only the rearm draws at the plant"
     );
     let pending = sim

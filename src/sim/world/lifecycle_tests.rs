@@ -49,6 +49,8 @@ mod authority_order_tests;
 mod base_reservation_tests;
 mod detach_and_ownership_tests;
 mod display_and_layers_tests;
+#[cfg(all(test, tests_sim_world_c_o))]
+mod lifecycle_roundtrip_tests;
 mod pointer_expiry_tests;
 mod projectile_logic_tests;
 mod raw_occupation_tests;
@@ -389,6 +391,7 @@ fn npatch_a_downed_landing_aircraft_does_not_repair_to_the_pad() {
         &sim.terrain_objects,
         sim.object_placement_scope.depth(),
         &mut sim.projectiles,
+        &mut sim.expiry_listeners,
         sim.map.resolved_terrain.as_ref(),
         sim.map.smudge_grid.as_ref(),
         aircraft,

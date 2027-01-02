@@ -20,6 +20,7 @@
 //! - Part of sim/ — depends on sim/game_entity, sim/entity_store, sim/locomotor.
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::anim_class::anim_owner_coords;
@@ -156,8 +157,8 @@ impl crate::sim::world::Simulation {
                     self.interner
                         .try_resolve(entity.type_ref())
                         .and_then(|_| self.interner.object_type(entity.type_ref(), rules)),
-                    rules.ares(),
-                    rules.ares_form(),
+                    rules.allows(Policy::MotionNavigationTypeFallRate),
+                    rules.allows(Policy::MotionNavigationParachuteFall),
                 );
             }
         }
@@ -278,7 +279,7 @@ pub(crate) fn attach_parachute_anim(
     });
     // Ares 3.0 10047C60 (hook 0x5F5ADD), before the canopy type: an
     // `IsBomb` Foot sets IsABomb (+8F), so it lands as a bomb.
-    if rules.ares_form()
+    if rules.allows(Policy::CombatProjectileParachutedBomb)
         && owner.category().is_foot()
         && object.is_some_and(|object| object.techno_combat().roles().is_bomb())
     {
@@ -431,7 +432,7 @@ fn parachute_anim_name<'r>(
     // hook5F5ADD replaces `mov edx,[ecx+0xBBC]`
     // and resumes5F5AE3 with the chosen type in EDX. Foot types take
     // TechnoTypeExt+F0 before Country's GetParachuteAnim1001BBC0.
-    if rules.ares()
+    if rules.allows(Policy::MotionNavigationParachuteType)
         && entity.category().is_foot()
         && let Some(canopy) =
             object.and_then(|object| object.techno_combat().presentation().parachute_anim())
@@ -453,20 +454,21 @@ fn parachute_anim_name<'r>(
     if let Some(override_) = rules.side_parachute_override(side) {
         return Some(override_.unwrap_or("PARACH"));
     }
-    let canopy =
-        if !rules.npatch() || entity.category() == crate::map::entities::EntityCategory::Infantry {
-            rules.general.parachute_shp.as_deref()
-        } else {
-            rules
-                .general
-                .vehicle_parachute
-                .as_deref()
-                .or(rules.general.parachute_shp.as_deref())
-        };
+    let canopy = if !rules.allows(Policy::MotionNavigationParachute)
+        || entity.category() == crate::map::entities::EntityCategory::Infantry
+    {
+        rules.general.parachute_shp.as_deref()
+    } else {
+        rules
+            .general
+            .vehicle_parachute
+            .as_deref()
+            .or(rules.general.parachute_shp.as_deref())
+    };
     // Under Ares a house with no side (`0x1001BBD7`), or no canopy from its
     // side and `[General] Parachute=` (`0x1002E0FA`), gets `Find("PARACH")`
     // (`0x1001BC09`) rather than none.
-    if rules.ares() && (side < 0 || canopy.is_none()) {
+    if rules.allows(Policy::MotionNavigationParachuteHouse) && (side < 0 || canopy.is_none()) {
         return Some("PARACH");
     }
     canopy
@@ -642,8 +644,8 @@ pub(crate) fn advance_fall(
                 interner
                     .try_resolve(entity.type_ref())
                     .and_then(|_| interner.object_type(entity.type_ref(), rules)),
-                rules.ares(),
-                rules.ares_form(),
+                rules.allows(Policy::MotionNavigationTypeFallRate),
+                rules.allows(Policy::MotionNavigationParachuteFall),
             );
         }
         return false;

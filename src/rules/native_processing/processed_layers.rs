@@ -139,6 +139,11 @@ impl ProcessedRulesLayers {
             .as_ref()
     }
 
+    /// Effective explicit settings after all source and script overlays.
+    pub(crate) fn capability_overrides(&self) -> &[(crate::rules::capability::Capability, bool)] {
+        self.native_registry_state().capability_overrides.as_slice()
+    }
+
     /// Phobos `[DigitalDisplayTypes]` catalog with the same retained process
     /// lifetime as Types.
     pub(crate) fn digital_display_types(&self) -> Option<&DigitalDisplayTypeCatalog> {

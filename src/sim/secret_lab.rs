@@ -4,6 +4,7 @@
 //! When Ares plays, a lab also rolls its reward when it is placed (Ares 3.0
 //! UpdateSecretLab 10013700, hook 0x445F80): docs/en/ares-reverse-engineering.md.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::rules::object_type::{ObjectCategory, ObjectType};
 use crate::rules::ruleset::RuleSet;
@@ -88,7 +89,7 @@ impl Simulation {
         if choices.is_empty() {
             return;
         }
-        if rules.npatch_fixes() {
+        if rules.allows(Policy::GameplayEconomySecretLab) {
             // NPATCH (NPExt bug-fix changelog item 86, issue #2933): native
             // 68C112..68C1B5 removes a slot from a temporary index vector but
             // then uses the drawn POSITION, not its value, against the

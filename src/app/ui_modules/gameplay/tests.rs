@@ -119,7 +119,7 @@ fn gameplay_sdk_drag_preserves_local_state_across_callbacks_and_rejects_stale_it
         }
         assert!(g.huds[0].swap_items(0, 5, 1).is_err());
         assert!(g.huds[0].swap_items(0, 1, 0).is_err());
-        assert!(g.take_packets().is_empty());
+        assert!(super::identity_tests::packet_bytes(&mut g).is_empty());
         g.cursor = [12, 10];
         assert!(g.wheel(-1.));
         assert!(g.wheel(-1.));
@@ -146,7 +146,7 @@ fn gameplay_sdk_hud_uses_live_plugin_slot_and_rejects_stale_targets() {
     assert!(g.pointer(0, true, [63, 20], None, None));
     assert!(g.pointer(0, false, [15, 20], None, None));
     assert_eq!(
-        g.take_packets(),
+        super::identity_tests::packet_bytes(&mut g),
         [packet(2, "move", 0, 0, 0, (2 << 16) | 1).unwrap()]
     );
     let stale = Targeting {
@@ -160,11 +160,11 @@ fn gameplay_sdk_hud_uses_live_plugin_slot_and_rejects_stale_targets() {
         kind: 1,
     };
     g.queue(&stale, 42);
-    assert!(g.take_packets().is_empty());
+    assert!(super::identity_tests::packet_bytes(&mut g).is_empty());
     g.routes.clear();
     assert!(g.pointer(0, true, [63, 20], None, None));
     assert!(g.pointer(0, false, [15, 20], None, None));
-    assert!(g.take_packets().is_empty());
+    assert!(super::identity_tests::packet_bytes(&mut g).is_empty());
 }
 
 #[test]
@@ -174,7 +174,7 @@ fn gameplay_sdk_synchronized_drop_sends_once_without_predicting_the_order() {
     assert!(g.pointer(0, false, [15, 20], None, None));
     assert!(!g.pointer(0, false, [15, 20], None, None));
     assert_eq!(
-        g.take_packets(),
+        super::identity_tests::packet_bytes(&mut g),
         [packet(1, "move", 0, 0, 0, (2 << 16) | 1).unwrap()]
     );
     assert_eq!(g.huds[0].widgets[0].items, ["A", "B", "C", "D"]);

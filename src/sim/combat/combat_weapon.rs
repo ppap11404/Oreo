@@ -28,6 +28,7 @@
 //! - Part of sim/ — depends on rules/, map/ terrain facts, and sim entity state.
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
+use crate::rules::capability::Capability as Policy;
 use super::veterancy::RANK_ELITE_U16;
 use super::{GarrisonSnapshot, TargetKind};
 use crate::map::entities::EntityCategory;
@@ -899,7 +900,7 @@ pub(super) fn fixed_weapon_index_for_target(
         return Some(slot);
     }
     // Ares NoAmmoWeapon arm (before H).
-    if rules.ares()
+    if rules.allows(Policy::CombatWeaponNoAmmo)
         && attacker_obj.ammo >= 0
         && let Some(slot) = attacker_obj
             .techno_combat()
@@ -1002,7 +1003,7 @@ fn techno_what_weapon_should_i_use<'r>(
     // Ares TechnoClass_SelectWeapon_NoAmmoWeapon (Ares.dll 10047AE0, hook
     // 0x6F3410, before H): a type with `Ammo= >= 0` fires `NoAmmoWeapon`
     // once its count is at or below `NoAmmoAmount`.
-    if rules.ares()
+    if rules.allows(Policy::CombatWeaponNoAmmo)
         && obj.ammo >= 0
         && let Some(slot) = obj.techno_combat().ammo().no_ammo_weapon(attacker.ammo)
     {
@@ -1034,7 +1035,7 @@ fn techno_what_weapon_should_i_use<'r>(
             return 0;
         };
         return i32::from(airstrike_secondary_selected(
-            rules.phobos(),
+            rules.allows(Policy::CombatAirstrike),
             warhead,
             target_obj,
             *kind,
@@ -1999,7 +2000,7 @@ fn weapon_record_for_armor<'r>(
     // selects by the man's rank even when GetWeapon 0x0070E140 falls back to
     // his normal gun. Resolve per shooter at the GetFLH 0x006F3B28 read so
     // infantry sharing a type cannot overwrite each other's muzzle position.
-    if rules.kratos()
+    if rules.allows(Policy::CombatMuzzleCrawling)
         && entity.category() == EntityCategory::Infantry
         && !obj.fearless
         && let Some(infantry) = entity.infantry

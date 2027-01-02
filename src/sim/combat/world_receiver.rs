@@ -4,6 +4,7 @@
 //! calls. Local contexts retain call arguments, recursion guards and ordered
 //! publication receipts; they never own competing gameplay state.
 
+use crate::rules::capability::Capability as Policy;
 use super::world_fire::{object_get_coords, retaliation_reaches};
 use super::*;
 use crate::rules::ruleset::SoundName;
@@ -252,7 +253,7 @@ pub(crate) fn warhead_is_malicious(
     interner: &StringInterner,
     event: &EntityDamageEvent,
 ) -> bool {
-    if rules.ares()
+    if rules.allows(Policy::CombatDamageMalicious)
         && let Some(combat) = interner
             .warhead_type(event.warhead_ref, rules)
             .and_then(WarheadType::ares_combat)
@@ -324,7 +325,7 @@ pub(crate) fn collect_area(
     // destroyable cliff spends one Scenario draw against CollapseChance. The
     // ground/deck list choice `begin` made is unaffected: a cliff cell has
     // no bridge deck.
-    if rules.ares() {
+    if rules.allows(Policy::WorldTerrainCliffCollapse) {
         let mut cliff_effects = crate::sim::combat::DeathEffects::default();
         world.roll_cliff_collapse(
             cell.0,
@@ -340,10 +341,13 @@ pub(crate) fn collect_area(
             .cell_target_detaches
             .append(&mut cliff_effects.cell_target_detaches);
     }
-    for (dx, dy) in cell_spread::area_damage_cells(warhead.cell_spread_f64, rules.ares()) {
+    for (dx, dy) in cell_spread::area_damage_cells(
+        warhead.cell_spread_f64,
+        rules.allows(Policy::CombatAreaDamageSpread),
+    ) {
         // Ares 3.0 DamageArea_ChainReaction (10051000, hook 0x48964F): the
         // cell's CellChainReact precedes its Reduce_Tiberium (the prelude).
-        if rules.ares() {
+        if rules.allows(Policy::CombatOreChainReaction) {
             ares_area_damage_chain_reaction(
                 &mut world.substrate.call_follow_ups,
                 &world.map,
@@ -663,7 +667,7 @@ fn collect_area_at<'r>(
     effects: &mut FrameEffects<'_>,
 ) -> AreaAtImpact<'r> {
     // Kratos `MapClass_DamageArea` (hook `0x489280`): one `TransactMoney` per entry.
-    if rules.kratos()
+    if rules.allows(Policy::GameplayEconomyWarheadCash)
         && warhead.show_me_the_money != 0
         && let Some(house) = origin.1
     {
@@ -688,8 +692,12 @@ fn collect_area_at<'r>(
     {
         world.ext_modules.kratos_mut().kratos_detonation(rules, origin.0, (rx, ry));
     }
-    let entered =
-        combat_aoe::area_damage_enters(damage, warhead, world.session.no_damage(), rules.ares());
+    let entered = combat_aoe::area_damage_enters(
+        damage,
+        warhead,
+        world.session.no_damage(),
+        rules.allows(Policy::CombatAreaDamageEntry),
+    );
     let routed_wall = entered
         && area_routes_to_wall(
             world.map.resolved_terrain.as_ref(),
@@ -1031,7 +1039,7 @@ pub(crate) fn commit_terrain(
     // Ares 3.0 TerrainClass_ReceiveDamage_ForestFire (1004F4E0, hook
     // 0x71B99E): after ObjectClass::ReceiveDamage, a positive `Sparky=` hit
     // on a tree not yet burning calls Catch_Fire (vt+0x178), lethal or not.
-    let ignites = rules.ares()
+    let ignites = rules.allows(Policy::WorldTerrainIgnition)
         && !matches!(receive, TerrainAreaReceiveResult::Ignored)
         && packet > 0
         && warhead.sparky
@@ -1073,6 +1081,7 @@ pub(crate) fn commit_terrain(
     // the three later DetachAll/UnInit/Limbo announcements.
     world.notify_pointer_expired(
         lethal.stable_id,
+        crate::sim::world::lifecycle::FullExpiry::Retire,
         crate::sim::world::UninitContext::new(rules).with_effects(run.effects()),
     );
     if ignites {
@@ -1103,7 +1112,7 @@ pub(crate) fn commit_terrain(
     // Take_Damage71BAE0: the lethal arm of a burning ordinary tree
     // clears its owned anims' loops (ClearLoopsForOwner 0x00422B80)
     // instead of starting the crumble.
-    if rules.ares()
+    if rules.allows(Policy::WorldTerrainIgnition)
         && !lethal.spawns_tiberium
         && world
             .terrain_objects
@@ -1189,7 +1198,7 @@ pub(crate) fn commit_terrain(
         // The following CellChainReaction request (71BAD5) on the terrain's
         // cell calls 489270, whose active-YR body is RET. Ares 3.0 fills it
         // with CellChainReact (10050DD0).
-        if rules.ares()
+        if rules.allows(Policy::CombatOreChainReaction)
             && let Some(terrain_cell) = world
                 .terrain_objects
                 .objects()
@@ -1418,7 +1427,7 @@ fn commit_entity(
                 rules,
             )
             .is_some_and(|factory| {
-                !rules.ares()
+                !rules.allows(Policy::CombatDamageFactoryExit)
                     || !world
                         .substrate
                         .entities
@@ -1432,7 +1441,7 @@ fn commit_entity(
         // Ares 3.0 BuildingClass_ReceiveDamage_FSW (10014A90, hook 0x4423E7),
         // past the type gates: an active firestorm wall section returns 0
         // and the hit shortens its House's firestorm drain instead.
-        if rules.ares()
+        if rules.allows(Policy::CombatFirestormAbsorb)
             && world
                 .substrate
                 .entities
@@ -1607,6 +1616,12 @@ fn commit_entity(
         };
         if let Some(receipt) = &shield_receipt {
             caller_damage.write(&mut world.voxel_type_damage, rules, receipt.remaining);
+            if let Some(notification) = receipt.break_event(
+                target_id,
+                (attacker_id != RAD_NO_ATTACKER).then_some(attacker_id),
+            ) {
+                world.raise_module_event(rules, run.effects(), notification);
+            }
         }
         if shield_receipt
             .as_ref()
@@ -2098,7 +2113,7 @@ fn commit_entity(
         // protected responses and before Uncloak. The early701914 hook
         // records the sign before defenses; callbacks may alter a pointed
         // damage field before the aftermath reads it again.
-        if rules.ares() {
+        if rules.allows(Policy::EntityRelationsDriverKill) {
             let current_damage = caller_damage.read(&world.voxel_type_damage, rules);
             ares_driver_kill_aftermath(
                 &mut world.substrate,
@@ -2122,7 +2137,8 @@ fn commit_entity(
         //1004AB68..1004AB88 returns702823 for result0, skipping Uncloak
         //even when no extension effect is configured or admitted.
         let uncloak_after_damage = uncloak_after_damage
-            && (!rules.ares() || receive_state != damage::DamageState::Unaffected);
+            && (!rules.allows(Policy::CombatDamageUncloak)
+                || receive_state != damage::DamageState::Unaffected);
 
         // Phobos `TechnoClass_ReceiveDamage_Decloak @ 0x00702819` replaces the
         // retail call with a per-warhead switch: only an admitting warhead
@@ -2209,7 +2225,7 @@ fn commit_entity(
             // Ares 3.0 TechnoClass_ReceiveDamage_OpenTopped (1004AD10, hook
             // 0x702A38): a source riding an open-topped transport (+0x82,
             // +0x11C) hands the whole retaliation decision to that transport.
-            let attacker_id = if rules.ares() {
+            let attacker_id = if rules.allows(Policy::CombatRetaliationTransport) {
                 world
                     .substrate
                     .entities
@@ -2291,7 +2307,7 @@ fn commit_entity(
             // replaces the Scatter call itself: a `PreventScatter=yes`
             // warhead leaves the admitted object in place. The admission
             // before it only reads.
-            let prevent_scatter = rules.ares()
+            let prevent_scatter = rules.allows(Policy::CombatDamageSuppressScatter)
                 && world
                     .interner
                     .warhead_type(event.warhead_ref, rules)
@@ -2318,7 +2334,7 @@ fn commit_entity(
         // hit, so the surviving-building response above never runs. Warn
         // before the death postlude removes the building.
         if entered_techno_death
-            && rules.npatch_fixes()
+            && rules.allows(Policy::GameplayTriggerBuildingC4)
             && fatal_category == EntityCategory::Structure
             && event.warhead_ref == world.interner.intern(&rules.bridge_warheads.c4_name)
         {
@@ -2995,7 +3011,7 @@ fn run_special_detonation_arm(
         }
         SpecialDetonationAction::IvanBomb => {
             // Ares replaces the arm (hook 0x46934D, Ares.dll 10056AF0).
-            if rules.ares() {
+            if rules.allows(Policy::CombatAttachedBomb) {
                 ares_ivan_bomb_detonation(
                     &mut world.substrate,
                     &world.interner,
@@ -3098,9 +3114,11 @@ fn run_special_detonation_arm(
             );
         }
         SpecialDetonationAction::ElectricAssault => {
-            world
-                .substrate
-                .electric_assault_detonation(owner, object, rules.ares());
+            world.substrate.electric_assault_detonation(
+                owner,
+                object,
+                rules.allows(Policy::CombatElectricAssault),
+            );
         }
         SpecialDetonationAction::Airstrike => {
             world.airstrike_detonation(owner, object, rules, effects);
@@ -3175,7 +3193,7 @@ fn nuke_maker(
     // Ares hook 46B371 (10036880): a superweapon's falling nuke takes that
     // type's `Nuke.Payload` (its speed and BulletType) with its GetDamage
     // and GetWarhead; without a payload it logs and keeps NukePayload.
-    let nuke_sw = rules.ares().then(|| {
+    let nuke_sw = rules.allows(Policy::GameplaySuperweaponNuclear).then(|| {
         projectiles
             .get(detonation.projectile_id)
             .and_then(|bullet| bullet.ares_nuke_sw())
@@ -3327,7 +3345,7 @@ fn continue_area_damage(
             is_ion_cannon: bridge_absolute_destroyer(
                 context.warhead,
                 context.warhead_ref == world.rule_handles().ion_cannon,
-                rules.ares(),
+                rules.allows(Policy::CombatDamageBridge),
             ),
             impact_z_leptons: context.impact.z,
         };
@@ -3347,7 +3365,7 @@ fn continue_area_damage(
     let position = glam::IVec3::new(coord.x, coord.y, coord.z);
     // Ares 3.0 1002C8E0 (hook 0x48A2D9): an Explodes= overlay also needs the
     // call's damage at or above [General] OverlayExplodeThreshold.
-    let threshold_met = !rules.ares()
+    let threshold_met = !rules.allows(Policy::CombatOreChainReaction)
         || rules
             .ares_tiberium_globals()
             .overlay_explodes(context.damage);
@@ -3727,7 +3745,7 @@ fn ares_damage_occupants(
                 entity.position.rx(),
                 entity.position.ry(),
                 entity.owner(),
-                rules.ares_form(),
+                rules.allows(Policy::EntityLifecycleUnitLost),
             )
         }) {
             dispatch_unit_lost_events(
@@ -3877,7 +3895,7 @@ fn emit_detonation_receivers<'r>(
 
     // Installed Ares46920B ->100536E0/10052870 runs after radiation,
     // before the exclusive special/ordinary damage arms (including Damage=0).
-    if rules.ares() {
+    if rules.allows(Policy::CombatWarheadOnDetonate) {
         let coordinate = ares_warhead_effect_coordinate(
             &world.substrate.entities,
             &world.substrate.voxel_anims,
@@ -4127,7 +4145,7 @@ fn emit_detonation_receivers<'r>(
             #[cfg(not(feature = "phobos"))]
             let crit_active = false;
             let mut receivers = area.aoe.receivers;
-            if rules.phobos()
+            if rules.allows(Policy::CombatDamageDirectional)
                 && rules.directional.enabled()
                 && let Some(shot) = world.projectiles.get(detonation.projectile_id)
                 && !matches!(
@@ -4260,7 +4278,7 @@ fn emit_detonation_anim(
     // 0x469AF0)`): the light and the Iron Curtain anim keep the raw impact,
     // and its `0x469C46` tail scatters each animation itself. With the Phobos
     // switch off the stock scatter runs here.
-    let (x, y) = if inviso && !rules.phobos() {
+    let (x, y) = if inviso && !rules.allows(Policy::CombatProjectileInvisibleImpact) {
         inviso_scatter::random_direction_coord(
             cell_grid(
                 playfield_bounds,
@@ -4281,7 +4299,7 @@ fn emit_detonation_anim(
     // coordinate copied at469AA4. The terrain here includes the synchronous
     // bridge continuation, so a collapsed deck can now select SplashList.
     let (selection_coordinate, on_bridge) = bullet_location(&*projectiles, detonation);
-    let ignore_water_units = rules.phobos()
+    let ignore_water_units = rules.allows(Policy::CombatWarheadWaterImpactUnits)
         && warhead
             .phobos_anim
             .conventional_ignore_units(&rules.phobos_warhead_anim);

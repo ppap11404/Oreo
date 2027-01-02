@@ -8,6 +8,7 @@
 //! their Scenario draws; FNPC draws nothing. Commence writes the mission timer.
 //! A failed Unlimbo deletes that plane and returns the prior count minus one.
 
+use crate::rules::capability::Capability as Policy;
 use super::{FrameEffects, PlacementEvidence, Simulation};
 use crate::map::entities::EntityCategory;
 use crate::rules::locomotor_type::{MovementZone, SpeedType};
@@ -52,7 +53,8 @@ impl Simulation {
         //building only; with Phobos on, every other target stays the object
         //itself, so the aircraft follow a moving unit instead of the cell it
         //stood on. With Phobos off the vanilla cell target remains.
-        let keep_object = rules.phobos() && target_entity.category() != EntityCategory::Structure;
+        let keep_object = rules.allows(Policy::CombatAirstrike)
+            && target_entity.category() != EntityCategory::Structure;
         let target = if keep_object {
             TargetKind::Entity(target)
         } else {

@@ -79,6 +79,7 @@
 //! cell's own visit, the Walk then drops the NavCom (`0x0075BF29`) and the
 //! building route takes over.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::overlay_types::OverlayTypeRegistry;
@@ -311,12 +312,14 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> Result<C4Arrival, FrameAdvanceError> {
+        #[cfg(all(test, tests_sim_c_g))]
+        let _scope = crate::sim::rng::TraceScope::enter("infantry_per_cell_c4");
         let Some(infantry) = self.substrate.entities.get(id) else {
             return Ok(C4Arrival::default());
         };
         // Ares 3.0 InfantryClass_UpdatePosition_C4Ability 10025730 (hook
         // 0x0051A4D2) also admits a rank holding the C4 ability.
-        let ares = rules.ares_form();
+        let ares = rules.defines(Policy::CombatVeterancyC4);
         let c4 = |object: &crate::rules::object_type::ObjectType| {
             if ares {
                 crate::sim::combat::veterancy::holds_c4(infantry.veterancy.rank_kind(), object)
@@ -361,7 +364,7 @@ impl Simulation {
             )
             // NPatch (NPExt item 30, #2973): a building captured by an ally
             // must not take a fresh charge from that ally's demolition unit.
-            || (rules.npatch_fixes()
+            || (rules.allows(Policy::CombatC4Allied)
                 && self.substrate.entities.get(id).is_some_and(|planter| {
                     crate::sim::combat::combat_weapon::is_ally_by_object(
                         Some(&self.house_alliances),
@@ -829,6 +832,8 @@ impl Simulation {
         building: u64,
         rules: &RuleSet,
     ) {
+        #[cfg(all(test, tests_sim_c_g))]
+        let _scope = crate::sim::rng::TraceScope::enter("rearm_c4_planter");
         let Some(planter) = substrate.entities.get(id) else {
             return;
         };

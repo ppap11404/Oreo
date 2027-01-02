@@ -123,6 +123,7 @@
 //! - 15 (a trigger flag), 39, 49, 50 (unavailable);
 //! - Ares actions without Ares.
 
+use crate::rules::capability::Capability as Policy;
 use vera20k_wasm_ext::{ActionParams, Invalid, SimHost, Status, VarScope, property_name};
 
 use super::modifiers::Stat;
@@ -288,7 +289,7 @@ pub fn run_action(
 
 /// Whether action `kind` runs in this game (`has_kind(ActionKind, id)`).
 pub(crate) fn has_action(kind: i32, rules: &RuleSet) -> bool {
-    available(kind, rules.ares_form())
+    available(kind, rules.allows(Policy::GameplayTriggerActions))
 }
 
 pub(super) fn available(kind: i32, ares: bool) -> bool {
@@ -2035,7 +2036,7 @@ impl Run<'_, '_, '_, '_> {
                 return self.stock_object(kind, id);
             }
             Operands::Ares(ares) => {
-                if !self.rules().ares_form() {
+                if !self.rules().allows(Policy::GameplayTriggerActions) {
                     return status(Status::Unsupported);
                 }
                 match ares {

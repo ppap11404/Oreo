@@ -56,6 +56,7 @@
 //! `tools/spatial_oracle/magnetron_aircraft_lift.md`. Its supplied altitude
 //! and settled-state controls do not claim a complete native flight.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::overlay_types::OverlayTypeRegistry;
@@ -222,9 +223,9 @@ impl LocomotorLift {
 /// on whatever is below (`0x0054CC39`) and the Magnetron and its house are
 /// credited with what the fall kills; a Chronosphere warp credits the house
 /// alone (`0x006CCC67`, [`Self::credit_warp`]). Every Jumpjet touchdown clears
-/// `+0x427` (`0x0054CA08`, [`Self::land`]). The fall's end, `End_Piggyback`
+/// `+0x427` (`0x0054CA08`, `land`). The fall's end, `End_Piggyback`
 /// (Jumpjet and Teleport) and the Chrono Warp's arrival drop `+0x428` and
-/// `+0x42C` ([`Self::forget`]); pointer expiry drops the Magnetron
+/// `+0x42C` (`forget`); pointer expiry drops the Magnetron
 /// (`0x0070783B`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct DropCredit {
@@ -234,6 +235,41 @@ pub(crate) struct DropCredit {
     manipulated_by: Option<u64>,
     #[serde(default)]
     warped_by_house: Option<crate::sim::intern::InternedId>,
+}
+
+impl crate::util::sparse::SparseDefault for DropCredit {
+    fn sparse_default() -> &'static Self {
+        &Self {
+            being_manipulated: false,
+            manipulated_by: None,
+            warped_by_house: None,
+        }
+    }
+}
+
+// Ordinary touchdowns and warp cleanup must not materialize an empty record.
+// The latch and the two credits expire separately, in either order.
+impl crate::util::sparse::Sparse<DropCredit> {
+    /// A Jumpjet touchdown's clear of `+0x427` (`0x0054CA08`).
+    pub(crate) fn land(&mut self) {
+        if self.being_manipulated {
+            if self.manipulated_by.is_none() && self.warped_by_house.is_none() {
+                *self = Self::default();
+            } else {
+                self.being_manipulated = false;
+            }
+        }
+    }
+
+    /// The drop and warp credits go (`+0x428`, `+0x42C`).
+    pub(crate) fn forget(&mut self) {
+        if self.being_manipulated {
+            self.manipulated_by = None;
+            self.warped_by_house = None;
+        } else {
+            *self = Self::default();
+        }
+    }
 }
 
 impl DropCredit {
@@ -255,17 +291,6 @@ impl DropCredit {
     /// The Chronosphere warp's credit (`0x006CCC67`): the Super's owner.
     pub(crate) fn credit_warp(&mut self, house: crate::sim::intern::InternedId) {
         self.warped_by_house = Some(house);
-    }
-
-    /// A Jumpjet touchdown's clear of `+0x427` (`0x0054CA08`).
-    pub(crate) fn land(&mut self) {
-        self.being_manipulated = false;
-    }
-
-    /// The drop and warp credits go (`+0x428`, `+0x42C`).
-    pub(crate) fn forget(&mut self) {
-        self.manipulated_by = None;
-        self.warped_by_house = None;
     }
 
     /// Install a fixture's drop latch.
@@ -539,7 +564,7 @@ impl Simulation {
             &self.map.resolved_terrain,
             target,
             false,
-            rules.ares_form(),
+            rules.allows(Policy::WorldSpatialOccupationPlane),
         );
         let _ = force_track(
             self.playfield_bounds(),
@@ -568,7 +593,7 @@ impl Simulation {
                 target,
                 coords,
                 false,
-                rules.ares_form(),
+                rules.allows(Policy::WorldSpatialOccupationPlane),
             );
         }
         self.substrate.entities.resume_foot_occupation(target);
@@ -626,7 +651,7 @@ impl Simulation {
         // applies afterwards, so an explicit `JumpjetSpeed=` override wins.
         let jumpjet_params = (kind == LocomotorKind::Jumpjet).then(|| {
             let mut params = object.jumpjet_params.clone();
-            if rules.npatch_fixes() {
+            if rules.allows(Policy::MotionNavigationLiftSpeed) {
                 params.speed = crate::util::fixed_math::SimFixed::saturating_from_num(object.speed);
             }
             jumpjet_override.apply_to(&mut params);

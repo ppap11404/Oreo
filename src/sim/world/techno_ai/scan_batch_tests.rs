@@ -414,12 +414,8 @@ fn nested_side_by_side_hunt_scans_do_not_depend_on_the_thread_count() {
     assert_eq!(batched_frames(rules, 48, 4, 10, companies), (one, used));
 }
 
-/// A `GuardRange=` unit whose mask-1 batched scan picked an enemy beyond weapon
-/// range (within guard range) reuses its batched scan while neither the scanner
-/// nor the pick has moved, and falls back to live scan if the pick moves.
-#[test]
-fn guard_range_pick_beyond_weapon_range_reuses_batched_scan_while_unmoved() {
-    let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+fn guard_rules() -> RuleSet {
+    RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
         "[Warheads]\n0=AP\n\
          [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
          [Weapons]\n0=Gun\n\
@@ -430,7 +426,79 @@ fn guard_range_pick_beyond_weapon_range_reuses_batched_scan_while_unmoved() {
          Primary=Gun\nSpeedType=Track\nMovementZone=Normal\n\
          Locomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n",
     ))
-    .expect("guard rules");
+    .expect("guard rules")
+}
+
+fn answer_guards(sim: &mut Simulation, rules: &RuleSet, scanners: &[u64]) {
+    answer_batched_direct_scans(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.substrate.display,
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.bombs,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.scenario_rng,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.active_wave_links,
+        &sim.team_script_vm,
+        &sim.houses,
+        &mut sim.scan_batch,
+        sim.map.zone_grid.as_ref(),
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        &sim.power_states,
+        scanners,
+        ScanMission::Guard,
+        rules,
+        None,
+    );
+}
+
+fn take_guard(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    scanner: u64,
+    scan_coord: Option<[i32; 3]>,
+) -> Option<ThreatScanOutcome> {
+    take_batched_scan(
+        &sim.substrate.occupancy,
+        &sim.substrate.entities,
+        &sim.bombs,
+        &sim.substrate.voxel_anims,
+        &sim.interner,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.active_wave_links,
+        &sim.team_script_vm,
+        &sim.houses,
+        &mut sim.scan_batch,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        &sim.power_states,
+        ScanCall::Direct,
+        rules,
+        scanner,
+        ScanMission::Guard,
+        scan_coord,
+    )
+}
+
+/// A `GuardRange=` unit whose mask-1 batched scan picked an enemy beyond weapon
+/// range (within guard range) reuses its batched scan while neither the scanner
+/// nor the pick has moved, and falls back to live scan if the pick moves.
+#[test]
+fn guard_range_pick_beyond_weapon_range_reuses_batched_scan_while_unmoved() {
+    let rules = guard_rules();
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 627);
     sim.session.set_game_mode(ScenarioGameMode::Skirmish);
     sim.session.game_options_mut_for_test().short_game = false;
@@ -450,62 +518,8 @@ fn guard_range_pick_beyond_weapon_range_reuses_batched_scan_while_unmoved() {
         let c = crate::sim::movement::ground_pose::position_world_coord(&e.position);
         Some([c.x, c.y, c.z])
     };
-    let run_direct = |sim: &mut Simulation| {
-        answer_batched_direct_scans(
-            sim.playfield_bounds(),
-            sim.playfield_size_height(),
-            &sim.substrate.display,
-            &sim.substrate.occupancy,
-            &sim.substrate.raw_cell_occupation,
-            &sim.substrate.entities,
-            &sim.bombs,
-            &sim.substrate.voxel_anims,
-            &sim.interner,
-            &sim.type_tech_levels,
-            &sim.terrain_objects,
-            &sim.session,
-            &sim.scenario_rng,
-            &sim.fog,
-            &sim.house_alliances,
-            &sim.active_wave_links,
-            &sim.team_script_vm,
-            &sim.houses,
-            &mut sim.scan_batch,
-            sim.map.zone_grid.as_ref(),
-            sim.map.path_grid.as_deref(),
-            sim.map.resolved_terrain.as_ref(),
-            sim.map.overlay_grid.as_ref(),
-            &sim.power_states,
-            &[scanner],
-            ScanMission::Guard,
-            &rules,
-            None,
-        );
-    };
-    run_direct(&mut sim);
-    let taken = take_batched_scan(
-        &sim.substrate.occupancy,
-        &sim.substrate.entities,
-        &sim.bombs,
-        &sim.substrate.voxel_anims,
-        &sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.fog,
-        &sim.house_alliances,
-        &sim.active_wave_links,
-        &sim.team_script_vm,
-        &sim.houses,
-        &mut sim.scan_batch,
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.overlay_grid.as_ref(),
-        &sim.power_states,
-        ScanCall::Direct,
-        &rules,
-        scanner,
-        ScanMission::Guard,
-        scan_coord,
-    );
+    answer_guards(&mut sim, &rules, &[scanner]);
+    let taken = take_guard(&mut sim, &rules, scanner, scan_coord);
     assert_eq!(
         taken.and_then(|o| o.object()),
         Some(enemy),
@@ -514,38 +528,184 @@ fn guard_range_pick_beyond_weapon_range_reuses_batched_scan_while_unmoved() {
 
     // If the pick moves after the batch, `check_range` re-engages and rejects
     // the stale out-of-weapon-range pick so the caller rescans live.
-    run_direct(&mut sim);
+    answer_guards(&mut sim, &rules, &[scanner]);
     sim.substrate
         .entities
         .get_mut(enemy)
         .unwrap()
         .position
         .set_rx_for_test(18);
-    let rejected = take_batched_scan(
-        &sim.substrate.occupancy,
-        &sim.substrate.entities,
-        &sim.bombs,
-        &sim.substrate.voxel_anims,
-        &sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.fog,
-        &sim.house_alliances,
-        &sim.active_wave_links,
-        &sim.team_script_vm,
-        &sim.houses,
-        &mut sim.scan_batch,
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.overlay_grid.as_ref(),
-        &sim.power_states,
-        ScanCall::Direct,
-        &rules,
-        scanner,
-        ScanMission::Guard,
-        scan_coord,
-    );
+    let rejected = take_guard(&mut sim, &rules, scanner, scan_coord);
     assert!(
         rejected.is_none(),
         "moved GuardRange pick beyond weapon range must reject stale answer"
     );
+}
+
+// Publish the same frozen window the turn owner provides around PassScans.
+// Direct calls let this fixture compare identical requests with that window
+// open or closed, independent of a previous turn's adaptive batch estimate.
+fn publish_guard_grid(sim: &mut Simulation) {
+    sim.substrate.occupancy.prepare_threat_scans(
+        &sim.substrate.entities,
+        sim.map.resolved_terrain.as_ref(),
+        512,
+    );
+}
+
+fn take_at_location(sim: &mut Simulation, rules: &RuleSet, id: u64) -> Option<ThreatScanOutcome> {
+    let coord = direct_scan_coord(
+        sim.map.resolved_terrain.as_ref(),
+        sim.substrate.entities.get(id).unwrap(),
+    );
+    take_guard(sim, rules, id, Some(coord))
+}
+
+// The caller checks the filter before answering. End the frozen window
+// before any consumer, as the production turn does.
+fn guard_picks(sim: &mut Simulation, rules: &RuleSet, scanners: [u64; 2]) -> [u64; 2] {
+    let before = batched_scans_used(sim.scan_batch.as_ref());
+    let rng = sim.scenario_rng.logical_state();
+    answer_guards(sim, rules, &scanners);
+    sim.substrate.occupancy.finish_threat_scans();
+    let batch = sim.scan_batch.as_ref().unwrap();
+    assert_eq!(batch.payloads.len(), scanners.len());
+    let answered = scanners.map(|id| {
+        let outcome = &batch.answer_for(id).expect("guard answered").outcome;
+        assert!(!outcome.drew_scenario_rng());
+        outcome.object().expect("guard found an object")
+    });
+    // The payloads keep request order even though the lookup index sorts IDs.
+    assert!(
+        batch
+            .payloads
+            .iter()
+            .map(|answer| answer.outcome.object())
+            .eq(answered.map(Some))
+    );
+    let taken = scanners.map(|id| {
+        let mut outcome = take_at_location(sim, rules, id).expect("reused published answer");
+        assert!(outcome.take_collected().is_none());
+        assert!(!outcome.drew_scenario_rng());
+        assert!(take_at_location(sim, rules, id).is_none(), "single use");
+        outcome.object().unwrap()
+    });
+    assert_eq!(taken, answered);
+    assert_eq!(batched_scans_used(sim.scan_batch.as_ref()) - before, 2);
+    assert_eq!(sim.scenario_rng.logical_state(), rng);
+    finish_batched_scans(&mut sim.scan_batch);
+    taken
+}
+
+#[test]
+fn guard_batch_skips_friendly_segments_and_reopens_them_after_a_transfer() {
+    let rules = guard_rules();
+    assert!(!rules.object("GUARD").unwrap().distributed_fire);
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 627, 64);
+    sim.set_playfield_size_height_for_test(Some(48));
+    sim.session.set_game_mode(ScenarioGameMode::Skirmish);
+    sim.session.game_options_mut_for_test().short_game = false;
+    sim.session.set_binary_frame_for_test(100);
+    let spawn = |sim: &mut Simulation, side: &str, x: u16, y: u16, mission| {
+        let id = sim.spawn_object("GUARD", side, x, y, 0, &rules).unwrap();
+        on_mission(sim, id, mission);
+        id
+    };
+    let primary = spawn(&mut sim, "Americans", 16, 21, MissionType::Guard);
+    let other = spawn(&mut sim, "Americans", 16, 22, MissionType::Guard);
+    let scanners = [other, primary];
+    // Equal score at the primary's eighth ring. Admit south first: north
+    // must win the tie in walk order, independent of ID and insertion order.
+    let south = spawn(&mut sim, "Russians", 17, 29, MissionType::Sleep);
+    let north = spawn(&mut sim, "Russians", 17, 13, MissionType::Sleep);
+    let row: [u64; 8] =
+        std::array::from_fn(|i| spawn(&mut sim, "Americans", 8 + i as u16, 13, MissionType::Sleep));
+    let turncoat = row[7]; // (15, 13), tied with both enemies but visited first.
+    // A real occupied field beyond both guards' search squares makes the
+    // grid eligible without changing thresholds or inventing memberships.
+    for x in 27..43 {
+        for y in x - 15..x + 17 {
+            spawn(&mut sim, "Americans", x, y, MissionType::Sleep);
+        }
+    }
+    assert!(sim.substrate.occupancy.occupied_cell_count() >= 512);
+    assert!(
+        sim.map
+            .zone_grid
+            .as_ref()
+            .unwrap()
+            .bridge_records()
+            .is_empty()
+    );
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap();
+    let interior = terrain.interior_cells().expect("regular guard arena");
+    for y in [13, 29] {
+        assert!(interior.row_all_allocated(y, 8, 24));
+    }
+    let friendly = sim.substrate.entities.get(primary).unwrap().owner();
+    let hostile = sim.substrate.entities.get(north).unwrap().owner();
+    let generation = sim.substrate.occupancy.generation();
+    let rng = sim.scenario_rng.logical_state();
+    batch_target_scans(&mut sim.scan_batch);
+    let compare = |sim: &mut Simulation, converted: bool| {
+        assert!(
+            sim.substrate
+                .occupancy
+                .scan_filter(&sim.substrate.entities, |h| h == friendly)
+                .is_none()
+        );
+        let baseline = guard_picks(sim, &rules, scanners);
+        assert_eq!(baseline, [south, if converted { turncoat } else { north }]);
+        publish_guard_grid(sim);
+        let grid = &sim.substrate.occupancy;
+        let ring_hits = |skip_friends| {
+            let filter = grid
+                .scan_filter(&sim.substrate.entities, |h| skip_friends && h == friendly)
+                .expect("selective owner masks are published");
+            let mut hits = Vec::new();
+            filter.rows([8, 24], [13, 29], |_, _, cell| {
+                hits.push(cell.first().unwrap().entity_id)
+            });
+            hits
+        };
+        let full = ring_hits(false);
+        let complete: Vec<_> = row.into_iter().chain([north, south]).collect();
+        assert_eq!(full, complete);
+        let filtered = ring_hits(true);
+        if converted {
+            assert_eq!(filtered, full, "a single enemy restores the entire segment");
+        } else {
+            assert_eq!(
+                filtered,
+                [north, south],
+                "skip exactly eight friendly cells"
+            );
+        }
+        assert_eq!(guard_picks(sim, &rules, scanners), baseline);
+    };
+    compare(&mut sim, false);
+    publish_guard_grid(&mut sim);
+    sim.substrate.entities.change_owner(turncoat, hostile);
+    assert_eq!(sim.substrate.occupancy.generation(), generation);
+    compare(&mut sim, true);
+
+    // A pick that becomes friendly after answering must be rejected, not
+    // counted as a reuse. The next window should skip its segment again.
+    publish_guard_grid(&mut sim);
+    answer_guards(&mut sim, &rules, &[primary]);
+    sim.substrate.occupancy.finish_threat_scans();
+    let batch = sim.scan_batch.as_ref().unwrap();
+    assert_eq!(
+        batch.answer_for(primary).unwrap().outcome.object(),
+        Some(turncoat)
+    );
+    let before = batched_scans_used(sim.scan_batch.as_ref());
+    sim.substrate.entities.change_owner(turncoat, friendly);
+    assert!(take_at_location(&mut sim, &rules, primary).is_none());
+    assert_eq!(batched_scans_used(sim.scan_batch.as_ref()), before);
+    finish_batched_scans(&mut sim.scan_batch);
+    compare(&mut sim, false);
+    assert_eq!(batched_scans_used(sim.scan_batch.as_ref()), 12);
+    assert_eq!(sim.substrate.occupancy.generation(), generation);
+    assert_eq!(sim.scenario_rng.logical_state(), rng);
 }

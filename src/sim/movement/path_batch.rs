@@ -223,6 +223,7 @@
 //! terrain object's multi-cell foundation test sees the Foot still in its
 //! cell when the foundation covers it.
 
+use crate::rules::capability::Capability as Policy;
 use crate::util::direction_tables::dir_from_facing16;
 use crate::util::time::{Duration, Instant};
 use std::cell::Cell;
@@ -2116,7 +2117,8 @@ fn search_reads(
         });
     }
     let entry = interner.object_type_in_category(actor.type_ref(), category.into(), rules)?;
-    let tests_targets = infantry_mission_tests_targets(actor, entry, rules.ares());
+    let tests_targets =
+        infantry_mission_tests_targets(actor, entry, rules.allows(Policy::CombatVeterancyC4));
     Some(SearchReads {
         nav_com: tests_targets,
         target: tests_targets,

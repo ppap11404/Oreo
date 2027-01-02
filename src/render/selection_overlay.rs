@@ -7,6 +7,7 @@
 //! ## Dependency rules
 //! - Part of render/ — reads from sim/ (Selected, Position) but NEVER mutates sim state.
 
+use crate::rules::capability::Capability as Policy;
 use crate::assets::asset_manager::AssetManager;
 use crate::assets::pal_file::Palette;
 use crate::assets::shp_file::ShpFile;
@@ -849,7 +850,7 @@ impl SelectionOverlay {
         rules: &crate::rules::ruleset::RuleSet,
     ) {
         let mut names = std::collections::BTreeSet::new();
-        if rules.phobos() {
+        if rules.allows(Policy::PresentationAssetsInsignia) {
             for object in rules.all_objects() {
                 let insignia = &object.phobos_insignia;
                 for variant in std::iter::once(&insignia.base)
@@ -862,7 +863,7 @@ impl SelectionOverlay {
             for entry in rules.insignia_types().entries() {
                 names.extend(entry.images.iter().flatten().cloned());
             }
-        } else if rules.ares_form() {
+        } else if rules.allows(Policy::PresentationAssetsInsigniaByRank) {
             // Ares's own draw runs only without Phobos's DrawInsignia.
             for object in rules.all_objects() {
                 names.extend(object.ares_insignia.images.iter().flatten().cloned());

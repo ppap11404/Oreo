@@ -24,6 +24,7 @@
 //!   any item that stamps the fallback Dummy falls back to `MovePlan::Deferred`
 //!   so the simulation thread stamps the canonical Dummy in deterministic order.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::{
     DetachedRun, NativeCellQuery, ResolvedTerrainGrid, SharedCellDummy,
@@ -649,7 +650,7 @@ fn compute_one_mover(view: &ParallelMoveView<'_>, candidate: MoveCandidate) -> M
     {
         return MovePlan::NotAdmitted;
     }
-    if view.rules.ares() && entity.ares_drop_pod().is_some() {
+    if view.rules.allows(Policy::MotionNavigationDropPod) && entity.ares_drop_pod().is_some() {
         return MovePlan::Deferred;
     }
     if view.module_motion_active {
@@ -662,7 +663,7 @@ fn compute_one_mover(view: &ParallelMoveView<'_>, candidate: MoveCandidate) -> M
     ) {
         return MovePlan::Deferred;
     }
-    if view.rules.kratos()
+    if view.rules.allows(Policy::MotionNavigationFreeze)
         && (entity.kratos_frozen()
             || entity_object_type(view.interner, entity, view.rules)
                 .is_some_and(|object| object.kratos_freeze().frozen()))
@@ -719,7 +720,8 @@ fn can_pure_cross_cell(
     entity.lifecycle.cell_marked()
         && !entity.lifecycle.in_limbo()
         && entity.seldom.tether.partner().is_none()
-        && !(view.rules.ares_form() && entity.parasite.eater().is_some())
+        && !(view.rules.allows(Policy::EntityRelationsParasiteFollow)
+            && entity.parasite.eater().is_some())
         && !entity
             .passenger_role()
             .cargo()
@@ -812,7 +814,7 @@ fn peek_unredirected_batched_route<'a>(
     if entity.category() == EntityCategory::Unit && view.entities.foot_occupation_enabled_at(slot) {
         // Under Ares, `foot_mark_put` updates `ares_alt_occupation` on active
         // Units; defer just those Units so their raw-unmark history stays exact.
-        if view.rules.ares_form() {
+        if view.rules.allows(Policy::WorldSpatialOccupationPlane) {
             return None;
         }
         // On a non-structural deck cell, Mark(UP) (`needs_structural = false`)
@@ -2100,7 +2102,8 @@ fn compute_track_fresh_accept(
     // OpenTopped riders and Ares parasites move with `foot_set_location`.
     if cell.0 < 0
         || cell.1 < 0
-        || (view.rules.ares_form() && entity.parasite.eater().is_some())
+        || (view.rules.allows(Policy::EntityRelationsParasiteFollow)
+            && entity.parasite.eater().is_some())
         || entity
             .passenger_role()
             .cargo()
@@ -2424,7 +2427,8 @@ fn compute_active_track(
     slope: Option<u8>,
 ) -> MovePlan {
     // OpenTopped riders and Ares parasites move with `foot_set_location`.
-    if (view.rules.ares_form() && entity.parasite.eater().is_some())
+    if (view.rules.allows(Policy::EntityRelationsParasiteFollow)
+        && entity.parasite.eater().is_some())
         || entity
             .passenger_role()
             .cargo()

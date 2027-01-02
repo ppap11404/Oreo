@@ -1,7 +1,6 @@
 //! Minimap click inverse and camera-window presentation adapters.
 
 use crate::render::batch::SpriteInstance;
-use crate::render::snapshot::SnapshotObject;
 
 use super::geometry::NativeRadarSurfaceGeometry;
 use super::minimap::MinimapRenderer;
@@ -141,30 +140,20 @@ impl RadarPick {
 fn native_input_target_at_pixel(
     pick: RadarPick,
     tracker: &super::tracker::RetainedRadarTracker,
-    frame: &impl crate::render::snapshot::SnapshotObjects,
+    visible_cell: impl FnOnce(u64) -> Option<(i16, i16)>,
 ) -> NativeRadarInputTarget {
-    let hit = tracker_object_signed_cell(tracker, frame, pick.object_pixel);
+    // A tracker dot can be a stale or sensor estimate. Reject it before
+    // substituting the object's navigation cell. The pixel remains usable
+    // for ground orders and camera movement via the inverse projection.
+    let hit = tracker
+        .object_at_pixel(pick.object_pixel.0, pick.object_pixel.1)
+        .and_then(|id| visible_cell(id).map(|cell| (id, cell)));
     let signed =
         signed_tracker_or_inverse_cell(pick.inverse, pick.cell_pixel, hit.map(|(_, cell)| cell));
     NativeRadarInputTarget {
         cell: (signed.0 as u16, signed.1 as u16),
         tracker_hit: hit.map(|(id, _)| id),
     }
-}
-
-fn tracker_object_signed_cell(
-    tracker: &super::tracker::RetainedRadarTracker,
-    frame: &impl crate::render::snapshot::SnapshotObjects,
-    pixel: (i32, i32),
-) -> Option<(u64, (i16, i16))> {
-    let stable_id = tracker.object_at_pixel(pixel.0, pixel.1)?;
-    // Original6567EF..656828 dispatches virtual+4C with a null requester,
-    // then truncates signed XY toward zero and packs each low word
-    // (captured as `RadarFacts::navigation_cell_words`). A moving Foot's navigation
-    // head can precede its physical Object+48 cell. Do not perform a Map
-    // lookup here: the handler clamps these words first.
-    let cell = frame.object(stable_id)?.radar().navigation_cell_words?;
-    Some((stable_id, cell))
 }
 
 fn native_camera_cell_from_signed(
@@ -252,14 +241,14 @@ impl MinimapRenderer {
         screen: (f32, f32),
         centre: (f32, f32),
         rect: [f32; 4],
-        frame: &impl crate::render::snapshot::SnapshotObjects,
+        visible_cell: impl FnOnce(u64) -> Option<(i16, i16)>,
     ) -> Option<NativeRadarInputTarget> {
         let surface = self.native_radar_surface?;
         let pick = RadarPick::at(surface, rect, self.hd_scale(), screen, centre)?;
         Some(native_input_target_at_pixel(
             pick,
             &self.radar_tracker,
-            frame,
+            visible_cell,
         ))
     }
 
@@ -274,7 +263,7 @@ impl MinimapRenderer {
         rect_y: f32,
         rect_w: f32,
         rect_h: f32,
-        frame: &impl crate::render::snapshot::SnapshotObjects,
+        visible_cell: impl FnOnce(u64) -> Option<(i16, i16)>,
         terrain: &crate::map::resolved_terrain::ResolvedTerrainGrid,
         map_size: (i32, i32),
         tactical_size: (i32, i32),
@@ -283,7 +272,7 @@ impl MinimapRenderer {
             (screen_x, screen_y),
             centre,
             [rect_x, rect_y, rect_w, rect_h],
-            frame,
+            visible_cell,
         )?;
         let signed = (input.cell.0 as i16, input.cell.1 as i16);
         let mut target =
@@ -651,6 +640,31 @@ mod tests {
             });
             assert_eq!(cells, expected);
         }
+    }
+
+    #[test]
+    fn object_fog_estimated_radar_contact_never_redirects_a_ground_click() {
+        let mut tracker = RetainedRadarTracker::default();
+        let mut update = tracker_update(7, None);
+        let RadarRegistrationVisibilityFacts::Mobile(facts) = &mut update.visibility else {
+            panic!("expected the mobile tracker fixture");
+        };
+        facts.shrouded = true;
+        facts.has_sensor = true;
+        tracker.update_object(update, false);
+        let pixel = tracker
+            .clickable_pixel(7, |_| true)
+            .expect("sensor contact");
+        let surface = NativeRadarSurfaceGeometry::from_raw_rect(30, 20, 300, 180).unwrap();
+        let pick = RadarPick::native(surface, pixel);
+        let terrain = signed_tracker_or_inverse_cell(surface, pixel, None);
+        let hidden = native_input_target_at_pixel(pick, &tracker, |_| None);
+        assert_eq!(hidden.tracker_hit, None);
+        assert_eq!(hidden.cell, (terrain.0 as u16, terrain.1 as u16));
+        let visible =
+            native_input_target_at_pixel(pick, &tracker, |id| (id == 7).then_some((3, 9)));
+        assert_eq!(visible.tracker_hit, Some(7));
+        assert_eq!(visible.cell, (3, 9));
     }
 
     #[test]

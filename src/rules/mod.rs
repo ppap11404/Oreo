@@ -293,6 +293,7 @@ pub mod retail_sources;
 pub mod room_inis;
 pub mod rule_policy;
 pub(crate) mod rules_type_references;
+pub mod capability;
 pub mod ruleset;
 pub mod shp_vehicle_sequence;
 pub mod skirmish_colors;

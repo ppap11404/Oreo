@@ -109,6 +109,7 @@
 //! (`0x00521320`), and a computer house's deployed infantryman undeploys in
 //! Hunt, so none of those is foreseen.
 
+use crate::rules::capability::Capability as Policy;
 use std::collections::BTreeSet;
 
 use super::target_scan::{TargetingSlot, passive_acquire_gate};
@@ -348,7 +349,7 @@ impl ScannerKey {
             .firer_part(),
             wave_live: !active_wave_links.is_empty()
                 && active_wave_links.wave_of(entity.stable_id()).is_some(),
-            prism_breaks_support: rules.ares()
+            prism_breaks_support: rules.allows(Policy::CombatPrismNetwork)
                 && entity.building.pending_building_fire.remaining_ticks() > 0
                 && crate::sim::world::ares_prism_breaks_support(
                     entities,
@@ -356,7 +357,7 @@ impl ScannerKey {
                     entity.stable_id(),
                     rules,
                 ),
-            temporal_gunner_weapon: rules.ares()
+            temporal_gunner_weapon: rules.allows(Policy::CombatWeaponTemporalGunner)
                 && entity.navigation.nav_com().is_some()
                 && obj.turret_count > 0
                 && !obj.is_gattling
@@ -620,7 +621,7 @@ impl PassScans<'_> {
                 && entity.spawn_manager().is_none()
                 && entity.seldom.tether.partner().is_none()
                 && active_wave_links.is_empty()
-                && (!rules.ares()
+                && (!rules.allows(Policy::CombatTargetBatchScan)
                     || (entity.building.pending_building_fire.remaining_ticks() == 0
                         && !(obj.turret_count > 0 && !obj.is_gattling)));
             Some(BatchedScan {

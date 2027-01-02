@@ -1,6 +1,7 @@
 //! Naval+Organic Parasite progression, original6297F0/629720/629E90.
 //! This is part of the Parasite owner, not another relationship or damage store.
 
+use crate::rules::capability::Capability as Policy;
 use super::*;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
@@ -830,7 +831,7 @@ fn grapple_cull_admitted(
     };
     // Ares ParasiteClass_UpdateSquiddy_Culling (10053AC0, hook 0x629BC0)
     // replaces the red/elite-at-yellow test with CanCull 10052590.
-    let admitted = if rules.ares() {
+    let admitted = if rules.allows(Policy::CombatVeterancyCull) {
         let (health, strength) = (target.health, kind.strength);
         let Some(veterancy) = entities.get(owner).map(|source| source.veterancy.raw()) else {
             return false;
@@ -898,7 +899,7 @@ impl Simulation {
         // Ares 10053AC0 resumes past this experience block (0x629C5D) when
         // the victim's house counts the squid's house an ally (the owner
         // itself included), else at the block (0x629BF3).
-        let gains = !rules.ares()
+        let gains = !rules.allows(Policy::CombatVeterancyAllies)
             || !self
                 .house_alliances
                 .is_allied(&self.interner, target.owner(), source.owner());

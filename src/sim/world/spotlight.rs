@@ -13,6 +13,7 @@
 //! delete, so the light stays in 8B4190 until that frame's drain (725C70)
 //! runs 4370C0; an orphan's AI (4368E1) retires the same way. gamemd deletes
 //! a light directly only at scenario teardown (5345A2).
+use crate::rules::capability::Capability as Policy;
 use super::display_layers::DisplayLayer;
 use super::{Simulation, UninitContext};
 use crate::map::entities::EntityCategory;
@@ -319,7 +320,8 @@ pub fn building_spotlight(
     if !light.alive
         || light.mode == 0
         || !parent.lifecycle.object_alive()
-        || (parent.category() != EntityCategory::Structure && !rules.ares())
+        || (parent.category() != EntityCategory::Structure
+            && !rules.allows(Policy::WorldVisibilitySpotlight))
         || (parent.category() == EntityCategory::Structure
             && building_operational_state(
                 entities,
@@ -333,7 +335,7 @@ pub fn building_spotlight(
     {
         return None;
     }
-    if rules.ares()
+    if rules.allows(Policy::WorldVisibilitySpotlight)
         && (parent.cloak().is_some_and(|cloak| cloak.state() >= 2)
             || parent.deactivated.is_offline()
             || parent.is_warped_out()
@@ -348,23 +350,24 @@ pub fn building_spotlight(
     // 1004EA40; hooks 0x436072, 0x4360D8, 0x4360FF) offset the three
     // heights from `Spotlight.StartHeight`; Draw_Spotlight (1004EAC0,
     // hook 0x435CD3) sets the colour flags.
-    let (start_height, middle_height, edge_height, glow_flags) = if rules.ares() {
-        entity_object_type(interner, parent, rules).map_or(
-            (start_height, middle_height, edge_height, glow_flags),
-            |object| {
-                let options = object.spotlight_rules();
-                let height = options.start_height();
-                (
-                    height.max(0),
-                    height.wrapping_sub(30).max(400),
-                    height.wrapping_sub(180).max(250),
-                    options.glow_flags(),
-                )
-            },
-        )
-    } else {
-        (start_height, middle_height, edge_height, glow_flags)
-    };
+    let (start_height, middle_height, edge_height, glow_flags) =
+        if rules.allows(Policy::WorldVisibilitySpotlight) {
+            entity_object_type(interner, parent, rules).map_or(
+                (start_height, middle_height, edge_height, glow_flags),
+                |object| {
+                    let options = object.spotlight_rules();
+                    let height = options.start_height();
+                    (
+                        height.max(0),
+                        height.wrapping_sub(30).max(400),
+                        height.wrapping_sub(180).max(250),
+                        options.glow_flags(),
+                    )
+                },
+            )
+        } else {
+            (start_height, middle_height, edge_height, glow_flags)
+        };
     let p = coords(parent, terrain);
     let coord = light.coord;
     let params = rules.general.spotlight;
@@ -532,7 +535,8 @@ pub(crate) fn construct_spotlight(
     rules: &RuleSet,
 ) {
     let Some(parent) = substrate.entities.get(parent_id).filter(|e| {
-        (e.category() == EntityCategory::Structure || (rules.ares() && e.category().is_foot()))
+        (e.category() == EntityCategory::Structure
+            || (rules.allows(Policy::WorldVisibilitySpotlight) && e.category().is_foot()))
             && entity_object_type(interner, e, rules)
                 .map_or(e.building.building_light.spotlight_capable(), |o| {
                     o.has_spotlight
@@ -618,7 +622,8 @@ impl Simulation {
         };
         match entity.building.building_light.light() {
             Some(id)
-                if entity.category() == EntityCategory::Structure && !context.rules().ares() =>
+                if entity.category() == EntityCategory::Structure
+                    && !context.rules().allows(Policy::WorldVisibilitySpotlight) =>
             {
                 self.uninit_with_context(id, context)
             }
@@ -638,7 +643,11 @@ impl Simulation {
             .and_then(|e| e.building.building_light.take())
             && let Some(light_parent) = spotlight_parent(&self.substrate.spotlights, id)
         {
-            self.notify_pointer_expired(id, context);
+            self.notify_pointer_expired(
+                id,
+                crate::sim::world::lifecycle::FullExpiry::Retire,
+                context,
+            );
             finish_spotlight_destruction(
                 &mut self.substrate,
                 &mut self.terrain_objects,
@@ -849,7 +858,9 @@ impl Simulation {
         let mut lost_target = false;
         match light.mode {
             1 => {
-                let params = if rules.ares() && parent.category().is_foot() {
+                let params = if rules.allows(Policy::WorldVisibilitySpotlight)
+                    && parent.category().is_foot()
+                {
                     // BuildingLight_AI1004EC10..1004EDD2: both endpoint
                     // and pivot follow the current Foot facing, not its old
                     // construction cell; the native angle bound becomes0.
@@ -940,7 +951,8 @@ impl Simulation {
                 parent_id,
                 rules,
             ) == Some(true)
-                || (rules.ares() && parent.category().is_foot()));
+                || (rules.allows(Policy::WorldVisibilitySpotlight)
+                    && parent.category().is_foot()));
         let coord = light.coord;
         self.substrate.spotlights.objects.insert(id, light);
         if lost_target {
@@ -994,7 +1006,7 @@ impl Simulation {
                 // Ares 3.0 BuildingLightClass_Update_Trigger (10050550, hook
                 // 0x4368C9): then 66 (in spotlight) on the same object while
                 // it is alive.
-                if rules.ares()
+                if rules.allows(Policy::WorldVisibilitySpotlight)
                     && self
                         .substrate
                         .entities

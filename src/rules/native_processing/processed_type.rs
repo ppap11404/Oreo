@@ -436,6 +436,10 @@ pub(super) struct ProcessedType {
     /// this pointer while `none`/`<none>` stores null.
     #[serde(default)]
     pub(super) warhead_particle: Option<String>,
+    /// Retained independently of optional warhead extensions. A negative
+    /// CellSpread.MaxAffect clears the limit, zero excludes all records.
+    #[serde(default)]
+    pub(super) cell_spread_max_affect: Option<i32>,
     /// Warhead ctor75CEC0 starts every +A0 slot at1.0. Each reached
     /// ReadINI75DDCC..75DE5A uses its literal all-100% missing-key default;
     /// no section leaves this live table alone. The retained registry owns
@@ -1195,6 +1199,7 @@ impl ProcessedType {
             weapon: WeaponReadState::default(),
             warhead_anim: WarheadAnimReadState::default(),
             warhead_particle: None,
+            cell_spread_max_affect: None,
             warhead_verses: [NativeF64Bits::ONE; 11],
             ares_verses: None,
             ares_warhead: None,

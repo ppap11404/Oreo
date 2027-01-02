@@ -6,6 +6,7 @@
 //! These control-flow bodies draw no RNG. Aircraft construction/placement and
 //! tint stepping use their shared owners. The manager has no per-frame AI.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
@@ -308,13 +309,13 @@ impl Simulation {
         // every Techno and starts its timer. VERA keeps the Techno+294 link as
         // the Structure designation and stores the Phobos marker separately,
         // so a non-building target never looks like an aircraft link.
-        if !rules.phobos() && e.category() != EntityCategory::Structure {
+        if !rules.allows(Policy::CombatAirstrike) && e.category() != EntityCategory::Structure {
             return;
         }
         if e.category() == EntityCategory::Structure {
             e.seldom.airstrike.link = Some(owner);
         }
-        if rules.phobos() {
+        if rules.allows(Policy::CombatAirstrike) {
             e.seldom.airstrike.marker_owner = Some(owner);
         }
         if let Some(tint) = substrate.entities.airstrike_tint_mut(target) {
@@ -529,7 +530,11 @@ pub(crate) fn airstrike_clear_target(
             if e.category() == EntityCategory::Structure {
                 e.seldom.airstrike.link = replacement;
             }
-            e.seldom.airstrike.marker_owner = if rules.phobos() { replacement } else { None };
+            e.seldom.airstrike.marker_owner = if rules.allows(Policy::CombatAirstrike) {
+                replacement
+            } else {
+                None
+            };
             if replacement.is_none()
                 && let Some(tint) = substrate
                     .entities
@@ -561,7 +566,7 @@ fn airstrike_voice<'r>(
     } else {
         rules.general.airstrike_attack_voice.as_deref()
     };
-    if !rules.ares_form() {
+    if !rules.allows(Policy::PresentationAudioAirstrikeDesignator) {
         return general;
     }
     [first, designator].into_iter().fold(general, |voice, id| {
@@ -843,7 +848,7 @@ pub fn airstrike_designation_coordinates(
         return None;
     }
     let target = entities.get(source.seldom.airstrike.manager.as_ref()?.target?)?;
-    if !rules.phobos() && target.category() != EntityCategory::Structure {
+    if !rules.allows(Policy::CombatAirstrike) && target.category() != EntityCategory::Structure {
         return None;
     }
     let obj = interner.object_type(source.type_ref(), rules)?;
@@ -951,7 +956,7 @@ pub fn airstrike_laser_target_color(
     target: u64,
     rules: &RuleSet,
 ) -> i32 {
-    if !rules.phobos() {
+    if !rules.allows(Policy::PresentationAssetsAirstrikeColor) {
         return rules.general.laser_target_color;
     }
     airstrike_target_owner(entities, target).map_or(rules.general.laser_target_color, |owner| {
@@ -968,7 +973,7 @@ pub fn airstrike_line_color(
     owner: u64,
     rules: &RuleSet,
 ) -> [u8; 3] {
-    if !rules.phobos() {
+    if !rules.allows(Policy::PresentationAssetsAirstrikeColor) {
         return rules.general.airstrike_line_color;
     }
     entities

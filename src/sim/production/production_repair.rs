@@ -44,6 +44,7 @@
 //!   (`0x007120EC`, `0x007120F7`) fault natively on a zero divisor; VERA
 //!   panics there.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::rules::object_type::{FactoryType, ObjectType};
 use crate::rules::ruleset::RuleSet;
@@ -748,6 +749,8 @@ fn low_credit_sale(
         MaskedX87Ordering::Less | MaskedX87Ordering::Unordered
     );
     let roll = rng.next_range_u32_inclusive(0, 0x32);
+    #[cfg(all(test, tests_sim_p_s))]
+    crate::sim::scenario_bootstrap::building_ai_sale_tag_retail_tests::sale_probe::accepted(id, roll);
     // UpdateRepairAndPower4507D7..4507DC checks raw Object+34 after
     // the roll: even a disabled Trigger's attached Tag vetoes this order.
     if roll >= tech_level as u32 || object_has_trigger_tag(triggers, id) || yard || !below_red {
@@ -903,7 +906,7 @@ pub(crate) fn repair_step(
         // Ares 3.0 10014630 (hook 0x4509B4): with [General]
         // RepairStopOnInsufficientFunds=no a human-controlled house's repair
         // stays on (0x4509BB) and retries on a later period.
-        let keeps_repairing = rules.ares_form()
+        let keeps_repairing = rules.allows(Policy::GameplayEconomyRepairFunds)
             && !rules.ares_repair_stop_on_insufficient_funds()
             && houses
                 .get(&owner)

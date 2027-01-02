@@ -69,6 +69,7 @@ pub(super) struct RulesPassProcessor {
     pub(super) phobos_radiation_types: Option<RadiationTypeCatalog>,
     /// Phobos `[ShieldTypes]` catalog; Process retains it per pass.
     pub(super) phobos_shield_types: Option<ShieldTypeCatalog>,
+    capability_overrides: crate::rules::capability::import::Overrides,
     /// Phobos `[InsigniaTypes]` catalog; Process retains it per pass.
     pub(super) phobos_insignia_types: Option<InsigniaTypeCatalog>,
     /// Phobos `[DigitalDisplayTypes]` catalog; Process retains it per pass.
@@ -207,6 +208,7 @@ impl RulesPassProcessor {
             ares_armors: registry_state.ares_armors,
             phobos_radiation_types: registry_state.phobos_radiation_types,
             phobos_shield_types: registry_state.phobos_shield_types,
+            capability_overrides: registry_state.capability_overrides,
             phobos_insignia_types: registry_state.phobos_insignia_types,
             phobos_digital_display_types: registry_state.phobos_digital_display_types,
             phobos_attach_effect_types: registry_state.phobos_attach_effect_types,
@@ -299,9 +301,17 @@ impl RulesPassProcessor {
         fixed_eva: &EvaRegistry,
         primary_rules: bool,
         fixed_sounds: &SoundRegistry,
+        source: &str,
     ) -> Result<(), RulesError> {
         let (result, reads) = crate::rules::ares_switch::record(|| {
-            self.process_pass(pass, fixed_art, fixed_eva, primary_rules, fixed_sounds)
+            self.process_pass(
+                pass,
+                fixed_art,
+                fixed_eva,
+                primary_rules,
+                fixed_sounds,
+                source,
+            )
         });
         self.ares_reads.absorb(reads);
         if result.is_ok() && crate::util::ra2_launch::enabled() {
@@ -317,6 +327,7 @@ impl RulesPassProcessor {
         fixed_eva: &EvaRegistry,
         primary_rules: bool,
         fixed_sounds: &SoundRegistry,
+        source: &str,
     ) -> Result<(), RulesError> {
         let ares_way = crate::rules::ares_switch::ares_way();
         if ares_way {
@@ -533,7 +544,12 @@ impl RulesPassProcessor {
         self.allocate_radiation_references(pass);
         #[cfg(feature = "phobos")]
         self.allocate_radiation_types(pass);
-        self.allocate_shield_types(pass);
+        crate::rules::capability::import::apply_pass(
+            pass,
+            source,
+            &mut self.phobos_shield_types,
+            &mut self.capability_overrides,
+        )?;
         self.allocate_digital_display_types(pass);
         #[cfg(feature = "phobos")]
         self.allocate_attach_effect_types(pass);
@@ -1322,6 +1338,7 @@ impl RulesPassProcessor {
                     ares_armors: self.ares_armors,
                     phobos_radiation_types: self.phobos_radiation_types,
                     phobos_shield_types: self.phobos_shield_types,
+                    capability_overrides: self.capability_overrides,
                     phobos_insignia_types: self.phobos_insignia_types,
                     phobos_digital_display_types: self.phobos_digital_display_types,
                     phobos_attach_effect_types: self.phobos_attach_effect_types,

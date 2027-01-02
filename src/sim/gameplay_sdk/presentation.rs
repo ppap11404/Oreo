@@ -62,7 +62,9 @@ pub struct Widget {
 #[serde(default, deny_unknown_fields)]
 pub struct Intent {
     pub command: String,
-    pub arg: i32,
+    /// Lua can return an observer handle. The client resolves it at
+    /// dispatch, before building the unchanged signed 32-bit packet.
+    pub arg: i64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -86,9 +88,10 @@ fn binding_name(b: &str) -> bool {
     matches!(b, "frame" | "selection" | "health" | "strength")
         || b.split_once('.').is_some_and(|(prefix, k)| {
             matches!(prefix, "unit" | "house" | "global")
-                && k.len() <= 112
-                && k.bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+                && (k.strip_prefix('@').is_some_and(key)
+                    || k.len() <= 112
+                        && k.bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b)))
         })
 }
 
@@ -324,7 +327,7 @@ impl Hud {
         frame: u32,
         house: i64,
         selection: i64,
-        read: impl Fn(&str, &str) -> i64,
+        mut read: impl FnMut(&str, &str) -> i64,
     ) -> Result<(), String> {
         let pulse = self.due(ms);
         if !pulse && self.signals.fields.is_empty() {
@@ -441,6 +444,29 @@ impl Hud {
             self.voice = Some(line)
         }
         Ok(output.intent)
+    }
+}
+
+/// Published by Commands.register, consumed by both the HUD and player RPC.
+/// The top byte selects the plugin. Low bits 0..1 specify the target type,
+/// bit 2 requires an actor, and bit 3 permits an object as the argument.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CommandRoute {
+    pub slot: u8,
+    pub schema: u8,
+}
+
+impl CommandRoute {
+    const OBJECT_ARGUMENT: u8 = 8;
+
+    pub fn decode(value: i64) -> Option<Self> {
+        let [schema, slot] = u16::try_from(value).ok()?.to_le_bytes();
+        (slot != 0 && matches!(schema & !Self::OBJECT_ARGUMENT, 0..=2 | 4..=6))
+            .then_some(Self { slot, schema })
+    }
+
+    pub fn accepts_object(self) -> bool {
+        self.schema & Self::OBJECT_ARGUMENT != 0
     }
 }
 

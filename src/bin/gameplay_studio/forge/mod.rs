@@ -215,7 +215,7 @@ routes! {s,p;
             "simulation":sim,"pid":std::process::id()}))
     };
     "system.shutdown","","control","Finish the current request and close this service" => {s.done=true;Ok(json!({"stopping":true}))};
-    "engine.describe","section? key?","read","Live SDK contract. Omit section for an index or use all." => contract::describe(&s.ws,p);
+    "engine.describe","section? key?","read","Live SDK contract. Omit section for an index, use all or select capabilities by key." => contract::describe(&s.ws,p);
     "project.inspect","","read","Read the Studio document, including full source roles" => s.ws.dispatch("/api/open",b"{}");
     "project.check","draft?","read","Validate current data or unsaved Studio draft" => {
         let mut draft=p.get("draft").cloned().unwrap_or(Value::Null);
@@ -228,7 +228,7 @@ routes! {s,p;
     "trial.suite","draft?","test","Run the project's scenarios against disk or an isolated draft" => s.ws.run_suite(optional_json(p,"draft")?.as_deref());
     "project.export","","build","Validate and export the current project ZIP" => Ok(json!({"archive":pretty(&s.ws.export()?)}));
 
-    "project.index","target?","read","Strong revision, managed files, references and impacted scenarios" => transaction::inventory(&s.ws,p);
+    "project.index","target? capability? mode? map?","read","Strong revision, managed files, references, impacted scenarios and static capabilityReport. Select a capability ID, mode INI or project map for rule provenance." => transaction::inventory(&s.ws,p);
     "edit.describe","","read","Structured patch grammar, limits and example" => Ok(transaction::describe());
     "catalog.describe","","read","Stable content identifiers, field types, units and edit examples" => Ok(catalog::describe());
     "catalog.query","target? kind? plugin? search? after? limit?","read","Find content and inspect typed fields, references and diagnostics" => catalog::query(&s.ws,p);

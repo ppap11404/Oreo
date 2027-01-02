@@ -7,6 +7,7 @@
 //! 469BCF supplies its live ObjectClass position even after bridge damage has
 //! changed the terrain beneath the copied detonation coordinate.
 
+use crate::rules::capability::Capability as Policy;
 use smallvec::SmallVec;
 
 use super::{ExplosionEffect, ProjectileCoord, RuleSet, WarheadType};
@@ -211,7 +212,7 @@ pub(crate) fn select_with_context(
     // Phobos `WarheadTypeExt::CreateAnimsOnZeroDamage` (`0x48A4F3`): a zero
     // packet normally returns no animation; the key (or its `[General]`
     // fallback) lets selection continue with damage 0.
-    let create_zero_damage = rules.phobos()
+    let create_zero_damage = rules.allows(Policy::CombatWarheadZeroDamageAnimation)
         && warhead
             .phobos_anim
             .create_anims_on_zero_damage(&rules.phobos_warhead_anim);
@@ -221,7 +222,10 @@ pub(crate) fn select_with_context(
     // Phobos `SelectDamageAnimation_NegativeZeroDamage` (`0x48A4F3`) and
     // Ares 3.0 SelectDamageAnimation_FixNegatives (1005D070, hook 0x48A4F9):
     // a negative packet selects by its magnitude (`std::abs`, wrapping).
-    let damage = if (rules.ares() || crate::rules::PHOBOS_ENABLED) && damage < 0 {
+    let damage = if (rules.allows(Policy::CombatWarheadHealingAnimation)
+        || crate::rules::PHOBOS_ENABLED)
+        && damage < 0
+    {
         damage.wrapping_neg()
     } else {
         damage
@@ -244,8 +248,9 @@ pub(crate) fn select_with_context(
             // present per-warhead list replaces the global list; a present
             // empty list stays empty and selects nothing. With the Phobos
             // switch off the stock global list is used unchanged.
-            let pick_random = rules.phobos() && warhead.phobos_anim.splash_list_pick_random;
-            let name = if rules.phobos() {
+            let pick_random = rules.allows(Policy::CombatWarheadWaterSplash)
+                && warhead.phobos_anim.splash_list_pick_random;
+            let name = if rules.allows(Policy::CombatWarheadWaterSplash) {
                 let names = warhead.phobos_anim.splash_list_names(rules);
                 let selected = select_splash_name(&names, pick_random, rng, damage)?;
                 interner.intern(selected)
@@ -320,8 +325,9 @@ pub(crate) fn select_with_context(
     if warhead.anim_list.is_empty() {
         return None;
     }
-    let pick_random =
-        warhead.em_effect || (rules.phobos() && warhead.phobos_anim.anim_list_pick_random);
+    let pick_random = warhead.em_effect
+        || (rules.allows(Policy::CombatWarheadRandomExplosion)
+            && warhead.phobos_anim.anim_list_pick_random);
     let name = if pick_random {
         let index = rng.next_range_i32_inclusive(
             0,
@@ -452,7 +458,7 @@ pub(crate) fn bullet_effects(
     invoker_house: Option<InternedId>,
     victim_house: Option<InternedId>,
 ) -> BulletEffects {
-    if !rules.phobos() {
+    if !rules.allows(Policy::CombatWarheadBulletEffects) {
         let mut effects = BulletEffects::new();
         effects.push(placed_effect(selection.name, placement));
         return effects;

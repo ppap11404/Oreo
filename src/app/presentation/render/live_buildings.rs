@@ -88,9 +88,6 @@ pub(super) fn update(
             let sim = &runtime.simulation;
             tick = sim.session().binary_frame();
             let viewer = local_owner.and_then(|name| sim.interner().get(&name));
-            let cells = sim
-                .resolved_terrain()
-                .map(crate::map::resolved_terrain::NativeCellQuery::isolated);
             let bodies = planned_objects.building_body_origins();
             for building in frame.structures() {
                 let id = sim.interner().resolve(building.type_ref());
@@ -119,16 +116,7 @@ pub(super) fn update(
                 }
                 let pos = &building.position;
                 let cell = (pos.rx(), pos.ry());
-                if !sandbox_full_visibility
-                    && viewer.is_some_and(|v| sim.fog().is_object_fogged(v, building.stable_id()))
-                {
-                    continue;
-                }
-                if !sandbox_full_visibility
-                    && viewer.zip(cells.as_ref()).is_some_and(|(id, map)| {
-                        crate::sim::vision::cell_is_shrouded(sim.fog(), map, id, cell)
-                    })
-                {
+                if !sandbox_full_visibility && building.seen.fog_concealed {
                     continue;
                 }
                 let x = (f32::from(cell.0) - f32::from(cell.1)) * 30.;
@@ -180,7 +168,15 @@ pub(super) fn update(
                     let (rx, ry, sub_x, sub_y, _) = coord.to_cell_sub_z();
                     if !drawn.contains(&id)
                         && !sandbox_full_visibility
-                        && viewer.is_some_and(|v| !sim.fog().is_cell_visible(v, rx, ry))
+                        && viewer.is_some_and(|v| {
+                            !sim.fog().shows_objects_to(
+                                v,
+                                rx,
+                                ry,
+                                sim.effective_fog_of_war(Some(v)),
+                                sim.resolved_terrain(),
+                            )
+                        })
                     {
                         continue;
                     }

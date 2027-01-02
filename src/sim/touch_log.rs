@@ -196,7 +196,36 @@ impl<const N: usize> TouchLogs<N> {
         {
             self.hand_outs += 1;
         }
+        self.note_reader_kind_at_unmetered(reader, id, slot, broad, stored);
+    }
+
+    /// Additional readers of a hand-out already counted by its owner.
+    pub(crate) fn note_reader_kind_at_unmetered(
+        &mut self,
+        reader: usize,
+        id: u64,
+        slot: usize,
+        broad: bool,
+        stored: usize,
+    ) {
         self.logs[reader].note_at(id, slot, broad, stored);
+    }
+
+    /// A narrow commit to one derived view. This is not a mutable hand-out.
+    pub(crate) fn note_reader(&mut self, reader: usize, id: u64, stored: usize) {
+        self.logs[reader].note(id, false, stored);
+    }
+
+    /// Discard an idle reader's high-water storage when its population empties.
+    pub(crate) fn reset_reader(&mut self, reader: usize) {
+        self.logs[reader] = TouchLog::everything();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn reader_capacity_bytes(&self, reader: usize) -> usize {
+        let log = &self.logs[reader];
+        log.ids.capacity() * std::mem::size_of::<u64>()
+            + log.logged_at.capacity() * std::mem::size_of::<(u64, u32)>()
     }
 
     /// Whether reader `reader`'s log leaves out broad ids from now on. Only

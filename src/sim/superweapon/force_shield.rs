@@ -32,6 +32,7 @@
 //!   util/native_x87.
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
+use crate::rules::capability::Capability as Policy;
 #[cfg(all(test, tests_sim_superweapon))]
 #[path = "force_shield_tests.rs"]
 mod tests;
@@ -211,7 +212,7 @@ pub(crate) fn launch(
                 frame,
                 general.force_shield_duration,
                 InvulnKind::ForceShield,
-                rules.ares(),
+                rules.allows(Policy::CombatInvulnerabilityDuration),
             );
             if super::invulnerability::confirmed_protection(
                 building, frame, InvulnKind::ForceShield,

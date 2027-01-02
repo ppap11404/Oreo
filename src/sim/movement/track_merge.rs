@@ -1,6 +1,7 @@
 //! A diagonal approach and a shallow bend share their initial geometry.
 //! When the second cell was busy at departure, a driver can still take
 //! the bend if that cell becomes free before the paths diverge.
+use crate::rules::capability::Capability as Policy;
 use super::super::{drive_track, foot_path::coord_cell, ground_pose, track_fresh, track_head};
 use super::{
     Houses, ObjectSubstrate, PlayfieldBounds, RuleSet, ScenarioSession, Simulation, StringInterner,
@@ -173,7 +174,7 @@ pub(super) fn try_file_merge(
         id,
         family,
         true,
-        rules.ares_form(),
+        rules.allows(Policy::WorldSpatialOccupationPlane),
     );
     Ok(true)
 }

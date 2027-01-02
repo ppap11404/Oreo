@@ -365,6 +365,15 @@ impl PlanningPath {
         self.nodes.get(start + (index - start) % length).copied()
     }
 
+    /// A start can only publish a remaining node. A live token or an
+    /// already issued current command on its own is not a candidate.
+    fn start_node(&self) -> Option<u64> {
+        if self.executing || self.pending == 0 {
+            return None;
+        }
+        self.nodes.first().copied()
+    }
+
     /// 636CE0 resets pending state, including loop edits. Drawing caches are
     /// presentation-owned in Rust, so no native pixel cache is serialized.
     fn commit(&mut self) {
@@ -576,6 +585,35 @@ impl PlanningState {
         }
     }
 
+    /// Drawing uses stable actor order. Queued Deliberate, selection,
+    /// retained charges and spawn tokens alone do not draw a link here.
+    fn active_paths(&self) -> impl Iterator<Item = (u64, &PlanningPath)> {
+        self.paths
+            .iter()
+            .filter_map(|(&actor, path)| (!path.nodes.is_empty()).then_some((actor, path)))
+    }
+
+    /// Frame pruning must preserve token registration order, including
+    /// late registration and gaps left by destroyed tokens. Sparse plans
+    /// use the inverse slot table. Dense plans keep the allocation-free
+    /// linear walk. Neither path borrows the graph across a removal.
+    fn prune_slots(&self) -> impl Iterator<Item = usize> + use<> {
+        let total = self.token_slots.len();
+        let use_sparse = self.paths.len() <= total / 4;
+        let mut sparse = Vec::with_capacity(if use_sparse { self.paths.len() } else { 0 });
+        let dense = if use_sparse {
+            sparse.extend(
+                self.active_paths()
+                    .filter_map(|(actor, _)| self.token_positions.get(&actor).copied()),
+            );
+            sparse.sort_unstable();
+            0
+        } else {
+            total
+        };
+        (0..dense).chain(sparse)
+    }
+
     fn register_token(&mut self, actor: u64) {
         if !self.token_positions.contains_key(&actor) {
             let idx = self.token_slots.len();
@@ -780,10 +818,14 @@ pub(crate) fn validate_planning_references(
             .ok_or("missing planning order house")
     };
     for &actor in planning.token_slots.iter().flatten() {
-        entities.get(actor).ok_or("missing planning token owner")?;
+        if !entities.contains(actor) {
+            return Err("missing planning token owner");
+        }
     }
     for (&actor, path) in &planning.paths {
-        entities.get(actor).ok_or("missing planning actor")?;
+        if !entities.contains(actor) {
+            return Err("missing planning actor");
+        }
         for record in path.current.iter().chain(
             path.nodes
                 .iter()
@@ -915,17 +957,17 @@ pub fn planning_selection_has_capacity(
         };
         let mut charges = planning.house_charges;
         for &actor in selected {
-            if !authority.permits(entities, interner, session, houses, actor)
-                || planning
-                    .paths
-                    .get(&actor)
-                    .is_some_and(|path| !path.nodes.is_empty())
+            if planning
+                .paths
+                .get(&actor)
+                .is_some_and(|path| !path.nodes.is_empty())
+                || !authority.permits(entities, interner, session, houses, actor)
             {
                 continue;
             }
             let Some(charge) = entities
-                .get(actor)
-                .and_then(|entity| houses.index_of(entity.owner()))
+                .owner_of(actor)
+                .and_then(|owner| houses.index_of(owner))
                 .and_then(|index| charges.get_mut(index))
             else {
                 return false;
@@ -946,11 +988,11 @@ pub fn planning_selection_has_capacity(
     let additional = selected
         .iter()
         .filter(|actor| {
-            entities.contains(**actor)
-                && planning
-                    .paths
-                    .get(*actor)
-                    .is_none_or(|path| path.nodes.is_empty())
+            planning
+                .paths
+                .get(*actor)
+                .is_none_or(|path| path.nodes.is_empty())
+                && entities.contains(**actor)
         })
         .count();
     retained.wrapping_add(additional as i32) <= 0x80
@@ -1057,7 +1099,9 @@ pub fn encode_plan_connect_record(
     actor_id: u64,
     cell: (u16, u16),
 ) -> Option<CommandRecord> {
-    entities.get(actor_id)?;
+    if !entities.contains(actor_id) {
+        return None;
+    }
     let node = planning_node_id_at_cell(
         entities,
         voxel_anims,
@@ -1133,7 +1177,9 @@ fn planning_connect_record_to_node(
     actor_id: u64,
     node: u64,
 ) -> Option<CommandRecord> {
-    entities.get(actor_id)?;
+    if !entities.contains(actor_id) {
+        return None;
+    }
     let mut record = planning_header(session, houses, owner, 0x2a)?;
     let (value, kind) = MegaMissionTarget::Object {
         id: i32::try_from(actor_id).ok()?,
@@ -1254,15 +1300,9 @@ pub fn planning_paths(
     owner: InternedId,
 ) -> Vec<PlanningPathView> {
     planning
-        .paths
-        .iter()
-        .filter(|(actor, path)| {
-            entities
-                .get(**actor)
-                .is_some_and(|entity| entity.owner() == owner)
-                && !path.nodes.is_empty()
-        })
-        .map(|(&actor_id, path)| PlanningPathView {
+        .active_paths()
+        .filter(|&(actor, _)| entities.owner_of(actor) == Some(owner))
+        .map(|(actor_id, path)| PlanningPathView {
             actor_id,
             cells: path
                 .nodes
@@ -1379,22 +1419,34 @@ fn build_planning_draw_graph(
     hovered_node: Option<u64>,
     retained_highlighted_node: Option<u64>,
 ) -> PlanningDrawGraph {
-    let mut positions = BTreeMap::new();
-    for (&actor, path) in &planning.paths {
-        for (index, &node) in path.nodes.iter().enumerate() {
-            positions.entry((actor, node)).or_insert(index);
-        }
+    // Reuse the existing first-occurrence table. Actor ownership and
+    // viewer admission are constant during this read-only draw, including
+    // when a shared path visits the same node more than once.
+    struct DrawPosition {
+        index: usize,
+        owner: InternedId,
+        visible: bool,
     }
     let custom = session.has_custom_control_grants();
     let control = control_projection(session, houses);
-    let visible = |actor: u64| {
-        entities.get(actor).is_some_and(|entity| {
-            alliances.is_allied(interner, entity.owner(), viewer)
-                || (custom
-                    && control.can_order(entity.owner())
-                    && techno_select_admits(entities, session, houses, actor))
-        })
-    };
+    let mut positions = BTreeMap::new();
+    for (actor, path) in planning.active_paths() {
+        let Some(native_owner) = entities.owner_of(actor) else {
+            continue;
+        };
+        let visible = alliances.is_allied(interner, native_owner, viewer)
+            || (custom
+                && control.can_order(native_owner)
+                && techno_select_admits(entities, session, houses, actor));
+        let owner = planning_effective_house(session, houses, native_owner);
+        for (index, &node) in path.nodes.iter().enumerate() {
+            positions.entry((actor, node)).or_insert(DrawPosition {
+                index,
+                owner,
+                visible,
+            });
+        }
+    }
     let record_coord = |record: &CommandRecord| {
         planning_record_target(record).and_then(|target| {
             planning_target_coords(entities, voxel_anims, terrain_objects, terrain, target)
@@ -1404,14 +1456,14 @@ fn build_planning_draw_graph(
     for node in planning.nodes.values() {
         let mut members: Vec<_> = node.live_members.values().copied().collect();
         if custom {
-            members.retain(|&actor| visible(actor));
+            members.retain(|&actor| positions.get(&(actor, node.id)).is_some_and(|p| p.visible));
         }
         let Some(&head) = members.first() else {
             continue;
         };
-        if !visible(head) {
+        let Some(first) = positions.get(&(head, node.id)).filter(|p| p.visible) else {
             continue;
-        }
+        };
         let Some(coord) = planning_node_coords(
             entities,
             voxel_anims,
@@ -1422,18 +1474,17 @@ fn build_planning_draw_graph(
         ) else {
             continue;
         };
-        let Some(marker_owner) = planning_actor_house(entities, session, houses, head) else {
-            continue;
-        };
+        let marker_owner = first.owner;
         let mut incoming = Vec::<PlanningDrawSegment>::new();
         let mut groups = BTreeMap::new();
         let mut loop_segment: Option<PlanningDrawSegment> = None;
         for &actor in &members {
-            let path = &planning.paths[&actor];
-            let index = positions[&(actor, node.id)];
-            let Some(owner) = planning_actor_house(entities, session, houses, actor) else {
+            let Some(position) = positions.get(&(actor, node.id)) else {
                 continue;
             };
+            let owner = position.owner;
+            let index = position.index;
+            let path = &planning.paths[&actor];
             let previous = path.nodes[(index + path.nodes.len() - 1) % path.nodes.len()];
             if path.nodes.last() != Some(&previous)
                 && let Some(source) = planning.nodes[&previous]
@@ -1493,8 +1544,7 @@ fn build_planning_draw_graph(
         }
         let first_path = &planning.paths[&head];
         let marker_bright = !incoming.is_empty()
-            || (first_path.pending != -1
-                && positions[&(head, node.id)] as i32 >= first_path.pending);
+            || (first_path.pending != -1 && first.index as i32 >= first_path.pending);
         nodes.push(PlanningDrawNode {
             id: node.id,
             coord,
@@ -1507,11 +1557,11 @@ fn build_planning_draw_graph(
         });
     }
     let mut actors = Vec::new();
-    for (&actor_id, path) in &planning.paths {
-        if !visible(actor_id) {
-            continue;
-        }
+    for (actor_id, path) in planning.active_paths() {
         let Some(&node_id) = path.nodes.first() else {
+            continue;
+        };
+        let Some(position) = positions.get(&(actor_id, node_id)).filter(|p| p.visible) else {
             continue;
         };
         let Some(record) = planning.nodes[&node_id].order(actor_id) else {
@@ -1520,10 +1570,8 @@ fn build_planning_draw_graph(
         let Some(target) = record_coord(record) else {
             continue;
         };
-        let Some(owner) = planning_actor_house(entities, session, houses, actor_id) else {
-            continue;
-        };
-        // `visible` above admitted only a live actor.
+        let owner = position.owner;
+        // Only admitted actors with a real first leg need the full row.
         let Some(entity) = entities.get(actor_id) else {
             continue;
         };
@@ -1920,14 +1968,14 @@ pub fn planning_selection_refusal(
     entities: &EntityStore,
     selected: &[u64],
 ) -> Option<PlanningPressRefusal> {
-    selected.iter().find_map(
-        |&id| match entities.get(id).map(|entity| entity.category()) {
+    selected
+        .iter()
+        .find_map(|&id| match entities.category_of(id) {
             Some(EntityCategory::Aircraft) => Some(PlanningPressRefusal::NoAircraft),
             Some(EntityCategory::Structure) => Some(PlanningPressRefusal::NoBuildings),
             Some(EntityCategory::Unit | EntityCategory::Infantry) => None,
             _ => Some(PlanningPressRefusal::NoUnknowns),
-        },
-    )
+        })
 }
 
 fn local_planning_authority(
@@ -2041,9 +2089,7 @@ pub fn planning_input_node_at_screen(
             if actor.is_some_and(|id| !authority.permits(entities, interner, session, houses, id)) {
                 return None;
             }
-            let group = actor
-                .and_then(|id| entities.get(id))
-                .map_or(owner, |entity| entity.owner());
+            let group = actor.and_then(|id| entities.owner_of(id)).unwrap_or(owner);
             let hit = planning_node_id_at_screen_if(
                 entities,
                 voxel_anims,
@@ -2316,11 +2362,19 @@ fn planning_actor_house(
     houses: &Houses,
     actor: u64,
 ) -> Option<InternedId> {
-    let owner = entities.get(actor)?.owner();
+    let owner = entities.owner_of(actor)?;
+    Some(planning_effective_house(session, houses, owner))
+}
+
+fn planning_effective_house(
+    session: &ScenarioSession,
+    houses: &Houses,
+    owner: InternedId,
+) -> InternedId {
     if house_is_human_player(session, houses, owner) {
-        session.current_house().or(Some(owner))
+        session.current_house().unwrap_or(owner)
     } else {
-        Some(owner)
+        owner
     }
 }
 
@@ -2623,7 +2677,7 @@ pub(super) fn prune_invalid_planning_nodes(
     }
     // Walked by index: the prune changes paths and node members, never
     // the token order.
-    for slot in 0..planning.token_slots.len() {
+    for slot in planning.prune_slots() {
         let Some(actor) = planning.token_slots[slot] else {
             continue;
         };
@@ -2739,7 +2793,16 @@ pub(super) fn apply_planning_record(
         0x2b => {
             // Stable IDs are allocated in construction order. Logic order
             // changes on limbo/re-entry and is not Techno vector order.
-            let actors: Vec<_> = planning.paths.keys().copied().collect();
+            // A committed, unedited path cannot start a new leg here.
+            // Keep empty paths with a pending edit: commit also clears
+            // loop_changed when the last node has just been deleted.
+            let actors: Vec<_> = planning
+                .paths
+                .iter()
+                .filter_map(|(&actor, path)| {
+                    (path.pending != -1 || path.loop_changed).then_some(actor)
+                })
+                .collect();
             for actor in actors {
                 let permitted = match authority {
                     PlanningAuthority::Stock => {
@@ -2757,7 +2820,10 @@ pub(super) fn apply_planning_record(
                 };
                 let before = !path.nodes.is_empty() && (path.pending == -1 || path.pending > 0);
                 path.commit();
-                if !before && planning_commit_starts(&*entities, actor) {
+                if !before
+                    && path.start_node().is_some()
+                    && planning_commit_starts(&*entities, actor)
+                {
                     planning_start_actor(
                         occupancy,
                         &mut *entities,
@@ -2896,7 +2962,7 @@ fn planning_append(
     let Ok(actor) = u64::try_from(order.source_id) else {
         return PlanningAppend::Refused;
     };
-    let Some(entity) = entities.get(actor) else {
+    let Some(actor_house) = entities.owner_of(actor) else {
         return PlanningAppend::Refused;
     };
     if !authority.permits(entities, interner, session, houses, actor) {
@@ -2908,7 +2974,6 @@ fn planning_append(
             // New paths belong to the actor's native House. The same
             // charge row is released when the actor's token is cleared.
             // An existing connected path retains its live group's House.
-            let actor_house = entity.owner();
             let group = planning
                 .paths
                 .get(&actor)
@@ -2985,7 +3050,9 @@ fn planning_append(
     // or the actor's current CellStruct as disposition 0: no message for a
     // MEGAMISSION (0x00638238..0x00638274).
     if matches!(order.order, MegaMissionOrder::AreaGuard { .. })
-        && cell == (entity.position.rx(), entity.position.ry())
+        && entities
+            .get(actor)
+            .is_some_and(|entity| cell == (entity.position.rx(), entity.position.ry()))
     {
         return PlanningAppend::Refused;
     }
@@ -3137,7 +3204,7 @@ fn planning_connect(
     };
     //639800 resolves the actor; owner/lifetime are not stock receiver
     // gates. Explicit grants apply to every source-triggered mutation.
-    let Some(entity) = entities.get(actor) else {
+    let Some(actor_house) = entities.owner_of(actor) else {
         return false;
     };
     if !authority.permits(entities, interner, session, houses, actor) {
@@ -3150,7 +3217,7 @@ fn planning_connect(
     };
     let group = match authority {
         PlanningAuthority::Stock => owner,
-        PlanningAuthority::Source(_) => entity.owner(),
+        PlanningAuthority::Source(_) => actor_house,
     };
     let Some(node_id) = planning_node_at_coords(
         entities,
@@ -3397,6 +3464,14 @@ pub(crate) fn planning_enter_idle(
     rules: &crate::rules::ruleset::RuleSet,
     aircraft_arrival: bool,
 ) -> bool {
+    if planning
+        .paths
+        .get(&actor)
+        .and_then(PlanningPath::start_node)
+        .is_none()
+    {
+        return false;
+    }
     let Some(entity) = entities.get(actor) else {
         return false;
     };
@@ -3426,10 +3501,7 @@ pub(crate) fn planning_start_actor(
         let Some(path) = planning.paths.get(&actor) else {
             return false;
         };
-        if path.executing || path.pending == 0 {
-            return false;
-        }
-        let Some(&node_id) = path.nodes.first() else {
+        let Some(node_id) = path.start_node() else {
             return false;
         };
         let Some(record) = planning

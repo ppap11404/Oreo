@@ -48,6 +48,7 @@
 //!   (`0x0053B186`); VERA walks only the centre cell. No retail data sets
 //!   one.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::overlay_types::OverlayTypeRegistry;
@@ -454,7 +455,7 @@ fn process_instance(
     // Ares hook 53AF40 (10037B40) skips the stock Process; its state
     // machine (10070BA0) runs in its place. On the switch like the Ares
     // launch and AbortFire in `fire.rs` that start this state.
-    if rules.ares_form() {
+    if rules.allows(Policy::GameplaySuperweaponPsychicDominator) {
         let Some(sw) = ares_process(
             &mut sim.substrate,
             &mut sim.interner,
@@ -650,7 +651,7 @@ fn mind_control_area(
         // Lightning Storm's house slot (0x00A9FACC), which is empty whenever
         // no storm is active, so building kills reached no score and no
         // destroyed-buildings count.
-        let storm_house = if rules.npatch_fixes() {
+        let storm_house = if rules.allows(Policy::GameplaySuperweaponDominatorOwner) {
             sim.psychic_dominator.instance(slot).owner
         } else {
             sim.lightning_storm.first_owner()

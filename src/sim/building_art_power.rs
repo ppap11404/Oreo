@@ -1,5 +1,6 @@
 //! Original4545D0/4547C0/4549B0: retained Building slots and common Anim pause.
 //! Native comparisons: tools/spatial_oracle/building_slot_power*.json.
+use crate::rules::capability::Capability as Policy;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::{art_data::BuildingAnimPowerFlags, ruleset::RuleSet};
@@ -299,7 +300,7 @@ impl Simulation {
         entity: &crate::sim::game_entity::GameEntity,
         rules: &RuleSet,
     ) -> bool {
-        if rules.ares_form()
+        if rules.allows(Policy::EntityLifecycleEngineerPower)
             && object.needs_engineer
             && !entity.building.building_has_engineer.is_set()
         {

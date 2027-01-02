@@ -4,10 +4,13 @@
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
 
+use crate::rules::capability::Capability as Policy;
 use crate::rules::object_type::ObjectCategory;
 use crate::util::native_x87::NativeF64Bits;
 
 use super::{RuleSet, default_fog_rate, default_shroud_rate};
+
+mod shield;
 
 impl RuleSet {
     /// Compatibility identity for processed rules plus the resolved animation,
@@ -20,6 +23,28 @@ impl RuleSet {
     /// [`StateHasher`](crate::util::state_hasher::StateHasher).
     pub fn simulation_config_hash(&self) -> u64 {
         let mut hasher = crate::util::state_hasher::StateHasher::new();
+        self.policies.hash_gameplay(&mut hasher);
+        if self.allows(Policy::CombatAreaDamageMaxAffect) {
+            b"combat.area_damage.max_affect.v1".hash(&mut hasher);
+            Self::by_upper_id(self.warhead_entries().filter_map(|(name, warhead)| {
+                warhead.cell_spread_max_affect.map(|limit| (name, limit))
+            }))
+            .hash(&mut hasher);
+        }
+        if self.allows(Policy::GameplayUiTypeSelectionGroup)
+            && self.defines(Policy::GameplayUiTypeSelectionGroup)
+        {
+            b"gameplay.ui.type_selection_group.v1".hash(&mut hasher);
+            self.object_list.len().hash(&mut hasher);
+            for object in &self.object_list {
+                (
+                    object.category,
+                    &object.id,
+                    object.type_selection_key().to_ascii_uppercase(),
+                )
+                    .hash(&mut hasher);
+            }
+        }
         // v34: Country starting-veterancy; optional extensions add domains below.
         b"rules-simulation-config-v34".hash(&mut hasher);
         self.source_ini_hash.hash(&mut hasher);
@@ -318,12 +343,14 @@ impl RuleSet {
         }
         if self.phobos {
             self.parallel_ai_queues.hash_into(&mut hasher);
+        }
+        if self.allows(Policy::EntityRelationsTransportQuickBoarding) {
             let quick_boarding = Self::by_upper_id(self.object_list.iter().filter_map(|object| {
                 self.quick_boarding_distance(object)
                     .map(|radius| (&object.id, (radius, object.ares_passengers_by_size())))
             }));
             if !quick_boarding.is_empty() {
-                b"phobos-quick-boarding-v1".hash(&mut hasher);
+                b"entity.relations.transport.quick_boarding.v1".hash(&mut hasher);
                 quick_boarding.hash(&mut hasher);
             }
         }
@@ -401,46 +428,13 @@ impl RuleSet {
                 .collect();
             rad_types.sort_unstable_by_key(|&(id, _)| id);
             rad_types.hash(&mut hasher);
-            b"phobos-shield-types-v1".hash(&mut hasher);
-            if self.directional.enabled() {
-                b"directional-armor-v1".hash(&mut hasher);
-                self.directional.hash(&mut hasher);
-            }
-            self.shield_types.hash(&mut hasher);
-            self.shield_globals.apply_armor_mult.hash(&mut hasher);
-            self.shield_globals
-                .condition_yellow
-                .to_bits()
-                .hash(&mut hasher);
-            self.shield_globals
-                .condition_red
-                .to_bits()
-                .hash(&mut hasher);
-            self.shield_globals.pips.hash(&mut hasher);
-            self.shield_globals.pips_building.hash(&mut hasher);
-            self.shield_globals.pips_background.hash(&mut hasher);
-            self.shield_globals.pips_building_empty.hash(&mut hasher);
-            // Bound techno `ShieldType=` names, in registry order.
-            self.object_list
-                .iter()
-                .map(|object| (&object.id, object.shield_type()))
-                .collect::<Vec<_>>()
-                .hash(&mut hasher);
         }
-        // A warhead's shield overrides and the global decloak fallback change
-        // damage and cloak outcomes. Hash each only when it leaves the stock
-        // value, so a stock game keeps its original digest.
-        let shield_warheads = Self::by_upper_id(
-            self.warhead_entries()
-                .filter(|(_, warhead)| {
-                    warhead.shield != crate::rules::phobos_shields::ShieldWarheadRules::default()
-                })
-                .map(|(id, warhead)| (id, &warhead.shield)),
-        );
-        if !shield_warheads.is_empty() {
-            b"phobos-shield-warheads-v1".hash(&mut hasher);
-            shield_warheads.hash(&mut hasher);
+        // Directional armor applies independently of the presence of shields.
+        if self.allows(Policy::CombatDamageDirectional) && self.directional.enabled() {
+            b"directional-armor-v1".hash(&mut hasher);
+            self.directional.hash(&mut hasher);
         }
+        self.hash_active_shields(&mut hasher);
         if !self.general.decloak_damaged_targets {
             b"phobos-decloak-damaged-targets-v1".hash(&mut hasher);
             false.hash(&mut hasher);

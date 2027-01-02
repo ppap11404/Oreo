@@ -395,6 +395,7 @@ pub fn check_client_order(
     rules: &RuleSet,
     house: i64,
     order: &Order,
+    sees_object: impl Fn(i64) -> bool,
 ) -> Result<Result<CheckedOrder, Status>, Invalid> {
     let owner = match decode_ref(house)? {
         Some(Ref::House(index)) => houses.order().get(index).copied(),
@@ -407,6 +408,12 @@ pub fn check_client_order(
         Ok(checked) => checked,
         Err(status) => return Ok(Err(status)),
     };
+    // Client input cannot turn a guessed or stale target into an existence
+    // probe. Keep this outside check_order, which also handles authoritative
+    // rule orders. A cell order still means a position, even if unexplored.
+    if matches!(decode_ref(order.target)?, Some(Ref::Object(_))) && !sees_object(order.target) {
+        return Ok(Err(Status::Refused));
+    }
     if checked.house_wide() {
         return Ok(Ok(checked));
     }

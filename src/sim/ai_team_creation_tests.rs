@@ -291,32 +291,29 @@ fn an_infinite_ready_percent_loads_as_the_fpu_loads_it() {
 
 #[test]
 fn ares_trigger_side_tokens_admit_any_registered_side() {
+    assert!(super::side_admits(0, 3, true), "token 0 is unrestricted");
     assert!(
-        super::side_admits(0, 3, true, false),
-        "token 0 is unrestricted"
-    );
-    assert!(
-        super::side_admits(4, 3, true, false),
+        super::side_admits(4, 3, true),
         "token 4 selects side index 3"
     );
-    assert!(!super::side_admits(4, 2, true, false));
-    assert!(!super::side_admits(1, 3, true, false));
-    assert!(super::side_admits(3, 2, true, false));
+    assert!(!super::side_admits(4, 2, true));
+    assert!(!super::side_admits(1, 3, true));
+    assert!(super::side_admits(3, 2, true));
 }
 
 #[test]
 fn npatch_uses_the_ares_side_mapping_without_ares() {
-    assert!(super::side_admits(4, 3, false, true));
-    assert!(!super::side_admits(4, 0, false, true));
-    assert!(!super::side_admits(4, 2, false, true));
-    assert!(super::side_admits(1, 0, false, true));
+    assert!(super::side_admits(4, 3, true));
+    assert!(!super::side_admits(4, 0, true));
+    assert!(!super::side_admits(4, 2, true));
+    assert!(super::side_admits(1, 0, true));
     assert!(
-        super::side_admits(5, 4, false, true),
+        super::side_admits(5, 4, true),
         "NPatch uses the same token-to-side mapping for later sides"
     );
-    assert!(!super::side_admits(5, 0, false, true));
+    assert!(!super::side_admits(5, 0, true));
     assert!(
-        super::side_admits(4, 0, false, false),
+        super::side_admits(4, 0, false),
         "stock leaves the fourth token unrestricted"
     );
 }
@@ -418,4 +415,12 @@ fn ra2_super_readiness_reads_the_type_recharge_time() {
     assert!(!ready(&rules));
     rules.set_ra2_for_test(true);
     assert!(ready(&rules));
+}
+
+#[test]
+fn every_side_admission_rejects_an_underflowing_input() {
+    assert!(!super::side_admits(i32::MIN, i32::MAX, true));
+    assert!(super::side_admits(0, 4, true));
+    assert!(super::side_admits(5, 4, true));
+    assert!(!super::side_admits(5, 2, true));
 }

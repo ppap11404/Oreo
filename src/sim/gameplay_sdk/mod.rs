@@ -16,6 +16,7 @@ mod graphs;
 pub mod ground;
 mod manifest;
 pub(crate) mod mode;
+pub mod notifications;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod presentation;
 pub mod scene;

@@ -24,6 +24,7 @@
 //! deactivation: without an EMP it resumes the spawn timers, so a PoweredBy
 //! spawner keeps launching while unpowered, as in Ares.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::ares_firestorm::FirestormHouses;
@@ -524,7 +525,7 @@ impl Simulation {
             &mut self.houses,
             &mut self.power_states,
             id,
-            rules.ares_form(),
+            rules.defines(Policy::EntityRelationsTemporalRelease),
         );
         if self
             .substrate

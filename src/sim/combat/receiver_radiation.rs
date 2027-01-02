@@ -3,6 +3,7 @@
 //! they share. Split from `world_receiver.rs` by responsibility; the damage
 //! itself still commits through the parent's receivers.
 
+use crate::rules::capability::Capability as Policy;
 use super::*;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::entity_store::EntityStore;
@@ -42,7 +43,7 @@ pub(crate) fn apply_foot_radiation(
     // Health 0 is a corpse in his InfDeath=1/2 death sequence; native
     // TechnoClass::ReceiveDamage reports Dead again (0x0070202E), so
     // radiation re-ran the death ladder. The corpse takes no radiation.
-    if rules.npatch_fixes()
+    if rules.allows(Policy::CombatRadiationSkipDead)
         && entity.category() == EntityCategory::Infantry
         && entity.health.current() <= 0
     {
@@ -50,7 +51,7 @@ pub(crate) fn apply_foot_radiation(
     }
     // Ares 3.0 FootClass_Update_RadImmune (10049490, hook 0x4DA584): the
     // rank's RADIMMUNE skips the whole radiation block.
-    let rad_immune = rules.ares()
+    let rad_immune = rules.allows(Policy::CombatVeterancyImmunity)
         && world
             .interner
             .object_type(entity.type_ref(), rules)
@@ -627,7 +628,9 @@ pub(crate) fn radiation_reaches_building(
     rules: &RuleSet,
     _: u64,
 ) -> bool {
-    rules.phobos() && radiation_enabled(receiver_fixture) && !radiation.is_empty()
+    rules.allows(Policy::CombatRadiationBuildings)
+        && radiation_enabled(receiver_fixture)
+        && !radiation.is_empty()
 }
 
 /// Fast global O(1) precheck for [`foot_radiation_could_apply`]: returns `false`

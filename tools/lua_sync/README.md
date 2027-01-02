@@ -13,6 +13,10 @@ table.sort(ids)
 for _, id in ipairs(ids) do apply(id, targets[id]) end
 ```
 
+## 护盾结算验证
+
+使用本目录的 `SyncCheck.map` 运行 `stress` 并附加 `--shield`。脚本只修改测试副本，可与 `--studio` 和 `--ui-difference` 一起运行。两端分别校验基地车初始护盾 100、生命 500，受到 60、70 点伤害后依次变为 40/500 和 0/470。双方各收到一次破盾，发生帧、受击者和伤害来源一致才算成功。结果写入 `report.json` 的 `shield` 字段。
+
 ## 收集一次对局
 
 诊断仅在桌面客户端显式开启，平时不生成日志。每个进程设置环境变量 `OREO_LUA_SYNC_LOG` 为独立的新文件路径，父目录需存在。已存在的文件不会覆盖。每次采集使用新进程和新文件。以 PowerShell 为例，在用于启动客户端的终端中执行

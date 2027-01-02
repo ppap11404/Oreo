@@ -2,6 +2,7 @@
 //! the extra-unit budget and candidate lists, and the shared unlimbo-near-base
 //! fallback search.
 
+use crate::rules::capability::Capability as Policy;
 use super::{NativeStartBounds, NormalizedSkirmishSlot};
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
@@ -612,7 +613,7 @@ pub(super) fn seed_starting_extra_units_with_overlay_registry(
     if unit_count <= 0 {
         return 0;
     }
-    let ares = rules.ares_form();
+    let ares = rules.allows(Policy::GameplaySetupStartingUnits);
     let budget = starting_unit_budget(
         rules,
         sim.houses.values().filter_map(|house| {
@@ -770,7 +771,7 @@ pub fn starting_unit_budget(
     if unit_count <= 0 {
         return 0;
     }
-    if rules.ares_form() {
+    if rules.allows(Policy::GameplaySetupStartingUnits) {
         ares_starting_unit_budget(rules, countries, tech_level, unit_count)
     } else {
         native_starting_unit_budget(rules, countries, tech_level, unit_count)
@@ -928,7 +929,7 @@ pub fn starting_unit_candidates_for_country(
     // country replaces both scans. Its Unit and Infantry types are the
     // candidates in list order, without the AllowedToStartInMultiplayer,
     // Owner, tech-level or BaseUnit filters; other types are skipped.
-    if rules.ares_form()
+    if rules.allows(Policy::GameplaySetupStartingUnits)
         && let Some(listed) = rules.country_start_in_multiplayer_types(country_name)
     {
         use crate::rules::object_type::ObjectCategory;

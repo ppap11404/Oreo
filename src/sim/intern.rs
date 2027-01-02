@@ -370,7 +370,14 @@ impl StringInterner {
         self.to_str.get(id.0 as usize).map(String::as_str)
     }
 
-    /// Number of unique strings interned.
+    /// Can one folded lookup represent every ID with that spelling?
+    /// A restored table may preserve several IDs for one folded name.
+    #[inline]
+    pub(crate) fn names_are_unique(&self) -> bool {
+        self.to_id.len() == self.to_str.len()
+    }
+
+    /// Number of strings held, including any duplicate slots restored.
     pub fn len(&self) -> usize {
         self.to_str.len()
     }

@@ -386,6 +386,227 @@ fn production_files_in(roots: &[&str]) -> Vec<(&'static str, &'static str)> {
         .collect()
 }
 
+/// Count direct reads and function items on any receiver, including Self,
+/// type aliases and fully qualified paths. Keep token boundaries intact:
+/// removing all whitespace would hide a cast such as `Alias::ares as fn(_)`.
+fn count_import_dispatch(path: &str, code: &str, actual: &mut BTreeMap<String, usize>) {
+    for (at, separator) in code.match_indices("::").chain(code.match_indices('.')) {
+        let rest = code[at + separator.len()..].trim_start();
+        let rest = rest.strip_prefix("r#").unwrap_or(rest);
+        // The guarded names are ASCII. Keep any non-ASCII continuation with
+        // the identifier, so a longer Unicode name cannot match a prefix.
+        let end = rest
+            .find(|c: char| c.is_whitespace() || (c.is_ascii() && !is_ident_byte(c as u8)))
+            .unwrap_or(rest.len());
+        let name = &rest[..end];
+        if !matches!(
+            name,
+            "ares"
+                | "phobos"
+                | "kratos"
+                | "npatch"
+                | "npatch_fixes"
+                | "kratos_ae_enabled"
+                | "ares_kept_off"
+                | "reads_ares_way"
+                | "ares_form"
+        ) {
+            continue;
+        }
+        let tail = rest[end..].trim_start();
+        if separator == "." {
+            // Fields and unrelated methods with arguments are not policy reads.
+            if !tail
+                .strip_prefix('(')
+                .is_some_and(|args| args.trim_start().starts_with(')'))
+            {
+                continue;
+            }
+        } else if tail
+            .strip_prefix("::")
+            .is_some_and(|next| !next.trim_start().starts_with('<'))
+        {
+            // Intermediate module segments (`sim::kratos::Manager`) do not
+            // name the function. A turbofish still names a function item.
+            continue;
+        }
+        *actual.entry(format!("{path} {name}")).or_default() += 1;
+    }
+}
+
+/// The transition ledger is exact per file and symbol. A deletion must
+/// tighten it immediately, including when the last caller disappears.
+fn import_dispatch_issues(baseline: &str, actual: &BTreeMap<String, usize>) -> Vec<String> {
+    let mut issues = Vec::new();
+    let mut budget = BTreeMap::new();
+    for (line, entry) in baseline.lines().enumerate() {
+        let row = line + 1;
+        let mut parts = entry.split_whitespace();
+        let (Some(path), Some(name), Some(value), None) =
+            (parts.next(), parts.next(), parts.next(), parts.next())
+        else {
+            issues.push(format!("invalid import budget line {row}: {entry:?}"));
+            continue;
+        };
+        let site = format!("{path} {name}");
+        let Some(limit) = value.parse::<usize>().ok().filter(|&n| n != 0) else {
+            issues.push(format!(
+                "invalid import budget line {row}: {site} requires a positive count, got {value:?}"
+            ));
+            continue;
+        };
+        if let Some((first, old)) = budget.get(&site) {
+            issues.push(format!(
+                "duplicate {site}: line {first} has {old}, line {row} has {limit}"
+            ));
+            continue;
+        }
+        budget.insert(site, (row, limit));
+    }
+    for site in budget.keys().chain(actual.keys()).collect::<BTreeSet<_>>() {
+        let old = budget.get(site).map_or(0, |&(_, limit)| limit);
+        let new = actual.get(site).copied().unwrap_or(0);
+        if old != new {
+            let kind = if new > old {
+                "new dispatch"
+            } else {
+                "stale budget"
+            };
+            issues.push(format!("{kind}: {site} {old} -> {new}"));
+        }
+    }
+    issues
+}
+
+/// Runtime policy belongs to the typed rules projection. Keep the transition
+/// ledger local to tests: removing a caller in combat cannot excuse adding a
+/// different source switch in the renderer. Lexing here uses the same comment,
+/// literal and test-item handling as the dependency guards.
+#[test]
+fn gameplay_policy_reads_do_not_expand_import_dispatch() {
+    let mut actual = BTreeMap::new();
+    for (path, text) in production_files_in(&[
+        "sim/",
+        "app/",
+        "render/",
+        "ui/",
+        "net/",
+        "map/",
+        "rules/ruleset/",
+    ]) {
+        count_import_dispatch(path, text, &mut actual);
+    }
+    let baseline = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("src/architecture_imports.txt"),
+    )
+    .expect("read the decreasing import budget");
+    let issues = import_dispatch_issues(&baseline, &actual);
+    assert!(
+        issues.is_empty(),
+        "Runtime import dispatch changed (budget -> actual). Use typed gameplay rules for new \
+         reads and reduce or delete stale lines in src/architecture_imports.txt:\n{}",
+        issues.join("\n")
+    );
+}
+
+#[test]
+fn import_dispatch_tracks_aliases_and_distinguishes_complete_symbols() {
+    let sample = r#"
+type Alias = crate::rules::ruleset::RuleSet;
+fn reads(rules: &Alias) {
+    optional.is_some_and(Self::ares);
+    let test = Alias /* path */ :: ares as fn(&Alias) -> bool;
+    <Alias>::phobos(rules);
+    rules . npatch_fixes ( /* no arguments */ );
+    rules.r#ares_form();
+    let predicate = crate::rules::ruleset::RuleSet::reads_ares_way;
+    let _ = another::name::r#kratos_ae_enabled;
+    let _ = Self::kratos::<T>;
+    // RuleSet::ares and rules.npatch()
+    let _ = "Alias::phobos";
+    let _ = rules.ares;
+    let _ = stat.phobos(entity);
+    let _ = crate::sim::kratos::Manager::default();
+    let _ = crate::sim::trigger_runtime::ares :: ares_has_occurred;
+    let _ = Alias::ares2;
+    let _ = Alias::ares_ui;
+    let _ = Alias::ares表示;
+}
+#[cfg(test)]
+fn fixture() { Self::npatch(rules); }
+"#;
+    let code = strip_test_items(sample, &blank_comments_and_literals(sample));
+    let mut actual = BTreeMap::new();
+    count_import_dispatch("sim/a.rs", &code, &mut actual);
+    let expected = "sim/a.rs ares 2\nsim/a.rs phobos 1\nsim/a.rs npatch_fixes 1\n\
+                    sim/a.rs ares_form 1\nsim/a.rs reads_ares_way 1\n\
+                    sim/a.rs kratos_ae_enabled 1\nsim/a.rs kratos 1\n";
+    assert_eq!(
+        import_dispatch_issues(expected, &actual),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn import_dispatch_rejects_spare_removed_and_shifted_allowances() {
+    let actual = BTreeMap::from([
+        ("sim/a.rs ares".to_owned(), 1),
+        ("sim/b.rs ares".to_owned(), 1),
+        ("sim/b.rs phobos".to_owned(), 2),
+    ]);
+    let before = "sim/a.rs ares 2\nsim/a.rs kratos 1\nsim/b.rs phobos 1\n";
+    assert_eq!(
+        import_dispatch_issues(before, &actual),
+        [
+            "stale budget: sim/a.rs ares 2 -> 1",
+            "stale budget: sim/a.rs kratos 1 -> 0",
+            "new dispatch: sim/b.rs ares 0 -> 1",
+            "new dispatch: sim/b.rs phobos 1 -> 2",
+        ]
+    );
+    let reduced = "sim/a.rs ares 1\nsim/b.rs ares 1\nsim/b.rs phobos 2\n";
+    assert!(import_dispatch_issues(reduced, &actual).is_empty());
+    let mut regressed = actual;
+    count_import_dispatch(
+        "sim/a.rs",
+        "optional.is_some_and(Self::ares)",
+        &mut regressed,
+    );
+    assert_eq!(
+        import_dispatch_issues(reduced, &regressed),
+        ["new dispatch: sim/a.rs ares 1 -> 2"]
+    );
+}
+
+#[test]
+fn import_dispatch_budget_rejects_duplicate_and_malformed_rows() {
+    let actual = BTreeMap::from([("sim/a.rs ares".to_owned(), 1)]);
+    for duplicate in [1, 3] {
+        let ledger = format!("sim/a.rs ares 1\nsim/a.rs  ares\t{duplicate}\n");
+        let issues = import_dispatch_issues(&ledger, &actual);
+        assert_eq!(
+            issues,
+            [format!(
+                "duplicate sim/a.rs ares: line 1 has 1, line 2 has {duplicate}"
+            )]
+        );
+    }
+    for invalid in [
+        "sim/a.rs ares 0",
+        "sim/a.rs ares -1",
+        "sim/a.rs ares",
+        "extra sim/a.rs ares 1",
+    ] {
+        let issues = import_dispatch_issues(invalid, &BTreeMap::new());
+        assert!(
+            issues
+                .iter()
+                .any(|s| s.contains("invalid import budget line 1")),
+            "{invalid:?}"
+        );
+    }
+}
+
 /// Float functions whose last bits differ by platform, since Rust calls the
 /// host's libm for them. Arithmetic and `sqrt` round exactly everywhere, and
 /// the `libm` crate is the portable replacement.

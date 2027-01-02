@@ -3,6 +3,7 @@
 //! Original451EE0/442A95/4508D7 write it before replacing occupied animation
 //! slots; selfheal never calls this owner.
 
+use crate::rules::capability::Capability as Policy;
 use crate::rules::art_data::BuildingAnimConfig;
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
@@ -469,7 +470,7 @@ impl Simulation {
         // Ares445F80 entry hook100100B0 ->10013700 (a SecretLab type's roll)
         // ->100449D0 precedes the vanilla ActuallyPlaced early return,
         // including repeated and capture calls.
-        let ares = rules.ares_form();
+        let ares = rules.allows(Policy::GameplayEconomyOpeningRegistration);
         if ares {
             ares_update_secret_lab(
                 &mut self.substrate.entities,
@@ -507,8 +508,9 @@ impl Simulation {
         // Phobos `Refinery.UseNormalActiveAnim=`: its `Place` hook 0x445FE4
         // jumps to 0x446183, the ordinary opening fill, so a refinery with the
         // key takes no storage-tier slot here.
-        let refinery =
-            object.refinery && !(rules.phobos() && object.refinery_use_normal_active_anim(rules));
+        let refinery = object.refinery
+            && !(rules.allows(Policy::EntityLifecycleRefineryActive)
+                && object.refinery_use_normal_active_anim(rules));
         let powered = Self::anim_power_policy(object, entity, rules);
         let damaged = requested_damage_state(
             entity.health,
@@ -562,11 +564,12 @@ impl Simulation {
         // that fill skips a MultiplayPassive owner, and the capture's
         // Grand_Opening re-run (Building 0x00448CEF) fills the slots the skip
         // left empty once a non-passive house takes it; filled slots stay.
-        let fill_opening_slots = if rules.npatch_fixes() && object.needs_engineer {
-            !owner_passive && (first_opening || captured && opening_slots_empty)
-        } else {
-            first_opening
-        };
+        let fill_opening_slots =
+            if rules.allows(Policy::EntityLifecycleEngineerOpening) && object.needs_engineer {
+                !owner_passive && (first_opening || captured && opening_slots_empty)
+            } else {
+                first_opening
+            };
         if fill_opening_slots && !refinery {
             for slot in [18, 3, 4, 5, 6] {
                 set_building_anim_slot(
@@ -833,7 +836,7 @@ impl Simulation {
         // 446AAF: Ares marks the block run on its first reach, whatever the
         // capture and ScenarioInit arguments, and skips it afterwards (a
         // building ChronoWarp put back opens again with +6E4 clear).
-        let free_units = !rules.ares()
+        let free_units = !rules.allows(Policy::GameplayEconomyOpeningFreeUnits)
             || self
                 .substrate
                 .entities
@@ -859,7 +862,7 @@ impl Simulation {
         // Ares 3.0 BuildingClass_Place_InitialPayload (10048EB0, hook
         // 0x446EE2), where every reached opening resumes past the free unit:
         // the building's InitialPayload, once, when Ares plays.
-        if rules.ares() {
+        if rules.allows(Policy::EntityRelationsInitialPayload) {
             self.create_ares_initial_payload(id, rules, effects);
         }
     }
@@ -2689,7 +2692,7 @@ pub fn building_image(entity: &GameEntity, has_buildup: bool) -> BuildingImage {
 /// `Firestorm.Wall` section's frame and an `IsTrench` trench's 0
 /// ([`crate::sim::ares_firestorm::ares_static_image_frame`]).
 fn firestorm_body_frame(entity: &GameEntity, object: &ObjectType, rules: &RuleSet) -> Option<i32> {
-    if rules.ares_form() {
+    if rules.allows(Policy::WorldVisibilityFirestormFrames) {
         crate::sim::ares_firestorm::ares_static_image_frame(entity, object)
     } else {
         object.firestorm_wall.then_some(0)
@@ -2702,7 +2705,7 @@ fn firestorm_body_frame(entity: &GameEntity, object: &ObjectType, rules: &RuleSe
 /// stock `FirestormWall=` type keeps frame 0.
 pub fn firestorm_body_frames(object: &ObjectType, rules: &RuleSet) -> impl Iterator<Item = u16> {
     rules
-        .ares_form()
+        .allows(Policy::WorldVisibilityFirestormFrames)
         .then(|| crate::sim::ares_firestorm::firewall_body_frames(object))
         .flatten()
         .into_iter()

@@ -9,6 +9,7 @@
 //! Native execution: tools/spatial_oracle/naval_sink_tick.
 //! Aircraft suffix control flow: AircraftClass::AI414DB6..414ED0.
 
+use crate::rules::capability::Capability as Policy;
 use super::{SimSoundEvent, Simulation, UninitContext};
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
@@ -150,7 +151,7 @@ pub(crate) fn begin_living_ship_sinking(
                 entity.position.rx(),
                 entity.position.ry(),
                 entity.owner(),
-                rules.ares_form(),
+                rules.allows(Policy::EntityLifecycleUnitLost),
             )
         });
         if let Some(event) = announcement {

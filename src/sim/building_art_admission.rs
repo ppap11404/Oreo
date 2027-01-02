@@ -1,4 +1,5 @@
 //! Building slot producers formerly approximated by presentation predicates.
+use crate::rules::capability::Capability as Policy;
 use super::*;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
@@ -72,7 +73,7 @@ pub(crate) fn set_building_stuff_enabled(
 ) {
     // Ares BuildingClass_DisableThings10016D00 (hook4524A3) updates a
     // sensor array at DisableStuff452480's head.
-    if rules.ares_form() && !enabled {
+    if rules.defines(Policy::WorldSpatialSensorArray) && !enabled {
         update_ares_sensor_array(
             &substrate.occupancy,
             &mut substrate.entities,

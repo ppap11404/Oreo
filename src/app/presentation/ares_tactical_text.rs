@@ -21,6 +21,7 @@
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
 
+use crate::rules::capability::Capability as Policy;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
@@ -59,7 +60,7 @@ pub(crate) fn execute_fps_counter(
     shell_rules: &crate::app::shell_rules::ShellRules,
 ) {
     if crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
-        .is_some_and(RuleSet::ares)
+        .is_some_and(|rules| rules.allows(Policy::GameplayUiFpsCounter))
     {
         let presentation = &mut match_state.match_presentation;
         presentation.ares_fps_counter = !presentation.ares_fps_counter;
@@ -132,7 +133,7 @@ pub(crate) fn build_instances(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
-    rules: Option<&crate::rules::ruleset::RuleSet>,
+    rules: Option<&RuleSet>,
     strings: &Strings,
     settings: &RetailOptionsProfile,
 ) -> (Vec<SpriteInstance>, Vec<SpriteInstance>) {
@@ -142,7 +143,7 @@ pub(crate) fn build_instances(
         return (Vec::new(), Vec::new());
     }
     let presentation = &match_state.match_presentation;
-    let ares = rules.is_some_and(RuleSet::ares);
+    let ares = rules.is_some_and(|rules| rules.allows(Policy::GameplayUiFpsCounter));
     let fps = (ares && presentation.ares_fps_counter).then(|| {
         let detail = presentation.detail.borrow();
         fps_text(detail.frame_rate(), detail.average_frame_rate())

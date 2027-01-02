@@ -162,6 +162,28 @@ def aegis_report(logs):
     return dict(ok=ok, fields=fields, host=a, guest=b)
 
 
+def shield_report(logs):
+    records = [[list(map(int, row)) for row in re.findall(
+        r"SDK_SHIELD_BREAK (\d+) (\d+) (\d+)", log)] for log in logs]
+    passed = [log.count("SDK_SHIELD_OK") == 1 for log in logs]
+    valid = (all(passed) and len(records) == 2 and records[0] == records[1]
+             and len(records[0]) == 1 and records[0][0][1] != records[0][0][2])
+    return dict(ok=valid, states_verified=passed, fields=["frame", "victim", "attacker"],
+                transitions=records)
+
+
+def install_shield(mod, scenario):
+    """Only change the disposable map and the lab copy, never the supplied project."""
+    probe = Path(__file__).with_name("shield_probe.lua").read_bytes()
+    with (mod / "Plugins" / "NetworkLab" / "logic.lua").open("ab") as script:
+        script.write(b"\n" + probe)
+    with scenario.open("ab") as file:
+        file.write(b"\n[ShieldTypes]\n0=ProbeShield\n"
+                   b"[ProbeShield]\nShield.Capacity=100\nArmor=none\nRespawn=0\nSelfHealing=0\n"
+                   b"[AMCV]\nStrength=500\nArmor=none\nShieldType=ProbeShield\nSelfHealing=no\n"
+                   b"[SA]\nVerses=" + b",".join([b"100%"] * 11) + b"\n")
+
+
 def prepare(w, i, ports, args):
     mod = w / "Mods" / "SyncProbe"
     mod.mkdir(parents=True)
@@ -189,6 +211,8 @@ def prepare(w, i, ports, args):
         with (mod / "rules.lua").open("ab") as f:
             f.write(b"\n-- deliberately different source\n")
     shutil.copyfile(args.map, w / "spawnmap.ini")
+    if args.shield:
+        install_shield(mod, w / "spawnmap.ini")
     width, height = [(1024, 768), (1280, 720)][i]
     settings = f"""[VERA]
 SkipIntro=yes
@@ -393,6 +417,10 @@ def evaluate(args, timing, dirs, procs, packs):
             summary["sdk"]["timelines_completed"] + summary["sdk"]["components_and_casts"]
         ) or not summary.get("gameplay", {}).get("sdk.networklab:ai.total", 0)):
             summary["status"] = "incomplete"
+        if args.shield:
+            summary["shield"] = shield_report(logs)
+            if summary["status"] == "equal" and not summary["shield"]["ok"]:
+                summary["status"] = "shield-failure"
         if args.hud_clicks:
             summary["inputs"] = hud_probe.summarize(logs)
             if summary["status"] == "equal" and not summary["inputs"]["ok"]:
@@ -430,10 +458,17 @@ def main():
     run.add_argument("--mismatch", action="store_true")
     run.add_argument("--guest-first", action="store_true", help="Start the guest before the host")
     run.add_argument("--start-gap-ms", type=int, default=0, help="Delay second launch by 0..5000 ms")
+    run.add_argument("--shield", action="store_true", help="Verify shield damage and the one queued break on SyncCheck.map")
     run.add_argument("--gameplay", action="store_true", help="Run the SDK network lab alongside rules.lua")
     run.add_argument("--ui-difference", action="store_true", help="Give the guest a different local HUD")
     run.add_argument("--hud-clicks", action="store_true", help="Windows: click both test HUDs and check all six commands")
     args = cli.parse_args()
+    if args.cmd == "stress" and args.shield:
+        if args.aegis or args.mismatch or args.hud_clicks or not args.map.is_file() or (
+            args.map.read_bytes() != Path(__file__).with_name("SyncCheck.map").read_bytes()
+        ):
+            cli.error("--shield requires SyncCheck.map and excludes --aegis, --mismatch and --hud-clicks")
+        args.gameplay = True
     if args.cmd == "stress" and args.aegis:
         if args.hud_clicks or not (args.aegis / "Plugins" / "Prism" / "plugin.toml").is_file():
             cli.error("--aegis requires the AegisLab example and is incompatible with --hud-clicks")

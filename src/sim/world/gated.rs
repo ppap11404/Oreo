@@ -54,6 +54,3 @@ pub(crate) type BaleEvents = ();
 pub(crate) type BunkerWallEvents = Vec<crate::sim::components::BunkerWallAnimEvent>;
 #[cfg(not(any(test, feature = "test-support")))]
 pub(crate) type BunkerWallEvents = ();
-
-/// Phobos's limbo delivery bookkeeping.
-pub(crate) type PhobosLimboControl = crate::sim::house_tracking::PhobosLimboControl;

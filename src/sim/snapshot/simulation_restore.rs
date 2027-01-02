@@ -3,6 +3,7 @@
 //! rebuilds skipped indexes, and the map-authority restore for snapshot and
 //! player-file loads.
 
+use crate::rules::capability::Capability as Policy;
 use std::collections::BTreeSet;
 
 use super::object_references::{
@@ -599,7 +600,7 @@ impl Simulation {
                 && terrain.joins_logic_on_unlimbo(
                     terrain_type,
                     self.session.rule_policy(),
-                    rules.ares_form(),
+                    rules.allows(Policy::WorldTerrainLogic),
                 )
             {
                 return Err(SnapshotRestoreError::MissingRequiredLogicIdentity {
@@ -855,7 +856,7 @@ impl Simulation {
             self.map.resolved_terrain.as_ref(),
             self.map.smudge_grid.as_ref(),
             &self.trigger_runtime,
-            rules.ares_form(),
+            rules.allows(Policy::GameplayTriggerEvents),
         )
         .map_err(|reason| SnapshotRestoreError::InvalidTriggerRuntime { reason })?;
         Ok(SnapshotMapRestoreOutput {

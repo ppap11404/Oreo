@@ -230,3 +230,43 @@ fn module_orders_raise_commanded_and_order_refused() {
     let suspend = find(EVENT_ORDER_REFUSED, 0, 10);
     assert_eq!((suspend.value2, suspend.id), (refuse_reason::OTHER, -1));
 }
+
+#[test]
+#[ignore = "slow; CI runs it"]
+fn client_orders_reject_hidden_or_absent_targets_before_issuing_commands() {
+    use vera20k_wasm_ext::{Order, Status};
+    let Some(mut scene) = scenario_with_computer() else {
+        return;
+    };
+    let (owner, tank, (x, y)) = spawn_for_computer(&mut scene, "MTNK");
+    let (_, victim, _) = spawn_for_computer(&mut scene, "E2");
+    let rules = &scene.runtime.resources.rules;
+    let sim = &scene.runtime.simulation;
+    let check = |kind, target, visible| {
+        let order = Order {
+            kind,
+            target,
+            value: 0,
+            units: vec![tank as i64],
+        };
+        super::check_client_order(
+            sim.entities(),
+            sim.session(),
+            sim.houses(),
+            rules,
+            house_ref(owner),
+            &order,
+            |id| visible && id == victim as i64,
+        )
+        .unwrap()
+    };
+    for kind in [1, 3, 5, 17, 18, 25] {
+        assert!(matches!(
+            check(kind, victim as i64, false),
+            Err(Status::Refused)
+        ));
+        assert!(matches!(check(kind, 90000001, false), Err(Status::Refused)));
+        assert!(check(kind, victim as i64, true).is_ok());
+    }
+    assert!(check(0, cell_ref(x, y), false).is_ok());
+}

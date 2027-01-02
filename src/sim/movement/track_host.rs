@@ -7,6 +7,7 @@
 //! playfield receivers. Discovery/tag4, crates and the refinery radio branch
 //! remain explicit receiver gaps; this host does not replay object AI for them.
 
+use crate::rules::capability::Capability as Policy;
 use super::ground_pose::position_world_coord;
 use super::locomotor::MovementLayer;
 use super::track_process::{TrackFamily, TrackInvocation, TrackPayment, TrackProcess};
@@ -201,7 +202,7 @@ pub(crate) fn force_track(
     registry: Option<&OverlayTypeRegistry>,
 ) -> bool {
     use crate::rules::locomotor_type::LocomotorKind;
-    let ares = rules.ares_form();
+    let ares = rules.allows(Policy::WorldSpatialOccupationPlane);
     let Some(entity) = substrate.entities.get_mut(id) else {
         return false;
     };
@@ -573,7 +574,7 @@ impl Simulation {
                     &self.map.resolved_terrain,
                     id,
                     false,
-                    rules.ares_form(),
+                    rules.allows(Policy::WorldSpatialOccupationPlane),
                 );
                 // The first paid point drops the enable (Drive `0x004B161A`,
                 // Ship `0x006A0CDA`).
@@ -667,7 +668,7 @@ impl Simulation {
                     &self.map.resolved_terrain,
                     id,
                     false,
-                    rules.ares_form(),
+                    rules.allows(Policy::WorldSpatialOccupationPlane),
                 );
             }
             let Some((live, _, _)) = Self::track_state(&self.substrate, id, family) else {
@@ -1554,7 +1555,7 @@ impl Simulation {
             id,
             family,
             true,
-            rules.ares_form(),
+            rules.allows(Policy::WorldSpatialOccupationPlane),
         );
         if let Some(entity) = self.substrate.entities.get_mut(id) {
             entity
@@ -1650,7 +1651,7 @@ impl Simulation {
             &mut self.houses,
             &mut self.power_states,
             id,
-            rules.ares_form(),
+            rules.defines(Policy::EntityRelationsTemporalRelease),
         );
         let refreshed = foot_refresh_mega_mission(
             &mut self.substrate,

@@ -635,7 +635,7 @@ const LAYER_PINS: &[(&str, Layer, usize)] = &[
     ("app/input/dispatch/sidebar.rs", Layer::Menus, 2),
     ("app/input/dispatch/unit_orders.rs", Layer::Entry, 2),
     ("app/input/entity_pick.rs", Layer::Entry, 1),
-    ("app/input/entity_pick.rs", Layer::Presentation, 10),
+    ("app/input/entity_pick.rs", Layer::Presentation, 9),
     ("app/input/ferry.rs", Layer::Entry, 1),
     ("app/input/guard_zone.rs", Layer::Entry, 1),
     ("app/input/guard_zone.rs", Layer::Presentation, 1),

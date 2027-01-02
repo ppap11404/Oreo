@@ -2,6 +2,7 @@
 //! Logic register/unregister, anim, particle, terrain, projectile and wave
 //! registration and retirement.
 
+use crate::rules::capability::Capability as Policy;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::terrain_object::TerrainObjectStore;
@@ -771,7 +772,11 @@ pub(crate) fn register_terrain_object(
     let joins_logic = rules
         .terrain_object_type_case_insensitive(interner.resolve(terrain.type_ref()))
         .is_some_and(|terrain_type| {
-            terrain.joins_logic_on_unlimbo(terrain_type, session.rule_policy(), rules.ares_form())
+            terrain.joins_logic_on_unlimbo(
+                terrain_type,
+                session.rule_policy(),
+                rules.allows(Policy::WorldTerrainLogic),
+            )
         });
     // Terrain ctor71BC76 reveals at the retained type-adjusted coordinate;
     // Object5F4260 selects Ground even on elevated cells.
@@ -1100,7 +1105,11 @@ impl Simulation {
             // ObjectUnInit5F6616 and ObjectLimbo5F4D61 announce while this
             // instance is retained. TerrainLimbo71C930 unlinks only its ID;
             // a successor keeps its own Logic/Display, Stage and cell query.
-            self.notify_pointer_expired(stable_id, context.reborrow());
+            self.notify_pointer_expired(
+                stable_id,
+                crate::sim::world::lifecycle::FullExpiry::Retire,
+                context.reborrow(),
+            );
             if let Some(limbo) = begin_terrain_limbo(
                 &self.terrain_objects,
                 &mut self.substrate.raw_cell_occupation,
@@ -1108,7 +1117,11 @@ impl Simulation {
                 stable_id,
             ) {
                 if limbo.was_live {
-                    self.notify_pointer_expired(stable_id, context.reborrow());
+                    self.notify_pointer_expired(
+                        stable_id,
+                        crate::sim::world::lifecycle::FullExpiry::Retire,
+                        context.reborrow(),
+                    );
                 }
                 finish_terrain_limbo(
                     self.playfield_bounds(),
@@ -1166,10 +1179,18 @@ impl Simulation {
             // `ObjectClass::UnInit @ 0x005F65F0` broadcasts the bullet's
             // expiry before it leaves Logic; an anim riding it ends
             // (`AnimClass::PointerExpired @ 0x00425150`, `+0x17C`).
-            self.notify_pointer_expired(stable_id, context.reborrow());
+            self.notify_pointer_expired(
+                stable_id,
+                crate::sim::world::lifecycle::FullExpiry::Retire,
+                context.reborrow(),
+            );
             // ObjectLimbo5F4D61 repeats DetachAll before removing the fired
             // Bullet's membership. The later scalar destructor repeats once.
-            self.notify_pointer_expired(stable_id, context);
+            self.notify_pointer_expired(
+                stable_id,
+                crate::sim::world::lifecycle::FullExpiry::Retire,
+                context,
+            );
         }
         if classify_object(
             &self.substrate.logic,
@@ -1222,7 +1243,11 @@ impl Simulation {
         }
         // 71BB69->5F5311 precedes ordinary UnInit's5F6616/5F4D61.
         // Repeated announcements do not rematch a repaired Bullet.
-        self.notify_pointer_expired(lethal.stable_id, context.reborrow());
+        self.notify_pointer_expired(
+            lethal.stable_id,
+            crate::sim::world::lifecycle::FullExpiry::Retire,
+            context.reborrow(),
+        );
         let finalized = self
             .terrain_objects
             .get(lethal.stable_id)

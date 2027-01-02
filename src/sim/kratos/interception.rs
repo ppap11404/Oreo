@@ -83,28 +83,20 @@ impl Apply<'_, '_> {
         };
         let pos = b.position();
         let aim = cell(pos);
-        let previous: std::collections::BTreeSet<_> = self
-            .sim
-            .projectiles
-            .iter()
-            .filter(|(_, p)| p.source_id() == c.id)
-            .map(|(&id, _)| id)
-            .collect();
+        // Only a round allocated by this fire can become the carrier.
+        // The weapon may emit other objects or detonate immediately.
+        let query = crate::sim::spatial::SpatialQuery::new(crate::sim::spatial::SpatialUse::Launch);
+        let window = query.before_launch(
+            &self.sim.projectiles,
+            self.sim.next_stable_object_id(),
+            c.id,
+        );
         self.emit(c, TargetKind::Cell(aim.0, aim.1), &e.secondary[..1], 0);
-        let Some(round) = self
-            .sim
-            .projectiles
-            .iter()
-            .filter(|(new, p)| {
-                p.source_id() == c.id
-                    && !previous.contains(new)
-                    && p.payload()
-                        .projectile_type()
-                        .is_some_and(|t| self.sim.interner.resolve(t).eq_ignore_ascii_case(pt))
-            })
-            .map(|(&id, _)| id)
-            .min()
-        else {
+        let Some(round) = window.first_match(&self.sim.projectiles, |p| {
+            p.payload()
+                .projectile_type()
+                .is_some_and(|t| self.sim.interner.resolve(t).eq_ignore_ascii_case(pt))
+        }) else {
             return;
         };
         self.sim.ext_modules.clear_projectile_path(round);
@@ -208,6 +200,19 @@ fn pursuit_crossing_and_parallel_miss() {
     assert!(contact([-160, 0, 7], [160, 0, 7], 8));
     assert!(!contact([-160, 0, 9], [160, 0, 9], 8));
     assert!(!contact([20, 0, 0], [20, 0, 0], 8));
+    // Both rounds can cross several position buckets between decisions.
+    // Test the relative segment, including exact tangency in three dimensions.
+    for (z, expected) in [(8, true), (9, false)] {
+        let start = offset(
+            ProjectileCoord::new(0, 0, z),
+            ProjectileCoord::new(8192, 0, 0),
+        );
+        let end = offset(
+            ProjectileCoord::new(8192, 0, z),
+            ProjectileCoord::new(0, 0, 0),
+        );
+        assert_eq!(contact(start, end, 8), expected);
+    }
 }
 
 fn cell(pos: ProjectileCoord) -> (u16, u16) {

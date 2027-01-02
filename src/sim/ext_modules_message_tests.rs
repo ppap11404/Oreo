@@ -134,8 +134,8 @@ fn notifications_go_to_the_client_outbox() {
     scene.tick();
     assert_eq!(mem_i32(&scene, 0, 8), 256);
     let outbox = take_client_outbox(&mut scene.runtime.simulation.ext_modules);
-    assert_eq!(outbox.notifies.len(), 256);
-    let first = &outbox.notifies[0];
+    assert_eq!(outbox.notifications_for(to).count(), 256);
+    let first = outbox.notifications_for(to).next().unwrap();
     assert_eq!(
         (first.to, first.source, first.id, first.data.as_slice()),
         (to, vera20k_wasm_ext::client::Source::Map, id, &b"abc"[..])
@@ -156,10 +156,9 @@ fn an_undrained_outbox_keeps_the_newest() {
             data: Vec::new(),
         });
     }
-    assert!(outbox.notifies.len() <= MAX_KEPT + MAX_KEPT / 4);
-    assert!(outbox.notifies.len() >= MAX_KEPT);
+    assert_eq!(outbox.notifications_for(0).count(), MAX_KEPT);
     assert_eq!(
-        outbox.notifies.last().map(|n| n.id),
+        outbox.notifications_for(0).next_back().map(|n| n.id),
         Some(MAX_KEPT as i32 * 2 - 1)
     );
 }
@@ -312,9 +311,8 @@ fn ui_reinforcements_round_trip() {
         }
         let outbox = take_client_outbox(&mut scene.runtime.simulation.ext_modules);
         outbox
-            .notifies
-            .iter()
-            .filter(|n| n.to == to && n.id == notify)
+            .notifications_for(to)
+            .filter(|n| n.id == notify)
             .count()
     };
     let before = rhinos(&scene);
@@ -455,5 +453,48 @@ fn house_control_demo_switches_its_controls() {
             .live_rules()
             .build_speed(&scene.runtime.resources.rules),
         speed
+    );
+}
+
+#[test]
+fn foreign_traffic_cannot_evict_another_seats_events_even_between_draws() {
+    use super::client_outbox::{ClientNotify, ClientSimEvent, ClientOutbox, MAX_KEPT};
+    let batch = |to: i64, count: usize| {
+        let mut result = ClientOutbox::default();
+        for n in 0..count {
+            result.push_notify(ClientNotify {
+                to,
+                source: vera20k_wasm_ext::client::Source::Map,
+                id: n as i32,
+                data: Vec::new(),
+            });
+            let mut event = ClientSimEvent {
+                house: to,
+                record: [0; 120],
+            };
+            event.record[0..4].copy_from_slice(&(n as u32).to_le_bytes());
+            result.push_sim_event(event);
+        }
+        result
+    };
+    let mut all = batch(11, 2);
+    all.append(batch(0, 1));
+    all.append(batch(22, MAX_KEPT * 2));
+    all.append(batch(22, 3));
+    assert_eq!(
+        all.notifications_for(11).map(|n| n.id).collect::<Vec<_>>(),
+        vec![0, 1]
+    );
+    assert_eq!(all.events_for(11).count(), 2);
+    assert_eq!(all.notifications_for(0).count(), 1);
+    assert_eq!(all.notifications_for(22).count(), MAX_KEPT);
+    assert_eq!(all.events_for(22).count(), MAX_KEPT);
+    assert_eq!(
+        all.notifications_for(22).next().unwrap().id,
+        MAX_KEPT as i32 + 3
+    );
+    assert_eq!(
+        &all.events_for(22).next().unwrap().record[0..4],
+        &(MAX_KEPT as u32 + 3).to_le_bytes()
     );
 }

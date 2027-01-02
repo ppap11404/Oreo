@@ -3,6 +3,8 @@ use super::*;
 use vera20k_core::sim::{ext_modules as host, gameplay_sdk as sdk};
 use vera20k_wasm_ext as abi;
 mod calls;
+mod capabilities;
+pub(super) use capabilities::report as capability_report;
 const BINDINGS: &str = include_str!("bindings.json");
 const CATALOG: &str = include_str!("../../../../studio/src/catalog.json");
 
@@ -53,6 +55,29 @@ fn native(db: &mut Value) {
         "budgets":"integer operation counts, not milliseconds"});
 }
 fn sdk_metadata(db: &mut Value) {
+    let shield = json!({
+        "event": abi::triggers::EVENT_SHIELD_BROKEN,
+        "recordBytes": abi::EventRecord::SIZE,
+        "fields": {
+            "subject": "shield bearer, bound by target or TechnoType",
+            "other": "source object or 0",
+            "frame": "frame of the committed transition",
+            "hpBefore": "shield HP immediately before breaking",
+            "absorbed": "HP absorbed by this hit, zero for forced breaks or self drain",
+            "overflow": "nonnegative damage passed to the unit, including direct penetration",
+            "reason": {"damage": abi::triggers::ShieldBreakReason::Damage as i32,
+                       "forced": abi::triggers::ShieldBreakReason::Forced as i32,
+                       "selfDrain": abi::triggers::ShieldBreakReason::SelfDrain as i32}
+        },
+        "wire": {"value":"hpBefore", "value2":"low u32 absorbed, high u32 overflow", "id":"reason"},
+        "delivery": "one snapshot per committed break per subscription, after the change. Return values are ignored"
+    });
+    for name in ["OnShieldBroken", "vera.ShieldBroken"] {
+        if let Some(event) = db["events"].get_mut(name) {
+            event["readOnly"] = json!(true);
+            event["payload"] = shield.clone();
+        }
+    }
     db["events"]["OnProjectileUpdate"]["return"] = json!({
         "when":"e.canReflect","value":"reflect","limit":"once per projectile",
         "fields":["subject","projectile","source","target","canReflect","reflected","age"],
@@ -176,6 +201,16 @@ fn schema() -> Result<Value> {
     let mut db: Value = serde_json::from_str(BINDINGS)?;
     sdk_metadata(&mut db);
     native(&mut db);
+    db["capabilities"] = capabilities::catalog()?;
+    db["capabilityInspection"] = json!({
+        "method":"project.index",
+        "params":{"capability":"optional canonical ID","mode":"optional managed mode INI",
+                  "map":"optional project/<map> or Maps/<map>"},
+        "result":"capabilityReport",
+        "order":"rules, optional language rules, selected mode, selected map. Includes follow the files that load them.",
+        "provenance":"Definitions list sources low to high. The last source wins only where diagnostics report no conflict.",
+        "coverage":"Static project files only. Check coverage.gaps and coverage.excludes before relying on effective values."
+    });
     let nodes: Vec<Value> = serde_json::from_str(CATALOG)?;
     for row in nodes {
         let section = ["behaviorNodes", "timelineKeys", "widgets"]
@@ -222,9 +257,41 @@ pub(super) fn describe(ws: &Workspace, p: &Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shield_break_notification_matches_raw_subscription_and_wire_kind() {
+        let db = schema().unwrap();
+        let sdk = &db["events"]["OnShieldBroken"];
+        let raw = &db["events"]["vera.ShieldBroken"];
+        assert_eq!(sdk["phase"], "after");
+        assert_eq!(sdk["subscribe"], "Events.on");
+        assert_eq!(sdk["via"], "ShieldBroken");
+        assert_eq!(raw["phase"], "subscription");
+        assert_eq!(raw["subscribe"], "vera.on");
+        assert_eq!(raw["id"], abi::triggers::EVENT_SHIELD_BROKEN);
+        assert_eq!(sdk["payload"], raw["payload"]);
+        assert_eq!(sdk["payload"]["event"], raw["id"]);
+        assert_eq!(sdk["payload"]["recordBytes"], 120);
+        for entry in [sdk, raw] {
+            assert_eq!(entry["readOnly"], true);
+            assert_eq!(entry["selector"], "targetOrType");
+            assert_eq!(entry["optionsRequired"], true);
+            assert!(entry.get("return").is_none());
+        }
+    }
     #[test]
     fn reflects_supported_entries_without_exposing_reserved_actions() {
         let db = schema().unwrap();
+        let shield = &db["capabilities"]["combat.shield"];
+        assert_eq!(shield["id"], "combat.shield");
+        assert!(shield["fields"].as_array().unwrap().iter().any(|field| {
+            field["key"] == "Shield.Capacity"
+                && field["aliases"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!("Strength"))
+        }));
+        assert_eq!(db["capabilityInspection"]["method"], "project.index");
         assert_eq!(db["properties"]["Health"]["id"], 3);
         assert_eq!(db["actions"]["Damage"]["id"], 1006);
         assert_eq!(db["actions"]["CreateProjectile"]["id"], 1027);
@@ -308,6 +375,8 @@ mod tests {
             ("Plugin.trace", 1),
             ("Entity.query", 1),
             ("View.set", 2),
+            ("View.object", 1),
+            ("View.object", 2),
         ] {
             assert_eq!(
                 signatures[method]["params"][index]["optional"], true,

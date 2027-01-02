@@ -1,6 +1,7 @@
 //! Orders issued to the current selection from keys and the command bar:
 //! Stop, Guard, area Guard, Scatter and Deploy/Undeploy.
 
+use crate::rules::capability::Capability as Policy;
 use super::selected_stable_ids_in_order;
 use crate::app::PlatformState;
 use crate::app::diagnostics::state::DiagnosticsState;
@@ -110,7 +111,7 @@ fn stop_qualifies(
 ) -> bool {
     (sim.local_techno_controllable_with(control, id, rules)
         || sim.local_techno_is_active_with(control, id, rules))
-        && !(rules.ares()
+        && !(rules.allows(Policy::GameplayUiBerserkStop)
             && sim
                 .entities()
                 .get(id)

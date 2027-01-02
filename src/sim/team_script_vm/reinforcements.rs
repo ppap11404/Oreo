@@ -9,6 +9,7 @@
 //! the existing miner hold; other four-slot float storage refuses explicitly. Team
 //! retention of an off-map Dummy Cell identity remains a TeamTarget residual.
 
+use crate::rules::capability::Capability as Policy;
 use super::{TeamScriptAction, TeamTarget, TeamTypeHouse};
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
@@ -257,7 +258,7 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> (bool, Option<(i16, i16)>) {
-        if rules.ares_form()
+        if rules.allows(Policy::GameplayAiReinforcementOwner)
             && !ares_reinforcement_house_valid(
                 &self.interner,
                 &self.session,
@@ -476,7 +477,7 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> (bool, Option<(i16, i16)>) {
-        if rules.ares_form()
+        if rules.allows(Policy::GameplayAiReinforcementOwner)
             && !ares_reinforcement_house_valid(
                 &self.interner,
                 &self.session,

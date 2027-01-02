@@ -2,6 +2,7 @@
 //! descriptor, House population for launch and special houses, alliances,
 //! shroud option and the AI opening credit grant.
 
+use crate::rules::capability::Capability as Policy;
 use super::{
     NativeStartAssignment, NativeStartBounds, PreFillScenarioPrefixPlanError,
     StockOfflinePrefixProjection, ares_place_starting_construction_yard,
@@ -620,7 +621,7 @@ fn apply_resolved_skirmish_launch_session(
     let assignments = &start_assignment.placements;
     let mut spawned_mcvs = 0;
 
-    let ares = rules.ares_form();
+    let ares = rules.allows(Policy::GameplaySetupConstructionYard);
     // Unholy Alliance's own base-unit callback has no Bases test.
     let unholy = session.mode.class == crate::skirmish_modes::MpModeClass::Unholy;
     // Ares 3.0 MPGameModeClass_CreateStartingUnits_BaseCenter (1001ED60,

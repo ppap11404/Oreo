@@ -1795,6 +1795,7 @@ fn loading_failure_policy(loading: &LoadingScreen) -> LoadingFailurePolicy {
 }
 
 fn pump_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<LoadingPump> {
+    let _activity = crate::util::heartbeat::Phase::Loading.enter();
     let Some(session) = state.loading.take_attempt() else {
         return Ok(LoadingPump::Pending);
     };
@@ -3751,11 +3752,7 @@ pub(crate) fn present_saved_game_loading(
     renderer
         .gpu
         .encode_color_vision(&mut encoder, &output.texture);
-    renderer
-        .gpu
-        .queue()
-        .submit(std::iter::once(encoder.finish()));
-    output.present(renderer.gpu.queue());
+    output.submit_and_present(renderer.gpu.queue(), encoder);
     Ok(true)
 }
 

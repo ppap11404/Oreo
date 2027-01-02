@@ -20,6 +20,7 @@
 //! the original gate with CanAcquireTarget, which [`tests`] compares through
 //! the production gate.
 
+use crate::rules::capability::Capability as Policy;
 use super::ObjectAiCtx;
 use super::scan_batch::ScanCall;
 use crate::map::entities::EntityCategory;
@@ -297,7 +298,7 @@ pub(crate) fn scan(
     }
     // Kratos `Wreck` (`kratos_freeze`): a frozen object neither scans for a
     // target nor retaliates, the target half of `OnUpdate_Freeze`'s clear.
-    if rules.kratos()
+    if rules.allows(Policy::MotionNavigationFreeze)
         && sim.substrate.entities.get(id).is_some_and(|entity| {
             entity.kratos_frozen()
                 || entity_object_type(&sim.interner, entity, rules)
@@ -536,7 +537,7 @@ pub(in crate::sim::world) fn passive_scan_finds_nothing(
     scan_batch: Option<&ScanBatch>,
     rules: &RuleSet,
 ) -> bool {
-    !rules.kratos()
+    !rules.allows(Policy::MotionNavigationFreeze)
         && !entity.seldom.mega_mission.is_attack_move()
         && entity.attack_target.target().is_none()
         && super::scan_batch::turn_scan_finds_nothing(
@@ -840,7 +841,7 @@ pub(super) fn can_acquire_target(
         return false;
     }
     // Ares7091D6 ->10049F70 returns70927D before the remaining passive gates.
-    if rules.ares() && entity.driver_killed() {
+    if rules.allows(Policy::CombatTargetDriverless) && entity.driver_killed() {
         return false;
     }
     if entity.seldom.slave.owner().is_some() {
@@ -1147,7 +1148,7 @@ pub fn selected_warhead_type_immune(
     id: u64,
     target: u64,
 ) -> bool {
-    if !rules.npatch_fixes() {
+    if !rules.allows(Policy::CombatTargetImmuneWeapon) {
         return false;
     }
     let weapon = select_weapon(

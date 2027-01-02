@@ -118,9 +118,29 @@ end)
 | 决策 | `BeforeDamage`、`BeforeDeath`、`BeforeFire`、`BeforeRetaliate`、`BeforeDeploy`、`IdleMission` | 用 `e.previous` 接续前一个处理器，`e.native` 是基础结果。返回 `nil` 保持结果。伤害返回整数，其他事件遵循各自的引擎值域 |
 | 命令与生产 | `BeforeOrder`、`BeforeProduction`、`ProductionAllowed`、`BeforeDefeat` | 规则拦截。`BeforeDefeat` 由模式结算也会订阅，避免多个插件互相覆盖 |
 | 弹体 | `OnProjectileUpdate` | 可[返回飞行控制表](native-combat.md)指定候选位置、速度、数据、目标和引爆。按 `projectile` 类型过滤。`e.source` 和 `e.target` 为当前来源与目标。`e.canReflect` 为真时返回 `"reflect"` 会让原弹体沿直线飞向拦截时的发射者位置。伤害归拦截者，保留弹头、射程、引信与碰撞。每发限一次，`e.reflected` 表示已经折返。反射仅支持对准存活敌对实体的普通飞行弹体，双方均须在场，排除垂直弹、核弹和非伤害弹。参见 [AegisLab](../../examples/gameplay/AegisLab) |
-| 模拟通知 | `AfterDamage`、`OnKill`、`AfterFire`、`OnBirth`、`OnOrder`、`OnOrderRefused`、`OnProductionComplete`、`OnOwnershipChanged`、`OnDetonate`、`OnTargetChanged`、`OnPromotion`、`OnDeploy`、`OnSuperWeapon` | 按对应底层事件读取 `subject`、`frame` 等字段 |
+| 模拟通知 | `AfterDamage`、`OnShieldBroken`、`OnKill`、`AfterFire`、`OnBirth`、`OnOrder`、`OnOrderRefused`、`OnProductionComplete`、`OnOwnershipChanged`、`OnDetonate`、`OnTargetChanged`、`OnPromotion`、`OnDeploy`、`OnSuperWeapon` | 按对应底层事件读取 `subject`、`frame` 等字段 |
 | 区域 | `OnEnterArea`、`OnLeaveArea` | 传入 `area`，可选 `interval` 和 `frames`，复用 `vera.watch_area` 的查询定义。注册时复制筛选条件，采样消耗所属插件的执行预算 |
 | SDK 通知 | `OnAttributeChanged`、`OnResourceChanged`、`OnScoreChanged`、`OnCommandRejected`、`OnRespawn`、`OnMatchEnd`、`OnBehaviorStep`、`OnTimelineKey`、`OnTimelineFinished` | 通常只通知所属插件。结束事件会发给所有插件。决策期间的 SDK 通知延后处理 |
+
+`OnShieldBroken` 在引擎把护盾从正值扣至破盾状态后，按每次转换向每个匹配的订阅发送一次只读快照。使用 `{target=对象引用}` 或 `{type="MTNK"}` 筛选护盾持有者。回调返回值不会改变本次结算。护盾已破时继续受击不会重复通知，恢复后再次破盾会重新通知。
+
+```lua
+local breaks, passedDamage = 0, 0
+local handle = Events.on("OnShieldBroken", function(e)
+    breaks = breaks + 1
+    passedDamage = passedDamage + e.overflow
+end, {type="MTNK"})
+```
+
+| 字段 | 含义 |
+| --- | --- |
+| `subject`、`other` | 护盾持有者和触发来源。没有来源时 `other` 为 0 |
+| `frame`、`hpBefore` | 发生破盾的逻辑帧和本次结算前的护盾点数 |
+| `absorbed` | 普通伤害实际消耗的护盾点数，强制破盾和自耗时为 0 |
+| `overflow` | 转交给机体的非负伤害，包含直接穿透部分和剩余伤害。机体后续可能继续减免 |
+| `reason` | `0` 普通伤害，`1` 强制破盾，`2` 护盾自耗 |
+
+工坊可用 `engine.describe` 的 `events.OnShieldBroken` 检查字段。`sim.events` 和 `provenance.trace` 的 `kind` 参数接受 `ShieldBroken`、`OnShieldBroken` 或 `vera.ShieldBroken`，三者都查询同一个底层事件。自定义属性和 `Events.emit` 消息由插件自行维护。
 
 `Events.emit("shieldDown", {actor=id})` 发布自定义消息。`Events.listen("pilot.plating", "shieldDown", function(e) ... end)` 只允许监听自身或声明过的直接依赖。跨插件传递的是副本。
 
@@ -172,6 +192,14 @@ end
 右侧将越界控件排在前面。悬停查看坐标和尺寸，点击控件名返回设计视图调整对应图层。预览使用当前插件的线框布局，忽略动态显示条件。Lua 逻辑、等待重生等运行状态、字体、图片和单位位置请在游戏里确认。
 
 `ui.json` 是有序数组，后面的图层靠前。`ui.lua` 在独立的界面解释器中运行。模拟脚本用 `View.set("wave", wave)` 或 `View.set("energy", amount, house)` 发布整数，传 `nil` 删除。真实状态的修改统一进入模拟端。
+
+更新插件时请用当前工坊从项目源码重新构建 `Gameplay.ogc` 和 HUD。旧版使用 `global.name` 存放对象编号的标注，应把发布端改成 `View.object("name", unit)`，绑定端改成 `global.@name`。保留普通数值绑定供分数等标量使用。
+
+命令需要指定单位时优先使用 `actor` 和 `target`。若直接将当前选择作为 `UI.send` 或 `player.step` 的 `arg` 传递，命令的数值范围须覆盖 1 到 2147483647。带窄范围的参数只接收普通整数，例如技能序号。引擎会在转换对象句柄前拒绝不匹配的请求。自动效果的 `sdk.fx.N` 序号仅供完整诊断使用。普通界面用 `unit.attr.power` 或 `unit.stacks.Boost` 等聚合字段。
+
+给界面传递单位或建筑时，用 `View.object("escort", unit, house)`，然后在同一插件中绑定 `house.@escort`。省略第三个参数时绑定 `global.@escort`，以单位为作用域时绑定 `unit.@escort`。传入 `nil` 撤销发布。玩家只会获得当前可见对象的本地句柄，目标离开视野后该字段返回 `0`。普通 `View.set` 按原样发布数值，请勿用来公开引擎内部对象编号。
+
+`UI.callouts` 的 `bind` 使用 `global.@name`。从 `UI.onChange` 取得的对象句柄可以直接传给 `camera.follow`、特效的 `follow` 或 `target` 和标注的 `object`。目标失去视野时，跟随镜头退回预设路径点。`UI.send` 的参数可以是普通有符号 32 位整数，或当前可见对象的句柄。客户端会在发出指令前再次验证句柄，模拟端仍接收原来的整数参数。界面切换视角后需要重新读取。`unit.casting.<技能名>` 在受限界面只表示是否正在施法，`0` 为空闲，`1` 为施法中。模拟脚本仍可读取完整施法记录。
 
 ```json
 [

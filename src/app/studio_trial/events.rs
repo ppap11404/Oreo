@@ -51,24 +51,13 @@ impl FrameObserver for Evidence {
         if self.full() {
             return;
         }
-        let kind = e
-            .kind
-            .checked_sub(vera20k_wasm_ext::FIRST_DELIVERED_EVENT)
-            .and_then(|i| usize::try_from(i).ok())
-            .and_then(|i| vera20k_wasm_ext::DELIVERED_EVENTS.get(i))
-            .copied()
-            .or_else(|| {
-                usize::try_from(e.kind)
-                    .ok()
-                    .and_then(|i| vera20k_wasm_ext::STOCK_EVENTS.get(i))
-                    .copied()
-                    .flatten()
-            })
-            .unwrap_or("Event");
-        self.push(json!({"kind":kind,"event":e.kind,"subject":e.subject,"other":e.other,
+        let kind = vera20k_wasm_ext::event_kind_name(e.kind).unwrap_or("Event");
+        let mut row = json!({"kind":kind,"event":e.kind,"subject":e.subject,"other":e.other,
             "value":e.value,"value2":e.value2,"id":e.id,"cell":e.cell,
             "weaponIndex":e.weapon,"warheadIndex":if matches!(kind,"TakeDamage"|"FatalDamage"){e.id}else{e.warhead},
-            "projectile":e.projectile}));
+            "projectile":e.projectile});
+        crate::sim::gameplay_sdk::notifications::add_observed_fields(&mut row, &e);
+        self.push(row);
     }
     fn damage(&mut self, phase: ObservedDamage<'_>) {
         if self.full() {

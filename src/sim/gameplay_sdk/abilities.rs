@@ -208,7 +208,7 @@ fn ability(p: &Plugin, v: &Value, commands: &mut BTreeSet<String>) -> Check {
         }
         "cone" if target != "self" => {
             let angle = number(v, "angle", 1, 180, None)?;
-            if !matches!(angle, 30 | 45 | 60 | 90 | 120 | 180) {
+            if vera20k_wasm_ext::geometry::cone_threshold(angle as i32).is_none() {
                 return Err("cone angle must be 30/45/60/90/120/180 degrees".into());
             }
         }

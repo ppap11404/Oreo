@@ -2,6 +2,7 @@
 //! the map, its coordinate and barrel elevation, and the building spotlight,
 //! AI-repair and owner-discovery work done at Unlimbo.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::house_tracking::HouseTracking;
@@ -23,7 +24,7 @@ use crate::sim::cell_neighbors::foot_neighbors_after_unlimbo;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_threat::spatial_threat_after_unlimbo;
-use crate::sim::house_tracking::phobos_tracking_before_unlimbo;
+use crate::sim::house_tracking::commit_placement;
 use crate::sim::light_sources::LightingSources;
 use crate::sim::light_sources::light_building;
 use crate::sim::particles::spawn::construct_natural_particle_system;
@@ -370,6 +371,9 @@ impl Simulation {
         let Some(entity) = self.substrate.entities.get(stable_id) else {
             return RevealOutcome::Failed(RevealFailure::MissingObject);
         };
+        if entity.uninit_complete() {
+            return RevealOutcome::Failed(RevealFailure::RejectedEarly);
+        }
         if !entity.lifecycle.in_limbo {
             return RevealOutcome::AlreadyRevealed;
         }
@@ -433,8 +437,14 @@ impl Simulation {
             return RevealOutcome::Failed(RevealFailure::MarkFailed);
         }
 
-        if !self.mark_entity_put(stable_id, context.reborrow()) {
-            if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
+        if !self.mark_entity_put(stable_id, super::CellPut::Reveal, context.reborrow()) {
+            // A synchronous discovery can have completed Limbo, UnInit or
+            // even another Reveal. Its placement belongs to the nested call.
+            if let Some(entity) = self.substrate.entities.get_mut(stable_id)
+                && !entity.lifecycle.in_limbo
+                && !entity.lifecycle.cell_marked
+                && !entity.uninit_complete()
+            {
                 entity.lifecycle.in_limbo = true;
             }
             return RevealOutcome::Failed(RevealFailure::MarkFailed);
@@ -496,9 +506,9 @@ impl Simulation {
                         .object_type(entity.type_ref(), context.rules())
                 })
                 .is_some_and(|object| object.phobos_auto_death().behavior.is_some());
-            phobos_tracking_before_unlimbo(
+            commit_placement(
                 &mut self.substrate.entities,
-                &self.substrate.phobos_limbo_control,
+                &mut self.substrate.off_map_tracking,
                 &mut self.houses,
                 auto_death,
                 &mut self.auto_death_objects,
@@ -597,7 +607,7 @@ impl Simulation {
         // included, gives a `HasSpotlight=` Techno its BuildingLight here;
         // BuildingClass_Put_DontSpawnSpotlight (1004EA10, hook 0x441163)
         // skips the building's own construction below.
-        if context.rules.ares() {
+        if context.rules.allows(Policy::WorldVisibilitySpotlight) {
             construct_spotlight(
                 &mut self.substrate,
                 &self.interner,
@@ -618,7 +628,7 @@ impl Simulation {
         // Ares 3.0 FootClass_Put_InitialPayload (100491B0, hook 0x4D718C):
         // FootClass::Unlimbo, once TechnoClass::Unlimbo has answered true
         // (the dead arm too), makes a Unit's or Aircraft's InitialPayload.
-        if context.rules.ares()
+        if context.rules.allows(Policy::EntityRelationsInitialPayload)
             && self
                 .substrate
                 .entities
@@ -656,7 +666,7 @@ impl Simulation {
         // locomotor Put and precedes owner discovery4D722F. Declaration
         // membership alone requests the owner's existing House+1FC pass.
         let rules = context.rules();
-        if context.rules.ares()
+        if context.rules.allows(Policy::GameplayEconomyPrerequisites)
             && let Some(owner) = self.substrate.entities.get(stable_id).and_then(|entity| {
                 (entity.category() != EntityCategory::Structure
                     && rules.is_ares_prerequisite_alternate(
@@ -936,7 +946,7 @@ impl Simulation {
         // Ares 3.0 BuildingClass_Put_FirestormWall (10014A70, hook
         // 0x440D01) connects a placed firestorm wall section to its
         // neighbours (`UpdateFirewallLinks`).
-        if context.rules.ares()
+        if context.rules.allows(Policy::CombatFirestormLinks)
             && self
                 .substrate
                 .entities
@@ -1076,7 +1086,7 @@ impl Simulation {
         self.refresh_building_walls(stable_id, context.rules(), false);
         // While Ares plays, BuildingClass_Put_DontSpawnSpotlight (1004EA10,
         // hook 0x441163) skips this: TechnoClass's Put hook built the light.
-        if !context.rules.ares() {
+        if !context.rules.allows(Policy::WorldVisibilitySpotlight) {
             construct_spotlight(
                 &mut self.substrate,
                 &self.interner,
@@ -1289,3 +1299,7 @@ fn light_building_at_unlimbo(
         );
     }
 }
+
+#[cfg(all(test, tests_sim_world_c_o))]
+#[path = "reveal_discovery_tests.rs"]
+mod reveal_discovery_tests;

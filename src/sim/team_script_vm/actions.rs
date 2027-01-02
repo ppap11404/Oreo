@@ -47,6 +47,7 @@
 //!   Trigger: a member of a modded type deploying when its team attacks.
 //!   Effect: it stops deploying and attacks.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::rules::object_type::ObjectCategory;
@@ -373,7 +374,9 @@ impl Simulation {
                 argument: 0,
             },
         );
-        if action.action_id as u32 > 0x40 && !(rules.ares() && action.action_id == 68) {
+        if action.action_id as u32 > 0x40
+            && !(rules.allows(Policy::EntityLifecycleScriptConversion) && action.action_id == 68)
+        {
             return false;
         }
         self.team_run_action_in(
@@ -427,7 +430,7 @@ impl Simulation {
     ) {
         let current_frame = self.session.binary_frame() as i32;
         // The Ares action bodies below follow how the Rules were read.
-        let ares = rules.ares_form();
+        let ares = rules.allows(Policy::GameplayAiTeamActionTypes);
         match action.action_id {
             48 => self.team_action_scout_houses(team_id, rules, registry, frame_effects),
             0 => self.team_action_attack_quarry(
@@ -787,7 +790,10 @@ impl Simulation {
                     team.advance_pending = true;
                 }
             }
-            64 | 67 if action.action_id == 64 || rules.ares() => {
+            64 | 67
+                if action.action_id == 64
+                    || rules.allows(Policy::EntityRelationsVehicleCapture) =>
+            {
                 //6E9F0D -> each member's vt34C/Foot4DFE00. Cache the next
                 //member before its seek callback; successful entrants leave
                 //the Team via the shared6EA870 owner with no_idle=true.
@@ -1516,7 +1522,10 @@ impl Simulation {
                 }
             }
             action_id => {
-                debug_assert!(!action_is_ported(action_id, rules.ares()));
+                debug_assert!(!action_is_ported(
+                    action_id,
+                    rules.allows(Policy::GameplayAiTeamActions)
+                ));
                 refuse_team_script_action(&mut self.team_script_vm, team_id, action_id);
             }
         }
@@ -3321,7 +3330,7 @@ impl Simulation {
                     house_base_coordinate(&self.houses, enemy, cells.as_ref(), rules.ra2());
                 [x, y]
             });
-            let distance = if rules.ares_form() {
+            let distance = if rules.allows(Policy::GameplayAiRegroupDistance) {
                 argument.wrapping_add(
                     rules
                         .ares_general()
@@ -3405,7 +3414,7 @@ impl Simulation {
                 return None;
             }
             let own = house_base_coordinate(&self.houses, owner, cells.as_ref(), rules.ra2());
-            let distance = if rules.ares_form() {
+            let distance = if rules.allows(Policy::GameplayAiEnemyGatherDistance) {
                 argument.wrapping_add(rules.general.ai_safe_distance)
             } else {
                 rules.general.ai_safe_distance

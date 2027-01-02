@@ -1,4 +1,5 @@
 //! Building storage-derived animation callers; original6C9650/445FE4/450CCB.
+use crate::rules::capability::Capability as Policy;
 #[cfg(all(test, tests_sim_a_b))]
 use super::Simulation;
 use super::RuleSet;
@@ -318,7 +319,10 @@ pub(crate) fn update_building_storage_anims(
             }
         }
     }
-    if !refinery || (rules.phobos() && object.refinery_use_normal_active_anim(rules)) {
+    if !refinery
+        || (rules.allows(Policy::EntityLifecycleRefineryActive)
+            && object.refinery_use_normal_active_anim(rules))
+    {
         return;
     }
     let storage = storage_view(&substrate.entities, houses, id)

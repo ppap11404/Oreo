@@ -131,7 +131,7 @@ impl Recorder {
     pub(in crate::app) fn controls_active(&self) -> bool {
         self.0.as_ref().is_some_and(|r| r.player.is_some())
     }
-    pub(in crate::app) fn sent(&mut self, packet: Option<(String, String, i32)>) {
+    pub(in crate::app) fn sent(&mut self, packet: Option<(String, String, i64)>) {
         if let Some(row) = self
             .0
             .as_mut()

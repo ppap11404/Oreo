@@ -1,6 +1,7 @@
 //! VERA formation orders: the formation line drag, formation lock toggling and
 //! the locked units' move cells.
 
+use crate::rules::capability::Capability as Policy;
 use super::{context_order_receiver, finish_order, move_click_command, push_move_flash};
 use crate::app::PlatformState;
 use crate::app::diagnostics::state::DiagnosticsState;
@@ -56,7 +57,9 @@ pub(crate) fn formation_unit_count(
         &rt.simulation,
         &current_objects,
         standing_cell,
-        rt.resources.rules.ares(),
+        rt.resources
+            .rules
+            .allows(Policy::GameplayUiDeactivatedReceivers),
     )
     .len()
 }
@@ -134,7 +137,14 @@ pub(crate) fn queue_formation_line(
     let control = sim.control_projection();
     let mut current_objects = current_objects;
     current_objects.retain(|&actor| context_order_receiver(sim, &control, actor));
-    let units = formation_units(sim, &current_objects, standing_cell, resources.rules.ares());
+    let units = formation_units(
+        sim,
+        &current_objects,
+        standing_cell,
+        resources
+            .rules
+            .allows(Policy::GameplayUiDeactivatedReceivers),
+    );
     if units.len() < 2 {
         return false;
     }
@@ -249,7 +259,9 @@ pub(crate) fn toggle_formation_lock(
         sim,
         &current_objects,
         heading_cell,
-        rt.resources.rules.ares(),
+        rt.resources
+            .rules
+            .allows(Policy::GameplayUiDeactivatedReceivers),
     );
     let ids: Vec<u64> = units.iter().map(|&(id, _)| id).collect();
     let locks = &mut match_state.input.formation_locks;

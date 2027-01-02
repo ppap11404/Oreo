@@ -24,6 +24,7 @@
 //!   Dummy (or directly targets `ProjectileTarget::DummyCell`) falls back to
 //!   [`BulletPlan::Deferred`].
 
+use crate::rules::capability::Capability as Policy;
 use std::collections::BTreeMap;
 
 use crate::map::entities::EntityCategory;
@@ -104,7 +105,7 @@ fn compute_bullet_one(view: &ParallelBulletView<'_>, id: u64) -> BulletPlan {
         .payload()
         .projectile_type()
         .and_then(|type_id| view.interner.projectile_type(type_id, view.rules));
-    let ares = view.rules.ares();
+    let ares = view.rules.allows(Policy::CombatProjectilePreImpact);
     // Ares `ObjectClass_Update_AlphaLight` (`10047730`) runs at the head of
     // BulletClass::AI only for bullets whose ProjectileType names an
     // `AlphaImage=`; other bullets stay in the parallel flight phase.

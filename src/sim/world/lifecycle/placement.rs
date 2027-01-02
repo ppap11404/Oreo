@@ -2,6 +2,7 @@
 //! `unmark_entity_remove`), building base-reservation rects and their
 //! perimeter repair, BasePlan fill/invalidate, and drop-as-bomb.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::rule_policy::AiBasePolicy;
@@ -11,6 +12,7 @@ use crate::sim::intern::InternedId;
 use crate::sim::occupancy::{
     BUILDING_OCCUPATION_BIT, CellListInsertion, cell_list_layer_for_entity, entity_occupancy_cells,
 };
+use crate::sim::world::substrate::EntryResume;
 use crate::sim::world::{ObjectSubstrate, Simulation};
 
 #[cfg(any(test, feature = "test-support"))]
@@ -145,8 +147,10 @@ impl Simulation {
     pub(crate) fn mark_entity_put(
         &mut self,
         stable_id: u64,
+        cause: super::CellPut,
         mut context: UninitContext<'_>,
     ) -> bool {
+        let revealing = cause == super::CellPut::Reveal;
         let Some(entity) = self.substrate.entities.get(stable_id) else {
             return false;
         };
@@ -199,21 +203,29 @@ impl Simulation {
                     Some((rx, ry)),
                     context.reborrow(),
                 );
-                // CellPUT's discovery, before the next cell's link.
-                self.apply_call_follow_ups(context.rules(), context.effects());
+                // CellPUT's discovery, before the next cell's link. Only
+                // actual callbacks need a frame. A Tag can remove this mark,
+                // or even conceal and re-Reveal the same living identity.
+                if !self.substrate.call_follow_ups.is_empty() {
+                    self.substrate.begin_cell_discovery(stable_id, revealing);
+                    self.apply_call_follow_ups(context.rules(), context.effects());
+                    let resume = self.substrate.finish_cell_discovery(stable_id, revealing);
+                    if resume == EntryResume::Concealed {
+                        return false;
+                    }
+                    let Some(entity) = self.substrate.entities.get(stable_id) else {
+                        return false;
+                    };
+                    if !entity.lifecycle.cell_marked || entity.uninit_complete() {
+                        return false;
+                    }
+                    if resume == EntryResume::Unmarked {
+                        // A nested replacement Mark already finished its tail.
+                        return true;
+                    }
+                }
             }
         }
-        self.finish_building_put(stable_id, put, context)
-    }
-
-    /// [`finish_building_put`] with the world's owners: the tail both puts
-    /// share.
-    fn finish_building_put(
-        &mut self,
-        stable_id: u64,
-        put: BuildingPut,
-        context: UninitContext<'_>,
-    ) -> bool {
         finish_building_put(
             self.playfield_bounds(),
             &mut self.substrate.raw_cell_occupation,
@@ -399,7 +411,7 @@ fn finish_building_put(
                     &foundation,
                     profile,
                     Some((session.map_width(), session.map_height())),
-                    context.rules.ares_form(),
+                    context.rules.allows(Policy::WorldSpatialHiddenOccupation),
                 )
             })
         {
@@ -902,6 +914,7 @@ pub(crate) fn unmark_entity_remove(
     let foundation = entity.seldom.type_facts.foundation().to_owned();
     let hidden_profile = entity.seldom.type_facts.building_hidden_occupancy();
     let current_cell = (entity.position.rx(), entity.position.ry());
+    let partial = substrate.take_partial_cell_put(stable_id);
     if let Some(layer) = layer {
         for &(rx, ry) in &cells {
             substrate
@@ -913,14 +926,15 @@ pub(crate) fn unmark_entity_remove(
             &mut *lifecycle_test_events,
             LifecycleTestEvent::RawOccupationListUnlinked,
         );
-        if layer == crate::sim::movement::locomotor::MovementLayer::Ground
+        if !partial
+            && layer == crate::sim::movement::locomotor::MovementLayer::Ground
             && hidden_profile.is_some_and(|profile| {
                 substrate.hidden_occupation.exit_building(
                     current_cell,
                     &foundation,
                     profile,
                     Some((session.map_width(), session.map_height())),
-                    context.rules.ares_form(),
+                    context.rules.allows(Policy::WorldSpatialHiddenOccupation),
                 )
             })
         {
@@ -931,17 +945,19 @@ pub(crate) fn unmark_entity_remove(
                 LifecycleTestEvent::HiddenOccupationExited,
             );
         }
-        for &(rx, ry) in &cells {
-            substrate
-                .raw_cell_occupation
-                .clear_ground(rx, ry, BUILDING_OCCUPATION_BIT);
-        }
-        #[cfg(any(test, feature = "test-support"))]
-        if !cells.is_empty() {
-            trace_lifecycle_for_test(
-                &mut *lifecycle_test_events,
-                LifecycleTestEvent::RawOccupationCleared,
-            );
+        if !partial {
+            for &(rx, ry) in &cells {
+                substrate
+                    .raw_cell_occupation
+                    .clear_ground(rx, ry, BUILDING_OCCUPATION_BIT);
+            }
+            #[cfg(any(test, feature = "test-support"))]
+            if !cells.is_empty() {
+                trace_lifecycle_for_test(
+                    &mut *lifecycle_test_events,
+                    LifecycleTestEvent::RawOccupationCleared,
+                );
+            }
         }
     }
     // Building Mark43F180 -> PlaceUp5687F0 unlinks each Cell47EA90,
@@ -1142,7 +1158,7 @@ pub(crate) fn drop_as_bomb(
                 &*resolved_terrain,
                 stable_id,
                 false,
-                rules.ares_form(),
+                rules.allows(Policy::WorldSpatialOccupationPlane),
             );
         } else {
             Simulation::object_raw_receiver_at(
@@ -1152,7 +1168,7 @@ pub(crate) fn drop_as_bomb(
                 stable_id,
                 coord,
                 false,
-                rules.ares_form(),
+                rules.allows(Policy::WorldSpatialOccupationPlane),
             );
         }
     }
@@ -1167,7 +1183,7 @@ impl Simulation {
         if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
             entity.lifecycle.in_limbo = false;
         }
-        let _ = self.mark_entity_put(stable_id, UninitContext::default());
+        let _ = self.mark_entity_put(stable_id, super::CellPut::Relink, UninitContext::default());
     }
 }
 

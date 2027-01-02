@@ -7,6 +7,7 @@
 //! ## Dependency rules
 //! - Internal to `presentation::render` — only called from mod.rs.
 
+use crate::rules::capability::Capability as Policy;
 use crate::app::diagnostics::debug_overlays::{self, DebugOverlay, DebugOverlays};
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::shell_art::ShellArt;
@@ -403,7 +404,6 @@ pub(super) fn build_world_instances(
         visual.is_some() || match_state.match_presentation.battle_fx.tracks_owners();
     let mut bodies = Vec::new();
     instances::build_overlay_instances(
-        config,
         match_state,
         crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
         crate::app::shell_rules::active_overlays(shell_rules, &match_state.sim_runtime),
@@ -425,7 +425,6 @@ pub(super) fn build_world_instances(
     let mut bridge_body_shadow: Vec<SpriteInstance> = Vec::new();
     instances::bridges::build_bridge_shadow_instances(
         platform,
-        config,
         renderer,
         frontend,
         match_state,
@@ -508,7 +507,6 @@ pub(super) fn build_world_instances(
             .map(|input| instances::shp_visitor(input, display_order));
         let mut bullets = instances::projectile_visitor(
             platform,
-            config,
             renderer,
             &frontend.screen,
             match_state,
@@ -576,6 +574,13 @@ pub(super) fn build_world_instances(
             ) else {
                 continue;
             };
+            if !match_state.sandbox_full_visibility && entity.seen.fog_concealed {
+                match_state
+                    .match_presentation
+                    .unit_motion
+                    .conceal(entity.stable_id());
+                continue;
+            }
             // A Carryall's SHP cargo draws inside the Carryall's draw.
             if let Some(visit) = units.as_mut() {
                 visit(objects, entity, band, shp_cargo(&mut shp));
@@ -596,8 +601,10 @@ pub(super) fn build_world_instances(
         .map(|(runtime, frame)| {
             let presentation = &match_state.match_presentation;
             let (x, y, width, height) = tactical_rect;
-            let local_owner = crate::app::input::commands::preferred_local_owner_name(match_state)
-                .and_then(|name| runtime.simulation.interner().get(&name));
+            let local_owner = instances::object_fog_viewer(
+                &runtime.simulation,
+                match_state.sandbox_full_visibility,
+            );
             instances::DisplayEffectInputs {
                 unit_motion: Some(&presentation.unit_motion),
                 sim: &runtime.simulation,
@@ -936,21 +943,19 @@ pub(super) fn build_world_instances(
     if let Some(frame) = match_state.sim_runtime.frame() {
         instances::assign_tether_redraws(frame, &mut planned_objects);
     }
-    // VERA's translucent fog lifts the A buffer's near-black concealment, so
-    // live enemy objects the local viewer cannot see leave the draw plan fully
-    // (body, shadow, attached anim parts and extras) instead of showing through
-    // the fog. Terrain, overlays and revealed map art stay visible.
+    // Drop secondary pieces as well as bodies. Ground shading, camera and
+    // pass ordering cannot grant visibility to an object or an attachment.
     if let (Some(rt), Some(frame)) = (
         match_state.sim_runtime.presentation(),
         match_state.sim_runtime.frame(),
     ) {
         let sim = &rt.simulation;
-        if let Some(viewer) = instances::translucent_fog_viewer(config, match_state, sim) {
+        if let Some(viewer) = instances::object_fog_viewer(sim, match_state.sandbox_full_visibility)
+        {
             let rules = &rt.resources.rules;
             let fog_of_war = sim.effective_fog_of_war(Some(viewer));
-            let concealed = |entity: &crate::app::presentation::frame::ObjectRecord| {
-                entity.seen.translucent_fog_concealed
-            };
+            let concealed =
+                |entity: &crate::app::presentation::frame::ObjectRecord| entity.seen.fog_concealed;
             let members = frame.display_members(sim);
             let trace = match_state
                 .match_diagnostics
@@ -987,10 +992,9 @@ pub(super) fn build_world_instances(
                 if let Some(owner_id) = anim
                     .owner_entity()
                     .or_else(|| anim.building_slot().map(|(owner, _)| owner))
+                    && let Some(entity) = frame.object(owner_id)
                 {
-                    return frame
-                        .object(owner_id)
-                        .is_none_or(|entity| !concealed(entity));
+                    return !concealed(entity);
                 }
                 // Standalone effect (explosion, fire, smoke): hidden over an
                 // unseen cell unless rules declare it as a superweapon effect.
@@ -1002,7 +1006,7 @@ pub(super) fn build_world_instances(
                     return true;
                 };
                 let cell = instances::lepton_cell(coord.x, coord.y);
-                !instances::translucent_fog_conceals_cell(
+                !instances::fog_conceals_cell(
                     Some(viewer),
                     Some(sim.fog()),
                     cell.0,
@@ -1216,9 +1220,18 @@ pub(super) fn build_world_instances(
             &mut planned_objects,
             frame,
             sim.resolved_terrain(),
-            |[x, y]| unrestricted || viewer.is_some() && !instances::translucent_fog_conceals_cell(
-                viewer, Some(sim.fog()), x, y, fog, sim.resolved_terrain(),
-            ),
+            |[x, y]| {
+                unrestricted
+                    || viewer.is_some()
+                        && !instances::fog_conceals_cell(
+                            viewer,
+                            Some(sim.fog()),
+                            x,
+                            y,
+                            fog,
+                            sim.resolved_terrain(),
+                        )
+            },
             |xy| {
                 let local = field.sample(xy);
                 instances::glb_shatter::Air {
@@ -1663,13 +1676,11 @@ pub(super) fn prepare_minimap(
 
 /// Compose the minimap after the sidebar has marked its old viewport border.
 pub(super) fn update_minimap(
-    config: &crate::app::config::Config,
     renderer: &RendererState,
     match_state: &mut MatchState,
     local_owner: Option<&str>,
 ) {
     let full_visibility = match_state.sandbox_full_visibility;
-    let translucent_fog = config.translucent_fog_enabled();
     let beacon_draws = crate::app::match_runtime::beacons::draws(match_state);
     let presentation = &mut match_state.match_presentation;
     if let (Some(minimap), Some(runtime), Some(frame)) = (
@@ -1682,9 +1693,11 @@ pub(super) fn update_minimap(
             // production transaction includes composition, queue upload, and
             // only then the acknowledgement of the minimap's own backlog.
             let view = runtime.view();
-            let viewer = local_owner.and_then(|owner| view.interner().get(owner));
-            let effective_fog_of_war =
-                view.effective_fog_of_war(viewer.or_else(|| view.session().current_house()));
+            let viewer = view
+                .session()
+                .current_house()
+                .or_else(|| local_owner.and_then(|owner| view.interner().get(owner)));
+            let effective_fog_of_war = view.effective_fog_of_war(viewer);
             Ok::<_, std::convert::Infallible>(
                 minimap.update_unit_dots(
                     renderer.gpu.device(),
@@ -1713,7 +1726,7 @@ pub(super) fn update_minimap(
                         .as_ref()
                         .map(|art| (art, beacon_draws.as_slice())),
                     presentation.relation_color_generation,
-                    translucent_fog && effective_fog_of_war,
+                    effective_fog_of_war,
                 ),
             )
         });
@@ -1817,7 +1830,7 @@ pub(super) fn build_ui_instances(
                 let style = crate::app::presentation::airstrike_lines::FlareStyle {
                     color: designation.color,
                     z_adjust: rules.general.airstrike_line_z_adjust,
-                    phobos: rules.phobos(),
+                    phobos: rules.allows(Policy::PresentationAssetsAirstrikeColor),
                 };
                 designations.insert(entity.stable_id(), (designation.coords, style));
             }
@@ -2058,7 +2071,7 @@ fn placement_grid_alpha(
     client_switch: bool,
 ) -> f32 {
     match rules {
-        Some(rules) if rules.phobos() => rules
+        Some(rules) if rules.allows(Policy::PresentationAssetsPlacementGrid) => rules
             .placement_preview_globals()
             .effective_grid_translucency(client_switch)
             .opacity(),
@@ -2081,7 +2094,7 @@ fn build_placement_ghost(
     let Some(rules) = rules else {
         return Vec::new();
     };
-    if !rules.phobos() {
+    if !rules.allows(Policy::PresentationAssetsPlacementGhost) {
         return Vec::new();
     }
     let globals = rules.placement_preview_globals();

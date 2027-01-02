@@ -177,6 +177,10 @@ pub(crate) struct NativeRulesRegistryState {
     pub(super) phobos_radiation_types: Option<RadiationTypeCatalog>,
     /// Phobos `[ShieldTypes]` catalog; Process retains it per pass.
     pub(super) phobos_shield_types: Option<ShieldTypeCatalog>,
+    /// Validated decisions, retained by live Process prefixes and persisted
+    /// by stable ID. No spelling, path or compiler-specific enum index.
+    #[serde(default)]
+    pub(super) capability_overrides: crate::rules::capability::import::Overrides,
     /// Phobos `[InsigniaTypes]` catalog; Process retains it per pass.
     pub(super) phobos_insignia_types: Option<InsigniaTypeCatalog>,
     /// Phobos `[DigitalDisplayTypes]` catalog; Process retains it per pass.
@@ -319,6 +323,7 @@ impl NativeRulesRegistryState {
             phobos_radiation_types: crate::rules::PHOBOS_ENABLED
                 .then(RadiationTypeCatalog::with_default),
             phobos_shield_types: crate::rules::PHOBOS_ENABLED.then(ShieldTypeCatalog::default),
+            capability_overrides: Default::default(),
             phobos_insignia_types: Some(InsigniaTypeCatalog::default()),
             phobos_digital_display_types: None,
             phobos_attach_effect_types: crate::rules::PHOBOS_ENABLED

@@ -59,6 +59,7 @@
 //! - The own-coordinate test against the empty coordinate
 //!   (`0x004FD5B9..0x004FD5E5`) is dormant: no cell's coordinate is zero.
 
+use crate::rules::capability::Capability as Policy;
 use crate::sim::world::FrameEffects;
 
 use crate::map::entities::EntityCategory;
@@ -100,7 +101,7 @@ pub(crate) fn update_strategy(
     if house.is_controlled_by_human(sim.session.rule_policy()) {
         // Ares4F9004 hook10034CD0 calls AI_TryFireSW for humans, after
         // the existing strategy timer gate, without restarting that timer.
-        if rules.ares_form() {
+        if rules.allows(Policy::GameplaySuperweaponAiFire) {
             crate::sim::superweapon::ai_fire::try_fire(sim, rules, owner, registry, frame_effects);
         }
         return;
@@ -130,7 +131,7 @@ fn building_strategy(
         &sim.house_alliances,
         &mut sim.houses,
         owner,
-        rules.ares_form(),
+        rules.allows(Policy::GameplayAiNearestEnemy),
         NearestEnemy::of(rules, sim.map.resolved_terrain.as_ref()),
         rules.ra2(),
     );
@@ -140,7 +141,7 @@ fn building_strategy(
         &mut sim.houses,
         owner,
         policy,
-        rules.ares_form(),
+        rules.allows(Policy::GameplayAiNearestEnemy),
         NearestEnemy::of(rules, sim.map.resolved_terrain.as_ref()),
     );
     // `0x004FD77C..0x004FD79B`: a signed IQ (`+0x24C`) compare.
@@ -259,7 +260,7 @@ fn last_legs_actions(
     registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     frame_effects: &mut FrameEffects<'_>,
 ) {
-    if rules.phobos() {
+    if rules.allows(Policy::GameplayAiLastLegs) {
         phobos_last_legs_actions(sim, rules, owner, registry, frame_effects);
     } else {
         sell_off_and_hunt(sim, rules, owner, "no factory", registry, frame_effects);

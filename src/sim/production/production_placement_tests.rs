@@ -633,7 +633,11 @@ fn place_ready_building_requires_base_normal_provider_within_adjacent_range() {
     // remarking the provider, as construction does before Building Mark.
     sim.remove_entity_occupancy(1);
     stamp_type_foundation(&mut sim, &rules, 1);
-    assert!(sim.mark_entity_put(1, crate::sim::world::UninitContext::new(&rules)));
+    assert!(sim.mark_entity_put(
+        1,
+        crate::sim::world::lifecycle::CellPut::Relink,
+        crate::sim::world::UninitContext::new(&rules)
+    ));
     assert_eq!(
         sim.occupancy().first_building_on_layer(
             11,
@@ -652,7 +656,11 @@ fn place_ready_building_requires_base_normal_provider_within_adjacent_range() {
     spawn_structure(&mut far_sim, &rules, 1, "Americans", "GACNST", 10, 10);
     far_sim.remove_entity_occupancy(1);
     stamp_type_foundation(&mut far_sim, &rules, 1);
-    assert!(far_sim.mark_entity_put(1, crate::sim::world::UninitContext::new(&rules)));
+    assert!(far_sim.mark_entity_put(
+        1,
+        crate::sim::world::lifecycle::CellPut::Relink,
+        crate::sim::world::UninitContext::new(&rules)
+    ));
     ready_building(&mut far_sim, &rules, "Americans", "GAPOWR");
     // GAPOWR has Adjacent=0: its expanded ring at (20,10) cannot reach
     // the yard's marked 2x2 footprint at (10,10).
@@ -816,7 +824,11 @@ fn base_normal_false_structures_do_not_extend_build_area() {
     for provider in [1, 2] {
         sim.remove_entity_occupancy(provider);
         stamp_type_foundation(&mut sim, &rules, provider);
-        assert!(sim.mark_entity_put(provider, crate::sim::world::UninitContext::new(&rules)));
+        assert!(sim.mark_entity_put(
+            provider,
+            crate::sim::world::lifecycle::CellPut::Relink,
+            crate::sim::world::UninitContext::new(&rules)
+        ));
     }
     ready_building(&mut sim, &rules, "Americans", "GAPOWR");
 
@@ -848,7 +860,11 @@ fn build_off_ally_lends_an_eligible_allied_provider_only_while_enabled() {
         for provider in [1, 2] {
             sim.remove_entity_occupancy(provider);
             stamp_type_foundation(&mut sim, &rules, provider);
-            assert!(sim.mark_entity_put(provider, crate::sim::world::UninitContext::new(&rules)));
+            assert!(sim.mark_entity_put(
+                provider,
+                crate::sim::world::lifecycle::CellPut::Relink,
+                crate::sim::world::UninitContext::new(&rules)
+            ));
         }
         ready_building(&mut sim, &rules, "Americans", "GAPOWR");
 
@@ -882,7 +898,11 @@ fn build_off_ally_asks_the_providers_house_about_the_placer() {
         for provider in [1, 2] {
             sim.remove_entity_occupancy(provider);
             stamp_type_foundation(&mut sim, &rules, provider);
-            assert!(sim.mark_entity_put(provider, crate::sim::world::UninitContext::new(&rules)));
+            assert!(sim.mark_entity_put(
+                provider,
+                crate::sim::world::lifecycle::CellPut::Relink,
+                crate::sim::world::UninitContext::new(&rules)
+            ));
         }
         ready_building(&mut sim, &rules, "Americans", "GAPOWR");
 
@@ -1043,4 +1063,68 @@ fn npatch_manual_place_holds_an_unfinished_war_factory_product() {
             .in_limbo(),
         "the finished vehicle stays held"
     );
+}
+
+#[test]
+fn owned_buildings_follow_factory_cancel_rebuild_placement_and_destruction() {
+    let rules = placement_radius_rules();
+    let mut sim = placement_sim();
+    spawn_structure(&mut sim, &rules, 1, "Americans", "GACNST", 10, 10);
+    sim.remove_entity_occupancy(1);
+    stamp_type_foundation(&mut sim, &rules, 1);
+    assert!(sim.mark_entity_put(
+        1,
+        crate::sim::world::lifecycle::CellPut::Relink,
+        crate::sim::world::UninitContext::new(&rules)
+    ));
+    let owner = sim.interner.intern("Americans");
+    let power = sim.interner.intern("GAPOWR");
+    let check = |sim: &Simulation, expected: &[u64]| {
+        let store = &sim.substrate.entities;
+        assert_eq!(store.owned_building_ids(owner, power), expected);
+        assert!(
+            store
+                .iter_sorted()
+                .filter_map(|(id, entity)| {
+                    (entity.category() == EntityCategory::Structure
+                        && entity.owner() == owner
+                        && entity.type_ref() == power)
+                        .then_some(id)
+                })
+                .eq(expected.iter().copied())
+        );
+    };
+    check(&sim, &[]);
+    let held = super::complete_held_building_for_test(&mut sim, &rules, owner, power);
+    // This is a stored-object query. A separate predicate decides if a
+    // factory-held or building-up object is eligible.
+    assert!(sim.entities().get(held).unwrap().lifecycle.in_limbo());
+    check(&sim, &[held]);
+    assert!(super::cancel_production_for_owner(
+        &mut sim,
+        &rules,
+        owner,
+        super::ProductionCancellation::Type {
+            type_id: power.into(),
+            naval: false
+        },
+        false,
+        &mut crate::sim::world::FrameEffects::default(),
+    ));
+    sim.flush_pending_delete();
+    check(&sim, &[]);
+    let placed = super::complete_held_building_for_test(&mut sim, &rules, owner, power);
+    assert_ne!(held, placed);
+    assert!(place_building(
+        &mut sim,
+        &rules,
+        "Americans",
+        "GAPOWR",
+        (12, 10),
+        None
+    ));
+    check(&sim, &[placed]);
+    sim.uninit_with_rules(placed, &rules);
+    sim.flush_pending_delete();
+    check(&sim, &[]);
 }

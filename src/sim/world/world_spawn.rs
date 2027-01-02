@@ -5,6 +5,7 @@
 //!
 //! Dependency rules: same as sim/ (depends on rules/, map/; never render/ui/audio/net).
 
+use crate::rules::capability::Capability as Policy;
 mod authored_health;
 mod construction;
 mod wall_unlimbo;
@@ -47,8 +48,8 @@ use crate::sim::game_entity::copy_ares_emp_to_undeployed;
 use crate::sim::game_entity::{GameEntity, GeneratedTechnoInit, TechnoConstructorInit};
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::house_diplomacy::computer_paranoid;
-use crate::sim::house_tracking::begin_phobos_map_objects;
-use crate::sim::house_tracking::finish_phobos_map_objects;
+use crate::sim::house_tracking::begin_map_tracking;
+use crate::sim::house_tracking::finish_map_tracking;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::intern::{InternKey, InternedId};
@@ -506,11 +507,7 @@ impl Simulation {
         // PostMapInit68691C clears that context for starting-unit callbacks,
         // which use the separate runtime spawn path. This projection retains
         // the same admission context through all constructor/Unlimbo callbacks.
-        begin_phobos_map_objects(
-            &mut self.substrate.phobos_limbo_control,
-            &mut self.houses,
-            rules.phobos(),
-        );
+        begin_map_tracking(&mut self.substrate.off_map_tracking, &mut self.houses);
         let bracket = self.object_placement_scope.open();
         let result = 'placement: {
             let mut count: u32 = 0;
@@ -939,11 +936,11 @@ impl Simulation {
             Ok(count)
         };
         self.object_placement_scope.close(bracket);
-        finish_phobos_map_objects(
+        finish_map_tracking(
             &self.substrate.entities,
-            &mut self.substrate.phobos_limbo_control,
+            &mut self.substrate.off_map_tracking,
             &mut self.houses,
-            rules.phobos(),
+            rules.allows(Policy::EntityLifecycleMapLimbo),
         );
         result
     }
@@ -2087,6 +2084,9 @@ impl Simulation {
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> Option<u64> {
+        if self.substrate.entities.get(stable_id)?.uninit_complete() {
+            return None;
+        }
         let entity = self.substrate.entities.get_mut(stable_id)?;
         entity.on_bridge.store(on_bridge);
         if let Some(locomotor) = entity.locomotor.as_mut() {
@@ -2143,6 +2143,13 @@ impl Simulation {
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> Option<u64> {
+        // An upgrade, wall or delivery can change other objects before
+        // ordinary Reveal runs. Reject retired rows before those branches.
+        let entity = self.substrate.entities.get(stable_id)?;
+        if entity.uninit_complete() {
+            return None;
+        }
+        let is_infantry = entity.category() == EntityCategory::Infantry;
         if let Some(host) = constructed_upgrade_host(
             self.playfield_bounds(),
             &self.substrate.occupancy,
@@ -2211,11 +2218,6 @@ impl Simulation {
         ) {
             return (outcome == RevealOutcome::Consumed).then_some(stable_id);
         }
-        let is_infantry = self
-            .substrate
-            .entities
-            .get(stable_id)
-            .is_some_and(|entity| entity.category() == EntityCategory::Infantry);
         let (requested_position, placement) = unlimbo_class_entry(
             self.playfield_bounds(),
             self.object_placement_scope_depth(),
@@ -2300,7 +2302,7 @@ impl Simulation {
     ) -> Option<u64> {
         use crate::map::cell_index::NativeCellIdentity;
         let building = self.substrate.entities.get(stable_id)?;
-        if building.category() != EntityCategory::Structure {
+        if building.uninit_complete() || building.category() != EntityCategory::Structure {
             return None;
         }
         //458A92 reads Object5F5B90 -> Type45EC20's sentinel list once. The
@@ -2391,10 +2393,12 @@ impl Simulation {
         frame_effects: &mut FrameEffects<'_>,
     ) -> Option<u64> {
         let foot = self.substrate.entities.get(stable_id)?;
-        if !matches!(
-            foot.category(),
-            EntityCategory::Infantry | EntityCategory::Unit | EntityCategory::Aircraft
-        ) {
+        if foot.uninit_complete()
+            || !matches!(
+                foot.category(),
+                EntityCategory::Infantry | EntityCategory::Unit | EntityCategory::Aircraft
+            )
+        {
             return None;
         }
         let at = (
@@ -3776,7 +3780,7 @@ impl Simulation {
             &self.map.resolved_terrain,
             stable_id,
             false,
-            rules.ares_form(),
+            rules.allows(Policy::WorldSpatialOccupationPlane),
         );
         let yard = rules.object(&yard_type);
         let placeable = yard.is_some_and(|yard| {
@@ -3835,7 +3839,7 @@ impl Simulation {
             &self.map.resolved_terrain,
             stable_id,
             true,
-            rules.ares_form(),
+            rules.allows(Policy::WorldSpatialOccupationPlane),
         );
         foot_mark_put(
             self.playfield_bounds(),
@@ -4037,7 +4041,7 @@ impl Simulation {
             &self.map.resolved_terrain,
             stable_id,
             false,
-            rules.ares_form(),
+            rules.allows(Policy::WorldSpatialOccupationPlane),
         );
         let Some(mut destination) = construct_runtime_techno(
             &mut self.substrate,
@@ -4065,7 +4069,7 @@ impl Simulation {
                 &self.map.resolved_terrain,
                 stable_id,
                 true,
-                rules.ares_form(),
+                rules.allows(Policy::WorldSpatialOccupationPlane),
             );
             foot_mark_put(
                 self.playfield_bounds(),
@@ -4142,7 +4146,7 @@ impl Simulation {
                 &self.map.resolved_terrain,
                 stable_id,
                 true,
-                rules.ares_form(),
+                rules.allows(Policy::WorldSpatialOccupationPlane),
             );
             foot_mark_put(
                 self.playfield_bounds(),
@@ -4320,7 +4324,8 @@ impl Simulation {
             self.apply_call_follow_ups(rules, frame_effects);
             // Phobos `[General] GatherWhenMCVDeploy=` skips the native
             // regroup (hook at `0x739920`) while keeping every earlier write.
-            let gather = !rules.phobos() || rules.general.gather_when_mcv_deploy;
+            let gather = !rules.allows(Policy::GameplayAiDeployGather)
+                || rules.general.gather_when_mcv_deploy;
             // A Wasm module that claims Forces owns this house's unit orders.
             if gather
                 && !module_claims(
@@ -4356,7 +4361,7 @@ impl Simulation {
         // leaves; the refinery's own fresh slaves are freed.
         // Ares UnitClass_Deploy_Transfer (10048E90 -> 10045A80): the bomb,
         // then the original owner.
-        if rules.ares() {
+        if rules.allows(Policy::EntityLifecycleDeployTransfer) {
             transfer_ivan_bomb(
                 &mut self.substrate.entities,
                 &mut self.sound_events,
@@ -4597,7 +4602,7 @@ impl Simulation {
             position,
             rules,
             overlay_registry,
-            rules.ares(),
+            rules.allows(Policy::EntityLifecycleUndeployPlacement),
             frame_effects,
         );
         if !matches!(
@@ -4612,7 +4617,7 @@ impl Simulation {
             // the conversion (health, veterancy, archive, attackers) on that
             // limbo unit; VERA stops here. Trigger: a forced Put that still
             // fails (no cell under the yard). Effect: none visible.
-            if !rules.ares()
+            if !rules.allows(Policy::GameplayEconomyUndeployRefund)
                 && let Some(refund) = failed_unlimbo_refund
                 && let Some(owner) = self
                     .substrate
@@ -4633,7 +4638,7 @@ impl Simulation {
             // gate (`HouseClass::Update` `0x004F8E92..0x004F8F77`) keeps the
             // empty house alive forever. Delete the phantom with the
             // building. Native retains the limbo identity.
-            if rules.npatch_fixes() {
+            if rules.allows(Policy::EntityLifecycleUndeployCleanup) {
                 self.uninit_with_context(
                     new_sid,
                     super::UninitContext::new(rules).with_effects(frame_effects),
@@ -4664,7 +4669,7 @@ impl Simulation {
             unit.veterancy.inherit(&veterancy);
         }
         // Ares BuildingClass_Mi_Selling_Transfer (10048E90 -> 10045A80).
-        if rules.ares() {
+        if rules.allows(Policy::EntityLifecycleDeployTransfer) {
             transfer_ivan_bomb(
                 &mut self.substrate.entities,
                 &mut self.sound_events,
@@ -4677,7 +4682,7 @@ impl Simulation {
         self.transfer_slave_manager(sid, new_sid, false, rules, overlay_registry, frame_effects);
         // Ares hook 0x44A04C (10053D60), right after that handover: the unit
         // takes the building's EMP counter and sparkle.
-        if rules.ares() {
+        if rules.allows(Policy::CombatEmpUndeploy) {
             copy_ares_emp_to_undeployed(
                 self.object_placement_scope_depth(),
                 &mut self.substrate,

@@ -1,4 +1,5 @@
 //! Projections of the local House's real sidebar and placement evaluator.
+use vera20k_core::rules::capability::Capability as Policy;
 use super::*;
 use production::{
     BuildDisabledReason, BuildOption, BuildingPlacementError, BuildingPlacementPreview,
@@ -364,7 +365,7 @@ impl Player<'_> {
         {
             return None;
         }
-        let name = if self.rules.ares_form() {
+        let name = if self.rules.allows(Policy::GameplaySuperweaponChronoFollowup) {
             superweapon::ares_chrono_warp_for(self.rules, sphere)?
         } else {
             self.rules

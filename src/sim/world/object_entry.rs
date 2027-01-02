@@ -5,6 +5,7 @@
 //! here needs its place in a batched path answer's key too
 //! (`path_batch::FootSearchKey`, which lists these reads).
 //! Numeric Unit evidence: tools/spatial_oracle/unit_entry.{py,json,meta.json}.
+use crate::rules::capability::Capability as Policy;
 use super::Simulation;
 use crate::map::{
     cell_index::NativeCellIdentity as Cell, entities::EntityCategory,
@@ -1262,8 +1263,8 @@ impl<'a> EntryMover<'a> {
             .and_then(|record| record.weapon(live.rules));
         let crusher = crate::sim::combat::veterancy::is_crusher(e.veterancy.rank_kind(), obj);
         let infantry = e.category() == EntityCategory::Infantry;
-        let infantry_tests_targets =
-            infantry && infantry_mission_tests_targets(e, obj, live.rules.ares());
+        let infantry_tests_targets = infantry
+            && infantry_mission_tests_targets(e, obj, live.rules.allows(Policy::CombatVeterancyC4));
         let nav_com = e.navigation.nav_com();
         let nav_com_cell = if infantry_tests_targets {
             match (nav_com, live.terrain) {
@@ -2187,7 +2188,7 @@ fn full_foot_entry<'a>(
                 //73F5EF/73F628 have distinct type/mission pairs. +1D4 is
                 //the live warp latch. Ares 3.0 100177F0 (hook 0x73F606)
                 //sends a `Tunnel=` building down the UnitAbsorb path.
-                let absorber = if live.rules.ares() {
+                let absorber = if live.rules.allows(Policy::EntityRelationsTunnel) {
                     bt.unit_absorb || bt.building_type_ext().tunnel.is_some()
                 } else {
                     bt.unit_absorb
@@ -2230,10 +2231,16 @@ fn full_foot_entry<'a>(
             // is ignored; a `Firestorm.Wall` one takes the stock
             // FirestormWall branch (0x51C4D2): its owner's firestorm refuses
             // the cell, else the building is ignored.
-            if live.rules.ares() && infantry && bt.building_type_ext().is_passable {
+            if live.rules.allows(Policy::MotionNavigationPassableBuilding)
+                && infantry
+                && bt.building_type_ext().is_passable
+            {
                 continue;
             }
-            if live.rules.ares() && infantry && bt.building_type_ext().firestorm_wall {
+            if live.rules.allows(Policy::MotionNavigationFirestorm)
+                && infantry
+                && bt.building_type_ext().firestorm_wall
+            {
                 if live.ares_firestorm.is_active(b.owner()) {
                     return Ok(7);
                 }
@@ -2282,10 +2289,14 @@ fn full_foot_entry<'a>(
                 // Ares 3.0 10015100 (hook 0x73F7B0): an `IsPassable`
                 // building is ignored; a `Firestorm.Wall` one takes the stock
                 // FirestormWall branch (0x73F7BA) as for infantry.
-                if live.rules.ares() && bt.building_type_ext().is_passable {
+                if live.rules.allows(Policy::MotionNavigationPassableBuilding)
+                    && bt.building_type_ext().is_passable
+                {
                     continue;
                 }
-                if live.rules.ares() && bt.building_type_ext().firestorm_wall {
+                if live.rules.allows(Policy::MotionNavigationFirestorm)
+                    && bt.building_type_ext().firestorm_wall
+                {
                     if live.ares_firestorm.is_active(b.owner()) {
                         return Ok(7);
                     }
@@ -2295,7 +2306,8 @@ fn full_foot_entry<'a>(
                 // 0x73F7DD): only a building whose owner is allied with the
                 // unit's house has its bib passed over.
                 if bt.bib
-                    && (!live.rules.ares() || mover.is_ally_of(live, b.owner()))
+                    && (!live.rules.allows(Policy::MotionNavigationBib)
+                        || mover.is_ally_of(live, b.owner()))
                     && live.occupancy.first_building_on_layer(
                         (p.0 as u16).wrapping_add(1),
                         p.1 as u16,

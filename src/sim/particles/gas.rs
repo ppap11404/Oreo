@@ -5,6 +5,7 @@
 //! particle synchronously. AI visits the original reverse list; the subsequent
 //! Move/destruction walk includes those new births, as the original does.
 
+use crate::rules::capability::Capability as Policy;
 use super::Particle;
 use super::spark::{SparkMotionStep, resolve_collision};
 use super::spark_world::{SparkCollisionWorld, SparkWorldError, constructor_ground_height};
@@ -375,7 +376,7 @@ fn apply_damage(
     // GetCellAt (0x00565738..0x00565754) truncates toward zero; the shift
     // differs only at a negative coordinate, which no gas particle reaches.
     let cell = ((p.coords.x >> 8) as u16, (p.coords.y >> 8) as u16);
-    let ares = rules.ares_form();
+    let ares = rules.allows(Policy::CombatParticleGas);
     if ares {
         let range = f64::from_bits(pt.ares_damage_range.bits());
         if range > 0.0 {

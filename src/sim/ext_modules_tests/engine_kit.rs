@@ -4,6 +4,8 @@ use super::{HeadlessScenario, ModuleSource, gameplay_sdk_scenario, sdk_mode_scen
 
 #[path = "engine_kit_boundaries.rs"]
 mod boundaries;
+#[path = "shield_break.rs"]
+mod shield_break;
 
 fn assert_healthy(s: &HeadlessScenario) {
     let modules = s.sim().ext_modules();
@@ -18,15 +20,14 @@ fn assert_healthy(s: &HeadlessScenario) {
 }
 fn field(scene: &HeadlessScenario, key: &str) -> Option<i64> {
     assert_healthy(scene);
+    sdk_field(scene, key)
+}
+
+fn sdk_field(scene: &HeadlessScenario, key: &str) -> Option<i64> {
     let view = scene.sim().ext_modules().gameplay_view().unwrap();
     let faults = view.faults().collect::<Vec<_>>();
     assert!(faults.is_empty(), "{faults:?}");
-    scene
-        .sim()
-        .ext_modules()
-        .gameplay_view()
-        .unwrap()
-        .get(0, key)
+    view.get(0, key)
 }
 
 #[test]

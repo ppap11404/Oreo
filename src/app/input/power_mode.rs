@@ -5,6 +5,7 @@
 //! the switch itself is the existing On/Off Line event
 //! ([`Command::SetBuildingOnLine`]).
 
+use crate::rules::capability::Capability as Policy;
 use crate::app::PlatformState;
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::state::FrontendState;
@@ -36,7 +37,9 @@ pub(crate) fn execute_command(
     settings: &RetailOptionsProfile,
 ) {
     if !crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
-        .is_some_and(|rules| rules.ares() && rules.ares_toggle_power_allowed())
+        .is_some_and(|rules| {
+            rules.allows(Policy::GameplayEconomyPowerToggle) && rules.ares_toggle_power_allowed()
+        })
     {
         return;
     }
@@ -100,7 +103,8 @@ pub(crate) fn admits(sim: &Simulation, rules: &RuleSet, stable_id: u64) -> bool 
         && control.can_manage_from(building.owner(), player)
         && sim.object_is_selectable(stable_id, rules)
         && !object.is_1x1_with_undeploy()
-        && !(rules.ares() && (building.is_warped_out() || sim.entities().is_under_emp(stable_id)))
+        && !(rules.allows(Policy::GameplayEconomyPowerToggle)
+            && (building.is_warped_out() || sim.entities().is_under_emp(stable_id)))
         && object.can_toggle_power()
 }
 

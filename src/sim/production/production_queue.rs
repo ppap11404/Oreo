@@ -3,6 +3,7 @@
 //! Strip readiness queues mobile PLACE for its frame's event tail; it retains the
 //! factory-held identity. Factory accounting settles in factory_lifecycle.
 
+use crate::rules::capability::Capability as Policy;
 use crate::sim::world::FrameEffects;
 use std::collections::BTreeMap;
 
@@ -265,7 +266,7 @@ pub(in crate::sim) fn npatch_holds_unfinished_factory(
     rules: &RuleSet,
     producer: u64,
 ) -> bool {
-    rules.npatch_fixes()
+    rules.allows(Policy::GameplayEconomyUnfinishedFactory)
         && entities.get(producer).is_some_and(|entity| {
             entity.in_construction_bstate()
                 && interner
@@ -334,8 +335,11 @@ pub(in crate::sim) fn exit_produced_object(
     };
     // NPSE 2.0 Exit_Object C33940..C33998 reads the producer's Naval,
     // unlike capped starts and abandonment, which read the product's type.
-    let Some(kind) = UnitChoiceKind::of(product_type.category, producer_type.naval, rules.npatch())
-    else {
+    let Some(kind) = UnitChoiceKind::of(
+        product_type.category,
+        producer_type.naval,
+        rules.allows(Policy::GameplayAiNavalQueue),
+    ) else {
         return BuildingExit::Failed;
     };
     //444096..4440D7 skips FreeRadio65ADC0 for Hospital, Armory and WeaponsFactory.
@@ -394,7 +398,7 @@ pub(in crate::sim) fn exit_produced_object(
             // NPSE 2.0 C2EF95 (aircraft), C3395E/C3397F (vehicle),
             // C2F184 (infantry): release at this prefix, before later
             // placement/FreeRadio retries can leave the object held.
-            if rules.npatch() {
+            if rules.allows(Policy::GameplayAiSeparateNavalQueues) {
                 house
                     .ai_production_mut()
                     .release_parallel(product_type.category, producer_type.naval);
@@ -531,7 +535,7 @@ fn exit_naval(
     };
     // Ares BuildingClass_KickOutUnit_Clone_NavalUnit (hook 0x0044441A ->
     // 10041590) clones before the rally, inside the current scope.
-    if rules.ares_form() {
+    if rules.allows(Policy::GameplayEconomyCloning) {
         kick_out_ares_clones(sim, rules, producer_id, spawned, overlay_registry, effects);
     }
     // 0x0044441A..0x00444439: with a rally (the producer's ArchiveTarget,
@@ -673,7 +677,7 @@ fn exit_land(
         // hook 0x4444E2) replaces the type match: the receiver's type has
         // the producer's `Factory=` and `Naval=` and the product
         // `CanBeBuiltAt` it.
-        let ares_types = if rules.ares_form() {
+        let ares_types = if rules.allows(Policy::GameplayEconomyFactorySelection) {
             let producer = sim.object_type(producer_type, rules);
             let product = sim
                 .substrate
@@ -808,7 +812,11 @@ fn exit_land(
             rules,
             &sim.interner,
         );
-        sim.mark_entity_put(spawned, context);
+        sim.mark_entity_put(
+            spawned,
+            crate::sim::world::lifecycle::CellPut::Relink,
+            context,
+        );
         mark_war_factory_spawn_contact(
             &mut sim.substrate,
             &sim.interner,
@@ -835,7 +843,7 @@ fn exit_land(
         // Ares BuildingClass_KickOutUnit_Clone_NonNavalUnit (hook
         // 0x004445F6 -> 100415B0) clones outside the A8E7AC scope, then
         // resumes at the common return 0x00444971.
-        if rules.ares_form() {
+        if rules.allows(Policy::GameplayEconomyCloning) {
             let suspended = sim.object_placement_scope.suspend();
             {
                 kick_out_ares_clones(sim, rules, producer_id, spawned, overlay_registry, effects);
@@ -913,7 +921,7 @@ fn exit_at_dock(
     // Ares BuildingClass_KickOutUnit_PreventClone (hook 0x004449DF ->
     // 10041690) jumps past this loop to 0x00444A53; its clones come from
     // `kick_out_ares_clones` in the tail.
-    if !rules.ares_form() && arm == ExitArm::Infantry {
+    if !rules.allows(Policy::GameplayEconomyCloning) && arm == ExitArm::Infantry {
         // The coordinate and facing `dock_exit` derived read only the
         // producer and the dock Cell (`0x00444A53..0x00444C7C`), which the
         // copies' exits leave unchanged.
@@ -1241,7 +1249,7 @@ fn infantry_exit_tail(
     // which may apply waiting notes.
     // Ares BuildingClass_KickOutUnit_Infantry (hook 0x00444DBC -> 10041660)
     // clones before the HELLO, with the A8E7AC scope lowered around them.
-    if rules.ares_form() {
+    if rules.allows(Policy::GameplayEconomyCloning) {
         let suspended = sim.object_placement_scope.suspend();
         {
             kick_out_ares_clones(sim, rules, producer_id, spawned, overlay_registry, effects);
@@ -1379,7 +1387,7 @@ impl ExitProducer {
             // Ares 3.0 BuildingClass_KickOutUnit_ArmoryExitBug 10014100
             // (hook 0x00444D26) tests `Hospital= || Armory=` here, so an
             // Armory's trainee also takes the post.
-            hospital: if rules.ares_form() {
+            hospital: if rules.defines(Policy::EntityRelationsArmory) {
                 object.is_some_and(|object| object.hospital || object.armory())
             } else {
                 object.is_some_and(|object| object.hospital)

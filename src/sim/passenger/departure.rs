@@ -8,6 +8,7 @@
 //! AddPassenger @ 0x004733A0. Route-specific compatibility policies below preserve
 //! the existing Rust branches; they do not claim uniform native retry semantics.
 
+use crate::rules::capability::Capability as Policy;
 use super::CarrierLink;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
@@ -83,7 +84,7 @@ pub fn depart_cargo_head(
         route,
         DepartureRoute::Vehicle | DepartureRoute::LandedAircraft | DepartureRoute::DeathEscape
     ) && cargo.is_empty();
-    let returns_temporal = rules.ares()
+    let returns_temporal = rules.allows(Policy::CombatWeaponTemporalGunner)
         && removed.is_some_and(|(id, _)| transport.temporal.borrowed_gunner() == Some(id));
     if emptied && !returns_temporal {
         // Foot4DE710 also calls the empty-hold reset when RemoveFirst returns

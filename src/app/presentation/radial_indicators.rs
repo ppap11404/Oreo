@@ -2,6 +2,7 @@
 //! Reads the existing selection, online, current-house, coordinate, color and
 //! clock and presentation-pulse owners. No RNG draws, timer writes or detach calls.
 
+use crate::rules::capability::Capability as Policy;
 use crate::app::presentation::frame::{ObjectRecord, PresentationFrame};
 use crate::map::entities::EntityCategory;
 use crate::map::houses::HouseColorMap;
@@ -418,8 +419,8 @@ fn push_placement_rings(
         false,
         crate::sim::combat::combat_weapon::fresh_object_current_weapon(object, rules)
             .map(|weapon| weapon.range_leptons),
-        rules.ares(),
-        rules.npatch_fixes(),
+        rules.allows(Policy::PresentationAssetsRadialBuilding),
+        rules.allows(Policy::PresentationAssetsRadialSensorFallback),
     );
     if range <= 0 {
         return;

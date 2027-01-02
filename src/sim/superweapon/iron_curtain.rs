@@ -55,6 +55,7 @@
 //!   sim/combat, sim/radar, sim/game_entity, sim/world.
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
+use crate::rules::capability::Capability as Policy;
 #[cfg(all(test, tests_sim_superweapon))]
 #[path = "iron_curtain_tests.rs"]
 mod tests;
@@ -498,7 +499,7 @@ pub(crate) fn curtain_object(
                                 frame,
                                 duration,
                                 InvulnKind::IronCurtain,
-                                rules.ares(),
+                                rules.allows(Policy::CombatInvulnerabilityDuration),
                             );
                         }
                     }
@@ -539,7 +540,7 @@ pub(crate) fn curtain_object(
                     frame,
                     duration,
                     InvulnKind::IronCurtain,
-                    rules.ares(),
+                    rules.allows(Policy::CombatInvulnerabilityDuration),
                 );
             }
         }
@@ -642,7 +643,7 @@ fn foot_iron_curtain(
             frame,
             duration,
             InvulnKind::IronCurtain,
-            rules.ares(),
+            rules.allows(Policy::CombatInvulnerabilityDuration),
         );
     }
 }

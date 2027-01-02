@@ -1,5 +1,6 @@
 //! Successful saved-world adoption and its route-specific presentation state.
 
+use crate::rules::capability::Capability as Policy;
 use crate::app::AppState;
 use crate::app::match_runtime::sim_host::SimWrite;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
@@ -71,7 +72,7 @@ pub(crate) fn commit_prepared_load(
         &state.shell_rules,
         &state.match_state.sim_runtime,
     )
-    .is_some_and(|rules| rules.npatch_fixes());
+    .is_some_and(|rules| rules.allows(Policy::PresentationAssetsResetCameraShake));
     crate::app::reset_scenario_exit_runtime(
         &mut state.frontend,
         &mut state.match_state,

@@ -6,6 +6,7 @@
 //! Native instructions and executable controls: tools/spatial_oracle/disk_laser.md.
 //! No Logic/Display registration, native Create_ID or private deletion queue.
 
+use crate::rules::capability::Capability as Policy;
 use super::{FrameEffects, SimSoundEvent, Simulation};
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::NativeCellQuery;
@@ -443,7 +444,7 @@ impl Simulation {
                 // with DiskLaserAnimEnabled, the warhead's damage animation
                 // over Clear land (AnimClass(type, coords, 0, 1, 0x600, 0)),
                 // then always the warhead's flash at the hit.
-                if rules.ares() {
+                if rules.allows(Policy::CombatWeaponDiskLaser) {
                     if rules.ares_general().disk_laser_anim_enabled()
                         && let Some(anim) = crate::sim::combat::detonation_anim::select(
                             &mut self.interner,

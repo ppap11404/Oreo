@@ -869,7 +869,11 @@ impl TagNote {
 
     /// An Ares event on `subject`'s attached Tag whose source is not a
     /// Techno ([`Simulation::dispatch_object_ares_event`]).
-    pub(crate) fn ares(subject: u64, kind: i32, source: Option<AresEventSource>) -> Self {
+    pub(crate) fn object_with_event_source(
+        subject: u64,
+        kind: i32,
+        source: Option<AresEventSource>,
+    ) -> Self {
         Self::Object {
             subject,
             input: TagEventInput {

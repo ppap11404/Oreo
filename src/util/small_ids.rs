@@ -1,86 +1,126 @@
 // Copyright (c) 2026 Halvor Nikolai Rusten and VERA20K contributors.
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! A set of a few ids, kept in place up to `N` and in a list of its own
-//! beyond, for indexes whose entries mostly hold one or two: an object named
-//! by its own team and the few that attack it, or by the few units aiming at
-//! it. Unordered: a reader that needs an order sorts what it reads.
+//! Unordered membership for reverse references. Most targets have one
+//! shooter, a few have thousands. Keep the common case allocation-free,
+//! bound linear searches, and let each reader choose its own visit order.
+use std::collections::BTreeSet;
 
-/// Up to `N` ids in place, more in a list of their own. Holds each id at most
-/// once when its writer adds only ids it does not hold. Two sets of the same
-/// ids can keep them in different places, so it has no equality.
+const LINEAR_LIMIT: usize = 32;
+const SHRINK_AT: usize = LINEAR_LIMIT / 4;
+
 #[derive(Debug, Clone)]
-pub(crate) struct SmallIds<const N: usize> {
-    inline: [u64; N],
-    /// How many of `inline` are held.
-    len: u8,
-    /// The ids beyond the first `N`, allocated only once there are some.
-    more: Vec<u64>,
+enum Storage<const N: usize> {
+    Inline([u64; N], u8),
+    Few(Vec<u64>),
+    Many(BTreeSet<u64>),
 }
+
+/// Holds each id once when its writer adds only new ids. Iteration order
+/// varies with insertion history, so there is no equality on this type.
+#[derive(Debug, Clone)]
+pub(crate) struct SmallIds<const N: usize>(Storage<N>);
 
 impl<const N: usize> Default for SmallIds<N> {
     fn default() -> Self {
         const { assert!(N > 0 && N <= u8::MAX as usize) };
-        Self {
-            inline: [0; N],
-            len: 0,
-            more: Vec::new(),
-        }
+        Self(Storage::Inline([0; N], 0))
     }
 }
 
 impl<const N: usize> SmallIds<N> {
-    /// Add `id`, which the set must not hold.
+    /// Add a new id. Do not pay for a tree for small, short-lived groups.
     pub(crate) fn add(&mut self, id: u64) {
-        debug_assert!(!self.contains(id), "id {id} is held already");
-        match self.inline.get_mut(usize::from(self.len)) {
-            Some(place) => {
-                *place = id;
-                self.len += 1;
+        match &mut self.0 {
+            Storage::Inline(slots, len) => {
+                debug_assert!(!slots[..usize::from(*len)].contains(&id));
+                if let Some(slot) = slots.get_mut(usize::from(*len)) {
+                    *slot = id;
+                    *len += 1;
+                } else {
+                    let mut all = Vec::with_capacity((N + 1).next_power_of_two());
+                    all.extend_from_slice(slots);
+                    all.push(id);
+                    self.0 = Storage::Few(all);
+                }
             }
-            None => self.more.push(id),
+            Storage::Few(all) => {
+                debug_assert!(!all.contains(&id));
+                if all.len() >= LINEAR_LIMIT {
+                    let mut ordered: BTreeSet<_> = std::mem::take(all).into_iter().collect();
+                    ordered.insert(id);
+                    self.0 = Storage::Many(ordered);
+                } else {
+                    all.push(id);
+                }
+            }
+            Storage::Many(all) => {
+                let fresh = all.insert(id);
+                debug_assert!(fresh);
+            }
         }
     }
 
-    /// Take `id` out, answering whether the set held it.
+    /// The two thresholds prevent changes in membership around one size
+    /// from continually paying to convert the whole collection.
     pub(crate) fn remove(&mut self, id: u64) -> bool {
-        let len = usize::from(self.len);
-        if let Some(place) = self.inline[..len].iter().position(|&held| held == id) {
-            // The list's last id fills the place, so the list is the first
-            // to empty and the ids in place stay full while it has any.
-            self.inline[place] = match self.more.pop() {
-                Some(last) => last,
-                None => {
-                    self.len -= 1;
-                    self.inline[len - 1]
-                }
-            };
-            return true;
-        }
-        match self.more.iter().position(|&held| held == id) {
-            Some(place) => {
-                self.more.swap_remove(place);
-                true
+        match &mut self.0 {
+            Storage::Inline(slots, len) => {
+                let Some(i) = slots[..usize::from(*len)].iter().position(|&v| v == id) else {
+                    return false;
+                };
+                *len -= 1;
+                slots[i] = slots[usize::from(*len)];
             }
-            None => false,
+            Storage::Few(all) => {
+                if all.last() == Some(&id) {
+                    all.pop();
+                } else if let Some(i) = all.iter().position(|&v| v == id) {
+                    all.swap_remove(i);
+                } else {
+                    return false;
+                }
+                if all.len() <= N / 2 {
+                    let mut slots = [0; N];
+                    slots[..all.len()].copy_from_slice(all);
+                    self.0 = Storage::Inline(slots, all.len() as u8);
+                }
+            }
+            Storage::Many(all) => {
+                if !all.remove(&id) {
+                    return false;
+                }
+                if all.len() <= SHRINK_AT {
+                    self.0 = Storage::Few(all.iter().copied().collect());
+                }
+            }
         }
+        true
     }
 
     pub(crate) fn contains(&self, id: u64) -> bool {
-        self.iter().any(|held| held == id)
+        match &self.0 {
+            Storage::Inline(slots, len) => slots[..usize::from(*len)].contains(&id),
+            Storage::Few(all) => all.contains(&id),
+            Storage::Many(all) => all.contains(&id),
+        }
     }
 
-    /// The list holds ids only while every place in line does.
     pub(crate) fn is_empty(&self) -> bool {
-        self.len == 0
+        match &self.0 {
+            Storage::Inline(_, len) => *len == 0,
+            Storage::Few(all) => all.is_empty(),
+            Storage::Many(all) => all.is_empty(),
+        }
     }
 
-    /// The ids held, in no particular order.
     pub(crate) fn iter(&self) -> impl Iterator<Item = u64> + '_ {
-        self.inline[..usize::from(self.len)]
-            .iter()
-            .chain(&self.more)
-            .copied()
+        let (slice, tree): (&[u64], _) = match &self.0 {
+            Storage::Inline(slots, len) => (&slots[..usize::from(*len)], None),
+            Storage::Few(ids) => (ids.as_slice(), None),
+            Storage::Many(ids) => (&[], Some(ids)),
+        };
+        slice.iter().chain(tree.into_iter().flatten()).copied()
     }
 }
 
@@ -140,5 +180,62 @@ mod tests {
             assert_eq!(sorted(&ids), plain);
             assert_eq!(ids.is_empty(), plain.is_empty());
         }
+    }
+
+    #[test]
+    fn arbitrary_fan_in_order_uses_bounded_lists_and_releases_the_tree() {
+        assert!(std::mem::size_of::<SmallIds<2>>() <= 48);
+        assert!(std::mem::size_of::<SmallIds<3>>() <= 56);
+        for count in [1024u64, 4096, 8192] {
+            for shuffle in [false, true] {
+                let mut ids = SmallIds::<2>::default();
+                for i in 0..count {
+                    // Any odd multiplier permutes all residues of a power of two.
+                    ids.add(if shuffle { i * 2753 % count } else { i });
+                }
+                assert_eq!(sorted(&ids), (0..count).collect::<Vec<_>>());
+                let mut clone = ids.clone();
+                let mut linear_bound = 0;
+                let mut tree_ops = 0;
+                for i in (0..count).rev() {
+                    match &ids.0 {
+                        super::Storage::Inline(_, n) => linear_bound += u64::from(*n),
+                        super::Storage::Few(v) => linear_bound += v.len() as u64,
+                        super::Storage::Many(_) => tree_ops += 1,
+                    }
+                    assert!(ids.contains(i));
+                    assert!(ids.remove(i));
+                    assert!(!ids.remove(i));
+                    assert!(clone.remove(i * 3451 % count));
+                }
+                assert!(matches!(ids.0, super::Storage::Inline(_, 0)));
+                assert!(clone.is_empty());
+                assert!(linear_bound <= 36);
+                assert_eq!(tree_ops, count - super::SHRINK_AT as u64);
+                let old_descending_comparisons = (count - 2) * (count - 1) / 2;
+                eprintln!(
+                    "FANIN count={count} shuffle={shuffle} linear_bound={linear_bound} tree_ops={tree_ops} prior_sorted_comparisons={old_descending_comparisons}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn oscillation_around_promotion_does_not_rebuild_the_tree() {
+        let mut ids = SmallIds::<3>::default();
+        for i in 0..=super::LINEAR_LIMIT as u64 {
+            ids.add(i);
+        }
+        for i in 100..400 {
+            assert!(ids.remove(1));
+            ids.add(i);
+            assert!(ids.remove(i));
+            ids.add(1);
+            assert!(matches!(ids.0, super::Storage::Many(_)));
+        }
+        for i in (0..=super::LINEAR_LIMIT as u64).rev() {
+            assert!(ids.remove(i));
+        }
+        assert!(ids.is_empty());
     }
 }

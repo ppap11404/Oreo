@@ -1,6 +1,7 @@
 //! The `Bouncer=` chunk: its constructor launch, its `BounceClass` flight,
 //! its contact and landing anims and the Tiberium a landing leaves.
 
+use crate::rules::capability::Capability as Policy;
 use super::{AnimId, AnimWorldCoord, bounce_spawn_count};
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
@@ -412,7 +413,9 @@ pub(super) fn anim_bounce_contact(
     };
     // Ares 3.0 AnimClass_UpdateBounce_Damage (1005C410, hook 0x4239F0):
     // a negative DamageRadius or a Damage of zero damages nothing.
-    if rules.ares() && (config.damage_radius < 0 || damage == 0 || config.warhead.is_none()) {
+    if rules.allows(Policy::CombatAnimationBounce)
+        && (config.damage_radius < 0 || damage == 0 || config.warhead.is_none())
+    {
         return None;
     }
     let warhead_ref = config.warhead.as_deref().map(|name| interner.intern(name));

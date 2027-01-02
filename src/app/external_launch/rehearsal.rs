@@ -1,6 +1,7 @@
 //! Explicit, offline workshop rehearsal. A private Play-* directory is the
 //! only channel. Never expose a path, Lua evaluator or player save to a request.
 //! The driver's commands go through the same simulation mailbox as HUD clicks.
+use crate::sim::gameplay_sdk::presentation::CommandRoute;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -13,6 +14,17 @@ use std::{
 use vera20k_wasm_ext::GameplayView;
 
 type Outcome<T> = Result<T, String>;
+
+/// Rehearsal supplies a signed scalar, never an actor or a target.
+/// A flag accepting every signed value can also carry a viewer handle
+/// in regular play. That capability does not require a target here.
+fn untargeted_slot(value: i64) -> Outcome<u8> {
+    let route = CommandRoute::decode(value).ok_or("排练命令格式错误")?;
+    if route.schema & 0b111 != 0 {
+        return Err("只允许无目标的排练命令".into());
+    }
+    Ok(route.slot)
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -231,11 +243,7 @@ impl Rehearsal {
                 let schema = values
                     .get(-1, &format!("story.lab:cmd.{}", r.name))
                     .ok_or("排练命令没有注册")?;
-                let slot = u8::try_from(schema >> 8).map_err(|_| "排练插件槽位错误")?;
-                if schema & 255 != 0 {
-                    return Err("只允许无目标的排练命令".into());
-                }
-                host.send(slot, &r.name, r.arg)?;
+                host.send(untargeted_slot(schema)?, &r.name, r.arg)?;
                 self.pause(host, false);
                 Ok("已发送到排练插件并继续运行".into())
             }
@@ -342,6 +350,23 @@ impl Rehearsal {
 #[cfg(all(test, tests_app))]
 mod tests {
     use super::*;
+    #[test]
+    fn rehearsal_allows_scalar_flags_without_relaxing_actor_and_target_checks() {
+        for slot in [1u8, 17, 255] {
+            for bits in 0..=255 {
+                let raw = (i64::from(slot) << 8) | bits;
+                assert_eq!(
+                    untargeted_slot(raw).ok(),
+                    matches!(bits, 0 | 8).then_some(slot),
+                    "slot={slot}, schema={bits}"
+                );
+            }
+        }
+        for invalid in [-256, -1, 0, 8, 255, 65536, 65792, 65800, i64::MAX] {
+            assert!(untargeted_slot(invalid).is_err(), "{invalid}");
+        }
+    }
+
     #[test]
     fn rehearsal_stops_at_frame_once_and_only_rearms_below_it() {
         let mut b = Breakpoints::default();

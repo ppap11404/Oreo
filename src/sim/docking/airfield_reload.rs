@@ -45,6 +45,7 @@
 //! Ready/Commence (`0x0041504A..0x00415058`; the takeoff shuts the Fly Process
 //! gate), and the aircraft flies on asleep.
 
+use crate::rules::capability::Capability as Policy;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::radio::{self, RadioMessage, RadioPayload, RadioResponse};
@@ -233,7 +234,7 @@ pub(crate) fn mission_reload(
         effects: effects.reborrow(),
         detached_timers: DockReloadTimers::default(),
     };
-    if rules.ares_form() {
+    if rules.allows(Policy::CombatAmmoAirfield) {
         ares_reload_visit(&mut host)
     } else {
         reload_visit(rules.general.reload_rate, &mut host)

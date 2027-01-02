@@ -117,6 +117,7 @@
 //!   object; their native owners are not established (the sprite stage steps
 //!   in TechnoClass::AI_Update at `0x006FAC4D` and holds).
 
+use crate::rules::capability::Capability as Policy;
 use serde::{Deserialize, Serialize};
 
 use crate::map::entities::EntityCategory;
@@ -355,7 +356,7 @@ impl GameEntity {
 pub(crate) fn init_temporal(object_type: &ObjectType, rules: &RuleSet) -> TemporalState {
     use crate::sim::combat::combat_weapon::{ares_special_weapon, weapon_for_index};
 
-    let slot = if rules.ares() {
+    let slot = if rules.allows(Policy::CombatWeaponSelection) {
         ares_special_weapon(object_type, rules, |warhead| warhead.temporal).map(|(slot, _)| slot)
     } else {
         weapon_for_index(object_type, 0, 0)
@@ -466,7 +467,7 @@ impl Simulation {
                     // (1005C600, hook 0x469467) also warps a Foot in the Air
                     // or Top layer.
                     let warpable_layer = layer == DisplayLayer::GROUND
-                        || rules.ares()
+                        || rules.allows(Policy::CombatTemporalAir)
                             && (layer == DisplayLayer::AIR || layer == DisplayLayer::TOP);
                     if !warpable_layer {
                         return;
@@ -495,8 +496,7 @@ impl Simulation {
                                 passive_scan,
                                 requested,
                                 stored,
-                                rules.ares_form(),
-                                rules.npatch_fixes(),
+                                rules.allows(Policy::CombatBurstRetainOnClear),
                             )
                         {
                             assign_target_fire_teardown(&self.substrate.occupancy, &mut self.substrate.entities, &self.interner, &self.terrain_objects, &self.house_alliances, self.map.resolved_terrain.as_ref(), self.map.overlay_grid.as_ref(), self.session.binary_frame(), firer, rules, registry);
@@ -562,7 +562,7 @@ impl Simulation {
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) {
-        let ares = rules.ares_form();
+        let ares = rules.allows(Policy::CombatTemporalInitiate);
         // 0x0071AF2F..0x0071AF48: the target's spawns die and its captives
         // go free before anything else is decided. Ares
         // TemporalClass_Fire_UnwarpableA (hook 0x71AF2B) skips this to
@@ -863,7 +863,7 @@ fn can_warp_target(
     let object = interner.object_type(entity.type_ref(), rules);
     let unwarpable = object.is_none_or(|object| {
         !object.warpable
-            || (rules.ares_form()
+            || (rules.allows(Policy::CombatVeterancyUnwarpable)
                 && object
                     .promotion_abilities()
                     .is_some_and(|abilities| abilities.unwarpable(entity.veterancy.raw())))
@@ -880,7 +880,7 @@ fn can_warp_target(
     ) {
         return false;
     }
-    if rules.ares_form() {
+    if rules.allows(Policy::CombatTemporalTarget) {
         if ares_chrono_warps.about_to_chronoshift(target) {
             return false;
         }
@@ -961,7 +961,7 @@ impl Simulation {
                     &mut self.houses,
                     &mut self.power_states,
                     head,
-                    rules.ares_form(),
+                    rules.defines(Policy::EntityRelationsTemporalRelease),
                 );
                 return;
             }
@@ -969,7 +969,7 @@ impl Simulation {
         // Ares 3.0 TemporalClass_UpdateA (1004BB60, hook 0x71A84E): the
         // target's JammerClass is freed and flagged AttachEffect animations
         // are removed before this tick applies warp damage.
-        if rules.ares_form()
+        if rules.allows(Policy::CombatTemporalSuppressJamming)
             && let Some(target) = link.target
         {
             remove_radar_jammer(&mut self.substrate.entities, &mut self.power_states, target);
@@ -1054,7 +1054,7 @@ fn temporal_owner_damage(
     attacker: u64,
     rules: &RuleSet,
 ) -> i32 {
-    if rules.ares() {
+    if rules.allows(Policy::CombatTemporalDamage) {
         return ares_warp_weapon(entities, interner, attacker, rules)
             .map_or(0, |weapon| weapon.damage);
     }
@@ -1097,7 +1097,7 @@ impl Simulation {
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) {
-        let ares = rules.ares_form();
+        let ares = rules.allows(Policy::CombatTemporalErase);
         let Some(target) = target.filter(|&target| self.substrate.entities.contains(target)) else {
             // 0x0071A895..0x0071A8B5: no target — clear and idle; then the
             // `0x0071A90E` retest jumps to the common tail, which clears and
@@ -1174,7 +1174,7 @@ impl Simulation {
             // still pay, and enemy victims pay twice. Skipping it leaves the
             // single, alliance-gated Record_The_Kill award as the whole
             // payment.
-            if !rules.npatch_fixes() {
+            if !rules.allows(Policy::CombatTemporalExperience) {
                 temporal_veterancy(
                     &mut self.substrate.entities,
                     &self.interner,
@@ -1631,77 +1631,74 @@ impl Simulation {
 pub(crate) fn temporal_clear_linked_list(
     substrate: &mut ObjectSubstrate,
     attacker: u64,
-    rules: &RuleSet,
-    effects: &mut FrameEffects<'_>,
+    _rules: &RuleSet,
+    _effects: &mut FrameEffects<'_>,
 ) {
-    clear_linked_list_walk(substrate, attacker, rules, effects, &mut Vec::new());
+    clear_linked_list_walk(substrate, attacker, true);
 }
 
-/// [`temporal_clear_linked_list`]'s walk. `entered` holds the links this
-/// release has already entered; entering one again returns at once, which
-/// ends any walk of a cycle. For a chain whose links all hold a target this
-/// is exactly gamemd's walk: a link it has entered is one whose target it
-/// has cleared.
-fn clear_linked_list_walk(
-    substrate: &mut ObjectSubstrate,
-    attacker: u64,
-    rules: &RuleSet,
-    effects: &mut FrameEffects<'_>,
-    entered: &mut Vec<u64>,
-) {
-    if entered.contains(&attacker) {
-        return;
+// Keep continuations off the thread stack. A link can lose its target
+// before release, so target presence alone cannot break a cycle.
+fn clear_linked_list_walk(substrate: &mut ObjectSubstrate, head: u64, idle_head: bool) {
+    enum Step {
+        Visit(u64),
+        Previous(u64, bool),
+        Finish(u64, bool),
     }
-    entered.push(attacker);
-    let Some(link) = Simulation::temporal_link(&*substrate, attacker).copied() else {
-        return;
-    };
-    // A link without a target faults natively (`0x0071ADE9` writes
-    // through it). Phobos P124 (`TemporalClass_Release_SlaveTargetFix`,
-    // `0x0071ADE4`) returns from the whole call for it (`0x0071AE47`), which
-    // leaves the links past it pointing at the released target. VERA skips
-    // only what concerns a target (the write and the idle below: its attacker
-    // is not warping anything), keeps walking, and clears the link like any
-    // other.
-    if let Some(target) = link.target {
-        substrate.clear_temporal_target(target);
-        //71ADE9..71ADF2 clears Warp/Head, without ForceOnline or House
-        //dirty writes. This is not ClearWarp71ACD0 and can leave660 false.
-        if let Some(stored) = substrate.temporal_link_mut(attacker) {
-            stored.target = None;
+
+    let mut pending = vec![Step::Visit(head)];
+    let mut entered = std::collections::BTreeSet::new();
+    while let Some(step) = pending.pop() {
+        match step {
+            Step::Visit(id) => {
+                if !entered.insert(id) {
+                    continue;
+                }
+                let Some(link) = Simulation::temporal_link(substrate, id).copied() else {
+                    continue;
+                };
+                if let Some(target) = link.target {
+                    // Releasing this list does not restore factory power.
+                    substrate.clear_temporal_target(target);
+                    if let Some(stored) = substrate.temporal_link_mut(id) {
+                        stored.target = None;
+                    }
+                }
+                let idle = link.target.is_some() && (id != head || idle_head);
+                pending.push(Step::Previous(id, idle));
+                if let Some(next) = link.next {
+                    if let Some(peer) = substrate.temporal_link_mut(next)
+                        && peer.prev == Some(id)
+                    {
+                        peer.prev = None;
+                    }
+                    pending.push(Step::Visit(next));
+                }
+            }
+            Step::Previous(id, idle) => {
+                pending.push(Step::Finish(id, idle));
+                // The forward walk can change this link's predecessor.
+                if let Some(prev) =
+                    Simulation::temporal_link(substrate, id).and_then(|link| link.prev)
+                {
+                    if let Some(peer) = substrate.temporal_link_mut(prev)
+                        && peer.next == Some(id)
+                    {
+                        peer.next = None;
+                    }
+                    pending.push(Step::Visit(prev));
+                }
+            }
+            Step::Finish(id, idle) => {
+                substrate.temporal_clear_fields(id);
+                if idle {
+                    // Sim-scale deviation: queue idles in unwind order. The
+                    // caller applies them once the whole chain is clear.
+                    temporal_owner_idle(&substrate.entities, &mut substrate.call_follow_ups, id);
+                }
+            }
         }
     }
-    if let Some(next) = Simulation::temporal_link(&*substrate, attacker).and_then(|link| link.next)
-    {
-        if let Some(next_link) = substrate.temporal_link_mut(next)
-            && next_link.prev == Some(attacker)
-        {
-            next_link.prev = None;
-        }
-        clear_linked_list_walk(substrate, next, rules, effects, entered);
-    }
-    // Prev is read again after the Next walk (`0x0071AE12`).
-    if let Some(prev) = Simulation::temporal_link(&*substrate, attacker).and_then(|link| link.prev)
-    {
-        if let Some(prev_link) = substrate.temporal_link_mut(prev)
-            && prev_link.next == Some(attacker)
-        {
-            prev_link.next = None;
-        }
-        clear_linked_list_walk(substrate, prev, rules, effects, entered);
-    }
-    substrate.temporal_clear_fields(attacker);
-    if link.target.is_none() {
-        return;
-    }
-    // Sim-scale deviation (notes wait for the world caller): each attacker's
-    // idle applies after the whole walk, in the order gamemd makes them as
-    // the walk unwinds (0x0071ADE0).
-    temporal_owner_idle(
-        &substrate.entities,
-        &mut substrate.call_follow_ups,
-        attacker,
-    );
 }
 
 /// `0x0071AD40`, the house blow-up's release of the chain warping one of
@@ -1711,42 +1708,10 @@ fn clear_linked_list_walk(
 pub(crate) fn temporal_release_chain_no_idle(
     substrate: &mut ObjectSubstrate,
     attacker: u64,
-    rules: &RuleSet,
-    effects: &mut FrameEffects<'_>,
+    _rules: &RuleSet,
+    _effects: &mut FrameEffects<'_>,
 ) {
-    let Some(target) = Simulation::temporal_link(&*substrate, attacker).map(|link| link.target)
-    else {
-        return;
-    };
-    // The head counts as entered: a walk that comes back to it stops there.
-    let mut entered = vec![attacker];
-    if let Some(target) = target {
-        //71AD40 clears only +270/+278 here. Unlike ClearWarp71ACD0,
-        //it never calls ForceOnline452210 or dirties the target House.
-        substrate.clear_temporal_target(target);
-        if let Some(stored) = substrate.temporal_link_mut(attacker) {
-            stored.target = None;
-        }
-    }
-    if let Some(next) = Simulation::temporal_link(&*substrate, attacker).and_then(|link| link.next)
-    {
-        if let Some(next_link) = substrate.temporal_link_mut(next)
-            && next_link.prev == Some(attacker)
-        {
-            next_link.prev = None;
-        }
-        clear_linked_list_walk(substrate, next, rules, effects, &mut entered);
-    }
-    if let Some(prev) = Simulation::temporal_link(&*substrate, attacker).and_then(|link| link.prev)
-    {
-        if let Some(prev_link) = substrate.temporal_link_mut(prev)
-            && prev_link.next == Some(attacker)
-        {
-            prev_link.next = None;
-        }
-        clear_linked_list_walk(substrate, prev, rules, effects, &mut entered);
-    }
-    substrate.temporal_clear_fields(attacker);
+    clear_linked_list_walk(substrate, attacker, false);
 }
 
 /// `TechnoClass::PointerExpired`'s forward (`0x00707B34` ->
@@ -1771,7 +1736,7 @@ pub(crate) fn temporal_pointer_expired(
             &mut *houses,
             &mut *power_states,
             listener,
-            rules.ares_form(),
+            rules.defines(Policy::EntityRelationsTemporalRelease),
         );
     } else if target == Some(expired) {
         substrate.temporal_clear_fields(listener);

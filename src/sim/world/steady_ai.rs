@@ -76,6 +76,7 @@
 //! Those are the full visit's only writes beyond the counter, the stage
 //! clock and the estimate's recover.
 
+use crate::rules::capability::Capability as Policy;
 use super::Simulation;
 use super::techno_ai::{ObjectAiCtx, ObjectAiOutcome};
 use crate::map::entities::EntityCategory;
@@ -670,7 +671,11 @@ fn steady_impossible(entity: &GameEntity, object: &ObjectType, rules: &RuleSet) 
         || entity.capture_manager().is_some()
         || entity.spawn_manager().is_some()
         || entity.cloak().is_some()
-        || super::techno_ai_cloak::cloak_producer_ticks(entity, object, rules.ares())
+        || super::techno_ai_cloak::cloak_producer_ticks(
+            entity,
+            object,
+            rules.allows(Policy::CombatCloakProducer),
+        )
         || crate::sim::particles::spawn::damage_sparks_admit(entity, object, rules)
 }
 
@@ -945,7 +950,7 @@ fn ai_rests(
         && entity.capture_manager().is_none()
         && entity.spawn_manager().is_none()
         && entity.cloak().is_none()
-        && !super::techno_ai_cloak::cloak_producer_ticks(entity, object, rules.ares())
+        && !super::techno_ai_cloak::cloak_producer_ticks(entity, object, rules.allows(Policy::CombatCloakProducer))
         // The flash countdown (Techno6FAC31) and the damage sparks.
         && !entities.flashing_at(slot).counting()
         && !crate::sim::particles::spawn::damage_sparks_admit(entity, object, rules)

@@ -1,5 +1,6 @@
 //! Launch session conversion for the skirmish shell.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::scenario_menu::MapMenuEntry;
 use crate::skirmish_launch::{
     LaunchStartPosition, LaunchTeam, LaunchValidationError, SkirmishAiSlot, SkirmishLaunchMode,
@@ -62,7 +63,8 @@ pub fn start_skips_side_gates(
     solo_skirmish: bool,
     frontend_rules: Option<&crate::rules::ruleset::RuleSet>,
 ) -> bool {
-    solo_skirmish || frontend_rules.is_some_and(crate::rules::ruleset::RuleSet::ares)
+    solo_skirmish
+        || frontend_rules.is_some_and(|rules| rules.allows(Policy::GameplayScenarioSideAdmission))
 }
 
 /// Pack the current controls into a Start session, or refuse a match that has

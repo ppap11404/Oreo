@@ -12,6 +12,7 @@
 //! ends in the Techno tail `0x006F5090`. An ordinary Fly arrival caller
 //! has not been established; parachute landing is a separate Object caller.
 
+use crate::rules::capability::Capability as Policy;
 use super::ground_pose::position_world_coord;
 use super::locomotor::MovementLayer;
 use crate::map::entities::EntityCategory;
@@ -536,7 +537,7 @@ impl Simulation {
         if !track_survives(&self.substrate.entities, id) {
             return;
         }
-        let ares = rules.ares_form();
+        let ares = rules.allows(Policy::MotionNavigationCellArrival);
         // 0x0073A31F..0x0073A5EA, before the Ready/Commence below: a tethered
         // unit on Enter arriving north-adjacent to its dock sends DOCK_NOW.
         if reason == PerCellReason::Arrival {
@@ -1440,7 +1441,8 @@ impl Simulation {
             let at = position_world_coord(&entity.position);
             ((at.x / 256) as i16 as u16, (at.y / 256) as i16 as u16)
         });
-        if rules.ares_form() && reason == PerCellReason::Arrival {
+        if rules.defines(Policy::EntityRelationsVehicleCapture) && reason == PerCellReason::Arrival
+        {
             //519675 ->10049820: Capture only; exact NavCom equality with
             //the first Unit, then Aircraft, then vehicle-like Building.
             let capture_target = self.substrate.entities.get(id).and_then(|actor| {
@@ -1869,7 +1871,7 @@ impl Simulation {
             // him into its owner's network (`sim::ares_tunnel`) instead,
             // through CAN_LOAD; a refusal takes the transport arm's refusal
             // (`0x0051A488`).
-            if rules.ares_form()
+            if rules.defines(Policy::EntityRelationsTunnel)
                 && let Some(tunnel) =
                     ares_tunnel_type(&self.substrate.entities, &self.interner, candidate, rules)
             {
@@ -2027,7 +2029,7 @@ impl Simulation {
         // on Enter with a `Tunnel=` building as its NavCom, the unit asks it
         // CAN_LOAD and enters its own House's network (`sim::ares_tunnel`);
         // a refusal takes the refusal below (`0x0073A796`).
-        if rules.ares_form()
+        if rules.defines(Policy::EntityRelationsTunnel)
             && let Some(tunnel) =
                 ares_tunnel_type(&self.substrate.entities, &self.interner, building, rules)
             && unit.mission.effective() == MissionId::from_known(MissionType::Enter)
@@ -2408,7 +2410,7 @@ impl Simulation {
         );
         // Ares 3.0 10049280 (hook 0x4D85E4): tiberium damage first; a Foot it
         // kills leaves the whole call (0x4D8F29), Techno tail included.
-        let ares = rules.ares_form();
+        let ares = rules.allows(Policy::MotionNavigationCellEffects);
         if ares && self.ares_foot_tiberium_damage(id, rules, registry, effects) {
             return;
         }
@@ -2601,7 +2603,7 @@ impl Simulation {
             &mut self.houses,
             &mut self.power_states,
             id,
-            rules.ares_form(),
+            rules.defines(Policy::EntityRelationsTemporalRelease),
         );
         let cell = self
             .substrate

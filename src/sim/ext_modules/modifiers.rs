@@ -134,6 +134,7 @@
 //! `CritMultiplier`, `CritExtraChance` and `Unkillable` answer `Unsupported`
 //! in a build without Phobos, whose owners are not compiled there.
 
+use crate::rules::capability::Capability as Policy;
 use std::collections::BTreeMap;
 
 use vera20k_wasm_ext::triggers::{
@@ -638,7 +639,7 @@ impl GameEntity {
         object: &crate::rules::object_type::ObjectType,
         rules: &RuleSet,
     ) -> i64 {
-        let ares = rules.ares();
+        let ares = rules.allows(Policy::CombatImmunityQuery);
         let xp = self.veterancy.raw();
         let rank = object.promotion_abilities().filter(|_| ares);
         let mind_control = object.immune_to_psionics
@@ -663,7 +664,7 @@ impl GameEntity {
             (
                 Immunity::Chrono,
                 !object.warpable
-                    || (rules.ares_form()
+                    || (rules.allows(Policy::CombatVeterancyUnwarpable)
                         && object
                             .promotion_abilities()
                             .is_some_and(|abilities| abilities.unwarpable(xp))),

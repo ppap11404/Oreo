@@ -2,6 +2,7 @@
 //! armed and healer actions over an object or cell, and the range and immunity
 //! gates those actions ask (TechnoClass::What_Action_OnObject / _OnCell).
 
+use crate::rules::capability::Capability as Policy;
 use super::{ObjectKeyAction, context_actor_viewer, object_key_action_with, shot_is_illegal};
 use crate::map::entities::EntityCategory;
 use crate::sim::combat::TargetKind;
@@ -634,7 +635,7 @@ fn base_action(
     // limits the warp-in arm to Cell targets, so a pre-emergence chrono
     // legionnaire fell through to the attack rung, whose pure weapon-range
     // alternative showed a force-attack cursor over friendlies.
-    let warping = if rules.npatch_fixes() {
+    let warping = if rules.allows(Policy::MotionNavigationWarpInOrders) {
         actor.is_warped_out() || actor.is_warping_in()
     } else {
         actor.is_warped_out() || (actor.is_warping_in() && matches!(target, TargetKind::Cell(..)))

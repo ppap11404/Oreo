@@ -234,6 +234,18 @@ pub enum RulesLayerKind {
     Tmcj4f,
 }
 
+impl RulesLayerKind {
+    fn label(self) -> &'static str {
+        match self {
+            RulesLayerKind::RulesMd => "rules",
+            RulesLayerKind::LangRule => "language",
+            RulesLayerKind::GameMode => "mode",
+            RulesLayerKind::Scenario => "scenario",
+            RulesLayerKind::Tmcj4f => "tmcj4f",
+        }
+    }
+}
+
 /// Where Wasm extension modules change rules (RFC 0001 section 2): the mod's
 /// modules after `RULESMD.INI`, `LANGRULE.INI` and the mode layer, the map's
 /// after the map layer.
@@ -661,6 +673,7 @@ impl RulesLayerStack {
                     fixed_eva,
                     kind == RulesLayerKind::RulesMd,
                     fixed_sounds,
+                    kind.label(),
                 );
             }
             if result.is_ok()
@@ -817,12 +830,12 @@ impl RulesLayerStack {
             return Ok(());
         };
         ext_hashes.push(overlay.content_hash());
-        processor.apply_pass(&overlay, fixed_art, fixed_eva, false, fixed_sounds)?;
+        let name = match layer {
+            ExtRulesLayer::Mod => "mod-script",
+            ExtRulesLayer::Map => "map-script",
+        };
+        processor.apply_pass(&overlay, fixed_art, fixed_eva, false, fixed_sounds, name)?;
         if let Some(trace) = hook.trace_passes() {
-            let name = match layer {
-                ExtRulesLayer::Mod => "mod-script",
-                ExtRulesLayer::Map => "map-script",
-            };
             trace.record(name, &overlay, processor);
         }
         Ok(())
@@ -913,7 +926,14 @@ fn process_native_rules_cold_start_inner(
     processor.allocate_audio_visual_references(selected_rules_root, fixed_sounds);
     let after_audio_visual = processor.native_type_construction_events.len();
     if let Some(langrule) = langrule {
-        processor.apply_pass(langrule, fixed_art, fixed_eva, false, fixed_sounds)?;
+        processor.apply_pass(
+            langrule,
+            fixed_art,
+            fixed_eva,
+            false,
+            fixed_sounds,
+            RulesLayerKind::LangRule.label(),
+        )?;
     }
     processor.allocate_explicit_family(
         selected_rules_root,
@@ -989,7 +1009,14 @@ pub(crate) fn process_native_campaign_rules_prepass(
         RulesPassProcessor::with_registry_and_image_swap(registry_state, phobos_art_image_swap);
     processor.npatch_fixes = npatch_fixes;
     if let Some(ini) = scenario_named_ini
-        && let Err(error) = processor.apply_pass(ini, fixed_art, fixed_eva, false, fixed_sounds)
+        && let Err(error) = processor.apply_pass(
+            ini,
+            fixed_art,
+            fixed_eva,
+            false,
+            fixed_sounds,
+            "campaign-prepass",
+        )
     {
         let (_, partial_trace) = processor.finish();
         return Err(NativeRulesProcessingFailure {

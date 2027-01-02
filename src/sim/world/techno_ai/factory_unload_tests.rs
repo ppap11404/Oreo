@@ -17,7 +17,7 @@ use crate::sim::world::sim_construction::intern_rule_type_ids;
 use crate::sim::world::sim_construction::resolve_type_handles;
 use crate::sim::world::sim_navigation_rebuild::path_grid_snapshot;
 use crate::sim::world::world_spawn::construct_object_limbo_at_height;
-use serde_json::Value;
+use crate::sim::rng::TraceScope;
 
 /// ClearBib449540 with a busy exit: the head's occupant takes the null
 /// Scatter, then each object beside the head scatters away from the head
@@ -147,21 +147,20 @@ fn a_guarding_war_factory_draws_its_rate_after_clearing_its_bib() {
             &mut false,
         )
     });
-    let from = |draw: &Value, caller: &str| draw["callers"].as_str().unwrap().contains(caller);
     let rate = draws
         .iter()
-        .position(|draw| from(draw, "rate_delay"))
+        .position(|draw| TraceScope::contains(draw, "rate_delay"))
         .expect("the Rate tail draws");
     assert!(
         draws
             .iter()
-            .any(|draw| from(draw, "apply_left_call_follow_ups")),
+            .any(|draw| TraceScope::contains(draw, "scatter_follow_up")),
         "the busy exit's Scatters draw"
     );
     assert!(
         draws[rate..]
             .iter()
-            .all(|draw| !from(draw, "apply_left_call_follow_ups")),
+            .all(|draw| !TraceScope::contains(draw, "scatter_follow_up")),
         "the Scatters draw before the Rate"
     );
 }

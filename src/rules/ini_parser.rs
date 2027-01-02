@@ -43,6 +43,10 @@ pub mod directives;
 #[path = "ini_ares_syntax.rs"]
 mod ares_syntax;
 
+#[path = "ini_provenance.rs"]
+mod provenance;
+use self::provenance::{ImportSources, StoredIniValue};
+
 use std::borrow::Cow;
 
 use self::ini_value::strtrim_ascii;
@@ -71,7 +75,7 @@ pub struct IniSection {
     /// Exact section spelling from the file.
     pub name: String,
     /// Exact keys and their values. Initial duplicate keys are first-wins.
-    entries: HashMap<String, String>,
+    entries: HashMap<String, StoredIniValue>,
     /// Exact keys in their first insertion order.
     key_order: Vec<String>,
     /// Values presented by successive `RulesClass::Process` passes.
@@ -84,7 +88,7 @@ pub struct IniSection {
     /// `(physical index, key, value)`. Fresh CRC lookups may select them.
     /// Saved compatibility projections do not retain this raw-file history.
     #[serde(skip)]
-    duplicate_entries: Vec<(usize, String, String)>,
+    duplicate_entries: Vec<(usize, String, StoredIniValue)>,
     /// Built once after a fresh physical load. None denotes a compatibility
     /// projection, including saved typed-reader bodies; it is not PutString's
     /// mutable index/cache. The physical payload remains in the fields above.
@@ -118,7 +122,7 @@ impl<'de> serde::Deserialize<'de> for IniSection {
         #[derive(serde::Deserialize)]
         struct SavedSection {
             name: String,
-            entries: HashMap<String, String>,
+            entries: HashMap<String, StoredIniValue>,
             key_order: Vec<String>,
             projected_values: HashMap<String, Vec<String>>,
         }
@@ -170,7 +174,8 @@ impl IniSection {
         if !self.entries.contains_key(key) {
             self.key_order.push(key.to_string());
         }
-        self.entries.insert(key.to_string(), value.to_string());
+        self.entries
+            .insert(key.to_string(), StoredIniValue::new(value, 0, 0));
         self.projected_values
             .entry(key.to_string())
             .or_default()
@@ -178,46 +183,64 @@ impl IniSection {
     }
 
     /// Insert during a fresh file load, before building its lookup index.
-    fn insert_initial(&mut self, key: &str, value: &str) {
+    fn insert_initial(&mut self, key: &str, value: StoredIniValue) {
         if self.entries.contains_key(key) {
             let index = self.key_order.len() + self.duplicate_entries.len();
-            self.duplicate_entries
-                .push((index, key.to_string(), value.to_string()));
+            self.duplicate_entries.push((index, key.to_string(), value));
             return;
         }
         self.key_order.push(key.to_string());
-        self.entries.insert(key.to_string(), value.to_string());
+        self.entries.insert(key.to_string(), value);
     }
 
     /// Apply a later load/rules pass. Existing exact keys are replaced and new
     /// keys retain layer source order.
     pub fn set(&mut self, key: &str, value: &str) {
+        self.set_stored(key, StoredIniValue::new(value, 0, 0));
+    }
+
+    fn set_stored(&mut self, key: &str, value: StoredIniValue) {
         self.fresh_index = None;
         if !self.entries.contains_key(key) {
             self.key_order.push(key.to_string());
         }
-        self.entries.insert(key.to_string(), value.to_string());
+        self.entries.insert(key.to_string(), value);
         self.projected_values.remove(key);
     }
 
     /// [`Self::set`] each of a later layer's entries in its source order.
-    pub(crate) fn overlay(&mut self, patch: &IniSection) {
+    fn overlay_imported(&mut self, patch: &IniSection, offset: usize) {
         for key in patch.keys() {
-            if let Some(value) = patch.entries.get(key) {
-                self.set(key, value);
+            if let Some(mut value) = patch.entries.get(key).cloned() {
+                value.relocate(offset);
+                self.set_stored(key, value);
             }
         }
     }
 
+    fn relocated(&self, offset: usize) -> Self {
+        let mut copy = self.clone();
+        if offset != 0 {
+            for value in copy.entries.values_mut() {
+                value.relocate(offset);
+            }
+            for (_, _, value) in &mut copy.duplicate_entries {
+                value.relocate(offset);
+            }
+        }
+        copy
+    }
+
     /// Edit the value the physical source actually selects, keeping unrelated
     /// duplicate-key choices intact instead of changing to dictionary lookup.
-    fn overlay_source(&mut self, patch: &IniSection) {
+    fn overlay_source(&mut self, patch: &IniSection, offset: usize) {
         for key in patch.keys() {
-            let Some(value) = patch.get(key) else {
+            let Some(mut value) = patch.stored_value(key).cloned() else {
                 continue;
             };
+            value.relocate(offset);
             let Some(index) = self.fresh_index.as_mut() else {
-                self.set(key, value);
+                self.set_stored(key, value);
                 continue;
             };
             let crc = ini_name_crc(key);
@@ -226,10 +249,10 @@ impl IniSection {
                     *self
                         .entries
                         .get_mut(&self.key_order[at])
-                        .expect("every key_order key has its entry") = value.to_owned();
+                        .expect("every key_order key has its entry") = value;
                 }
                 Some(PhysicalEntry::Duplicate(at)) => {
-                    self.duplicate_entries[at].2 = value.to_owned();
+                    self.duplicate_entries[at].2 = value;
                 }
                 None => {
                     insert_source_index(index, crc, PhysicalEntry::First(self.key_order.len()));
@@ -254,10 +277,15 @@ impl IniSection {
     }
 
     fn physical_entry(&self, slot: PhysicalEntry) -> (&str, &str) {
+        let (key, value) = self.stored_entry(slot);
+        (key, value.as_str())
+    }
+
+    fn stored_entry(&self, slot: PhysicalEntry) -> (&str, &StoredIniValue) {
         match slot {
             PhysicalEntry::First(at) => {
                 let key = self.key_order[at].as_str();
-                (key, self.entries[key].as_str())
+                (key, &self.entries[key])
             }
             PhysicalEntry::Duplicate(at) => {
                 let (_, key, value) = &self.duplicate_entries[at];
@@ -311,13 +339,17 @@ impl IniSection {
     /// The raw stored text of an exact-case key, private to the store and its
     /// readers.
     fn get(&self, key: &str) -> Option<&str> {
+        self.stored_value(key).map(StoredIniValue::as_str)
+    }
+
+    fn stored_value(&self, key: &str) -> Option<&StoredIniValue> {
         if let Some(index) = &self.fresh_index {
             // FindINIEntryIndexPair52B6D0 returns the first equal midpoint it
             // visits. Fresh loads have no intervening mutable cache history.
             return find_crc_index_value(index, ini_name_crc(key))
-                .map(|slot| self.physical_entry(*slot).1);
+                .map(|slot| self.stored_entry(*slot).1);
         }
-        self.entries.get(key).map(String::as_str)
+        self.entries.get(key)
     }
 
     /// A reader's lookup: the stored text of an exact-case key, noted for the
@@ -374,7 +406,7 @@ impl IniSection {
     pub fn registry_ids(&self) -> Vec<&str> {
         self.key_order
             .iter()
-            .filter_map(|key| self.entries.get(key).map(String::as_str))
+            .filter_map(|key| self.entries.get(key).map(StoredIniValue::as_str))
             .collect()
     }
 
@@ -417,6 +449,9 @@ pub struct IniFile {
     /// charged against it. Only loads read it, like the `+` counter.
     #[serde(skip)]
     ares_copies: ares_syntax::CopyBudget,
+    // Physical origins and sparse entries for the capability importer.
+    #[serde(skip)]
+    import_sources: ImportSources,
 }
 
 impl<'de> serde::Deserialize<'de> for IniFile {
@@ -436,6 +471,7 @@ impl<'de> serde::Deserialize<'de> for IniFile {
             fresh_section_index: None,
             next_iterator_key: 0,
             ares_copies: ares_syntax::CopyBudget::default(),
+            import_sources: ImportSources::default(),
         })
     }
 }
@@ -448,6 +484,7 @@ impl IniFile {
             fresh_section_index: None,
             next_iterator_key: 0,
             ares_copies: ares_syntax::CopyBudget::default(),
+            import_sources: ImportSources::default(),
         }
     }
 
@@ -460,12 +497,6 @@ impl IniFile {
             ini.replace_first_section(section);
         }
         ini
-    }
-
-    /// Recorded cache controls may include empty entries the text reader drops.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn from_sections_for_test(sections: impl IntoIterator<Item = IniSection>) -> Self {
-        Self::from_sections(sections)
     }
 
     /// Parse arbitrary bytes by zero-extending each byte to a Unicode scalar.
@@ -508,8 +539,9 @@ impl IniFile {
 
     fn load_fresh(text: &str) -> Self {
         let mut ini = Self::empty();
+        let source = ini.import_sources.physical(None);
         let mut current_section = None;
-        for line in read_lines(text) {
+        for (index_in_file, line) in read_lines(text).enumerate() {
             match lex_line(&line) {
                 Some(NativeLine::Header { name, .. }) => {
                     let index = ini.sections.len();
@@ -519,7 +551,20 @@ impl IniFile {
                 }
                 Some(NativeLine::Entry { key, value }) => {
                     if let Some(index) = current_section {
-                        ini.sections[index].insert_initial(key, value);
+                        let section = &mut ini.sections[index];
+                        ini.import_sources.note(
+                            source,
+                            &section.name,
+                            key,
+                            value,
+                            index_in_file + 1,
+                        );
+                        if !key.is_empty() && !value.is_empty() {
+                            section.insert_initial(
+                                key,
+                                StoredIniValue::new(value, source, index_in_file + 1),
+                            );
+                        }
                     }
                 }
                 None => {}
@@ -547,8 +592,8 @@ impl IniFile {
     /// `ReadCCFile` of an Ares `[#include]` or Phobos `$Include` file into
     /// the INI that lists it: `LoadFromStraw`'s merge arm, with an Ares
     /// launch's parser hooks. Returns the file's own entries of section `list`.
-    fn merge_load(&mut self, data: &[u8], list: &str) -> IniSection {
-        ares_syntax::load_into(self, data, list)
+    fn merge_load(&mut self, data: &[u8], list: &str, source: &str) -> IniSection {
+        ares_syntax::load_into(self, data, list, source)
     }
 
     fn discard_entryless_sections(&mut self) {
@@ -688,6 +733,7 @@ impl IniFile {
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn without_entry_for_test(&self, section: &str, key: &str) -> Self {
         let mut ini = self.clone();
+        ini.import_sources.remove_field(section, key);
         for body in &mut ini.sections {
             if body.name == section {
                 body.fresh_index = None;
@@ -709,18 +755,20 @@ impl IniFile {
     /// That separate map-catalog merge needs native index/capacity/cache history
     /// rather than this dictionary overlay. It has no own RNG/timer/detach.
     pub fn merge(&mut self, patch: &IniFile) {
+        let offset = self.append_sources(patch, true);
         self.fresh_section_index = None;
         for (patch_index, patch_section) in patch.sections.iter().enumerate() {
             if patch.first_section.get(&patch_section.name) != Some(&patch_index) {
                 continue;
             }
-            self.overlay_section(patch_section);
+            self.overlay_section(patch_section, offset);
         }
     }
 
     /// VERA source edits preserve native lookup winners. Later passes set
     /// `add_sections` false so an absent section still skips its native reader.
     pub(crate) fn merge_source_sections(&mut self, patch: &IniFile, add_sections: bool) {
+        let offset = self.append_sources(patch, add_sections);
         for (patch_index, section) in patch.sections.iter().enumerate() {
             if patch.first_section.get(&section.name) != Some(&patch_index) {
                 continue;
@@ -729,10 +777,10 @@ impl IniFile {
                 .section(&section.name)
                 .expect("the name is one of patch's own sections");
             if let Some(index) = self.section_position(&section.name) {
-                self.sections[index].overlay_source(selected);
+                self.sections[index].overlay_source(selected, offset);
             } else if add_sections {
                 let at = self.sections.len();
-                self.sections.push(selected.clone());
+                self.sections.push(selected.relocated(offset));
                 self.first_section.insert(selected.name.clone(), at);
                 if let Some(index) = self.fresh_section_index.as_mut() {
                     insert_source_index(index, ini_name_crc(&selected.name), at);
@@ -767,12 +815,12 @@ impl IniFile {
         }
     }
 
-    fn overlay_section(&mut self, patch_section: &IniSection) -> usize {
+    fn overlay_section(&mut self, patch_section: &IniSection, offset: usize) -> usize {
         if let Some(index) = self.first_section.get(&patch_section.name).copied() {
-            self.sections[index].overlay(patch_section);
+            self.sections[index].overlay_imported(patch_section, offset);
         } else {
             let index = self.sections.len();
-            let mut copied = patch_section.clone();
+            let mut copied = patch_section.relocated(offset);
             copied.fresh_index = None;
             self.sections.push(copied);
             self.first_section.insert(patch_section.name.clone(), index);
@@ -780,20 +828,26 @@ impl IniFile {
         patch_section.entry_count()
     }
 
-    /// Obtain the first compatibility section, creating it at the current tail.
-    /// Native processing owns which values enter it; INI owns storage/order.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(super) fn projection_section_mut(&mut self, name: &str) -> &mut IniSection {
+    /// Record an ordered write from one rules script layer. Keep duplicate
+    /// evidence only for importable fields, before the synthetic INI replaces
+    /// exact keys. The importer decides scope using the registry for this pass.
+    /// Scripts have no physical source line, and their text is never re-lexed.
+    pub(crate) fn set_script_value(&mut self, section: &str, key: &str, value: &str) {
+        let source = self.import_sources.script();
+        self.import_sources.note(source, section, key, value, 0);
+        let value = StoredIniValue::new(value, source, 0);
         self.fresh_section_index = None;
-        let index = if let Some(&index) = self.first_section.get(name) {
-            index
+        if let Some(existing) = self
+            .first_section
+            .get(section)
+            .and_then(|index| self.sections.get_mut(*index))
+        {
+            existing.set_stored(key, value);
         } else {
-            let index = self.sections.len();
-            self.sections.push(IniSection::new(name.to_string()));
-            self.first_section.insert(name.to_string(), index);
-            index
-        };
-        &mut self.sections[index]
+            let mut first = IniSection::new(section.to_owned());
+            first.set_stored(key, value);
+            self.replace_first_section(first);
+        }
     }
 
     pub(super) fn replace_first_section(&mut self, section: IniSection) {
@@ -972,7 +1026,8 @@ enum NativeLine<'a> {
 /// The visible text of each nonempty physical line, as `Straw::ReadLine`
 /// stores it for `LoadFromStraw`.
 fn read_lines(text: &str) -> impl Iterator<Item = Cow<'_, str>> {
-    text.split('\n').filter_map(|physical_line| {
+    // Keep empty lines in the iterator so source positions remain physical.
+    text.split_terminator('\n').map(|physical_line| {
         // Straw::ReadLine removes every CR byte while consuming the line.
         // Most lines end in the one CR of a CRLF pair and hold no other.
         let line = physical_line.strip_suffix('\r').unwrap_or(physical_line);
@@ -981,9 +1036,6 @@ fn read_lines(text: &str) -> impl Iterator<Item = Cow<'_, str>> {
         } else {
             Cow::Borrowed(line)
         };
-        if line.is_empty() {
-            return None;
-        }
         // Straw::ReadLine stores at most 511 payload bytes and consumes the
         // remainder through LF. The discarded tail is never a second line.
         // A character takes at least one byte, so shorter text is whole.
@@ -997,13 +1049,13 @@ fn read_lines(text: &str) -> impl Iterator<Item = Cow<'_, str>> {
         // NUL occupies a buffer byte, but subsequent C-string operations
         // make the rest of that physical line invisible to the loader.
         let visible = line[..chunk_end].find('\0').unwrap_or(chunk_end);
-        Some(match line {
+        match line {
             Cow::Borrowed(line) => Cow::Borrowed(&line[..visible]),
             Cow::Owned(mut line) => {
                 line.truncate(visible);
                 Cow::Owned(line)
             }
-        })
+        }
     })
 }
 
@@ -1032,9 +1084,8 @@ fn lex_line(raw_line: &str) -> Option<NativeLine<'_>> {
     let (key, value) = payload.split_once('=')?;
     let key = strtrim_ascii(key);
     let value = strtrim_ascii(value);
-    if key.is_empty() || value.is_empty() {
-        return None;
-    }
+    // The stores still skip empty keys and values. Keep the assignment
+    // visible to strict schema readers so an explicit empty value is an error.
     Some(NativeLine::Entry { key, value })
 }
 

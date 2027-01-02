@@ -1,6 +1,7 @@
 //! Garrison, transport entry and capture actions: which infantry enter or capture
 //! the hovered object and the orders they receive.
 
+use crate::rules::capability::Capability as Policy;
 use super::{
     AttackAction, LeftRelease, ObjectKeyAction, OrderModifier, attack_action_with, cursor_owner,
     left_release, object_key_action_with,
@@ -373,7 +374,7 @@ pub(in crate::app::input) fn vehicle_capture_action(
     force_move_key: bool,
 ) -> bool {
     // Shift and the admitted Ctrl+Alt GuardArea return before51E7A6.
-    rules.ares()
+    rules.allows(Policy::EntityRelationsVehicleCapture)
         && !matches!(
             object_key_action_with(
                 sim,

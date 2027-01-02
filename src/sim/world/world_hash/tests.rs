@@ -3,6 +3,8 @@
 
 use super::*;
 
+mod shield;
+
 #[cfg(all(test, tests_sim_world_t_z))]
 mod retained_cell_hash_tests {
     use super::*;

@@ -21,6 +21,7 @@
 //! - Part of render/ — depends on assets/ (SHP/Palette), render/batch (GPU upload).
 //! - Reads from sim/ via EntityStore iteration (GameEntity fields).
 
+use crate::rules::capability::Capability as Policy;
 use crate::util::time::Instant;
 use std::collections::{HashMap, HashSet};
 
@@ -1998,7 +1999,8 @@ pub(crate) fn deployable_building_types(rules: Option<&RuleSet>) -> Vec<&str> {
 /// moment its owner enters water, so the atlas loads it before any object of
 /// that type exists; a voxel water image has no SHP to load.
 pub(crate) fn ares_shp_water_image_types(rules: Option<&RuleSet>) -> Vec<&str> {
-    let Some(rules) = rules.filter(|rules| rules.ares()) else {
+    let Some(rules) = rules.filter(|rules| rules.allows(Policy::PresentationAssetsShpWaterImage))
+    else {
         return Vec::new();
     };
     let mut result: Vec<&str> = Vec::new();
@@ -2659,7 +2661,9 @@ fn insert_object_keys(
             // `WalkFrames * Facings` (`UnitClass_DrawSHP_FacingsB`). The draw
             // picks one from the turret heading, so all of them stay resident.
             if let Some(turret) = seq_set.and_then(|set| set.shp_vehicle_turret()) {
-                let start = match rules.filter(|rules| rules.ares()) {
+                let start = match rules
+                    .filter(|rules| rules.allows(Policy::PresentationAssetsShpFacings))
+                {
                     Some(rules) => rules
                         .object(type_str)
                         .and_then(|object| rules.unit_shp_read_state_of(object))

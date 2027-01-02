@@ -60,6 +60,7 @@
 //! `AlphaShapeClass::DrawAll_WithMask @ 0x00420F40`. VERA's whole-plane pass
 //! (`DrawAll_NoMask`) applies the same scaling once per pixel.
 
+use crate::rules::capability::Capability as Policy;
 use super::Simulation;
 use super::substrate::ObjectKind;
 use crate::map::entities::EntityCategory;
@@ -412,8 +413,8 @@ fn construct_unlimbo_alpha_shape(
         object,
         [x - width / 2, y - height / 2],
         source.image,
-        rules.ares() && kind == ObjectKind::Anim,
-        rules.ares(),
+        rules.allows(Policy::PresentationAssetsAlphaShape) && kind == ObjectKind::Anim,
+        rules.allows(Policy::PresentationAssetsAlphaShape),
     );
 }
 
@@ -434,7 +435,7 @@ pub(crate) fn delete_alpha_shape(
     object: u64,
     rules: &RuleSet,
 ) {
-    if rules.ares() {
+    if rules.allows(Policy::PresentationAssetsAlphaShape) {
         alpha_shapes.delete(object);
     }
 }
@@ -691,7 +692,7 @@ pub fn alpha_shape_draws<'a>(
     binary_frame: u32,
     rules: &'a RuleSet,
 ) -> impl Iterator<Item = AlphaShapeDraw<'a>> + 'a {
-    let ares = rules.ares();
+    let ares = rules.allows(Policy::PresentationAssetsAlphaShape);
     let frame = binary_frame;
     alpha_shapes.shapes.iter().filter_map(move |shape| {
         let mut draw = AlphaShapeDraw {

@@ -39,6 +39,7 @@ pub mod flh_transform;
 pub mod fnv;
 pub mod folder_picker;
 pub mod gzip;
+pub mod heartbeat;
 pub mod import_status;
 pub mod ini_roots;
 pub mod ini_writer;
@@ -89,6 +90,7 @@ pub mod native_affine;
 
 // Platform services retain the standard-library types on native targets.
 pub mod file_system;
+pub mod quantiles;
 pub mod sync;
 pub mod mappic;
 pub mod thread_stack;

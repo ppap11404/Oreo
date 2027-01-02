@@ -97,6 +97,12 @@
 //! `--isolation-humans 1|2`, computers and tick count. This exercises Rules,
 //! world construction and ordinary frames; app input and transport need the
 //! live LAN capture described in docs/en/Networking.md.
+//! Timing and hash samples stay in RAM for up to 32,768 rows per stream.
+//! Longer runs spill full blocks to anonymous temporary files between
+//! frames. Budget 16 bytes per frame for timings, 16 more with frame hashes,
+//! and 24 per periodic hash. WASI must have a writable /out for long runs.
+//! The reports retain exact percentile ranks, including ties and warm-up.
+//!
 //! A frame that fails ends the run with its error, after the CSV, summary and
 //! periodic hashes of the frames before it; `final_hash` is then left out.
 //!
@@ -168,6 +174,10 @@
 //! multiplayer route), one `tick hash checksum` line per frame, untimed: two
 //! hosts' files are equal exactly when their simulations stayed identical, so
 //! comparing them checks cross-platform determinism frame by frame.
+//! `--state-owners <new.json>` writes the final state hash and per-owner
+//! diagnostics after a completed run, outside timed frames. Digests are
+//! fixed-width hex strings. The interner is diagnostic-only, outside the
+//! state hash. The standalone recording and isolation modes use other loops.
 //!
 //! Build with `cargo build --release -p vera20k-core --bin sim-bench`; timings from a debug
 //! build are not meaningful.
@@ -200,6 +210,7 @@ use vera20k_core::skirmish_launch::{
 };
 
 use sim_bench_match::MatchScenario;
+use vera20k_core::util::quantiles::{Samples, nanos};
 
 /// The match scenario's progress line cadence, in ticks.
 const PROGRESS_EVERY: u64 = 100;
@@ -267,6 +278,7 @@ struct Args {
     /// `--countries`: each computer house's country, in seat order.
     countries: Vec<LaunchCountry>,
     frame_hashes: Option<PathBuf>,
+    state_owners: Option<PathBuf>,
     client_timing: bool,
     presentation_frame: bool,
     threads: Option<usize>,
@@ -324,6 +336,7 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
         countries: Vec::new(),
         country: None,
         frame_hashes: None,
+        state_owners: None,
         client_timing: false,
         presentation_frame: false,
         threads: None,
@@ -465,6 +478,12 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
             }
             "--record-skirmish-replay" => args.skirmish_replay = Some(PathBuf::from(value()?)),
             "--frame-hashes" => args.frame_hashes = Some(PathBuf::from(value()?)),
+            "--state-owners" => {
+                if args.state_owners.is_some() {
+                    return Err("--state-owners accepts one output path".into());
+                }
+                args.state_owners = Some(PathBuf::from(value()?));
+            }
             "--client-timing" => args.client_timing = true,
             "--serial-scans" => args.serial_scans = true,
             "--shared-stream" => args.shared_stream = true,
@@ -539,6 +558,12 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
             || args.isolation_humans != 1)
     {
         return Err("state-isolation options need --state-isolation-report".into());
+    }
+    if let Some(path) = &args.state_owners {
+        if args.isolation_report.is_some() || args.skirmish_replay.is_some() {
+            return Err("--state-owners requires a timed run, not isolation or recording".into());
+        }
+        check_owner_output(path, args.csv.iter().chain(&args.frame_hashes))?;
     }
     if args.skirmish_replay.is_some()
         && (args.scenario != ScenarioKind::Skirmish
@@ -866,27 +891,32 @@ impl Battle {
     }
 }
 
-/// Zero for no frames, as when the first frame failed.
-fn percentile(sorted: &[Duration], fraction: f64) -> f64 {
-    let index = ((sorted.len() as f64 - 1.0) * fraction).round() as usize;
-    sorted
-        .get(index)
-        .map_or(0.0, |time| time.as_secs_f64() * 1000.0)
-}
-
-/// What the frame loop measured, up to the first frame that failed.
+/// Measurements through the last completed frame. Timing columns use
+/// nanoseconds. A missing CPU time or multiplayer checksum uses u64::MAX.
 #[derive(Default)]
 struct Measured {
-    times: Vec<Duration>,
-    cpu_times: Vec<Option<Duration>>,
-    hashes: Vec<(u64, u64)>,
-    hash_times: Vec<Duration>,
-    /// With `--frame-hashes`: every frame's tick, state hash and multiplayer
-    /// sync checksum.
-    frame_records: Vec<(u64, u64, Option<u32>)>,
+    /// Wall time and main thread CPU time.
+    times: Samples<2>,
+    /// Tick, periodic state hash and time spent hashing.
+    hashes: Samples<3>,
+    /// Optional state hash and multiplayer checksum, one per tick.
+    frame_records: Samples<2>,
     /// The process's CPU time inside the frames after the warm-up, over
     /// every thread.
     window_cpu: Option<Duration>,
+}
+
+impl Measured {
+    fn prepare(&mut self, periodic: bool, every_frame: bool) -> std::io::Result<()> {
+        self.times.prepare()?;
+        if periodic {
+            self.hashes.prepare()?;
+        }
+        if every_frame {
+            self.frame_records.prepare()?;
+        }
+        Ok(())
+    }
 }
 
 /// The benchmark's frames: each frame's commands and progress are untimed,
@@ -896,8 +926,8 @@ trait Frames {
     /// The frame's multiplayer sync checksum, on the multiplayer route.
     fn advance(&mut self, commands: &[CommandEnvelope]) -> Result<Option<u32>, String>;
     fn state_hash(&self) -> u64;
-    /// After each completed frame, with every completed frame's time.
-    fn completed(&mut self, tick: u64, times: &[Duration]);
+    /// After each completed frame, with elapsed time in this progress window.
+    fn completed(&mut self, tick: u64, recent: Duration);
     /// Whether the run ends before its last tick.
     fn finished(&self) -> bool {
         false
@@ -911,8 +941,9 @@ struct Bench<'a> {
     /// `--presentation-frame`: whether each frame keeps a copy of the world.
     keep_frame: bool,
     frame: Option<SimRuntime>,
-    /// Time spent inside `--presentation-frame`'s copy, one per frame.
-    copy_times: Vec<Duration>,
+    /// Total presentation copy time after the warm-up.
+    copy_total: Duration,
+    copy_warmup: u64,
     paths: PathTotals,
     /// `--watchers`: the match's defeats and decision, reported as they happen.
     watch: Option<Watch>,
@@ -1212,7 +1243,11 @@ impl Frames for Bench<'_> {
             let viewer = self.runtime.simulation.session().current_house();
             let reuse = self.frame.take().map(|frame| frame.simulation);
             self.frame = Some(self.runtime.presentation_copy(viewer, reuse));
-            self.copy_times.push(started.elapsed());
+            if self.copy_warmup == 0 {
+                self.copy_total += started.elapsed();
+            } else {
+                self.copy_warmup -= 1;
+            }
         }
         Ok(checksum)
     }
@@ -1225,7 +1260,7 @@ impl Frames for Bench<'_> {
         self.watch.as_ref().is_some_and(|watch| watch.decided)
     }
 
-    fn completed(&mut self, tick: u64, times: &[Duration]) {
+    fn completed(&mut self, tick: u64, recent: Duration) {
         if let Some(pass) = self.runtime.simulation.path_batch_stats() {
             self.paths.add(pass);
         }
@@ -1235,8 +1270,7 @@ impl Frames for Bench<'_> {
         if matches!(self.plan, Plan::March(_)) || (tick + 1) % PROGRESS_EVERY != 0 {
             return;
         }
-        let recent = &times[times.len().saturating_sub(PROGRESS_EVERY as usize)..];
-        let mean: Duration = recent.iter().sum::<Duration>() / recent.len() as u32;
+        let mean = recent / PROGRESS_EVERY as u32;
         let progress = match &mut *self.plan {
             Plan::Match(script) => script.progress(self.runtime),
             Plan::Battle(battle) => battle.progress(self.runtime, tick + 1),
@@ -1260,12 +1294,18 @@ fn run_frames(
     hash_every: u64,
     every_frame: bool,
 ) -> (Measured, Result<(), String>) {
-    let mut measured = Measured {
-        times: Vec::with_capacity(ticks as usize),
-        cpu_times: Vec::with_capacity(ticks as usize),
-        ..Measured::default()
-    };
+    let mut measured = Measured::default();
+    let mut recent = Duration::ZERO;
     for tick in 0..ticks {
+        let periodic = hash_every > 0 && (tick + 1) % hash_every == 0;
+        // Finish any I/O before starting a new frame. A full disk leaves
+        // the same partial report as a failure at the start of this frame.
+        if let Err(error) = measured.prepare(periodic, every_frame) {
+            return (
+                measured,
+                Err(format!("tick {tick}: storing benchmark samples: {error}")),
+            );
+        }
         let commands = frames.commands(tick);
         let process_started = (tick >= warmup).then(process_cpu_time).flatten();
         let cpu_started = thread_cpu_time();
@@ -1274,26 +1314,33 @@ fn run_frames(
             Ok(checksum) => checksum,
             Err(error) => return (measured, Err(format!("tick {tick}: {error}"))),
         };
-        measured.times.push(started.elapsed());
+        let wall = started.elapsed();
         if let Some((started, ended)) = process_started.zip(process_cpu_time()) {
             *measured.window_cpu.get_or_insert_default() += ended.saturating_sub(started);
         }
-        measured.cpu_times.push(
-            cpu_started
-                .zip(thread_cpu_time())
-                .map(|(started, ended)| ended.saturating_sub(started)),
-        );
-        if hash_every > 0 && (tick + 1) % hash_every == 0 {
+        let cpu = cpu_started
+            .zip(thread_cpu_time())
+            .map(|(started, ended)| ended.saturating_sub(started));
+        measured
+            .times
+            .push([nanos(wall), cpu.map_or(u64::MAX, nanos)]);
+        if periodic {
             let started = Instant::now();
             let hash = frames.state_hash();
-            measured.hash_times.push(started.elapsed());
-            measured.hashes.push((tick + 1, hash));
+            measured
+                .hashes
+                .push([tick + 1, hash, nanos(started.elapsed())]);
         }
         if every_frame {
-            let hash = frames.state_hash();
-            measured.frame_records.push((tick + 1, hash, checksum));
+            measured
+                .frame_records
+                .push([frames.state_hash(), checksum.map_or(u64::MAX, u64::from)]);
         }
-        frames.completed(tick, &measured.times);
+        recent += wall;
+        frames.completed(tick, recent);
+        if (tick + 1) % PROGRESS_EVERY == 0 {
+            recent = Duration::ZERO;
+        }
         if frames.finished() {
             break;
         }
@@ -1303,104 +1350,163 @@ fn run_frames(
 
 /// The `--frame-hashes` file: one `tick hash checksum` line per completed
 /// frame, `-` for a frame off the multiplayer route.
-fn frame_hashes(measured: &Measured) -> String {
-    let mut text = String::new();
-    for (tick, hash, checksum) in &measured.frame_records {
-        let checksum = checksum.map_or("-".to_string(), |checksum| format!("{checksum:08x}"));
-        text.push_str(&format!("{tick} {hash:016x} {checksum}\n"));
-    }
-    text
+fn frame_hashes(measured: &Measured, out: &mut impl Write) -> std::io::Result<()> {
+    measured.frame_records.visit(|index, [hash, checksum]| {
+        let tick = index + 1;
+        if checksum == u64::MAX {
+            writeln!(out, "{tick} {hash:016x} -")
+        } else {
+            writeln!(out, "{tick} {hash:016x} {checksum:08x}")
+        }
+    })
 }
 
 /// The `--csv` file: one row per completed frame.
-fn csv(measured: &Measured) -> String {
-    let mut text = String::from("tick,ms,cpu_ms\n");
-    for (tick, (time, cpu)) in measured.times.iter().zip(&measured.cpu_times).enumerate() {
-        text.push_str(&format!(
-            "{},{:.3},{}\n",
-            tick + 1,
-            time.as_secs_f64() * 1000.0,
-            cpu.map_or(String::new(), |cpu| format!(
-                "{:.3}",
-                cpu.as_secs_f64() * 1000.0
-            ))
-        ));
+fn csv(measured: &Measured, out: &mut impl Write) -> std::io::Result<()> {
+    writeln!(out, "tick,ms,cpu_ms")?;
+    let ms = |ns| Duration::from_nanos(ns).as_secs_f64() * 1000.0;
+    measured.times.visit(|index, [wall, cpu]| {
+        write!(out, "{},{:.3},", index + 1, ms(wall))?;
+        if cpu != u64::MAX {
+            write!(out, "{:.3}", ms(cpu))?;
+        }
+        writeln!(out)
+    })
+}
+
+/// The ownership report is create-only. Detect equivalent output names
+/// before a CSV or per-frame writer gets a chance to truncate that file.
+fn check_owner_output<'a>(
+    path: &std::path::Path,
+    other: impl Iterator<Item = &'a PathBuf>,
+) -> Result<(), String> {
+    let key = |p: &std::path::Path| -> Result<PathBuf, String> {
+        let absolute = std::path::absolute(p).map_err(|e| e.to_string())?;
+        let name = absolute.file_name().ok_or("report path must name a file")?;
+        let parent = absolute.parent().ok_or("missing report directory")?;
+        let dir =
+            std::fs::canonicalize(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        #[cfg(windows)]
+        let name = name
+            .to_string_lossy()
+            .trim_end_matches([' ', '.'])
+            .to_lowercase();
+        Ok(dir.join(name))
+    };
+    let error = || {
+        format!(
+            "--state-owners needs a separate new file: {}",
+            path.display()
+        )
+    };
+    if path.as_os_str().is_empty() || path.as_os_str() == "-" {
+        return Err(error());
     }
-    text
+    match std::fs::symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        _ => return Err(error()),
+    }
+    let target = key(path)?;
+    for p in other {
+        if p.as_os_str() != "-" && key(p)? == target {
+            return Err(error());
+        }
+    }
+    Ok(())
+}
+
+fn write_report_file(
+    path: &std::path::Path,
+    write: impl FnOnce(&mut std::io::BufWriter<std::fs::File>) -> std::io::Result<()>,
+) -> Result<(), String> {
+    std::fs::File::create(path)
+        .and_then(|file| {
+            let mut out = std::io::BufWriter::new(file);
+            write(&mut out)?;
+            out.flush()
+        })
+        .map_err(|error| format!("{}: {error}", path.display()))
+}
+
+/// All digests describe this same immutable end state. Hashes are strings
+/// so consumers using binary64 numbers can still compare all 64 bits.
+fn write_state_owners(
+    path: &std::path::Path,
+    sim: &Simulation,
+    final_hash: u64,
+) -> Result<(), String> {
+    let owners: std::collections::BTreeMap<_, _> = sim
+        .state_hash_owners()
+        .into_iter()
+        .map(|(name, digest)| (name, format!("{digest:016x}")))
+        .collect();
+    let report = serde_json::json!({
+        "schema": "oreo.state-owners.v1",
+        "tick": sim.session().tick(),
+        "final_hash": format!("{final_hash:016x}"),
+        "owners": owners,
+        "diagnostic_only": ["interner"],
+    });
+    let mut bytes = serde_json::to_vec_pretty(&report)
+        .map_err(|error| format!("--state-owners {}: {error}", path.display()))?;
+    bytes.push(b'\n');
+    vera20k_core::util::file_system::write_new(path, &bytes)
+        .map_err(|error| format!("--state-owners {}: {error}", path.display()))
 }
 
 /// The timing summary and periodic hashes of the completed frames.
 fn report(out: &mut impl Write, measured: &Measured, warmup: u64) -> std::io::Result<()> {
-    let times = &measured.times;
-    let total: Duration = times.iter().sum();
-    let steady: Vec<Duration> = times.iter().skip(warmup as usize).copied().collect();
-    let mut sorted = times.clone();
-    sorted.sort_unstable();
+    let times = measured.times.stats(0, 0, [0.5, 0.95])?;
+    let total = times.total.as_secs_f64();
+    let [p50, p95] = times.percentiles_ms;
     writeln!(
         out,
-        "ticks={} total_s={:.2} mean_ms={:.2} p50_ms={:.2} p95_ms={:.2} max_ms={:.2}",
-        times.len(),
-        total.as_secs_f64(),
-        total.as_secs_f64() * 1000.0 / times.len().max(1) as f64,
-        percentile(&sorted, 0.5),
-        percentile(&sorted, 0.95),
-        percentile(&sorted, 1.0),
+        "ticks={} total_s={total:.2} mean_ms={:.2} p50_ms={p50:.2} p95_ms={p95:.2} max_ms={:.2}",
+        times.count, times.mean_ms, times.max_ms,
     )?;
-    let mut cpu_sorted: Vec<Duration> = measured.cpu_times.iter().flatten().copied().collect();
-    if cpu_sorted.len() == times.len() && !cpu_sorted.is_empty() {
-        let cpu_total: Duration = cpu_sorted.iter().sum();
-        cpu_sorted.sort_unstable();
+    let cpu = measured.times.stats(1, 0, [0.5, 0.95])?;
+    if cpu.count == times.count && cpu.count != 0 {
+        let [p50, p95] = cpu.percentiles_ms;
         writeln!(
             out,
-            "main_thread_cpu_mean_ms={:.2} p50_ms={:.2} p95_ms={:.2} max_ms={:.2}",
-            cpu_total.as_secs_f64() * 1000.0 / cpu_sorted.len() as f64,
-            percentile(&cpu_sorted, 0.5),
-            percentile(&cpu_sorted, 0.95),
-            percentile(&cpu_sorted, 1.0),
+            "main_thread_cpu_mean_ms={:.2} p50_ms={p50:.2} p95_ms={p95:.2} max_ms={:.2}",
+            cpu.mean_ms, cpu.max_ms,
         )?;
     }
-    if !steady.is_empty() {
-        let steady_total: Duration = steady.iter().sum();
-        let steady_mean = steady_total.as_secs_f64() * 1000.0 / steady.len() as f64;
+    let steady = measured.times.stats(0, warmup, [0.5, 0.95, 0.99])?;
+    if steady.count != 0 {
         writeln!(
             out,
-            "after_orders_mean_ms={steady_mean:.2} (ticks {}..={})",
+            "after_orders_mean_ms={:.2} (ticks {}..={})",
+            steady.mean_ms,
             warmup + 1,
-            times.len()
+            times.count,
         )?;
-        let mut sorted = steady.clone();
-        sorted.sort_unstable();
+        let [p50, p95, p99] = steady.percentiles_ms;
         write!(
             out,
-            "measured ticks={} mean_ms={steady_mean:.2} p50_ms={:.2} p95_ms={:.2} p99_ms={:.2} max_ms={:.2}",
-            steady.len(),
-            percentile(&sorted, 0.5),
-            percentile(&sorted, 0.95),
-            percentile(&sorted, 0.99),
-            percentile(&sorted, 1.0),
+            "measured ticks={} mean_ms={:.6} p50_ms={p50:.6} p95_ms={p95:.6} p99_ms={p99:.6} max_ms={:.6}",
+            steady.count, steady.mean_ms, steady.max_ms,
         )?;
         if let Some(cpu) = measured.window_cpu {
-            let cpu_ms = cpu.as_secs_f64() * 1000.0 / steady.len() as f64;
+            let cpu_ms = cpu.as_secs_f64() * 1000.0 / steady.count as f64;
             write!(
                 out,
                 " process_cpu_ms={cpu_ms:.2} cores={:.2}",
-                cpu_ms / steady_mean.max(f64::MIN_POSITIVE)
+                cpu_ms / steady.mean_ms.max(f64::MIN_POSITIVE)
             )?;
         }
         writeln!(out)?;
     }
-    for (tick, hash) in &measured.hashes {
-        writeln!(out, "hash tick={tick} {hash:016x}")?;
-    }
-    if !measured.hash_times.is_empty() {
-        let total: Duration = measured.hash_times.iter().sum();
-        let mut hash_times = measured.hash_times.clone();
-        hash_times.sort_unstable();
+    if measured.hashes.len() != 0 {
+        measured
+            .hashes
+            .visit(|_, [tick, hash, _]| writeln!(out, "hash tick={tick} {hash:016x}"))?;
+        let hashes = measured.hashes.stats(2, 0, [0.5])?;
         writeln!(
             out,
             "periodic_hash_mean_ms={:.3} p50_ms={:.3}",
-            total.as_secs_f64() * 1000.0 / hash_times.len() as f64,
-            percentile(&hash_times, 0.5)
+            hashes.mean_ms, hashes.percentiles_ms[0],
         )?;
     }
     Ok(())
@@ -1432,7 +1538,7 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
                  [--income-cut 1:10 (skirmish)] [--seat-vera-ai-ini 2:<path> (skirmish)] \
                  [--difficulty hard|normal|easy (skirmish)] \
                  [--country Russia (skirmish)] [--countries Russia,America (skirmish)] \
-                 [--vera-ai-ini <path>] [--frame-hashes <path|->] \
+                 [--vera-ai-ini <path>] [--frame-hashes <path|->] [--state-owners <new.json>] \
                  [--client-timing] [--threads N] [--battle-units 20000 (battle)] \
                  [--record-skirmish-replay <new.json|-> (skirmish, --ticks)] \
                  [--state-isolation-report <new.json> --prior-map <map> \
@@ -1481,7 +1587,10 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
             .write_json(&mut bytes)
             .map_err(|error| error.to_string())?;
         if output.as_os_str() == "-" {
-            return std::io::stdout().lock().write_all(&bytes).map_err(|error| error.to_string());
+            return std::io::stdout()
+                .lock()
+                .write_all(&bytes)
+                .map_err(|error| error.to_string());
         }
         return vera20k_core::util::file_system::write_new(output, &bytes)
             .map_err(|error| format!("write replay {}: {error}", output.display()));
@@ -1630,7 +1739,8 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
             tick_ms,
             keep_frame: args.presentation_frame,
             frame: None,
-            copy_times: Vec::new(),
+            copy_total: Duration::ZERO,
+            copy_warmup: warmup,
             paths: PathTotals::default(),
             watch: (args.watchers > 0).then(Watch::default),
         };
@@ -1641,28 +1751,29 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
             args.hash_every,
             args.frame_hashes.is_some(),
         );
-        (measured, frames, bench.paths, bench.copy_times)
+        (measured, frames, bench.paths, bench.copy_total)
     };
     let live_at_end = runtime.simulation.entities().len();
+    if let Some(path) = &args.state_owners {
+        // Recheck immediately before the first truncating report writer.
+        check_owner_output(path, args.csv.iter().chain(&args.frame_hashes))?;
+    }
     let csv_written = args.csv.as_ref().map_or(Ok(()), |path| {
-        std::fs::write(path, csv(&measured)).map_err(|error| format!("{}: {error}", path.display()))
+        write_report_file(path, |out| csv(&measured, out))
     });
     let frame_hashes_written = args.frame_hashes.as_ref().map_or(Ok(()), |path| {
         if path.as_os_str() == "-" {
-            return std::io::stdout().lock().write_all(frame_hashes(&measured).as_bytes())
+            return frame_hashes(&measured, &mut std::io::stdout().lock())
                 .map_err(|error| error.to_string());
         }
-        std::fs::write(path, frame_hashes(&measured))
-            .map_err(|error| format!("{}: {error}", path.display()))
+        write_report_file(path, |out| frame_hashes(&measured, out))
     });
     report(&mut std::io::stdout().lock(), &measured, warmup).map_err(|error| error.to_string())?;
-    let steady_copy: Vec<Duration> = copy.iter().skip(warmup as usize).copied().collect();
-    if !steady_copy.is_empty() {
-        let total: Duration = steady_copy.iter().sum();
+    let copies = measured.times.len().saturating_sub(warmup);
+    if args.presentation_frame && copies != 0 {
         println!(
-            "presentation_copy_mean_ms={:.3} frames={}",
-            total.as_secs_f64() * 1000.0 / steady_copy.len() as f64,
-            steady_copy.len()
+            "presentation_copy_mean_ms={:.3} frames={copies}",
+            copy.as_secs_f64() * 1000.0 / copies as f64,
         );
     }
     if paths.passes > 0 {
@@ -1697,6 +1808,9 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
     csv_written?;
     frame_hashes_written?;
     let final_hash = runtime.simulation.state_hash();
+    if let Some(path) = &args.state_owners {
+        write_state_owners(path, &runtime.simulation, final_hash)?;
+    }
     println!("final_hash={final_hash:016x}");
     let (asleep, counted) = runtime.simulation.idle_sleep_counts();
     let steady = runtime.simulation.steady_ai_visits();
@@ -1881,7 +1995,7 @@ mod partial_report_tests {
             self.done
         }
 
-        fn completed(&mut self, _tick: u64, _times: &[Duration]) {}
+        fn completed(&mut self, _tick: u64, _recent: Duration) {}
     }
 
     fn run(fail_at: u64) -> (Measured, Result<(), String>, String) {
@@ -1896,10 +2010,14 @@ mod partial_report_tests {
     fn failed_frame_keeps_the_frames_before_it() {
         let (measured, result, out) = run(2);
         assert_eq!(result, Err("tick 2: boom".to_string()));
-        assert_eq!(measured.hashes, [(1, 1), (2, 2)]);
-        assert_eq!(csv(&measured).lines().count(), 3);
+        assert_eq!(measured.hashes.len(), 2);
+        let mut rows = Vec::new();
+        csv(&measured, &mut rows).unwrap();
+        assert_eq!(String::from_utf8(rows).unwrap().lines().count(), 3);
+        let mut hashes = Vec::new();
+        frame_hashes(&measured, &mut hashes).unwrap();
         assert_eq!(
-            frame_hashes(&measured),
+            String::from_utf8(hashes).unwrap(),
             "1 0000000000000001 -\n2 0000000000000002 00000002\n"
         );
         assert!(out.starts_with("ticks=2 "), "{out}");
@@ -1907,13 +2025,166 @@ mod partial_report_tests {
     }
 
     #[test]
+    fn a_huge_requested_run_can_fail_early_with_a_complete_partial_report() {
+        let mut frames = Scripted {
+            fail_at: 2,
+            done: 0,
+        };
+        let (measured, result) = run_frames(&mut frames, u64::MAX, 1, 2, true);
+        assert_eq!(result, Err("tick 2: boom".to_owned()));
+        assert_eq!(measured.times.len(), 2);
+        assert_eq!(measured.hashes.len(), 1);
+        let mut out = Vec::new();
+        report(&mut out, &measured, 1).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("measured ticks=1 "));
+        assert!(!text.contains("hash tick=1 "));
+        assert!(text.contains("hash tick=2 0000000000000002"));
+    }
+
+    #[test]
+    fn csv_and_hashes_keep_precision_and_missing_values() {
+        let mut measured = Measured::default();
+        measured.times.push([1_234_567, u64::MAX]);
+        measured.times.push([10_000_000, 1_000_000]);
+        measured.frame_records.push([0, u64::MAX]);
+        measured.frame_records.push([u64::MAX, u32::MAX.into()]);
+        let mut rows = Vec::new();
+        csv(&measured, &mut rows).unwrap();
+        assert_eq!(rows, b"tick,ms,cpu_ms\n1,1.235,\n2,10.000,1.000\n");
+        let mut hashes = Vec::new();
+        frame_hashes(&measured, &mut hashes).unwrap();
+        assert_eq!(
+            hashes,
+            b"1 0000000000000000 -\n2 ffffffffffffffff ffffffff\n"
+        );
+        let mut out = Vec::new();
+        report(&mut out, &measured, 1).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(!text.contains("main_thread_cpu_mean_ms"));
+        assert!(text.contains("after_orders_mean_ms=10.00 (ticks 2..=2)"));
+        assert!(text.contains("p95_ms=10.000000 p99_ms=10.000000"));
+    }
+
+    #[test]
     fn first_frame_failure_reports_no_frames() {
         let (measured, result, out) = run(0);
         assert_eq!(result, Err("tick 0: boom".to_string()));
-        assert_eq!(csv(&measured), "tick,ms,cpu_ms\n");
+        let mut rows = Vec::new();
+        csv(&measured, &mut rows).unwrap();
+        assert_eq!(rows, b"tick,ms,cpu_ms\n");
         assert!(
             out.starts_with("ticks=0 total_s=0.00 mean_ms=0.00 p50_ms=0.00 "),
             "{out}"
         );
+    }
+
+    #[test]
+    fn state_owners_are_opt_in_and_cannot_replace_other_reports() {
+        let parse = |extra: &[&str]| {
+            parse_args_from(
+                ["--ra2-dir", "."]
+                    .into_iter()
+                    .chain(extra.iter().copied())
+                    .map(String::from),
+            )
+        };
+        assert!(parse(&[]).unwrap().state_owners.is_none());
+        let reports = parse(&["--state-owners", "digest.json", "--frame-hashes", "-"]).unwrap();
+        assert_eq!(reports.state_owners, Some(PathBuf::from("digest.json")));
+        for option in [
+            "--state-owners",
+            "--csv",
+            "--frame-hashes",
+            "--state-isolation-report",
+            "--record-skirmish-replay",
+        ] {
+            assert!(parse(&["--state-owners", "a", option, "a"]).is_err());
+        }
+        assert!(parse(&["--state-owners", "-"]).is_err());
+        assert!(parse(&["--state-owners"]).is_err());
+    }
+
+    #[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
+    #[test]
+    fn state_owners_rejects_existing_reports_and_directory_aliases_before_writing() {
+        let dir = tempfile::tempdir().unwrap();
+        let nested = dir.path().join("sub");
+        std::fs::create_dir(&nested).unwrap();
+        let output = dir.path().join("owners.json");
+        let alias = nested.join("..").join("owners.json");
+        assert!(check_owner_output(&output, [&alias].into_iter()).is_err());
+        #[cfg(windows)]
+        assert!(
+            check_owner_output(&output, [&dir.path().join("OWNERS.JSON")].into_iter()).is_err()
+        );
+        assert!(check_owner_output(&output, std::iter::empty()).is_ok());
+        std::fs::write(&output, b"keep").unwrap();
+        assert!(check_owner_output(&output, std::iter::empty()).is_err());
+        assert_eq!(std::fs::read(&output).unwrap(), b"keep");
+    }
+
+    #[test]
+    fn end_state_digest_is_read_only_exact_and_exclusive() {
+        let sim = Simulation::new();
+        let hash = sim.state_hash();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("report.json");
+        write_state_owners(&path, &sim, hash).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        let report: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(report["tick"], sim.session().tick());
+        assert_eq!(report["final_hash"], format!("{hash:016x}"));
+        let owners = sim.state_hash_owners();
+        assert_eq!(report["owners"].as_object().unwrap().len(), owners.len());
+        for (name, value) in owners {
+            assert_eq!(report["owners"][name], format!("{value:016x}"));
+        }
+        assert_eq!(sim.state_hash(), hash);
+        let error = write_state_owners(&path, &sim, hash).unwrap_err();
+        assert!(error.contains("report.json"));
+        assert_eq!(std::fs::read(path).unwrap(), bytes);
+    }
+
+    #[test]
+    fn progress_is_the_current_window_only() {
+        #[derive(Default)]
+        struct Windows(Vec<Duration>);
+        impl Frames for Windows {
+            fn commands(&mut self, _: u64) -> Vec<CommandEnvelope> {
+                Vec::new()
+            }
+            fn advance(&mut self, _: &[CommandEnvelope]) -> Result<Option<u32>, String> {
+                Ok(None)
+            }
+            fn state_hash(&self) -> u64 {
+                unreachable!("no hashes requested")
+            }
+            fn completed(&mut self, _: u64, recent: Duration) {
+                self.0.push(recent);
+            }
+        }
+        let mut windows = Windows::default();
+        let ticks = 2 * PROGRESS_EVERY + 1;
+        let (measured, result) = run_frames(&mut windows, ticks, ticks, 0, false);
+        result.unwrap();
+        let mut recent = Duration::ZERO;
+        measured
+            .times
+            .visit(|i, [wall, _]| {
+                if i % PROGRESS_EVERY == 0 {
+                    recent = Duration::ZERO;
+                }
+                recent += Duration::from_nanos(wall);
+                assert_eq!(windows.0[i as usize], recent);
+                Ok(())
+            })
+            .unwrap();
+        let mut out = Vec::new();
+        report(&mut out, &measured, ticks).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(!text.contains("after_orders_mean_ms"));
+        assert!(!text.contains("measured ticks="));
+        assert!(!text.contains("periodic_hash_mean_ms"));
     }
 }

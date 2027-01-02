@@ -11,6 +11,7 @@
 //! network wait, checksum modal); a resume re-enters the tail without
 //! repeating any earlier step.
 
+use crate::rules::capability::Capability as Policy;
 use super::*;
 use crate::map::overlay::OverlayEntry;
 use crate::rules::overlay_types::OverlayTypeRegistry;
@@ -247,6 +248,7 @@ impl Simulation {
 fn enter_frame_step(revision: &mut u64, frame_step_trace: &mut FrameStepTrace, step: FrameStep) {
     #[cfg(not(any(test, feature = "test-support")))]
     let _ = frame_step_trace;
+    crate::util::heartbeat::Phase::Simulation.progress();
     note_revision(revision);
     #[cfg(any(test, feature = "test-support"))]
     frame_step_trace.push(step);
@@ -477,7 +479,7 @@ impl Simulation {
             FrameStep::Triggers => {
                 // Ares LogicClass_Update_1000 100680F0 heads Logic55AFB0
                 // (hook 0x55AFB3), before its trigger poll.
-                if rules.ares() {
+                if rules.allows(Policy::GameplaySetupRandomRules) {
                     ares_make_stuff_up_logic(
                         &mut self.substrate.entities,
                         &mut self.substrate.anims,
@@ -986,7 +988,7 @@ impl Simulation {
                 // visit, so every factory observes the wallet after that
                 // object's repair. The tank-bunker install runs in the
                 // bunker's Repair mission.
-                if rules.ares() {
+                if rules.allows(Policy::EntityRelationsTemporalRelease) {
                     ares_refresh_temporal_factories(&mut self.substrate, &self.interner, rules);
                     // The queue refreshes it left (BuildingExt::
                     // UpdateFactoryQueues `10013250`), before the sweep.

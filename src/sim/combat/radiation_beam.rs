@@ -3,6 +3,7 @@
 //! Tactical-composite progress and drawing. Native evidence is retained in
 //! tools/procedural_drawing_oracle/{rad_beam,chrono_beam}.md.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::entity_store::EntityStore;
@@ -124,7 +125,7 @@ pub(crate) fn create(
     // Ares TechnoClass_FireRadBeam1 (Ares.dll 10056010, hook 0x6FD64A)
     // replaces the pushed GetFLH index0 with FireAt's weapon index. NPatch
     // item 14 (#2944) adopts the same index for the beam's anchor.
-    let flh_index = if rules.ares() || rules.npatch_fixes() {
+    let flh_index = if rules.allows(Policy::PresentationAssetsBeamMuzzle) {
         fired_weapon.map_or(0, |(index, _)| index)
     } else {
         0
@@ -171,7 +172,7 @@ pub(crate) fn create(
     // skips SetColor: the House colour FireRadBeam1 stored stays only for
     // Beam.IsHouseColor, otherwise GetBeamColor (10055210) supplies it; the
     // period and amplitude come from Beam.Duration and Beam.Amplitude.
-    if rules.ares()
+    if rules.allows(Policy::PresentationAssetsBeamColor)
         && let Some((_, weapon)) = fired_weapon
     {
         let visuals = &weapon.ares_visuals;

@@ -11,6 +11,8 @@
 //! - Part of sim/ — depends on sim/movement/locomotor (MovementLayer).
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
+mod scan;
+
 use std::collections::BTreeSet;
 
 use crate::map::entities::EntityCategory;
@@ -1229,6 +1231,9 @@ pub struct OccupancyGrid {
     /// True when any `CellOccupant` may have `slot == None`.
     #[serde(skip)]
     has_unresolved_slots: bool,
+    /// Derived from the lists above. Never copied, persisted or hashed.
+    #[serde(skip)]
+    scan: scan::Cache,
 }
 
 impl std::fmt::Debug for OccupancyGrid {
@@ -1331,6 +1336,7 @@ impl OccupancyGrid {
             }
         }
         self.entry_dirty.mark_all();
+        self.scan = scan::Cache::default();
         self.synced_layout = Some(entities.slot_layout_version());
         self.has_unresolved_slots = false;
         Ok(())
@@ -1454,6 +1460,7 @@ impl OccupancyGrid {
             entry_dirty: EntryCellTouchLog::everything(),
             synced_layout: None,
             has_unresolved_slots: false,
+            scan: scan::Cache::default(),
         }
     }
 
@@ -1518,10 +1525,13 @@ impl OccupancyGrid {
         self.generation
     }
 
-    /// Bump `generation` on cell-membership mutation.
+    /// Keep the independent entry-facts reader and the scan broad phase on
+    /// the same membership commit. Neither drains the other's dirty state.
     #[inline]
-    fn bump_generation(&mut self) {
+    fn note_membership(&mut self, rx: u16, ry: u16) {
         self.generation = self.generation.wrapping_add(1);
+        self.entry_dirty.note(rx, ry);
+        self.scan.note(rx, ry);
     }
 
     /// Add an entity to a cell. For structures, caller must invoke once per
@@ -1551,8 +1561,7 @@ impl OccupancyGrid {
         sub_cell: Option<u8>,
         insertion: CellListInsertion,
     ) {
-        self.bump_generation();
-        self.entry_dirty.note(rx, ry);
+        self.note_membership(rx, ry);
         let is_building = insertion == CellListInsertion::AppendBuilding;
         if is_building {
             self.building_entries = self.building_entries.wrapping_add(1);
@@ -1579,8 +1588,7 @@ impl OccupancyGrid {
     /// For structures, caller must invoke once per foundation cell.
     #[cfg(test)]
     pub fn remove(&mut self, rx: u16, ry: u16, entity_id: u64) {
-        self.bump_generation();
-        self.entry_dirty.note(rx, ry);
+        self.note_membership(rx, ry);
         let spare = &mut self.spare_list;
         let mut removed_building = false;
         if let Some(occ) = self.cells.get_mut(&(rx, ry)) {
@@ -1616,8 +1624,7 @@ impl OccupancyGrid {
     /// `remove`; the per-layer form is the authoritative two-layer selector and keeps
     /// the remove/add halves on the verified independent layers.
     pub fn remove_on_layer(&mut self, rx: u16, ry: u16, entity_id: u64, layer: MovementLayer) {
-        self.bump_generation();
-        self.entry_dirty.note(rx, ry);
+        self.note_membership(rx, ry);
         let spare = &mut self.spare_list;
         let mut removed_building = false;
         if let Some(occ) = self.cells.get_mut(&(rx, ry)) {
@@ -1826,11 +1833,13 @@ impl OccupancyGrid {
             entry_dirty: _,
             synced_layout: _,
             has_unresolved_slots: _,
+            scan: _,
         } = self;
         cells.sync_into(&mut mirror.cells);
         mirror.generation = *generation;
         mirror.entry_dirty.mark_all();
         mirror.synced_layout = None;
+        mirror.scan = scan::Cache::default();
         mirror.has_unresolved_slots = true;
     }
 }

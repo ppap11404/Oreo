@@ -349,6 +349,16 @@ fn stock_bio_reactor_temporal_erase_does_not_book_absorbed_infantry_as_a_loss() 
     scene.enter(child, reactor);
     assert_eq!(scene.cargo(reactor), [child]);
     assert_eq!(scene.tracked_initiates(), (1, 0));
+    let including_cargo = |scene: &Scene| {
+        let sim = &scene.0.simulation;
+        sim.houses[&sim.interner.get("Russians").unwrap()]
+            .tracking()
+            .count_owned_present_and_limboed(
+                EntityCategory::Infantry,
+                sim.interner.get("INIT").unwrap(),
+            )
+    };
+    assert_eq!(including_cargo(&scene), 1);
     let before = scene.stats("Russians");
     let attacker_before = scene.stats("Americans");
     let cleg = scene.start_warp(reactor);
@@ -371,6 +381,7 @@ fn stock_bio_reactor_temporal_erase_does_not_book_absorbed_infantry_as_a_loss() 
     assert_eq!(scene.tracked_initiates(), (0, 0));
     assert!(!scene.actor(cleg).temporal.is_warping_someone());
     scene.scalar_order(reactor, &[child]);
+    assert_eq!(including_cargo(&scene), 0);
 
     // Actual House defeat/Savour/outcome and the master-frame finalizer own
     // this terminal row. No forced score, defeated flag or result callback.

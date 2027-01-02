@@ -56,3 +56,66 @@ fn type_selection_group_readers_retain_layers_and_saved_registry() {
         );
     }
 }
+
+#[test]
+fn independent_group_and_record_limits_do_not_install_unrelated_readers() {
+    use crate::rules::capability::Capability;
+
+    let _ordinary = crate::rules::ares_switch::read_ares_way(false);
+    for (group, limit) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut layers = RulesLayerStack::new(IniFile::from_str(
+            "[InfantryTypes]\n0=ALPHA\n1=BETA\n[ALPHA]\nGroupAs=SHARED\n[BETA]\nGroupAs=shared\n\
+             [Warheads]\n0=AREA\n[AREA]\nCellSpread.MaxAffect=2\n",
+        ));
+        let original = RuleSet::from_processed_rules(&layers.process().unwrap()).unwrap();
+        assert!(!original.ares());
+        assert!(!original.allows(Capability::CombatAreaDamageMaxAffect));
+        assert!(!original.allows(Capability::GameplayUiTypeSelectionGroup));
+        assert_eq!(key(&original, "ALPHA"), "ALPHA");
+
+        // The definitions preceded the layer that opted into using them.
+        layers.push(RulesLayerKind::Scenario, IniFile::from_str(&format!(
+            "[Capabilities]\ngameplay.ui.type_selection_group={group}\ncombat.area_damage.max_affect={limit}\n"
+        )));
+        let rules = RuleSet::from_processed_rules(&layers.process().unwrap()).unwrap();
+        assert!(!rules.ares());
+        assert!(!rules.reads_ares_way());
+        assert_eq!(rules.allows(Capability::CombatAreaDamageMaxAffect), limit);
+        assert_eq!(
+            rules.allows(Capability::GameplayUiTypeSelectionGroup),
+            group
+        );
+        let area = rules.warhead("AREA").unwrap();
+        assert!(area.ares_rules().is_none());
+        assert_eq!(area.cell_spread_max_affect, Some(2));
+        assert_eq!(key(&rules, "ALPHA"), if group { "SHARED" } else { "ALPHA" });
+        assert_eq!(
+            key(&rules, "ALPHA").eq_ignore_ascii_case(key(&rules, "BETA")),
+            group
+        );
+    }
+}
+
+#[test]
+fn independent_groups_follow_layer_retention_clear_and_explicit_disable() {
+    for enhanced in [false, true] {
+        let _mode = crate::rules::ares_switch::read_ares_way(enhanced);
+        let mut layers = RulesLayerStack::new(IniFile::from_str(
+            "[InfantryTypes]\n0=ALPHA\n1=BETA\n[ALPHA]\nGroupAs=PLAN\n[BETA]\nGroupAs=PLAN\n\
+             [Capabilities]\ngameplay.ui.type_selection_group=yes\n",
+        ));
+        layers.push(
+            RulesLayerKind::GameMode,
+            IniFile::from_str("[ALPHA]\nGroupAs=<none>\n[BETA]\nStrength=20\n"),
+        );
+        let rules = RuleSet::from_processed_rules(&layers.process().unwrap()).unwrap();
+        assert_eq!(key(&rules, "ALPHA"), "ALPHA");
+        assert_eq!(key(&rules, "BETA"), "PLAN");
+        layers.push(
+            RulesLayerKind::Scenario,
+            IniFile::from_str("[Capabilities]\ngameplay.ui.type_selection_group=no\n"),
+        );
+        let rules = RuleSet::from_processed_rules(&layers.process().unwrap()).unwrap();
+        assert_eq!(key(&rules, "BETA"), "BETA");
+    }
+}

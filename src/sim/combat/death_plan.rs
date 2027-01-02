@@ -39,6 +39,7 @@
 //! deterministic, not a native computation replaced (control-point list
 //! 4.4 asks that only of the latter).
 
+use crate::rules::capability::Capability as Policy;
 use vera20k_wasm_ext::triggers::EVENT_FATAL_DAMAGE;
 
 use super::EntityDamageEvent;
@@ -173,7 +174,8 @@ pub(super) fn death_plan<'r>(
         let forced = wh.is_some_and(|w| {
             w.inf_death_explicit
                 || w.inf_death != WarheadType::DEFAULT_INF_DEATH
-                || (rules.ares() && w.ares_combat().and_then(|a| a.inf_death_anim()).is_some())
+                || (rules.allows(Policy::PresentationAssetsInfantryDeath)
+                    && w.ares_combat().and_then(|a| a.inf_death_anim()).is_some())
         });
         if !forced && let Some(choice) = rules.general.overkill.infantry(pct) {
             // A refused Die1/Die2 action can leave the victim alive at 1 HP.
@@ -249,7 +251,8 @@ fn native_death_plan(
     // death arm even from a non-primary slot. Native reads +0x138 (the
     // gunner's IFVMode or 0), so a modded secondary `Suicide=` weapon only
     // self-destructed while `Explodes=no` suppressed its death weapon.
-    let fired_suicide = rules.npatch_fixes() && killing.is_some_and(|event| event.suicide_self);
+    let fired_suicide = rules.allows(Policy::CombatDeathSuicideSource)
+        && killing.is_some_and(|event| event.suicide_self);
     let explode = !low_water_bomb
         && object.is_some_and(|object| {
             let numbered_weapon = super::combat_weapon::get_weapon(
@@ -265,7 +268,7 @@ fn native_death_plan(
         });
     let warhead = killing.and_then(|event| interner.warhead_type(event.warhead_ref, rules));
     // Ares TechnoClass_ReceiveDamage_SuppressDeathWeapon (hook 0x702669).
-    let suppressed = rules.ares()
+    let suppressed = rules.allows(Policy::CombatDeathSuppressWeapon)
         && warhead
             .and_then(WarheadType::ares_combat)
             .zip(object)
@@ -273,7 +276,7 @@ fn native_death_plan(
                 combat.suppresses_death_weapon(object.category, &object.id)
             });
     // Ares TechnoClass_ReceiveDamage_SuppressUnitLost (1004B020).
-    let unit_lost_suppressed = rules.ares_form()
+    let unit_lost_suppressed = rules.allows(Policy::EntityLifecycleUnitLostSuppress)
         && warhead
             .and_then(WarheadType::ares_combat)
             .is_some_and(|combat| combat.unit_lost_suppress());
@@ -286,7 +289,7 @@ fn native_death_plan(
         crew: !flags.is_some_and(|flags| flags.arg6),
         announce: !unit_lost_suppressed,
         // Ares 3.0 1004B050 (hook 0x702216).
-        tiberium_remains: rules.ares()
+        tiberium_remains: rules.allows(Policy::GameplayEconomyOreRemains)
             && ares_leaves_tiberium_remains(entities, interner, dead_id, rules),
         inf_death: warhead.map_or(WarheadType::DEFAULT_INF_DEATH, |warhead| warhead.inf_death),
         weapon: None,

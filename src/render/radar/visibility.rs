@@ -351,39 +351,37 @@ fn radar_building_footprint_all_real(
     }
 }
 
-fn radar_building_all_cells_fogged(
+/// The radar snapshot carries a type and dimensions, not the live entity.
+/// Use the same real cells and height-projected sight as shows_entity_site.
+/// A refinery's hole and the shared off-map dummy cannot reveal its owner.
+fn radar_building_site_visible(
     fog: &FogState,
     viewer: InternedId,
     position: &crate::sim::components::Position,
     foundation: (u32, u32),
     object: Option<&crate::rules::object_type::ObjectType>,
-    cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
 ) -> bool {
+    let seen = |dx, dy| {
+        let (Some(x), Some(y)) = (
+            position.rx().checked_add_signed(dx),
+            position.ry().checked_add_signed(dy),
+        ) else {
+            return false;
+        };
+        terrain.is_none_or(|grid| grid.native_fixed_cell_index(x as i16, y as i16).is_some())
+            && fog
+                .cell_knowledge(viewer, x, y, terrain)
+                .shows_live_objects(true)
+    };
     if let Some(object) = object {
-        fog.all_cells_object_fogged(
-            viewer,
-            object.foundation.cell_offsets().filter_map(|(dx, dy)| {
-                Some((
-                    position.rx().checked_add_signed(dx)?,
-                    position.ry().checked_add_signed(dy)?,
-                ))
-            }),
-            cells,
-        )
+        object
+            .foundation
+            .cell_offsets()
+            .any(|(dx, dy)| seen(dx, dy))
     } else {
-        let (width, height) = (foundation.0.min(32) as u16, foundation.1.min(32) as u16);
-        fog.all_cells_object_fogged(
-            viewer,
-            (0..height).flat_map(|dy| {
-                (0..width).map(move |dx| {
-                    (
-                        position.rx().wrapping_add(dx),
-                        position.ry().wrapping_add(dy),
-                    )
-                })
-            }),
-            cells,
-        )
+        let (width, height) = (foundation.0.min(32) as i16, foundation.1.min(32) as i16);
+        (0..height).any(|dy| (0..width).any(|dx| seen(dx, dy)))
     }
 }
 
@@ -543,11 +541,8 @@ pub(super) fn build_radar_object_update(
                     alliances.is_allied(interner, local_owner, entity.owner())
                 })
         });
-    // VERA's translucent fog under FogOfWar (`conceal_unseen`) hides what
-    // the tactical view hides: an enemy mobile outside current sight counts
-    // as shrouded, and an enemy building whose whole foundation the fog has
-    // stamped as fogged. Retail shows both: the radar's Fog of War arm asks
-    // the `0x005865E0` stub, which never answers fogged.
+    // Unseen hostiles may retain a sensor contact. That estimate never
+    // grants a live identity to the camera, cursor or order issuer.
     let conceal = !full_visibility && conceal_unseen && !allied_with_current_player;
     let effective_type_invisible =
         object.is_some_and(|object| object.invisible || object.invisible_in_game);
@@ -563,13 +558,13 @@ pub(super) fn build_radar_object_update(
     let visibility = if let Some(foundation) = foundation {
         let fogged_over = conceal
             && local_owner.is_some_and(|local_owner| {
-                radar_building_all_cells_fogged(
+                !radar_building_site_visible(
                     fog,
                     local_owner,
                     entity.position(),
                     foundation,
                     object,
-                    cells,
+                    resolved_terrain,
                 )
             });
         RadarRegistrationVisibilityFacts::Building(RadarBuildingVisibilityFacts {
@@ -577,11 +572,12 @@ pub(super) fn build_radar_object_update(
             in_limbo: entity.lifecycle().in_limbo(),
             owner_is_human_player,
             fresh_in_playfield,
-            both_corners_shrouded,
+            // With current sight, an interior foundation cell also counts.
+            both_corners_shrouded: !conceal && both_corners_shrouded,
             cloak_state,
             building_cloak_stage: entity.building_cloak_stage(),
             fogged: fogged_over
-                || !full_visibility
+                || !allied_with_current_player
                     && !control.viewer_is_defeated(local_owner)
                     && local_owner
                         .is_some_and(|local| fog.is_object_fogged(local, entity.stable_id())),
@@ -1044,10 +1040,9 @@ mod tests {
         assert!(visible(&building, &[(9, 9)]), "the raised far corner");
     }
 
-    /// Retail keeps an enemy dot on explored ground out of sight; VERA's
-    /// translucent fog under FogOfWar drops it until sight returns.
+    /// Current sight is a scenario rule, independent of shroud shading.
     #[test]
-    fn translucent_fog_drops_enemy_dots_out_of_current_sight() {
+    fn object_fog_drops_enemy_dots_out_of_current_sight() {
         let local = crate::sim::intern::test_intern("Local");
         let terrain = flat_terrain(32);
         let cells = crate::map::resolved_terrain::NativeCellQuery::isolated(&terrain);
@@ -1092,11 +1087,10 @@ mod tests {
         assert!(visible(&in_sight, true));
     }
 
-    /// Under translucent fog, an explored enemy building stays on the radar
-    /// until FogCell stamps its whole foundation, while an allied building
-    /// stays visible even when its cells carry FogCell stamps.
+    /// A fog stamp can lag behind sight. An enemy's live radar footprint
+    /// disappears when the last seen cell leaves sight.
     #[test]
-    fn translucent_fog_hides_enemy_building_on_radar_only_when_all_cells_fogged() {
+    fn object_fog_radar_buildings_need_one_currently_visible_foundation_cell() {
         let local = crate::sim::intern::test_intern("Local");
         let terrain = flat_terrain(32);
         let cells = crate::map::resolved_terrain::NativeCellQuery::isolated(&terrain);
@@ -1157,36 +1151,27 @@ mod tests {
         for &(x, y) in &[(10, 10), (11, 10), (10, 11), (11, 11)] {
             fog.set_ground_bits_for_test(local, x, y, 0x08);
         }
-        // Explored but out of sight and unfogged: still visible under translucent fog.
-        assert!(visible(&enemy_record, &fog, true));
-
-        // Only 3 of 4 foundation cells stamped as fogged: still visible.
-        for &(x, y) in &[(10, 10), (11, 10), (10, 11)] {
+        assert!(visible(&enemy_record, &fog, false));
+        assert!(!visible(&enemy_record, &fog, true));
+        let mut one_corner = fog.clone();
+        one_corner.mark_visible_for_owner(local, 11, 11);
+        assert!(visible(&enemy_record, &one_corner, true));
+        one_corner.set_object_fogged_for_test(local, 1, true);
+        assert!(!visible(&enemy_record, &one_corner, true));
+        for &(x, y) in &[(10, 10), (11, 10), (10, 11), (11, 11)] {
             fog.set_cell_object_fogged_for_test(local, (x, y), true);
         }
-        assert!(visible(&enemy_record, &fog, true));
-
-        // All 4 foundation cells stamped: hidden under translucent fog, kept in retail.
-        fog.set_cell_object_fogged_for_test(local, (11, 11), true);
-        assert_eq!(
-            [
-                visible(&enemy_record, &fog, false),
-                visible(&enemy_record, &fog, true),
-            ],
-            [true, false]
-        );
+        assert!(!visible(&enemy_record, &fog, true));
         // Own building stays visible even with all cells stamped.
         assert!(visible(&own_record, &fog, true));
     }
 
-    /// Rules-backed `3x3Refinery` omits `(2, 1)` from its occupy list: stamping
-    /// the 8 occupied cells hides it under translucent fog even when `(2, 1)`
-    /// stays unfogged. A sensor reveals both unseen mobiles and all-fogged
-    /// buildings with `out_code == 0`, allied objects stay visible, and
+    /// The refinery's unoccupied cell cannot supply sight. Sensors can
+    /// still produce a contact, and allied objects remain visible.
     /// `radar_object_update_is_dummy_free` drops back to serial when a raw
     /// footprint cell falls off the allocated terrain grid.
     #[test]
-    fn translucent_fog_radar_handles_refinery_sensor_allies_and_dummy_guard() {
+    fn object_fog_radar_handles_refinery_sensor_allies_and_dummy_guard() {
         let rules = RuleSet::from_ini_with_fixed_art_for_test(
             &crate::rules::ini_parser::IniFile::from_str(
                 "[BuildingTypes]\n0=NAREFN\n[NAREFN]\nStrength=1000\n",
@@ -1287,8 +1272,8 @@ mod tests {
                 }
             }
         }
-        // `(12, 11)` (offset `(2, 1)`) is NOT in `3x3Refinery`'s occupy list,
-        // so all 8 occupied cells being stamped conceals the enemy refinery.
+        // The hole at offset (2, 1) cannot reveal the refinery.
+        fog.mark_visible_for_owner(local, 12, 11);
         assert!(!eval(&enemy_refinery, &fog).visible);
         assert!(!eval(&enemy_unit, &fog).visible);
         // Allied refinery and allied unit stay visible on radar.

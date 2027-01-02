@@ -19,12 +19,24 @@ impl UiModules {
     }
 
     pub(crate) fn rehearsal_send(&mut self, slot: u8, name: &str, arg: i32) -> Result<(), String> {
-        let bytes = packet(slot, name, 0, 0, 0, arg).ok_or("排练命令编码失败")?;
+        packet(slot, name, 0, 0, 0, arg).ok_or("排练命令编码失败")?;
         let hud = self.gameplay.as_mut().ok_or("本关没有工坊界面")?;
         if hud.packets.len() >= 8 {
             return Err("指令队列已满".into());
         }
-        hud.packets.push(bytes);
+        hud.packets.push((
+            super::Targeting {
+                hud: 0,
+                route: super::Route { slot, schema: 0 },
+                action: super::Intent {
+                    command: name.to_owned(),
+                    arg: i64::from(arg),
+                },
+                actor: 0,
+                kind: 0,
+            },
+            0,
+        ));
         hud.dirty = true;
         Ok(())
     }

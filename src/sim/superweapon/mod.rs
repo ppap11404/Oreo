@@ -10,6 +10,7 @@
 //! - Part of sim/ — depends on rules/, sim/power_system, sim/components.
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
+use crate::rules::capability::Capability as Policy;
 pub(crate) mod ai_fire;
 pub mod cell_grid;
 pub mod chrono_screen;
@@ -165,7 +166,7 @@ pub fn paid_pair_source<'r>(
     rules: &'r RuleSet,
     sw: &SuperWeaponType,
 ) -> Option<(&'r str, &'r SuperWeaponType)> {
-    if !rules.ares_form() || !sw.post_click {
+    if !rules.allows(Policy::GameplaySuperweaponPairedSelection) || !sw.post_click {
         return None;
     }
     // A handler's PostClick type has no PreDependent (LoadFromINIFile
@@ -1089,7 +1090,7 @@ impl SuperWeaponInstance {
             if sw.use_charge_drain {
                 self.charge_drain_state = 0;
             }
-            if rules.ares_form()
+            if rules.allows(Policy::GameplaySuperweaponGrantCharge)
                 && sw.kind.has_ares_handler()
                 && let Some(metadata) = rules.super_weapon_metadata(&sw.id)
             {
@@ -1789,7 +1790,7 @@ pub fn super_timer_views(sim: &Simulation, rules: &RuleSet) -> Vec<SuperTimerVie
 /// GetChargeToDrainRatio10032690's `SW.ChargeToDrainRatio`, else (and when
 /// Ares doesn't play) `[General] ChargeToDrainRatio=` (Rules+0xEC0).
 pub(crate) fn charge_to_drain_ratio(rules: &RuleSet, sw: &SuperWeaponType) -> NativeF64Bits {
-    if rules.ares_form()
+    if rules.allows(Policy::GameplaySuperweaponChargeDrain)
         && let Some(metadata) = rules.super_weapon_metadata(&sw.id)
     {
         return metadata
@@ -1893,7 +1894,7 @@ pub fn superweapon_views_for_owner(
         return Vec::new();
     };
     let current_frame = sim.session.binary_frame() as i32;
-    let ares = rules.ares_form();
+    let ares = rules.allows(Policy::GameplayUiSuperweaponStatus);
     let mut views = Vec::new();
     for inst in weapons.values() {
         if !inst.is_active {
@@ -1985,7 +1986,7 @@ pub(crate) fn tick_house_superweapon_instances(
     effects: &mut FrameEffects<'_>,
 ) {
     let current_frame = sim.session.binary_frame();
-    let ares = rules.ares_form();
+    let ares = rules.allows(Policy::GameplaySuperweaponChargeDrain);
     let human = ares
         && sim
             .houses
@@ -2288,7 +2289,7 @@ pub(crate) fn tick_active_superweapon_effects(
     );
     sim.publish_trigger_effects(chrono);
     let storm = lightning_storm::process(sim, rules, overlay_registry, frame_effects);
-    if rules.ares_form() {
+    if rules.allows(Policy::GameplaySuperweaponActiveEffects) {
         unit_delivery::tick(sim, rules, overlay_registry, frame_effects);
         chronosphere::ares_tick_chrono_warps(sim, rules, overlay_registry, frame_effects);
     }
@@ -2381,7 +2382,7 @@ pub(crate) fn super_weapon_available(
         return false;
     }
 
-    let allowed = if rules.ares_form() {
+    let allowed = if rules.allows(Policy::GameplaySuperweaponAvailability) {
         let Some(metadata) = rules.super_weapon_metadata(name) else {
             return false;
         };
@@ -2869,7 +2870,7 @@ fn provider_supers(
     // one, as the shared hold decision does). Ares reads the client's own
     // Observer pointer; VERA's observer list comes from every start slot, so
     // all peers skip the same Houses.
-    let ares = rules.ares_form();
+    let ares = rules.allows(Policy::GameplaySuperweaponProvider);
     if ares {
         if session.is_observer_house(owner) {
             return providers;
@@ -2989,7 +2990,7 @@ pub(crate) fn update_owned_supers(
         return;
     };
     let defeated = house.is_defeated();
-    let ares = rules.ares_form();
+    let ares = rules.allows(Policy::GameplaySuperweaponProvider);
     let low_power = sim
         .power_states
         .get(&owner)
@@ -3218,7 +3219,7 @@ pub(crate) fn grant_provided_supers(
     if house.is_defeated() {
         return;
     }
-    let ares = rules.ares_form();
+    let ares = rules.allows(Policy::GameplaySuperweaponProvider);
     //50B2C7..50B305 uses the power ratio even for an unpowered Super type.
     let low_power = power_states
         .get(&owner)

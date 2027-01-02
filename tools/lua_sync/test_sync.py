@@ -9,13 +9,13 @@ from unittest.mock import patch
 
 if __package__:
     from . import compiled_probe, hud_probe, local_suite, probe_runtime
-    from .lua_sync import aegis_report, compare, compare_rows, difference, launch_order, prepare, rejection_report
+    from .lua_sync import aegis_report, compare, compare_rows, difference, launch_order, prepare, rejection_report, shield_report
 else:
     import compiled_probe
     import hud_probe
     import local_suite
     import probe_runtime
-    from lua_sync import aegis_report, compare, compare_rows, difference, launch_order, prepare, rejection_report
+    from lua_sync import aegis_report, compare, compare_rows, difference, launch_order, prepare, rejection_report, shield_report
 
 
 class Installations(unittest.TestCase):
@@ -24,7 +24,7 @@ class Installations(unittest.TestCase):
             root = Path(tmp).resolve()
             source, runtime = root / "engine", root / "fixed"
             source.write_bytes(b"one")
-            options = SimpleNamespace(aegis=None, gameplay=False, mismatch=False, seed=1215,
+            options = SimpleNamespace(aegis=None, shield=False, gameplay=False, mismatch=False, seed=1215,
                                       data=root, map=Path(__file__).with_name("SyncCheck.map"))
             for name in ("first", "second"):
                 archive = root / name
@@ -146,6 +146,15 @@ def row():
 
 
 class Comparison(unittest.TestCase):
+    def test_both_peers_must_finish_the_same_break_once(self):
+        line = "SDK_SHIELD_BREAK 12 24 36\nSDK_SHIELD_OK\n"
+        self.assertTrue(shield_report([line, line])["ok"])
+        for other in ["", "SDK_SHIELD_OK", line * 2, line.replace("36", "37"),
+                      line.replace("12", "13"), line.replace("OK", "ERROR")]:
+            self.assertFalse(shield_report([line, other])["ok"])
+        self.assertFalse(shield_report([line * 2, line * 2])["ok"])
+        self.assertFalse(shield_report(["", ""])["ok"])
+
     def test_launch_order_is_bounded(self):
         self.assertEqual(launch_order(False, 0), (0, 1))
         self.assertEqual(launch_order(True, 5000), (1, 0))

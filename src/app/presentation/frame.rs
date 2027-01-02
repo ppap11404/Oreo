@@ -18,6 +18,7 @@
 //! results that depend on the world, the committed binary frame and the
 //! local player, never on the camera, the cursor or render caches.
 
+use crate::rules::capability::Capability as Policy;
 use crate::app::presentation::instances::TetherDraw;
 use crate::app::presentation::render::draw_plan_lowering::NativeDisplayOrder;
 use crate::app::presentation::render_pose::RenderPose;
@@ -679,14 +680,14 @@ impl Place {
         // on; a converted old Structure keeps its native Techno+294 link. A
         // nonnull link itself is the native marker, not a manager-target query.
         let airstrike_owner = if entity.category() == EntityCategory::Structure {
-            if at.rules().phobos() {
+            if at.rules().allows(Policy::PresentationAssetsAirstrikeMarker) {
                 entity
                     .airstrike_marker()
                     .or_else(|| entity.airstrike_owner())
             } else {
                 entity.airstrike_owner()
             }
-        } else if at.rules().phobos() {
+        } else if at.rules().allows(Policy::PresentationAssetsAirstrikeMarker) {
             entity.airstrike_marker()
         } else {
             None
@@ -747,7 +748,7 @@ impl Place {
             // Phobos marks any Techno; a Structure keeps the vanilla marker.
             airstrike_tint_active: airstrike_owner.is_some(),
             // Read only by the DeactivateDim lighting, which runs when Ares plays.
-            ares_operated: at.rules().ares()
+            ares_operated: at.rules().allows(Policy::PresentationAssetsInactiveDimming)
                 && sim.ares_is_operated(entity.stable_id(), at.rules()),
             airstrike_laser_target_color: airstrike_owner
                 .map_or(at.rules().general.laser_target_color, |owner| {
@@ -778,10 +779,10 @@ pub(crate) struct Seen {
     pub(crate) disguised_to_observer: bool,
     /// `GameEntity::disguise_hides_house_from` the local player.
     pub(crate) disguise_hides_house: bool,
-    /// Whether VERA's translucent fog conceals this object from the local
-    /// player, captured against live building foundations so rendering beside
+    /// Whether fog conceals this object from the local player, captured
+    /// against live building foundations so rendering beside
     /// a presentation copy never reads the detached entity store.
-    pub(crate) translucent_fog_concealed: bool,
+    pub(crate) fog_concealed: bool,
 }
 
 impl Seen {
@@ -824,9 +825,9 @@ impl Seen {
                 sim.interner(),
             )
         };
-        let translucent_fog_concealed = !observer.owner_is_allied
+        let fog_concealed = !observer.owner_is_allied
             && at.observer_id.is_some_and(|viewer| {
-                crate::app::presentation::instances::translucent_fog_conceals_hostile_entity(
+                crate::app::presentation::instances::fog_conceals_hostile_entity(
                     sim,
                     viewer,
                     entity,
@@ -838,7 +839,7 @@ impl Seen {
             visual_character,
             disguised_to_observer: at.observer_id.is_some_and(disguised_to),
             disguise_hides_house: at.observer_id.is_some_and(hides_house),
-            translucent_fog_concealed,
+            fog_concealed,
         }
     }
 }
@@ -975,7 +976,7 @@ impl ObjectRecord {
             module: ModuleFacts::capture(entity, at, seen),
             scene,
             pose,
-            shp_body_facing: if at.rules().ares() {
+            shp_body_facing: if at.rules().allows(Policy::PresentationAssetsShpFacings) {
                 entity.body_facing_current_ares(at.binary_frame)
             } else {
                 entity.body_facing_current(at.binary_frame)

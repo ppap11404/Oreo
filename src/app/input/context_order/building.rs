@@ -1,6 +1,7 @@
 //! Clicks with buildings selected: cell and object orders, rally points, Ares
 //! trench entry and the producers that take a rally point.
 
+use crate::rules::capability::Capability as Policy;
 use super::{
     LeftRelease, OrderModifier, cell_guard_area_action_with, cursor_owner, object_click_release,
     projected_actor_can_order, self_click_command,
@@ -395,7 +396,8 @@ fn ares_trench_enter_with(
     id: u64,
     target: u64,
 ) -> bool {
-    if !rules.ares() || !sim.ares_can_traverse_to(id, target, rules) {
+    if !rules.allows(Policy::EntityRelationsTrench) || !sim.ares_can_traverse_to(id, target, rules)
+    {
         return false;
     }
     if !sim.session().has_custom_control_grants() {

@@ -522,7 +522,7 @@ pub fn load_from_bytes(bytes: Vec<u8>) -> Result<MapFile, MapError> {
 
 /// Select and parse the map INI without decoding terrain or preview packs.
 /// Menu metadata and full loading share this raw/wrapped-file decision.
-pub(crate) fn ini_from_file_bytes(bytes: Cow<'_, [u8]>) -> Result<IniFile, MapError> {
+pub fn ini_from_file_bytes(bytes: Cow<'_, [u8]>) -> Result<IniFile, MapError> {
     if is_mix_header(&bytes) {
         let archive = MixArchive::from_bytes(bytes.into_owned())?;
         pick_map_ini(&archive, false)
@@ -599,7 +599,7 @@ fn validate_map_description(ini: &IniFile) -> Result<(), MapError> {
 }
 
 /// New-format MIX marker: first two bytes are `0x00 0x00`.
-fn is_mix_header(bytes: &[u8]) -> bool {
+pub fn is_mix_header(bytes: &[u8]) -> bool {
     bytes.len() >= 2 && bytes[0] == 0 && bytes[1] == 0
 }
 

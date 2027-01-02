@@ -7,6 +7,7 @@
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
 
+use crate::rules::capability::Capability as Policy;
 use std::collections::{BTreeMap, HashMap};
 
 use crate::app::match_runtime::state::MatchState;
@@ -260,6 +261,7 @@ pub(crate) struct DisplayEffectInputs<'a> {
     pub hidden_super_anims: &'a std::collections::BTreeSet<crate::sim::anim_class::AnimId>,
     /// The local Show Hidden option (`Options+0x1F`).
     pub show_hidden: bool,
+    /// Effective map viewer. Explicit animation privacy still uses the current house.
     pub local_owner: Option<crate::sim::intern::InternedId>,
     pub observe_particles: bool,
 }
@@ -573,7 +575,9 @@ pub(crate) fn build_display_effect_instances_with_stats(
         .into_iter()
         .flatten()
         .any(|ring| ring.eq_ignore_ascii_case(type_name));
-        if input.rules.npatch_fixes()
+        if input
+            .rules
+            .allows(Policy::PresentationAssetsCloakedControlRing)
             && is_control_ring
             && anim
                 .owner_entity()
@@ -613,7 +617,7 @@ pub(crate) fn build_display_effect_instances_with_stats(
                     // A Super's ChronoPlacement anim: the client's byte
                     // (`match_runtime::super_selection`).
                     false => {
-                        anim.hidden_for(local_owner)
+                        anim.hidden_for(sim.session().current_house().or(local_owner))
                             || input.hidden_super_anims.contains(&stable_id)
                     }
                 },
@@ -1148,8 +1152,7 @@ struct CellOverlayInputs<'a> {
     viewport: [f32; 2],
     origin_y: f32,
     world_height: f32,
-    /// Translucent fog: walls are objects, so they leave the draw plan when the
-    /// local viewer does not see their cell.
+    /// Wall admission follows the same local sight rule as its shadow.
     viewer: Option<crate::sim::intern::InternedId>,
     fog: Option<&'a crate::sim::vision::FogState>,
     fog_of_war: bool,
@@ -1201,10 +1204,10 @@ fn build_cell_overlay_bodies(input: &CellOverlayInputs<'_>, bodies: &mut Vec<sup
         }
         let overlay_registry = input.registry;
         let overlay_flags = overlay_registry.and_then(|reg| reg.flags(live_overlay_id));
-        // Walls are owned objects, not scenery: translucent fog keeps terrain,
-        // ore and trees visible but must not expose unseen wall lines.
+        // Terrain remains visible beyond the viewer's current sight, walls
+        // follow object visibility regardless of the shroud material.
         if overlay_flags.is_some_and(|flags| flags.wall)
-            && super::helpers::translucent_fog_conceals_cell(
+            && super::helpers::fog_conceals_cell(
                 input.viewer,
                 input.fog,
                 entry.rx,
@@ -1457,7 +1460,6 @@ fn terrain_object_window(
 /// High-bridge bodies and every overlay shadow come from `instances::bridges`.
 /// Low bridges (LOBRDG*) are ordinary bodies on the regular overlay atlas.
 pub(crate) fn build_overlay_instances(
-    config: &crate::app::config::Config,
     match_state: &MatchState,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
@@ -1485,13 +1487,10 @@ pub(crate) fn build_overlay_instances(
             .presentation()
             .map_or((None, None, false), |runtime| {
                 let sim = &runtime.simulation;
-                let viewer = crate::app::input::commands::preferred_local_owner_name(match_state)
-                    .as_deref()
-                    .and_then(|name| sim.interner().get(name));
+                let viewer =
+                    super::helpers::object_fog_viewer(sim, match_state.sandbox_full_visibility);
                 (
-                    viewer.filter(|_| {
-                        config.translucent_fog_enabled() && !match_state.sandbox_full_visibility
-                    }),
+                    viewer,
                     Some(sim.fog()),
                     super::helpers::effective_fog_of_war(sim, viewer),
                 )
@@ -1764,9 +1763,7 @@ pub(crate) fn build_weapon_wave_instances(
     else {
         return;
     };
-    let observer = crate::app::input::commands::preferred_local_owner(match_state)
-        .as_deref()
-        .and_then(|owner| sim.interner().get(owner));
+    let observer = super::helpers::object_fog_viewer(sim, match_state.sandbox_full_visibility);
     let camera =
         [match_state.input.camera_x, match_state.input.camera_y].map(|value| value.floor() as i32);
     let rules = &match_state
@@ -1777,7 +1774,7 @@ pub(crate) fn build_weapon_wave_instances(
         .rules;
     // Ares' wave hooks draw when Ares plays, the answer under which the sim
     // registers a wave's weapon (`Wave::with_ares_weapon`).
-    let ares = rules.ares();
+    let ares = rules.allows(Policy::CombatWeaponWeaponWave);
     let ares_frame = if ares {
         let Some(frame) = match_state.sim_runtime.frame() else {
             return;

@@ -2844,7 +2844,11 @@ impl HouseState {
     /// take (`HouseSpatialThreat::caller_index`). An off-grid kernel is
     /// skipped ([`crate::sim::house_threat::HouseSpatialThreat`]'s `adjust`).
     pub(crate) fn adjust_spatial_threat(&mut self, cell: (i16, i16), delta: i32, ares: bool) {
-        self.spatial_threat.adjust(cell, delta, ares);
+        // A movement precheck can be reused only while its grid is unchanged.
+        // Zero, off-grid and fully clamped writes must not evict that cache.
+        if self.spatial_threat.adjust(cell, delta, ares) {
+            self.spatial_threat_generation = self.spatial_threat_generation.wrapping_add(1);
+        }
     }
 
     pub(crate) fn clear_spatial_threat(&mut self) {

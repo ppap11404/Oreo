@@ -263,6 +263,41 @@ fn hash(h: u64, bytes: &[u8]) -> u64 {
         .iter()
         .fold(h, |v, b| (v ^ u64::from(*b)).wrapping_mul(0x100000001b3))
 }
+/// Private SDK operation. Only packed cells and numbers enter the
+/// predicate. Neither a host read nor a non-deterministic reply is needed.
+/// The return value is the exact cell distance squared, or -1 on a miss.
+fn target_distance(args: &[i64; 8]) -> Option<i32> {
+    use crate::geometry::Shape;
+    let cell = |value: i64| {
+        (value >> 32 == 2 << 16).then_some([((value >> 16) & 65535) as i32, (value & 65535) as i32])
+    };
+    let from = cell(args[1])?;
+    let aim = cell(args[2])?;
+    let point = cell(args[3])?;
+    let extent = i32::try_from(args[4]).ok()?;
+    let shape = match args[0] {
+        1 => Shape::Circle {
+            center: aim,
+            radius: extent,
+        },
+        2 => Shape::Segment {
+            from,
+            to: aim,
+            half_width: extent,
+        },
+        3 => Shape::Cone {
+            from,
+            through: aim,
+            radius: extent,
+            angle: i32::try_from(args[5]).ok()?,
+        },
+        _ => return None,
+    };
+    // Ability ranges are bounded by the SDK validator. Out-of-contract
+    // coordinates cannot wrap or turn a very distant point into a hit.
+    i32::try_from(shape.hit(point)?).ok()
+}
+
 impl Bridge<'_> {
     fn dispatch(
         &mut self,
@@ -317,6 +352,12 @@ impl Bridge<'_> {
         self.trace = hash(self.trace, memory.get(256..256usize.checked_add(n)?)?);
         // Derived outputs have no host replies. Run the same bounded
         // operation when restoring, even with no game context attached.
+        if op == 23 {
+            *left = left.checked_sub(crate::HOST_CALL_COST)?;
+            let result = target_distance(a).unwrap_or(-1);
+            self.trace = hash(self.trace, &result.to_le_bytes());
+            return Some(result);
+        }
         if op == 21 {
             let status = self.components.dispatch(a, memory, left)?;
             self.trace = hash(self.trace, &status.to_le_bytes());

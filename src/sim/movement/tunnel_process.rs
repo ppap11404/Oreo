@@ -23,6 +23,7 @@
 //! ## Dependency rules
 //! - Part of sim/ — sim/ NEVER depends on render/, ui/, audio/, net/.
 
+use crate::rules::capability::Capability as Policy;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::components::{AnimClassSpawnDescriptor, DriveCoord};
@@ -324,7 +325,7 @@ pub(super) fn tunnel_dig_effect_types<'r>(
         rules.general.dig_sound.as_deref(),
         rules.general.dig_anim.as_deref(),
     );
-    if rules.ares_form()
+    if rules.allows(Policy::MotionNavigationDig)
         && let Some(object) = interner.object_type(entity.type_ref(), rules)
     {
         let [sound, anim] = object.techno_combat().dig_effects(effects.dig_in);
@@ -902,7 +903,7 @@ fn tunnel_pre_dig_in(
     // Ares 3.0 TunnelLocomotionClass_Turning (Ares.dll 1005D500, hook
     // 0x0072920C): a null Destination ends the dig (State 7) instead of
     // turning toward the map origin.
-    if rules.ares_form() && destination == NULL_COORD {
+    if rules.allows(Policy::MotionNavigationDigDestination) && destination == NULL_COORD {
         tunnel_set_state(&mut substrate.entities, id, TunnelState::DugOut);
         return;
     }

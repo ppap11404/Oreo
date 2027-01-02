@@ -538,7 +538,37 @@ pub fn load_with_mod_folder_observed(
     mod_dir: &Path,
     evidence: &mut RuleObservation,
 ) -> Result<HeadlessScenario, String> {
-    *evidence = RuleObservation::default();
+    load_with_mod_folder_checked(
+        retail_dir,
+        map_file_name,
+        seed,
+        session,
+        mod_dir,
+        ScenarioInspection {
+            rules: Some(evidence),
+            check_map: &|_| Ok(()),
+        },
+    )
+}
+
+/// Optional offline probes. Preflight sees the actual selected MIX member and
+/// expanded map, before rule hooks, fallback starts or simulation can run.
+pub struct ScenarioInspection<'a> {
+    pub rules: Option<&'a mut RuleObservation>,
+    pub check_map: &'a dyn Fn(&MapFile) -> Result<(), String>,
+}
+
+pub fn load_with_mod_folder_checked(
+    retail_dir: &Path,
+    map_file_name: &str,
+    seed: u32,
+    session: SkirmishLaunchSession,
+    mod_dir: &Path,
+    mut inspection: ScenarioInspection<'_>,
+) -> Result<HeadlessScenario, String> {
+    if let Some(evidence) = inspection.rules.as_deref_mut() {
+        *evidence = RuleObservation::default();
+    }
     load_mod_observed(
         retail_dir,
         map_file_name,
@@ -546,7 +576,7 @@ pub fn load_with_mod_folder_observed(
         session,
         mod_dir,
         None,
-        Some(evidence),
+        Some(inspection),
     )
 }
 
@@ -578,14 +608,28 @@ fn load_mod_observed(
     session: SkirmishLaunchSession,
     mod_dir: &Path,
     module: Option<&[u8]>,
-    observation: Option<&mut RuleObservation>,
+    inspection: Option<ScenarioInspection<'_>>,
 ) -> Result<HeadlessScenario, String> {
     let launch = crate::sim::scenario_bootstrap::MatchLaunchDescriptor::from_resolved(session)
         .map_err(|error| format!("resolve Battle launch: {error}"))?;
-    let mut assets =
-        AssetManager::with_mod(retail_dir, Some(mod_dir), MediaArchiveMode::STOCK_DIGITAL)
-            .and_then(|assets| assets.with_ini_roots(&Default::default()))
-            .map_err(|error| format!("open retail MIX archives with the mod: {error}"))?;
+    // Use the same folder manifest, archive names, INI roots and reader
+    // settings as play. Otherwise an inspected project can simulate a
+    // completely different rules file or silently lose its includes.
+    let resources =
+        crate::util::mod_definition::ModDefinition::read(mod_dir)?.resources(&Default::default());
+    let mut assets = AssetManager::with_mod_and_ares(
+        retail_dir,
+        Some(mod_dir),
+        MediaArchiveMode::STOCK_DIGITAL,
+        resources.effective_ares(crate::util::ares_launch::GAME_ARES_SETTING)?,
+        &resources.archives,
+    )
+    .and_then(|assets| assets.with_resource_config(&resources))
+    .map_err(|error| format!("open retail MIX archives with the mod: {error}"))?;
+    let setting = crate::util::extension_setting::GAME_EXTENSION_SETTING;
+    assets.set_kratos_setting(resources.effective_kratos(setting)?);
+    assets.set_npatch_setting(setting);
+    assets.set_phobos_setting(setting);
     load_with_observation(
         retail_dir,
         map_file_name,
@@ -597,7 +641,7 @@ fn load_mod_observed(
         None,
         module,
         None,
-        observation,
+        inspection,
     )
     .map_err(|error| error.to_string())
 }
@@ -669,7 +713,7 @@ fn load_with_observation(
     process_rules: Option<&mut crate::rules::process_owner::NativeRulesProcessOwner>,
     mod_module: Option<&[u8]>,
     recorded_tiberium: Option<TiberiumFlags>,
-    mut observation: Option<&mut RuleObservation>,
+    inspection: Option<ScenarioInspection<'_>>,
 ) -> Result<HeadlessScenario, HeadlessLoadError> {
     let (slot_launch, campaign, manifest, campaign_speed, logical_map) = match launch {
         HeadlessLaunch::Slots(launch) => (Some(launch), None, None, None, None),
@@ -680,7 +724,10 @@ fn load_with_observation(
             logical_map,
         } => (None, Some(launch.start), manifest, game_speed, logical_map),
     };
-    let loaded_map =
+    // An offline tool has no global launch. Use this match's actual reader
+    // for the physical map and all its directives, even on a reused thread.
+    let loaded_map = {
+        let _reader = crate::rules::ares_switch::read_ares_way(assets.ships_ares());
         crate::map::source::load_map_by_name_or_path_with_assets(retail_dir, map_file_name, assets)
             .map_err(|error| match manifest {
                 Some(stage) => HeadlessLoadError::Manifest(stage.map_error(
@@ -688,7 +735,14 @@ fn load_with_observation(
                     "Set Map to a valid authored scenario",
                 )),
                 None => HeadlessLoadError::Runtime(format!("load map {map_file_name}: {error}")),
-            })?;
+            })?
+    };
+    let mut observation = if let Some(inspection) = inspection {
+        (inspection.check_map)(&loaded_map.map)?;
+        inspection.rules
+    } else {
+        None
+    };
     let source = loaded_map.source;
     if let Some(stage) = manifest {
         let (_, digest) = source.physical_identity().ok_or_else(|| {
@@ -3607,6 +3661,95 @@ mod retail_construction_tests {
 #[cfg(all(test, tests_scenario))]
 mod launch_special_flags_tests {
     use super::*;
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn forge_scenario_uses_the_manifest_and_included_capability_definitions() {
+        let Some((retail, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
+            return;
+        };
+        let map = "XMP03T4.MAP";
+        let launch = battle_session(
+            map,
+            &[(
+                crate::skirmish_launch::LaunchCountry::Russia,
+                crate::skirmish_launch::AiDifficulty::Easy,
+            )],
+        );
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path();
+        let mut bytes = assets.get_ref("rulesmd.ini").unwrap().to_vec();
+        bytes.extend_from_slice(
+            b"\r\n[ShieldTypes]\r\n0=Barrier\r\n[Barrier]\r\nStrength=50\r\n[#include]\r\n0=Addon.ini\r\n",
+        );
+        std::fs::write(root.join("mod.ini"), b"[Files]\nRules=Project.ini\n").unwrap();
+        std::fs::write(root.join("Project.ini"), bytes).unwrap();
+        std::fs::write(root.join("Addon.ini"), b"[Barrier]\nShield.Capacity=125\n").unwrap();
+        let mut battle = load_with_mod_folder(&retail, map, 1, launch, root).unwrap();
+        battle.tick();
+        let rules = &battle.runtime.resources.rules;
+        assert_eq!(rules.shield_type("Barrier").unwrap().strength(), 125);
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn forge_scenario_checks_the_expanded_map_before_launch() {
+        let Some((retail, _)) = crate::rules::retail_ini_fixture::retail_assets() else {
+            return;
+        };
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path();
+        let range = crate::test_fixture::text("examples/gameplay/AegisLab/Maps/range.map");
+        let (before, tail) = range.split_once("[Waypoints]").unwrap();
+        let (starts, after) = tail.split_once("[Terrain]").unwrap();
+        let path = root.join("range.map");
+        std::fs::write(&path, format!(
+            "{before}[Terrain]{after}\n[ShieldTypes]\n0=Barrier\n[Barrier]\nStrength=25\n[#include]\n0=Armor.ini\n"
+        )).unwrap();
+        std::fs::write(
+            root.join("Armor.ini"),
+            format!("[Waypoints]{starts}\n[Barrier]\nShield.Capacity=100\n"),
+        )
+        .unwrap();
+        let path = path.to_str().unwrap();
+        let launch = battle_session(
+            path,
+            &[(
+                crate::skirmish_launch::LaunchCountry::Russia,
+                crate::skirmish_launch::AiDifficulty::Easy,
+            )],
+        );
+        let _stock = crate::rules::ares_switch::read_ares_way(false);
+        let check = |map: &MapFile| {
+            assert!(map.waypoints.contains_key(&0) && map.waypoints.contains_key(&1));
+            Err("rejected in preflight".to_owned())
+        };
+        let rejected = load_with_mod_folder_checked(
+            &retail,
+            path,
+            1,
+            launch.clone(),
+            root,
+            ScenarioInspection {
+                rules: None,
+                check_map: &check,
+            },
+        );
+        assert_eq!(rejected.err().as_deref(), Some("rejected in preflight"));
+        assert!(!crate::rules::ares_switch::ares_way());
+        let battle = load_with_mod_folder(&retail, path, 1, launch, root).unwrap();
+        assert_eq!(
+            battle
+                .runtime
+                .resources
+                .rules
+                .shield_type("Barrier")
+                .unwrap()
+                .strength(),
+            100
+        );
+        assert!(!crate::rules::ares_switch::ares_way());
+    }
 
     #[test]
     #[ignore = "slow; CI runs it"]

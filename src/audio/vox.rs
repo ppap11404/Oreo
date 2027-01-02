@@ -21,6 +21,7 @@
 //! `ClearAllQueues @ 0x00752370`, `ResetAll @ 0x007535D0`,
 //! `PumpAndCheckActive @ 0x007529E0` ([`VoxQueue::is_active`]).
 
+use crate::rules::capability::Capability as Policy;
 use std::collections::{BTreeMap, VecDeque};
 
 use crate::rules::sound_ini::{EvaPriority, EvaRegistry, EvaType};
@@ -99,7 +100,7 @@ impl VoxQueue {
     /// Scenario.Side clears it. Reading EVA.Tag never calls this binding.
     /// Ares' binding reads the SideExt only Rules read the Ares way hold.
     pub fn set_side(&mut self, side: i32, rules: &crate::rules::ruleset::RuleSet) {
-        if rules.ares_form() || side >= 3 {
+        if rules.allows(Policy::PresentationAudioEvaSide) || side >= 3 {
             if side < 0 {
                 self.selected_voice = -1;
             } else if let Some(voice) = rules.side_eva_voice_index(side) {

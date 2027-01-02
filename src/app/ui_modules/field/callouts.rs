@@ -535,7 +535,7 @@ pub(in crate::app::ui_modules) fn build(
     let canvas = hud.canvas();
     let items: Vec<_> = hud
         .notes()
-        .filter_map(|(owner, c, object)| {
+        .filter_map(|(owner, c, object, handle)| {
             let age = c.age(view.sim.session().binary_frame())?;
             let anchor = point(view, c, object)?;
             if !c.edge && !contains(canvas, anchor) {
@@ -544,7 +544,7 @@ pub(in crate::app::ui_modules) fn build(
             Some(Item {
                 owner,
                 c,
-                object,
+                object: handle,
                 anchor,
                 age,
             })

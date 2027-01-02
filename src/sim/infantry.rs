@@ -24,6 +24,7 @@
 //! The actor-local fear receiver executes at InfantryAI51BF0B after Process.
 //! It reads NavCom and the actual locomotor motion query independently.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::object_type::{Ability, ObjectType};
@@ -500,7 +501,7 @@ impl crate::sim::world::Simulation {
         if actor.category() != crate::map::entities::EntityCategory::Infantry {
             return Ok(false);
         }
-        let ares = rules.ares_form();
+        let ares = rules.allows(Policy::CombatPostTurnOfflinePanic);
         // Ares InfantryClass_UpdatePanic1004CC80 (hook5200B3): a
         // Deactivated infantryman only counts its fear down, even Fearless,
         // and takes none of the stance, refill or Scatter work.
@@ -915,7 +916,7 @@ impl crate::sim::world::Simulation {
             rules.general.idle_action_frequency,
             &mut self.scenario_rng,
             self.session.binary_frame(),
-            rules.ares_form(),
+            rules.allows(Policy::EntityLifecycleInfantryIdle),
         )?;
         match turn {
             IdleTurn::Refused => return Ok(false),

@@ -5,6 +5,7 @@
 //! OnBridge offset. Callers own cadence: Drive/Ship residual movement does
 //! not call this setter and retains the last raw coordinate Z.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::cell_index::NativeCellIdentity;
 use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::sim::bridge_state::BridgeRuntimeState;
@@ -656,7 +657,7 @@ pub(crate) fn foot_set_location(
         // Ares 3.0 FootClass_SetLocation_Parasite (1005CA50, hook 0x4DB87E),
         // ahead of the riders: the parasite eating this Foot takes the new
         // Location through its own SetLocation.
-        if rules.ares_form()
+        if rules.allows(Policy::EntityRelationsParasiteFollow)
             && let Some(eater) = entities.get(id).and_then(|victim| victim.parasite.eater())
         {
             foot_set_location(entities, eater, coord, rules, interner);

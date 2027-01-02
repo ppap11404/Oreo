@@ -201,6 +201,26 @@ impl RulesPassProcessor {
                     self.model_plan
                         .load_generic(&mut member.object_image.model_slots, &input);
                 }
+                // A later pass can enable type grouping. Keep its key even on
+                // ordinary loads without opting into the extended reader set.
+                {
+                    let _legacy_reader = ares_way.then(crate::rules::ares_switch::ares_reads);
+                    // Ares1003EC3C..1003EC7C reads 2048 then strncpy_s with
+                    // capacity32/_TRUNCATE. Missing/empty retains; either
+                    // native none spelling clears the override.
+                    member.selection_group = raw.read_string_with(
+                        "GroupAs",
+                        2048,
+                        std::mem::take(&mut member.selection_group),
+                        |_, value| {
+                            if is_native_none_type_name(value) {
+                                String::new()
+                            } else {
+                                crate::rules::ini_value::truncate_native_bytes(value, 31).to_owned()
+                            }
+                        },
+                    );
+                }
                 // Installed suffix hooks716123/716132 ->10040DF0 ->1003DEC0
                 // reach the common TechnoType extension before subclass reads.
                 if ares_way {
@@ -240,21 +260,6 @@ impl RulesPassProcessor {
                     *member.techno_combat.prerequisites_mut() = prerequisites;
                     // TypeExt ReadINI1003EADC..1003EAED, NullableBool1000E9B0.
                     let member = &mut self.family_mut(family)[index];
-                    // Ares1003EC3C..1003EC7C reads 2048 then strncpy_s with
-                    // capacity32/_TRUNCATE. Missing/empty retains; either
-                    // native none spelling clears the override.
-                    member.selection_group = raw.read_string_with(
-                        "GroupAs",
-                        2048,
-                        std::mem::take(&mut member.selection_group),
-                        |_, value| {
-                            if is_native_none_type_name(value) {
-                                String::new()
-                            } else {
-                                crate::rules::ini_value::truncate_native_bytes(value, 31).to_owned()
-                            }
-                        },
-                    );
                     member.aircraft_crashable =
                         raw.read_ares_nullable_bool("Crashable", member.aircraft_crashable);
                     // TechnoTypeExt Initialize (1003DEC0) and the chain's

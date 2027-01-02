@@ -1,11 +1,15 @@
 //! Local gameplay widgets. All mutations travel through LocalState::send_message.
 //! The HUD keeps no simulation borrow, even across a lent simulation tick.
 pub(crate) mod developer;
+mod identity;
+#[cfg(all(test, tests_app))]
+mod identity_tests;
 mod observed;
 pub(crate) mod rehearsal;
 #[cfg(all(test, tests_app))]
 mod tests;
-use super::ClientView;
+use identity::Subject;
+use super::{ClientView, LocalState};
 use crate::app::presentation::layout_parts::HudShape as Shape;
 use crate::sim::gameplay_sdk::{
     Project,
@@ -71,19 +75,14 @@ struct Hit {
     disabled: bool,
 }
 // A plugin's local HUD index need not equal its synchronized VM slot.
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct Route {
-    slot: u8,
-    schema: u8,
-}
+use crate::sim::gameplay_sdk::presentation::CommandRoute as Route;
 fn routes<'a>(
     id: &str,
     fields: impl Iterator<Item = (&'a str, i64)>,
 ) -> impl Iterator<Item = (&'a str, Route)> {
     fields.filter_map(move |(key, value)| {
         let name = key.strip_prefix(id)?.strip_prefix(":cmd.")?;
-        let [schema, slot] = u16::try_from(value).ok()?.to_le_bytes();
-        (slot != 0 && matches!(schema, 0..=2 | 4..=6)).then_some((name, Route { slot, schema }))
+        Some((name, Route::decode(value)?))
     })
 }
 #[derive(Clone)]
@@ -102,9 +101,8 @@ pub(super) struct Gameplay {
     speaking: Option<usize>,
     pub shapes: Vec<Shape>,
     pub world: Vec<(u64, String, Color, i32, i32)>,
-    // Resolve the plugin's own bindings here, project the handles only
-    // when drawing with the actual final camera and interpolated frame.
-    active_notes: Vec<(usize, usize, u64)>,
+    // Keep the world anchor and the public identity together for callouts.
+    active_notes: Vec<(usize, usize, Subject)>,
     active_guides: Vec<(usize, usize)>,
     pub(super) ground_probe: Vec<serde_json::Value>,
     pub(super) note_probe: Vec<serde_json::Value>,
@@ -116,11 +114,11 @@ pub(super) struct Gameplay {
     offsets: BTreeMap<(usize, usize), i32>,
     drag: Option<Hit>,
     armed: Option<Targeting>,
-    packets: Vec<Vec<u8>>,
+    packets: Vec<(Targeting, i64)>,
     cursor: [i32; 2],
     canvas: Rect,
     tick: u32,
-    selected: i64,
+    selected: Subject,
     viewer: i64,
     feedback: Option<(String, u64)>,
     ms: u64,
@@ -132,14 +130,13 @@ pub(super) struct Gameplay {
 impl Gameplay {
     /// Record only a command admitted by the normal client outbox. Resolve the
     /// slot through the same live table the widget used, never the requested ID.
-    pub(super) fn command_origin(&self, bytes: &[u8]) -> Option<(String, String, i32)> {
+    pub(super) fn command_origin(&self, bytes: &[u8], arg: i64) -> Option<(String, String, i64)> {
         if bytes.get(..3) != Some(b"OG\x01".as_slice())
             || bytes.len() != 26 + usize::from(*bytes.get(5)?)
         {
             return None;
         }
         let name = std::str::from_utf8(bytes.get(26..)?).ok()?;
-        let arg = i32::from_le_bytes(bytes.get(22..26)?.try_into().ok()?);
         let ((index, _), _) = self
             .routes
             .iter()
@@ -212,16 +209,52 @@ impl Gameplay {
             }
         }
     }
-    pub(super) fn mirror_pause(&mut self, paused: bool) {
-        self.dirty |= self.dev.paused != paused;
+    pub(super) fn mirror_pause(&mut self, paused: bool, full_trace: bool) {
+        self.dirty |= self.dev.paused != paused || self.dev.full_trace != full_trace;
+        self.dev.full_trace = full_trace;
         self.dev.paused = paused;
     }
     fn feedback(&mut self, text: impl Into<String>) {
         self.feedback = Some((text.into(), self.ms + 1800));
         self.dirty = true;
     }
-    pub fn take_packets(&mut self) -> Vec<Vec<u8>> {
-        std::mem::take(&mut self.packets)
+    pub(super) fn take_packets(
+        &mut self,
+        view: &ClientView<'_>,
+        local: &LocalState,
+    ) -> Vec<(Vec<u8>, i64)> {
+        self.packets
+            .drain(..)
+            .filter_map(|(request, target)| identity::encode(view, local, request, target))
+            .collect()
+    }
+
+    pub(super) fn reset_view(&mut self) {
+        self.viewer = 0;
+        self.selected = Subject::default();
+        self.armed = None;
+        self.drag = None;
+        self.pressed = 0;
+        self.packets.clear();
+        self.hits.clear();
+        self.routes.clear();
+        self.world.clear();
+        self.active_notes.clear();
+        self.active_guides.clear();
+        self.note_probe.clear();
+        self.ground_probe.clear();
+        self.shapes.clear();
+        self.feedback = None;
+        if let Some(paint) = &mut self.paint {
+            paint.clear();
+        }
+        for hud in &mut self.huds {
+            drop(hud.take_fx());
+            drop(hud.take_scene());
+        }
+        self.stamp = None;
+        self.dirty = true;
+        self.revision = self.revision.wrapping_add(1);
     }
     pub fn cancel(&mut self) -> bool {
         let any = self.armed.take().is_some() | self.drag.take().is_some();
@@ -263,16 +296,9 @@ impl Gameplay {
             self.feedback("指令队列已满，请稍后重试");
             return;
         }
-        if let Some(bytes) = packet(
-            armed.route.slot,
-            &armed.action.command,
-            armed.actor,
-            armed.kind,
-            target,
-            armed.action.arg,
-        ) {
-            self.packets.push(bytes);
-        }
+        // The view may change between input and delivery. Translate a HUD
+        // handle only after validating the current observer at dispatch.
+        self.packets.push((armed.clone(), target));
     }
     fn activate(&mut self, h: Hit, drop: Option<i32>) {
         self.dirty = true;
@@ -292,14 +318,14 @@ impl Gameplay {
             }
             Some(Intent {
                 command: w.drop.clone(),
-                arg: (h.item << 16) | to,
+                arg: i64::from((h.item << 16) | to),
             })
         } else if w.callback {
             let id = w.id.clone();
             let args = [
                 i64::from(h.item),
                 h.value,
-                self.selected,
+                self.selected.handle,
                 self.viewer,
                 i64::from(self.tick),
             ];
@@ -314,7 +340,7 @@ impl Gameplay {
         } else if !w.command.is_empty() {
             Some(Intent {
                 command: w.command.clone(),
-                arg: if h.item > 0 { h.item } else { w.arg },
+                arg: i64::from(if h.item > 0 { h.item } else { w.arg }),
             })
         } else {
             None
@@ -325,7 +351,11 @@ impl Gameplay {
             return;
         };
         let schema = route.schema;
-        let actor = if schema & 4 != 0 { self.selected } else { 0 };
+        let actor = if schema & 4 != 0 {
+            self.selected.raw
+        } else {
+            0
+        };
         if schema & 4 != 0 && actor == 0 {
             self.feedback("请先选中一个己方单位");
             return;
@@ -458,20 +488,21 @@ impl Gameplay {
     }
 }
 
-struct Bindings<'a> {
+struct Bindings<'a, 'v> {
     frame: u32,
-    selected: i64,
+    selected: Subject,
     viewer: i64,
     hp: i64,
     strength: i64,
     values: &'a GameplayView,
+    view: &'a ClientView<'v>,
 }
-impl Bindings<'_> {
-    fn read(&self, id: &str, binding: &str, default: i64) -> i64 {
+impl Bindings<'_, '_> {
+    fn read(&self, local: &mut LocalState, id: &str, binding: &str, default: i64) -> i64 {
         match binding {
             "" => return default,
             "frame" => return i64::from(self.frame),
-            "selection" => return self.selected,
+            "selection" => return self.selected.handle,
             "health" => return self.hp,
             "strength" => return self.strength,
             _ => {}
@@ -479,15 +510,28 @@ impl Bindings<'_> {
         let Some((scope, suffix)) = binding.split_once('.') else {
             return default;
         };
+        let missing = if suffix.starts_with('@')
+            || matches!(binding, "unit.ai.target" | "house.hero")
+            || binding.starts_with("unit.casting.")
+        {
+            0
+        } else {
+            default
+        };
         let scope = match scope {
             "house" if self.viewer != 0 => self.viewer,
-            "unit" if self.selected != 0 => self.selected,
+            "unit" if self.selected.raw != 0 => self.selected.raw,
             "global" => 0,
-            _ => return default,
+            _ => return missing,
         };
-        self.values
-            .get(scope, &format!("{id}:{suffix}"))
-            .unwrap_or(default)
+        let key = format!("{id}:{suffix}");
+        if !crate::sim::ext_modules::client_reads::public_hud_field(&key) {
+            return missing;
+        }
+        let Some(value) = self.values.get(scope, &key) else {
+            return missing;
+        };
+        identity::projection(self.view, local, self.selected, scope, &key, value, false)
     }
 }
 
@@ -563,9 +607,15 @@ fn action_button(
 }
 
 impl Gameplay {
-    pub(super) fn queue_fx(&mut self, fx: &mut crate::app::presentation::battle_fx::BattleFx) {
+    pub(super) fn queue_fx(
+        &mut self,
+        fx: &mut crate::app::presentation::battle_fx::BattleFx,
+        view: &ClientView<'_>,
+        local: &LocalState,
+    ) {
         for (plugin, hud) in self.huds.iter_mut().enumerate() {
-            let commands = hud.take_fx();
+            let mut commands = hud.take_fx();
+            commands.retain_mut(|command| identity::resolve_fx(view, local, command));
             if !commands.is_empty() {
                 fx.enqueue(plugin, commands);
             }
@@ -574,6 +624,7 @@ impl Gameplay {
     pub fn update(
         &mut self,
         view: &ClientView<'_>,
+        local: &mut LocalState,
         viewport: (u32, u32, u32, u32),
         at: [i32; 2],
         ms: u64,
@@ -581,9 +632,12 @@ impl Gameplay {
         allow_scene: bool,
         story: &mut crate::app::presentation::story::Director,
     ) {
-        let sim = &view.runtime.simulation;
-        self.viewer = view.viewer.house;
-        self.selected = view.local.selected.first().copied().unwrap_or(0) as i64;
+        let sim = &view.frame.runtime.simulation;
+        if !allow_scene || self.viewer != view.frame.viewer.house {
+            story.clear_view();
+        }
+        self.viewer = view.frame.viewer.house;
+        self.selected = Subject::selected(view, local);
         self.tick = sim.session().binary_frame();
         self.cursor = at;
         self.ms = ms;
@@ -593,15 +647,24 @@ impl Gameplay {
             viewport.2 as i32,
             viewport.3 as i32,
         ];
-        let stamp = (self.tick, ms / 100, canvas, self.selected, self.viewer, at);
-        if !allow_scene {
-            story.stop()
-        }
+        let stamp = (
+            self.tick,
+            ms / 100,
+            canvas,
+            self.selected.handle,
+            self.viewer,
+            at,
+        );
         if self.stamp == Some(stamp)
             && !self.dirty
             && story.progress().is_none()
             && !self.huds.iter().any(|h| h.due(ms))
+            && self.active_notes.iter().all(|&(_, _, subject)| {
+                subject.raw == 0
+                    || identity::visible_anchor(view, local, subject.handle) == Some(subject.raw)
+            })
         {
+            identity::camera(view, local, story);
             return;
         }
         self.stamp = Some(stamp);
@@ -611,7 +674,7 @@ impl Gameplay {
             paint.clear();
         }
         let Some(values) = sim.ext_modules().gameplay_view() else {
-            story.stop();
+            story.clear_view();
             self.shapes.clear();
             self.hits.clear();
             self.routes.clear();
@@ -622,6 +685,7 @@ impl Gameplay {
             self.dev.draw(
                 &mut self.shapes,
                 view,
+                local,
                 canvas,
                 &self.huds,
                 self.selected,
@@ -631,16 +695,17 @@ impl Gameplay {
             return;
         };
         let prop = |name: &str| {
-            if self.selected == 0 {
+            if self.selected.raw == 0 {
                 return 0;
             }
             vera20k_wasm_ext::property_id(name)
                 .and_then(|k| {
-                    crate::sim::ext_modules::client_reads::get(view, self.selected, k).ok()
+                    crate::sim::ext_modules::client_reads::get(view, self.selected.raw, k).ok()
                 })
                 .map_or(0, |r| r.0)
         };
         let read = Bindings {
+            view,
             frame: self.tick,
             selected: self.selected,
             viewer: self.viewer,
@@ -657,15 +722,21 @@ impl Gameplay {
                 }
                 continue;
             }
-            if let Err(err) = hud.refresh(ms, self.tick, self.viewer, self.selected, |id, b| {
-                read.read(id, b, 0)
-            }) {
+            if let Err(err) =
+                hud.refresh(ms, self.tick, self.viewer, self.selected.handle, |id, b| {
+                    read.read(local, id, b, 0)
+                })
+            {
                 log::error!(target:"gameplay","{} UI subscription: {err}",hud.id);
                 if story.owns(i) {
                     story.stop()
                 }
                 self.feedback = Some((err, ms + 1800));
             }
+            // Do not retain a guessed future handle until it happens to be
+            // issued. Issued references are rechecked when drawing below.
+            hud.callouts
+                .retain(|note| note.object == 0 || local.handles.resolve(note.object).is_some());
             if let Some(scene) = hud.take_scene().filter(|_| allow_scene) {
                 story.accept(i, scene, self.tick, |wp| {
                     let (x, y) = sim.session().waypoint_cell(wp)?;
@@ -676,6 +747,7 @@ impl Gameplay {
             }
         }
         story.step(self.tick);
+        identity::camera(view, local, story);
         let mut shapes = Vec::with_capacity(self.shapes.len());
         if story.movie() {
             canvas = [0, 0, screen.0 as i32, screen.1 as i32];
@@ -718,9 +790,25 @@ impl Gameplay {
                     if note.age(self.tick).is_none() {
                         continue;
                     }
-                    let handle = read.read(id, &note.bind, note.object as i64);
-                    if handle > 0 || handle == 0 && note.waypoint.is_some() {
-                        notes.push((i, j, handle as u64));
+                    let reference = if note.bind.is_empty() {
+                        note.object as i64
+                    } else {
+                        // Only the issuing plugin's typed slot may name a subject.
+                        // A lost subject suppresses the mark even with a fallback.
+                        let Some(name) = note.bind.strip_prefix("global.@") else {
+                            continue;
+                        };
+                        let raw = values.get(0, &format!("{id}:@{name}")).unwrap_or(0);
+                        let handle = identity::field(view, local, raw);
+                        if raw != 0 && handle == 0 {
+                            continue;
+                        }
+                        handle
+                    };
+                    if let Some(anchor) =
+                        Subject::callout(view, local, reference, note.waypoint.is_some())
+                    {
+                        notes.push((i, j, anchor));
                     }
                 }
             }
@@ -728,25 +816,31 @@ impl Gameplay {
                 self.routes.insert((i, name.to_owned()), route);
             }
             for (j, w) in hud.widgets.iter().enumerate() {
-                if w.hidden || !w.show_if.is_empty() && read.read(id, &w.show_if, 0) == 0 {
+                if w.hidden || !w.show_if.is_empty() && read.read(local, id, &w.show_if, 0) == 0 {
                     continue;
                 }
                 let rect = locate(w, canvas);
                 let [x, y, width, height] = rect;
-                let mut v = read.read(id, &w.bind, w.value);
-                let mut max = read.read(id, &w.maximum, w.max);
-                let mut disabled =
-                    w.disabled || !w.enable_if.is_empty() && read.read(id, &w.enable_if, 0) == 0;
+                let mut v = read.read(local, id, &w.bind, w.value);
+                let mut max = read.read(local, id, &w.maximum, w.max);
+                let mut disabled = w.disabled
+                    || !w.enable_if.is_empty() && read.read(local, id, &w.enable_if, 0) == 0;
                 let schema = self.routes.get(&(i, w.command.clone())).map(|r| r.schema);
                 if !w.command.is_empty() {
                     let actor = schema.is_some_and(|s| s & 4 != 0);
-                    let scope = if actor { self.selected } else { self.viewer };
+                    let scope = if actor {
+                        self.selected.raw
+                    } else {
+                        self.viewer
+                    };
                     let due = values
                         .get(scope, &format!("{id}:cooldown.{}", w.command))
                         .unwrap_or(0);
                     let remaining = (due - i64::from(self.tick)).max(0);
-                    disabled |=
-                        schema.is_none() || scope == 0 || remaining > 0 || view.viewer.spectator;
+                    disabled |= schema.is_none()
+                        || scope == 0
+                        || remaining > 0
+                        || view.frame.viewer.spectator;
                     if w.kind == Kind::Cooldown {
                         v = remaining;
                         let key = format!("{id}:duration.{}", w.command);
@@ -766,7 +860,7 @@ impl Gameplay {
                         *c = c.saturating_add(light as u8);
                     }
                 }
-                let text = expand_text(&w.text, v, max, self.selected, self.tick);
+                let text = expand_text(&w.text, v, max, self.selected.handle, self.tick);
                 if !w.tooltip.is_empty() && inside(rect, at) {
                     tooltip = Some(w.tooltip.clone())
                 }
@@ -786,8 +880,8 @@ impl Gameplay {
                 let (s0, h0, w0) = (shapes.len(), self.hits.len(), world.len());
                 match w.kind {
                     Kind::World => {
-                        if self.selected > 0 {
-                            world.push((self.selected as u64, text, accent, w.x, w.y));
+                        if self.selected.raw > 0 {
+                            world.push((self.selected.raw as u64, text, accent, w.x, w.y));
                         }
                     }
                     Kind::Panel => {
@@ -959,6 +1053,7 @@ impl Gameplay {
             self.dev.draw(
                 &mut shapes,
                 view,
+                local,
                 canvas,
                 &self.huds,
                 self.selected,
@@ -1001,10 +1096,15 @@ impl Gameplay {
     }
     pub(super) fn notes(
         &self,
-    ) -> impl Iterator<Item = (&str, &crate::sim::gameplay_sdk::callouts::Callout, u64)> {
-        self.active_notes.iter().filter_map(|&(i, j, handle)| {
+    ) -> impl Iterator<Item = (&str, &crate::sim::gameplay_sdk::callouts::Callout, u64, u64)> {
+        self.active_notes.iter().filter_map(|&(i, j, subject)| {
             let hud = self.huds.get(i)?;
-            Some((hud.id.as_str(), hud.callouts.get(j)?, handle))
+            Some((
+                hud.id.as_str(),
+                hud.callouts.get(j)?,
+                subject.raw as u64,
+                subject.handle as u64,
+            ))
         })
     }
     pub(super) fn canvas(&self) -> Rect {

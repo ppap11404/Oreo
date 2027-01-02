@@ -15,6 +15,51 @@ use crate::sim::world::intern_rule_type_ids;
 use crate::sim::world::path_grid_snapshot;
 use crate::sim::world::{FrameEffects, Simulation};
 
+#[test]
+fn ordinary_landings_are_sparse_and_the_two_credit_clears_are_independent() {
+    use super::DropCredit;
+    use crate::util::save_codec::{deserialize, serialize};
+    use crate::util::sparse::Sparse;
+
+    let mut value = Sparse::<DropCredit>::default();
+    value.land();
+    value.forget();
+    assert!(!value.is_stored());
+    let empty = serialize(&value).unwrap();
+    assert_eq!(empty, serialize(&DropCredit::default()).unwrap());
+    let restored: Sparse<DropCredit> = deserialize(&empty).unwrap();
+    assert!(!restored.is_stored());
+
+    let house = crate::sim::intern::StringInterner::new().intern("Neutral");
+    value.credit_warp(house);
+    value.land();
+    assert_eq!(value.warped_by_house(), Some(house));
+    value.forget();
+    assert!(!value.is_stored());
+
+    let drop = DropCredit {
+        being_manipulated: true,
+        manipulated_by: Some(77),
+        warped_by_house: Some(house),
+    };
+    let mut latch_first = Sparse::from_value(drop);
+    let bytes = serialize(&latch_first).unwrap();
+    assert_eq!(bytes, serialize(&drop).unwrap());
+    let mut credits_first: Sparse<DropCredit> = deserialize(&bytes).unwrap();
+    assert_eq!(*credits_first, drop);
+    latch_first.land();
+    assert!(!latch_first.being_manipulated());
+    assert_eq!(latch_first.manipulated_by(), Some(77));
+    assert_eq!(latch_first.warped_by_house(), Some(house));
+    latch_first.forget();
+    credits_first.forget();
+    assert!(credits_first.being_manipulated());
+    assert_eq!(credits_first.manipulated_by(), None);
+    assert_eq!(credits_first.warped_by_house(), None);
+    credits_first.land();
+    assert!(!latch_first.is_stored() && !credits_first.is_stored());
+}
+
 fn retail_rules() -> Option<RuleSet> {
     Some(crate::rules::retail_ini_fixture::retail_battle_rules()?.rules)
 }

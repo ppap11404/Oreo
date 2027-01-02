@@ -49,7 +49,7 @@ fn checked_budget(key: &str, value: i64, ceiling: u64) -> Result<u64, String> {
         )),
     }
 }
-use crate::rules::ini_parser::{IniFile, IniSection};
+use crate::rules::ini_parser::IniFile;
 use crate::rules::native_processing::{ExtRulesHook, ExtRulesLayer};
 use crate::rules::ruleset::RuleSet;
 
@@ -479,18 +479,11 @@ impl ExtRulesHook for PreparedExtModules {
 
 /// The writes of one layer, in write order, as one INI pass.
 fn writes_to_ini(writes: Vec<(String, String, String)>) -> IniFile {
-    let mut sections: Vec<IniSection> = Vec::new();
+    let mut ini = IniFile::empty();
     for (section, key, value) in writes {
-        let index = match sections.iter().position(|s| s.name == section) {
-            Some(index) => index,
-            None => {
-                sections.push(IniSection::new(section));
-                sections.len() - 1
-            }
-        };
-        sections[index].set(&key, &value);
+        ini.set_script_value(&section, &key, &value);
     }
-    IniFile::from_sections(sections)
+    ini
 }
 
 /// Whether a section, key or value can be written as INI text: no line
@@ -665,6 +658,73 @@ impl SimHost for RulesHost<'_> {
 #[cfg(all(test, tests_sim_c_g))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn script_writes_validate_importable_duplicates_before_dictionary_overwrite() {
+        use crate::rules::capability::inspect_ini_layers;
+        use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
+        let root = IniFile::from_str("[ShieldTypes]\n0=Barrier\n");
+        for (section, key, first, last, code) in [
+            (
+                "Capabilities",
+                "combat.shield",
+                "no",
+                "yes",
+                "same-layer-conflict",
+            ),
+            (
+                "Capabilities",
+                "combat.shield",
+                "maybe",
+                "yes",
+                "invalid-value",
+            ),
+            ("Barrier", "Strength", "30", "45", "same-layer-conflict"),
+            ("Barrier", "Shield.Capacity", "-1", "45", "invalid-value"),
+        ] {
+            let script = writes_to_ini(vec![
+                (section.into(), key.into(), first.into()),
+                (section.into(), key.into(), last.into()),
+            ]);
+            let report = inspect_ini_layers(&[("root.ini", &root), ("script", &script)]);
+            assert_eq!(report["valid"], false, "{report}");
+            let issue = &report["diagnostics"][0];
+            assert_eq!(issue["code"], code, "{report}");
+            assert_eq!(issue["sources"][0]["value"], first);
+            assert_eq!(issue["sources"][1]["value"], last);
+            for index in 0..2 {
+                assert_eq!(issue["sources"][index]["line"], 0);
+                assert_eq!(issue["sources"][index]["path"], "script");
+            }
+            let mut stack = RulesLayerStack::new(root.clone());
+            stack.push(RulesLayerKind::Scenario, script);
+            assert!(stack.process().is_err());
+        }
+    }
+
+    #[test]
+    fn script_writes_keep_ordinary_last_write_and_allow_equivalent_shield_values() {
+        use crate::rules::capability::inspect_ini_layers;
+        let script = writes_to_ini(vec![
+            ("Tank".into(), "Strength".into(), "100".into()),
+            ("Tank".into(), "Strength".into(), "200".into()),
+            ("Barrier".into(), "Strength".into(), "030".into()),
+            ("Barrier".into(), "Strength".into(), "30".into()),
+            ("Barrier".into(), "shield.capacity".into(), "30".into()),
+            ("ShieldTypes".into(), "0".into(), "Barrier".into()),
+        ]);
+        assert_eq!(
+            script.section("Tank").unwrap().get_for_test("Strength"),
+            Some("200")
+        );
+        let report = inspect_ini_layers(&[("script", &script)]);
+        assert_eq!(report["valid"], true, "{report}");
+        let rows = report["definitions"].as_array().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["section"], "Barrier");
+        assert_eq!(rows[0]["value"], 30);
+        assert_eq!(rows[0]["sources"].as_array().unwrap().len(), 3);
+    }
 
     fn policy(text: &str) -> Result<WasmPolicy, String> {
         WasmPolicy::read(&IniFile::from_str(text), 0)

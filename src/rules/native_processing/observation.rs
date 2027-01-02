@@ -28,14 +28,7 @@ impl PassTrace {
         ini: &IniFile,
         processor: &RulesPassProcessor,
     ) {
-        let layer = match kind {
-            RulesLayerKind::RulesMd => "rules",
-            RulesLayerKind::LangRule => "language",
-            RulesLayerKind::GameMode => "mode",
-            RulesLayerKind::Scenario => "scenario",
-            RulesLayerKind::Tmcj4f => "tmcj4f",
-        };
-        self.record(layer, ini, processor);
+        self.record(kind.label(), ini, processor);
     }
 
     pub(super) fn record(

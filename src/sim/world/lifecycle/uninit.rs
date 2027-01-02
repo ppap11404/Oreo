@@ -2,6 +2,7 @@
 //! retirement, building cargo deletion, `finalize_and_remove_common` and the
 //! pending-delete drain.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::house_tracking::HouseTracking;
@@ -10,6 +11,7 @@ use crate::sim::world::{CallFollowUps, FrameEffects, Simulation};
 
 #[cfg(any(test, feature = "test-support"))]
 use super::LifecycleTestEvent;
+use super::FullExpiry;
 use super::{LifecycleOutput, UninitContext};
 use crate::rules::sound_ini::SoundReference;
 use crate::sim::anim_class::AnimStore;
@@ -23,7 +25,7 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::ExtModules;
 use crate::sim::ext_modules::forget_ext_module_object;
 use crate::sim::game_entity::destroy_ares_attach_effects;
-use crate::sim::house_tracking::{phobos_tracking_begin_uninit, phobos_tracking_end_uninit};
+use crate::sim::house_tracking::retire_off_map;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::light_sources::LightingSources;
@@ -31,6 +33,7 @@ use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::ore_growth::OreGrowthConfig;
 use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::particles::ParticleSystemStore;
+use crate::sim::passenger::garrison_eject::{settle_garrison_exit, GarrisonExit};
 use crate::sim::passenger::pop_cargo_head;
 use crate::sim::power_system::PowerStates;
 use crate::sim::production::ProductionState;
@@ -60,7 +63,6 @@ use crate::sim::world::alpha_shape::delete_anim_alpha_shape;
 use crate::sim::world::crash::kill_passengers;
 use crate::sim::world::disk_laser::destroy_disk_laser;
 use crate::sim::world::gated::LifecycleTestEvents;
-use crate::sim::world::gated::PhobosLimboControl;
 use crate::sim::world::lifecycle::detach::run_represented_uninit_pre_hook;
 use crate::sim::world::lifecycle::logic_objects::begin_terrain_limbo;
 use crate::sim::world::lifecycle::logic_objects::classify_object;
@@ -116,6 +118,9 @@ impl Simulation {
             return;
         };
         if kind == ObjectKind::Entity {
+            if !self.substrate.pending_delete.enter_retirement(stable_id) {
+                return;
+            }
             self.run_entity_uninit_pre_hook(stable_id, &mut context);
         }
         // ObjectClass::UnInit's first statement (`0x005F65F3`) defuses a
@@ -126,15 +131,16 @@ impl Simulation {
             &mut self.sound_events,
             stable_id,
         );
-        self.notify_pointer_expired(stable_id, context.reborrow());
+        self.notify_pointer_expired(stable_id, FullExpiry::Retire, context.reborrow());
         self.finish_uninit_kind(stable_id, kind, context);
         queue_uninit_delete(
-            &mut self.substrate.phobos_limbo_control,
             &mut self.substrate.pending_delete,
             &mut self.lifecycle_test_events,
             stable_id,
-            kind,
         );
+        if kind == ObjectKind::Entity {
+            self.substrate.pending_delete.leave_retirement(stable_id);
+        }
     }
 }
 
@@ -180,6 +186,7 @@ impl Simulation {
             entity.category(),
             EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
         );
+        let garrison = GarrisonExit::pending(entity);
         if foot && entity.capture_manager().is_some() {
             self.free_all_captures(
                 stable_id,
@@ -220,14 +227,16 @@ impl Simulation {
             self.apply_call_follow_ups(context.rules(), context.effects());
         }
 
+        if let Some(garrison) = garrison {
+            settle_garrison_exit(self, garrison, context.reborrow());
+        }
         run_represented_uninit_pre_hook(
             &mut self.substrate,
             &mut self.lifecycle_test_events,
             stable_id,
         );
-        phobos_tracking_begin_uninit(
-            &self.substrate.entities,
-            &mut self.substrate.phobos_limbo_control,
+        retire_off_map(
+            &mut self.substrate.off_map_tracking,
             &mut self.houses,
             stable_id,
         );
@@ -267,7 +276,7 @@ impl Simulation {
     fn finish_uninit_kind(&mut self, stable_id: u64, kind: ObjectKind, context: UninitContext<'_>) {
         match kind {
             ObjectKind::Spotlight => {
-                self.notify_pointer_expired(stable_id, context);
+                self.notify_pointer_expired(stable_id, FullExpiry::Retire, context);
                 finish_spotlight_retirement(
                     &mut self.substrate,
                     &mut self.terrain_objects,
@@ -280,7 +289,7 @@ impl Simulation {
             ObjectKind::Smudge => {
                 // Whole Smudge6B4A50 delegates to Object5F65F0. Its Mark(0)
                 // writes no cell data; preserve its existing fused Conceal tail.
-                self.notify_pointer_expired(stable_id, context);
+                self.notify_pointer_expired(stable_id, FullExpiry::Retire, context);
                 self.map
                     .smudge_grid
                     .as_mut()
@@ -318,11 +327,9 @@ impl Simulation {
 }
 
 fn queue_uninit_delete(
-    phobos_limbo_control: &mut PhobosLimboControl,
     pending_delete: &mut DeferredDeleteQueue,
     lifecycle_test_events: &mut LifecycleTestEvents,
     stable_id: u64,
-    kind: ObjectKind,
 ) {
     #[cfg(not(any(test, feature = "test-support")))]
     let _ = lifecycle_test_events;
@@ -340,9 +347,6 @@ fn queue_uninit_delete(
         &mut *lifecycle_test_events,
         LifecycleTestEvent::PendingDeleteQueued { stable_id },
     );
-    if kind == ObjectKind::Entity {
-        phobos_tracking_end_uninit(&mut *phobos_limbo_control);
-    }
 }
 
 impl Simulation {
@@ -362,7 +366,7 @@ impl Simulation {
             begin_particle_system_retirement(&mut self.substrate.particle_systems, stable_id)
         {
             if expire {
-                self.notify_pointer_expired(stable_id, context);
+                self.notify_pointer_expired(stable_id, FullExpiry::Retire, context);
             }
             finish_particle_system_retirement(
                 &mut self.substrate,
@@ -587,7 +591,7 @@ impl Simulation {
             // The drain deletes a dead queued light (0x00725D7A):
             // BuildingLightClass::ScalarDeletingDestructor @ 0x004370C0.
             if let Some(parent) = spotlight_parent(&self.substrate.spotlights, stable_id) {
-                self.notify_pointer_expired(stable_id, context);
+                self.notify_pointer_expired(stable_id, FullExpiry::Retire, context);
                 finish_spotlight_destruction(
                     &mut self.substrate,
                     &mut self.terrain_objects,
@@ -599,6 +603,28 @@ impl Simulation {
                 );
             }
             return;
+        }
+        if kind == Some(ObjectKind::Entity) {
+            if !self.substrate.pending_delete.enter_retirement(stable_id) {
+                return;
+            }
+            // Temporal cargo erasure and rejected construction can bypass
+            // UnInit. Consume the actual claim once, before any callback can
+            // consult the house or assign this passenger to a different owner.
+            retire_off_map(
+                &mut self.substrate.off_map_tracking,
+                &mut self.houses,
+                stable_id,
+            );
+            if !self.auto_death_objects.is_empty()
+                && self
+                    .substrate
+                    .entities
+                    .get(stable_id)
+                    .is_some_and(|e| e.is_object_alive())
+            {
+                self.auto_death_objects.unregister(stable_id);
+            }
         }
         let (foot, infantry) =
             self.run_common_destructor_pre_tracking(stable_id, &mut context, game_state, kind);
@@ -633,6 +659,9 @@ impl Simulation {
             kind,
             removed,
         );
+        if kind == Some(ObjectKind::Entity) {
+            self.substrate.pending_delete.leave_retirement(stable_id);
+        }
     }
 
     fn run_common_destructor_pre_tracking(
@@ -658,16 +687,22 @@ impl Simulation {
         context: &mut UninitContext<'_>,
         game_state: i32,
     ) -> (bool, bool) {
-        let foot = self
-            .substrate
-            .entities
-            .get(stable_id)
-            .is_some_and(|entity| entity.category() != EntityCategory::Structure);
-        let infantry = self
-            .substrate
-            .entities
-            .get(stable_id)
-            .is_some_and(|entity| entity.category() == EntityCategory::Infantry);
+        let (foot, infantry, garrison) =
+            self.substrate
+                .entities
+                .get(stable_id)
+                .map_or((false, false, None), |entity| {
+                    (
+                        entity.category() != EntityCategory::Structure,
+                        entity.category() == EntityCategory::Infantry,
+                        GarrisonExit::pending(entity),
+                    )
+                });
+        // A direct scalar destructor may bypass UnInit. A deferred drain
+        // normally finds both ends already detached.
+        if let Some(garrison) = garrison {
+            settle_garrison_exit(self, garrison, context.reborrow());
+        }
         // Unit7357D6..7357EF, Infantry517DDB..517DEB and Aircraft
         // 4140C3..4140DC ask the existing House CanBuild4F7870 before
         // Team/Slave/Tracking removal. AtLimit(-1) requests the child's
@@ -737,7 +772,7 @@ impl Simulation {
             // before LeaveTeam/RemoveTracking. Every declared alternate
             // requests a pass, even while another copy remains tracked.
             let rules = context.rules();
-            if context.rules.ares()
+            if context.rules.allows(Policy::GameplayEconomyPrerequisites)
                 && let Some(owner) = self.substrate.entities.get(stable_id).and_then(|entity| {
                     rules
                         .is_ares_prerequisite_alternate(
@@ -783,7 +818,7 @@ impl Simulation {
             // The ordinary done-empty AI already announced its earlier
             // live Limbo; both callbacks use the same retained-reference
             // owner instead of clearing only its producer after removal.
-            self.notify_pointer_expired(stable_id, context.reborrow());
+            self.notify_pointer_expired(stable_id, FullExpiry::Retire, context.reborrow());
             conceal_particle_system(
                 &mut self.substrate,
                 &mut self.terrain_objects,
@@ -797,12 +832,12 @@ impl Simulation {
             // ParticleDtor62D9A0: its already-limbo check does no work,
             // then62D9C8 announces again before ObjectDtor5F3B80 unregisters
             // and frees the body. No Particle-specific RNG/timer writes.
-            self.notify_pointer_expired(stable_id, context.reborrow());
+            self.notify_pointer_expired(stable_id, FullExpiry::Retire, context.reborrow());
         }
         if kind == Some(ObjectKind::VoxelAnim) {
             // Voxel destructor749A11 announces expiry before its GameActive
             // Limbo749A86 and before ObjectDtor749B0C releases the body.
-            self.notify_pointer_expired(stable_id, context.reborrow());
+            self.notify_pointer_expired(stable_id, FullExpiry::Retire, context.reborrow());
             if (game_state as u8) != 0 {
                 self.object_conceal_with_context(stable_id, context.reborrow());
             }
@@ -811,12 +846,12 @@ impl Simulation {
             // Scalar Smudge6B4FA0 sends its third removed=true expiry at
             //6B4FC6 before leaving Smudge/Object registries. Place's cells
             // survive this destructor and Building Mark(0).
-            self.notify_pointer_expired(stable_id, context.reborrow());
+            self.notify_pointer_expired(stable_id, FullExpiry::Retire, context.reborrow());
         }
         if kind == Some(ObjectKind::Terrain) {
             // Terrain destructor71B7D6 repeats expiry before leaving its
             // registry. This is later than the live lethal/UnInit callbacks.
-            self.notify_pointer_expired(stable_id, context.reborrow());
+            self.notify_pointer_expired(stable_id, FullExpiry::Retire, context.reborrow());
             // TerrainDtor71B7B0 at71B824..71B840 repeats Limbo while GameActive,
             // even for a never-placed or previously UnInit'd object. Its
             // suffix still queries/recalculates the retained cell; the
@@ -830,7 +865,7 @@ impl Simulation {
                 )
             {
                 if limbo.was_live {
-                    self.notify_pointer_expired(stable_id, context.reborrow());
+                    self.notify_pointer_expired(stable_id, FullExpiry::Retire, context.reborrow());
                 }
                 finish_terrain_limbo(
                     self.playfield_bounds(),
@@ -858,7 +893,7 @@ impl Simulation {
         if kind == Some(ObjectKind::Projectile) {
             // BulletDtor466581 announces expiry before clearing construction
             // fields or leaving its registry, including never-Fired bullets.
-            self.notify_pointer_expired(stable_id, context.reborrow());
+            self.notify_pointer_expired(stable_id, FullExpiry::Retire, context.reborrow());
         }
     }
 
@@ -886,7 +921,7 @@ impl Simulation {
             // even when a limbo object never reached UnInit. The original
             // constructed-cancel controls execute this under Factory's
             // A8E7AC bracket; the ordinary late drain repeats it after UnInit.
-            self.notify_pointer_expired(stable_id, context.reborrow());
+            self.notify_pointer_expired(stable_id, FullExpiry::Retire, context.reborrow());
             // Building43BD6C..43BD6E then Limbos the building, whatever
             // GameState holds. The repeat under it at 43BF3B takes the
             // in-limbo branch and only reruns the factory-queue update
@@ -981,7 +1016,7 @@ impl Simulation {
             // delegated Foot cached-cell/sound tail: Unit735892,
             // Infantry517E75 and Aircraft414125 -> original7258D0. This also
             // repairs observers of a rejected constructor that never UnInits.
-            self.notify_pointer_expired(stable_id, context.reborrow());
+            self.notify_pointer_expired(stable_id, FullExpiry::Retire, context.reborrow());
         }
         finish_foot_destructor_expiry(&mut self.substrate.entities, stable_id, infantry);
     }
@@ -1239,7 +1274,7 @@ fn release_common_destructor_runtime_state(
         stable_id,
         context.rules(),
     );
-    if context.rules.ares() {
+    if context.rules.allows(Policy::EffectsStatsLifecycle) {
         destroy_ares_attach_effects(
             object_placement_scope_depth,
             &mut *substrate,
@@ -1377,7 +1412,7 @@ fn release_object_registrations(
     drop_object_custom_sound(&mut *object_custom_sounds, stable_id);
     // Ares TunnelData::InvalidatePointer (100091E0): a Foot leaving play
     // inside a tunnel drops out of its network.
-    if context.rules.ares() && kind == Some(ObjectKind::Entity) {
+    if context.rules.allows(Policy::EntityRelationsTunnel) && kind == Some(ObjectKind::Entity) {
         ares_tunnels.forget(stable_id);
     }
     // `ObjectClass::~ObjectClass @ 0x005F3B80` ends by testing the Logic

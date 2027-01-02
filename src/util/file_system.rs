@@ -824,3 +824,20 @@ mod tests {
         assert!(memory::read(path).is_err());
     }
 }
+
+/// Local benchmark samples use anonymous scratch storage. The browser has no host files,
+/// and a WASI benchmark can only write to its pre-opened output directory.
+pub(super) fn sample_file() -> std::io::Result<std::fs::File> {
+    #[cfg(target_os = "wasi")]
+    {
+        tempfile::tempfile_in("/out")
+    }
+    #[cfg(not(any(target_os = "wasi", all(target_arch = "wasm32", target_os = "unknown"))))]
+    {
+        tempfile::tempfile()
+    }
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+}

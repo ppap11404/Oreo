@@ -2,6 +2,7 @@
 //! weapon announcements and building-down visits, wakes, state-hash cadence,
 //! profiling and unit voice visits.
 
+use crate::rules::capability::Capability as Policy;
 #[cfg(any(test, feature = "test-support"))]
 use std::sync::Arc;
 
@@ -104,7 +105,8 @@ fn house_has_spy_sat_provider(
         }
         // Ares SpySat_Update_CheckEligible10024620 (hook508F91) skips a
         // jammed or EMPed uplink to the next one.
-        if rules.ares() && (entity.seldom.ares.radar_jam.is_jammed() || entity.emp_remaining() > 0)
+        if rules.allows(Policy::WorldVisibilitySpySatellite)
+            && (entity.seldom.ares.radar_jam.is_jammed() || entity.emp_remaining() > 0)
         {
             continue;
         }
@@ -428,7 +430,7 @@ pub(crate) fn announce_super_weapon_building_complete(
         return;
     };
     let owner = building.owner();
-    let sw_type = if rules.ares() {
+    let sw_type = if rules.allows(Policy::GameplaySuperweaponSuperweaponDetection) {
         crate::sim::superweapon::first_available_building_super(
             entities,
             &*interner,

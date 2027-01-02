@@ -150,7 +150,11 @@ fn stock_airburst_reads_live_source_and_requires_a_represented_parent() {
     let (mut world, rules, source, request) = scene(600);
     // Keep the old packet's source intentionally stale. The authoritative
     // Bullet pointer expiry must determine every newly constructed child.
-    world.notify_pointer_expired(source, UninitContext::new(&rules));
+    world.notify_pointer_expired(
+        source,
+        crate::sim::world::lifecycle::FullExpiry::Retire,
+        UninitContext::new(&rules),
+    );
     detonate(&mut world, &rules, request);
     let children: Vec<_> = world
         .projectiles

@@ -51,6 +51,7 @@
 //! same Teleport state through `Simulation::foot_chrono_warp_to`; House
 //! Action128 uses that owner without running the Super's area/eater path.
 
+use crate::rules::capability::Capability as Policy;
 use std::collections::BTreeSet;
 
 use crate::map::entities::EntityCategory;
@@ -682,7 +683,7 @@ fn arm_chrono_warp(
             &sim.map.resolved_terrain,
             id,
             false,
-            rules.ares_form(),
+            rules.allows(Policy::WorldSpatialOccupationPlane),
         );
         let _ = force_track(
             sim.playfield_bounds(),
@@ -706,7 +707,7 @@ fn arm_chrono_warp(
             id,
             destination,
             false,
-            rules.ares_form(),
+            rules.allows(Policy::WorldSpatialOccupationPlane),
         );
         sim.substrate.entities.resume_foot_occupation(id);
     }
@@ -1383,6 +1384,7 @@ fn ares_chronoport(
             &sim.terrain_objects,
             &sim.object_placement_scope,
             &mut sim.projectiles,
+            &mut sim.expiry_listeners,
             &mut sim.houses,
             &sim.map,
             &mut sim.power_states,
@@ -1473,6 +1475,7 @@ fn ares_begin_building_chronoshift(
     terrain_objects: &TerrainObjectStore,
     object_placement_scope: &ObjectPlacementScope,
     projectiles: &mut ProjectileStore,
+    expiry_listeners: &mut crate::sim::world::ExpiryListeners,
     houses: &mut Houses,
     map: &WorldMap,
     power_states: &mut PowerStates,
@@ -1489,6 +1492,7 @@ fn ares_begin_building_chronoshift(
         terrain_objects,
         object_placement_scope.depth(),
         projectiles,
+        expiry_listeners,
         map.resolved_terrain.as_ref(),
         map.smudge_grid.as_ref(),
         id,
@@ -1500,7 +1504,11 @@ fn ares_begin_building_chronoshift(
     let (rx, ry) = (entity.position.rx() as i16, entity.position.ry() as i16);
     houses.request_house_tech_tree_recheck(owner);
     Simulation::invalidate_house_power(houses, power_states, owner, false);
-    substrate.set_building_online_for_temporal(id, false, rules.ares_form());
+    substrate.set_building_online_for_temporal(
+        id,
+        false,
+        rules.defines(Policy::EntityRelationsTemporalRelease),
+    );
     let entity = substrate.entities.get(id)?;
     let origin =
         crate::sim::movement::ground_pose::object_location(entity, map.resolved_terrain.as_ref());
@@ -1720,8 +1728,11 @@ fn ares_chrono_warp_put_back(
     let building_owner = entity.owner();
     Simulation::invalidate_house_power(&sim.houses, &mut sim.power_states, building_owner, false);
     sim.houses.request_house_tech_tree_recheck(building_owner);
-    sim.substrate
-        .set_building_online_for_temporal(id, true, rules.ares_form());
+    sim.substrate.set_building_online_for_temporal(
+        id,
+        true,
+        rules.defines(Policy::EntityRelationsTemporalRelease),
+    );
     if !success && (item.is_vehicle || blow_unplaceable) {
         let Some(strength) = sim
             .substrate
@@ -1828,7 +1839,7 @@ fn ares_arm_chrono_warp(
         &sim.map.resolved_terrain,
         id,
         false,
-        rules.ares_form(),
+        rules.allows(Policy::WorldSpatialOccupationPlane),
     );
     let _ = force_track(
         sim.playfield_bounds(),
@@ -1852,7 +1863,7 @@ fn ares_arm_chrono_warp(
         id,
         here,
         false,
-        rules.ares_form(),
+        rules.allows(Policy::WorldSpatialOccupationPlane),
     );
     sim.substrate.entities.resume_foot_occupation(id);
     let frame = sim.session.binary_frame();

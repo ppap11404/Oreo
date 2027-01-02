@@ -1,6 +1,7 @@
 //! The context-order entry point: `try_queue_context_order` and the band-box
 //! left-release decision (`LeftRelease`, berserk selections) it dispatches on.
 
+use crate::rules::capability::Capability as Policy;
 use super::{
     AttackAction, AttackDispatch, BuildingClick, FriendlyIvanAction, InfantryC4Action,
     ObjectKeyAction, OrderModifier, ares_head_hook_selection_click, ares_trench_enter,
@@ -337,11 +338,10 @@ fn queue_context_order(
         .map(|rt| &rt.simulation)
         .and_then(|s| s.interner().get(&owner))
         .unwrap_or_default();
-    let translucent_viewer = match_state.sim_runtime.runtime().and_then(|rt| {
-        crate::app::presentation::instances::translucent_fog_viewer(
-            config,
-            match_state,
+    let object_viewer = match_state.sim_runtime.runtime().and_then(|rt| {
+        crate::app::presentation::instances::object_fog_viewer(
             &rt.simulation,
+            match_state.sandbox_full_visibility,
         )
     });
 
@@ -376,7 +376,7 @@ fn queue_context_order(
                         sim,
                         rules: Some(&resources.rules),
                         unit_motion: Some(&match_state.match_presentation.unit_motion),
-                        translucent_viewer,
+                        object_viewer,
                         high_terrain: config.high_terrain_building_lift(),
                     },
                     world_x,
@@ -389,6 +389,9 @@ fn queue_context_order(
             // by656750, never the tactical object at the camera-clamped cell.
             ContextOrderTarget::Radar(target) => target
                 .tracker_hit
+                .filter(|&id| {
+                    crate::app::input::entity_pick::radar_admits_object(sim, object_viewer, id)
+                })
                 .and_then(|id| crate::app::input::entity_pick::hover_object_by_id(sim, id, &owner)),
         };
         let hover = hover_object.and_then(HoverObject::techno);
@@ -405,7 +408,12 @@ fn queue_context_order(
         // `CurrentObjects`: DetermineAction and the gates that read the
         // selection's size see every selected object. Orders go only to the
         // objects whose ClickedAction can still send one.
-        let selected_ids = sim.click_order_receivers(&current_objects, resources.rules.ares());
+        let selected_ids = sim.click_order_receivers(
+            &current_objects,
+            resources
+                .rules
+                .allows(Policy::GameplayUiDeactivatedReceivers),
+        );
 
         let mut selected_units: Vec<u64> = Vec::new();
 

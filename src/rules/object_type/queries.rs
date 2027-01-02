@@ -2,6 +2,7 @@
 //! render and UI read from a parsed type (weapons, voices and sounds, pips,
 //! factory roles, extension keys), plus the projections `RuleSet` stamps in.
 
+use crate::rules::capability::Capability as Policy;
 use crate::rules::ini_parser::{IniSection, is_native_none_type_name};
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::sound_ini::SoundRegistry;
@@ -33,7 +34,7 @@ impl ObjectType {
         locomotor: LocomotorKind,
         rules: &crate::rules::ruleset::RuleSet,
     ) -> bool {
-        if !rules.phobos() {
+        if !rules.allows(Policy::PresentationAssetsWake) {
             return matches!(
                 locomotor,
                 LocomotorKind::Drive | LocomotorKind::Hover | LocomotorKind::Ship
@@ -56,7 +57,7 @@ impl ObjectType {
 
     /// Phobos `TechnoTypeExt::Wake`: the movement wake, else `[General] Wake`.
     pub fn wake_name<'a>(&'a self, rules: &'a crate::rules::ruleset::RuleSet) -> &'a str {
-        if rules.phobos() {
+        if rules.allows(Policy::PresentationAssetsWake) {
             self.wake.as_deref().unwrap_or(&rules.general.wake.name)
         } else {
             &rules.general.wake.name
@@ -65,7 +66,7 @@ impl ObjectType {
 
     /// Phobos `TechnoTypeExt::Wake_Grapple`: the parasite wake chain.
     pub fn grapple_wake_name<'a>(&'a self, rules: &'a crate::rules::ruleset::RuleSet) -> &'a str {
-        if rules.phobos() {
+        if rules.allows(Policy::PresentationAssetsWake) {
             self.wake_grapple
                 .as_deref()
                 .or(rules.general.wake_grapple.as_deref())
@@ -78,7 +79,7 @@ impl ObjectType {
 
     /// Phobos `TechnoTypeExt::Wake_Sinking`: the sinking wake chain.
     pub fn sinking_wake_name<'a>(&'a self, rules: &'a crate::rules::ruleset::RuleSet) -> &'a str {
-        if rules.phobos() {
+        if rules.allows(Policy::PresentationAssetsWake) {
             self.wake_sinking
                 .as_deref()
                 .or(rules.general.wake_sinking.as_deref())
@@ -1291,7 +1292,7 @@ impl ObjectType {
             // 0x7162B0): the first of the two base weapons whose warhead is
             // `MindControl=` with a positive Damage, else the second's
             // MindControl Damage, else 0.
-            PipScale::MindControl if rules.ares() => {
+            PipScale::MindControl if rules.allows(Policy::PresentationAssetsMindControlPips) => {
                 let mind_damage = |slot| {
                     self.weapon_at(slot)
                         .and_then(|name| rules.weapon(name))

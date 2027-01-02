@@ -70,6 +70,94 @@ use super::{IniSection, is_native_none_type_name};
 use crate::rules::locomotor_type::SpeedType;
 use crate::util::native_x87::{MaskedX87Chop53, NativeF32Bits, NativeF64Bits};
 
+/// Only retain duplicate evidence for fields read by the capability importer.
+/// A shield section can be declared in an earlier file, after this line, or by
+/// a script. The reader checks that scope before interpreting Strength.
+pub(super) fn is_import_field(section: &str, field: &str) -> bool {
+    use crate::rules::capability::import::{
+        CAPABILITIES_SECTION, SHIELD_CAPACITY, SHIELD_STRENGTH_ALIAS,
+    };
+    (section == CAPABILITIES_SECTION && field != super::directives::INHERITS)
+        || field.eq_ignore_ascii_case(SHIELD_CAPACITY)
+        || field.eq_ignore_ascii_case(SHIELD_STRENGTH_ALIAS)
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct CapabilityInput<'a> {
+    pub(crate) layer: usize,
+    /// A physical witness for a copy whose complete evidence did not fit.
+    pub(crate) inheritance_limited: bool,
+    pub(crate) path: Option<&'a str>,
+    pub(crate) inherited_from: Option<&'a str>,
+    pub(crate) field: &'a str,
+    pub(crate) value: &'a str,
+    pub(crate) line: usize,
+}
+
+impl CapabilityInput<'_> {
+    /// Schema numbers consume the whole token and never wrap or saturate.
+    pub(crate) fn capacity(self) -> Option<i32> {
+        use crate::rules::capability::import::{SHIELD_CAPACITY_MAX, SHIELD_CAPACITY_MIN};
+        let hex = self
+            .value
+            .strip_prefix('$')
+            .or_else(|| self.value.strip_suffix(['h', 'H']));
+        let value = match hex {
+            Some(digits) if digits.bytes().all(|byte| byte.is_ascii_hexdigit()) => {
+                i32::from_str_radix(digits, 16).ok()?
+            }
+            None if self.value.bytes().all(|byte| byte.is_ascii_digit()) => {
+                self.value.parse::<i32>().ok()?
+            }
+            _ => return None,
+        };
+        (SHIELD_CAPACITY_MIN..=SHIELD_CAPACITY_MAX)
+            .contains(&value)
+            .then_some(value)
+    }
+
+    pub(crate) fn enabled(self) -> Option<bool> {
+        match self.value.to_ascii_lowercase().as_str() {
+            "yes" | "true" | "on" | "1" => Some(true),
+            "no" | "false" | "off" | "0" => Some(false),
+            _ => None,
+        }
+    }
+}
+
+impl super::IniFile {
+    /// Read all spelling occurrences before key replacement. Synthetic writes
+    /// have no physical line. Inherited defaults sit below local assignments.
+    pub(crate) fn read_capability_inputs(&self, section: &str) -> Vec<CapabilityInput<'_>> {
+        let mut inputs = Vec::new();
+        let mut tracked = std::collections::HashSet::new();
+        for input in self.import_sources.inputs(section) {
+            tracked.insert(input.field);
+            inputs.push(input);
+        }
+        if let Some(active) = self.section(section) {
+            for key in active.keys().filter(|key| is_import_field(section, key)) {
+                // Preserve the native pass's read observation without using
+                // its lossy winning value to validate physical duplicates.
+                if tracked.contains(key) {
+                    crate::rules::ares_switch::note_found(section, key);
+                } else if let Some(value) = active.value(key) {
+                    inputs.push(CapabilityInput {
+                        layer: 0,
+                        inheritance_limited: false,
+                        path: None,
+                        inherited_from: None,
+                        field: key,
+                        value,
+                        line: 0,
+                    });
+                }
+            }
+        }
+        inputs
+    }
+}
+
 /// 0x20 = ASCII space; gamemd `strtrim` strips bytes <= 0x20 (space + all ASCII
 /// control) at BOTH ends — NOT Unicode whitespace.
 const STRTRIM_MAX: u8 = 0x20;
@@ -2242,5 +2330,4 @@ mod tests {
         assert!((parse_leading_f32("-2.5E-1%") + 0.25).abs() < 1e-6);
         assert!((parse_leading_f32("1e") - 1.0).abs() < 1e-6);
     }
-
 }

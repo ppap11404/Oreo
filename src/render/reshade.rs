@@ -419,6 +419,9 @@ pub(crate) struct Effects {
     filter_frame: wgpu::BindGroupLayout,
     clear_field: wgpu::Buffer,
     layout: wgpu::BindGroupLayout,
+    // Story grades only sample the source frame. Keep the same layout as
+    // the ordinary quad passes so they have no dependency on weather fields.
+    quad_layout: wgpu::PipelineLayout,
     sampler: wgpu::Sampler,
     scratch: RefCell<Option<wgpu::Texture>>,
     water: Option<WaterRipples>,
@@ -733,6 +736,7 @@ impl Effects {
         Ok(Self {
             quality,
             layout,
+            quad_layout: pipeline_layout,
             sampler,
             scratch: RefCell::new(None),
             story: Default::default(),
@@ -831,6 +835,7 @@ impl Effects {
             || self.needs_model_surfaces(emitting)
             || self.enabled(Stage::Custom)
             || self.snow_visible()
+            || self.grade_light().is_some()
             || (self.tuning.cloud > 0. && self.enabled(Stage::Cloud))
             || self
                 .qgr
@@ -1085,20 +1090,20 @@ impl Effects {
     ) {
         if self.weather_active() {
             self.encode_weather(Stage::Atmosphere, gpu, encoder, target.texture(), viewport, batch, mask);
-            return;
-        }
-        let tuning = self.effective_snow();
-        if let Some(snow) = &mut self.snow {
-            snow.encode(
-                gpu,
-                encoder,
-                target,
-                viewport,
-                batch,
-                mask.unwrap_or_else(|| self.water_mask.dry()),
-                seconds,
-                tuning,
-            );
+        } else {
+            let tuning = self.effective_snow();
+            if let Some(snow) = &mut self.snow {
+                snow.encode(
+                    gpu,
+                    encoder,
+                    target,
+                    viewport,
+                    batch,
+                    mask.unwrap_or_else(|| self.water_mask.dry()),
+                    seconds,
+                    tuning,
+                );
+            }
         }
         self.encode_grade(gpu, encoder, target.texture(), viewport, batch, seconds);
     }
@@ -1399,6 +1404,108 @@ pub(crate) fn custom_quad(viewport: [u32; 4]) -> Quad {
 #[cfg(all(test, tests_render_a_r))]
 mod tests {
     use super::{CustomFilter, RenderPreset, block_on, filter_path, pipeline_parts, shader_source, wgsl_files};
+
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    #[test]
+    #[ignore = "requires a wgpu adapter and the packaged building depth textures"]
+    fn story_grade_follows_weather_and_releases_the_viewport_between_shots() {
+        use super::{BatchRenderer, Effects, GpuContext};
+        use crate::render::climate::{Climate, Mode};
+        use crate::render::frame_readback::PendingTextureReadback;
+        use crate::sim::gameplay_sdk::scene::{Lighting, Scene};
+
+        let gpu = GpuContext::new_offscreen((96, 64), wgpu::Backends::PRIMARY).unwrap();
+        let device = gpu.device();
+        let batch = BatchRenderer::new(&gpu);
+        let root = Some(std::path::Path::new(env!("CARGO_MANIFEST_DIR")));
+        let mut fx = Effects::for_story(&gpu, &batch, root).unwrap();
+        let mut climate = Climate::new(None);
+        let scene = Scene::default();
+        let light = Lighting {
+            ambient: 0.88,
+            tint: -0.35,
+            ..Default::default()
+        };
+        let format = gpu.surface_format();
+        // Issue and read back the draw, including its bind groups. Replacing
+        // the target at equal and different sizes also exercises scratch reuse.
+        let mut draw = |tick, width: u32, weather, shot: Option<Lighting>| {
+            fx.edit_tuning(|t| {
+                t.weather
+                    .choose(if weather { Mode::Blizzard } else { Mode::Off })
+            });
+            fx.environment(&gpu, &batch, root, &mut climate, tick, 0.5, None, None);
+            assert_eq!(fx.weather_active(), weather);
+            fx.set_scene(&gpu, &batch, root, shot.map(|v| (&scene, 0., v)));
+            let target = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("Story viewport"),
+                size: wgpu::Extent3d {
+                    width,
+                    height: 64,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            });
+            let view = target.create_view(&Default::default());
+            let mut encoder = device.create_command_encoder(&Default::default());
+            drop(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color {
+                            r: 0.5,
+                            g: 0.5,
+                            b: 0.5,
+                            a: 1.,
+                        }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            }));
+            fx.encode_snow(
+                &gpu,
+                &mut encoder,
+                &view,
+                [8, 8, width - 16, 48],
+                &batch,
+                None,
+                1.,
+            );
+            let read =
+                PendingTextureReadback::encode(device, &mut encoder, &target, format, width, 64)
+                    .unwrap();
+            let submission = gpu.queue().submit([encoder.finish()]);
+            let pixels = read
+                .finish(device, submission, std::time::Duration::from_secs(30))
+                .unwrap();
+            assert!((64..=220).contains(&pixels[0]));
+            let center = 4 * (width as usize * 32 + 32);
+            let rgb = &pixels[center..center + 3];
+            if let Some(v) = shot {
+                if v.fade == 1. {
+                    assert_eq!(rgb, [255; 3]);
+                } else {
+                    assert!(rgb[0] > rgb[1] && rgb[1] > rgb[2], "BGRA readback {rgb:?}");
+                }
+            } else {
+                assert_eq!(rgb, &pixels[..3]);
+            }
+        };
+        let flash = Lighting { fade: 1., ..light };
+        draw(150, 80, false, Some(light));
+        draw(151, 80, true, Some(flash));
+        draw(152, 96, false, Some(light));
+        draw(153, 80, true, Some(flash));
+        draw(154, 80, false, None);
+    }
 
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     #[test]

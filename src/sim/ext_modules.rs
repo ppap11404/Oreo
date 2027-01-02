@@ -1196,11 +1196,22 @@ pub(crate) struct Reader<'a> {
     pub(crate) gate: Option<&'a dyn ReadGate>,
 }
 
+/// In-process readers retain stable IDs. A guest's opaque handles may
+/// have a different order. Both slices are already visibility filtered.
+pub(crate) enum ClientObjects<'a> {
+    Stable(&'a [u64]),
+    Encoded(&'a [(u64, u64)]), // (guest handle, stable ID)
+}
+
 /// What a client may see of a `find` (RFC 10, "Client reads"; appendix 8.2
 /// "client" column): which candidates exist for it, and how its clauses
-/// read. Candidates it does not list are passed over like keys without a
-/// candidate ([`FindPage::skip`]), so a page says nothing about them.
+/// read. Objects use a visible index. Charging a skip for an unseen object
+/// could otherwise disclose its existence through the meter or resume key.
 pub(crate) trait ReadGate {
+    /// All visible entities in ascending handle order for this immutable view.
+    fn objects(&self) -> ClientObjects<'_>;
+    /// Current sight for every occupied tile of a placement preview.
+    fn cell_in_sight(&self, x: u16, y: u16) -> bool;
     /// Whether `find` may list `reference`: an object, a cell or a
     /// superweapon reference.
     fn lists(&self, reference: i64) -> bool;
@@ -1690,7 +1701,7 @@ impl SimHost for Host<'_, '_> {
     }
 
     fn find(&mut self, query: &Query, cap: usize) -> Result<(FindPage, Status), Invalid> {
-        if let Some((ids, work)) = self.spatial.select(&self.sim.substrate.entities, query) {
+        if let Some((ids, work)) = self.spatial.select(&mut self.sim.substrate.entities, query) {
             let (mut page, rc) = self.reader().find_objects(query, cap, Some(&ids))?;
             page.skipped += work;
             return Ok((page, rc));
@@ -2330,15 +2341,32 @@ impl Reader<'_> {
                 None => return Ok((FindPage::default(), Status::Gone)),
             },
         };
-        let centre = match query.area {
+        let region = match query.area {
             Area::Map => None,
             Area::Circle { cell, .. } | Area::Rect { cell, .. } => match decode_ref(cell)? {
-                Some(Ref::Cell { x, y }) => Some((x, y)),
+                Some(Ref::Cell { x, y }) => gameplay_spatial::region(query.area, x, y),
                 _ => return Err(Invalid(format!("{cell:#x} is not a cell reference"))),
             },
         };
         let after = u64::try_from(query.after).unwrap_or(0);
         let store = &*self.entities;
+        // A client turns owner and type into perceived-property clauses.
+        // Never let a physical owner or spatial index preselect those rows.
+        let mut encoded = None;
+        let indexed = if let Some(gate) = self.gate {
+            if owner.is_some() || wanted.is_some() {
+                return Err(Invalid("expected projected client object filters".into()));
+            }
+            match gate.objects() {
+                ClientObjects::Stable(ids) => Some(&ids[ids.partition_point(|&id| id < after)..]),
+                ClientObjects::Encoded(rows) => {
+                    encoded = Some(&rows[rows.partition_point(|&(key, _)| key < after)..]);
+                    None
+                }
+            }
+        } else {
+            spatial
+        };
         let mut owned: [&[u64]; 4] = [&[]; 4];
         if let Some(owner) = owner {
             let categories = [
@@ -2353,38 +2381,51 @@ impl Reader<'_> {
                         .type_handle_in_category(category.into(), &object.id)
                         .is_some()
                 }) {
-                    let ids = store.owned_ids(owner, category);
+                    // The host charges examined candidates, including those
+                    // rejected by area or clauses. Unrelated buildings are
+                    // not candidates for an exact owner/type request. Keep
+                    // other categories in the merge for cross-class names.
+                    // A client must use its perceived owner/type instead.
+                    let ids = if let Some((_, object)) = wanted
+                        && category == EntityCategory::Structure
+                        && self.gate.is_none()
+                        && self.interner.names_are_unique()
+                    {
+                        self.interner
+                            .get(&object.id)
+                            .map_or(&[][..], |kind| store.owned_building_ids(owner, kind))
+                    } else {
+                        store.owned_ids(owner, category)
+                    };
                     *list = &ids[ids.partition_point(|&id| id < after)..];
                 }
             }
         }
         let mut owned = merge_ascending(owned).filter_map(|id| Some((id, store.get(id)?)));
         let mut all = store.iter_sorted_from(after);
-        let mut nearby = spatial
+        let mut indexed_rows = indexed
             .unwrap_or_default()
             .iter()
             .filter_map(|&id| Some((id, store.get(id)?)));
+        let mut encoded_rows = encoded
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|&(key, id)| Some((key, store.get(id)?)));
         let candidates: &mut dyn Iterator<Item = (u64, &GameEntity)> = match owner {
             Some(_) => &mut owned,
-            None if spatial.is_some() => &mut nearby,
+            None if encoded.is_some() => &mut encoded_rows,
+            None if indexed.is_some() => &mut indexed_rows,
             None => &mut all,
         };
         let mut page = FindPage::default();
-        for (id, entity) in candidates {
+        for (key, entity) in candidates {
             if page.found.len() == cap {
                 break;
             }
-            // What a client cannot see is no candidate for it.
-            if self.gate.is_some_and(|gate| !gate.lists(id as i64)) {
-                if !page.skip(id as i64) {
-                    break;
-                }
-                continue;
-            }
-            if !page.examine(id as i64, query) {
+            if !page.examine(key as i64, query) {
                 break;
             }
-            if centre.is_some_and(|(cx, cy)| !in_area(entity, query.area, cx, cy))
+            if region.is_some_and(|area| area.point_hit(entity).is_none())
                 || wanted.is_some_and(|(wanted, _)| {
                     self.interner
                         .type_handle(entity.type_ref(), self.rules)
@@ -2393,9 +2434,10 @@ impl Reader<'_> {
             {
                 continue;
             }
-            let reference = id as i64;
-            match self.passes(reference, query)? {
-                Some(true) => page.found.push((reference, reference)),
+            // Property and variable subjects are live entities. Only the
+            // external key may reach the guest or a resume cursor.
+            match self.passes(entity.stable_id() as i64, query)? {
+                Some(true) => page.found.push((key as i64, key as i64)),
                 Some(false) => {}
                 None => return Ok((FindPage::default(), Status::Unsupported)),
             }
@@ -2593,29 +2635,6 @@ impl Reader<'_> {
             }
         }
         Ok((page, Status::Ok))
-    }
-}
-
-/// Whether an object stands in a query area around cell (`cx`, `cy`):
-/// within `radius` leptons of the cell's center, or in the rectangle of
-/// cells from it.
-fn in_area(entity: &GameEntity, area: Area, cx: u16, cy: u16) -> bool {
-    match area {
-        Area::Map => true,
-        Area::Circle { radius, .. } => {
-            let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&entity.position);
-            let dx = i64::from(x) - (i64::from(cx) * 256 + 128);
-            let dy = i64::from(y) - (i64::from(cy) * 256 + 128);
-            dx * dx + dy * dy <= i64::from(radius) * i64::from(radius)
-        }
-        Area::Rect { width, height, .. } => {
-            let (rx, ry) = (
-                i64::from(entity.position.rx()),
-                i64::from(entity.position.ry()),
-            );
-            let (cx, cy) = (i64::from(cx), i64::from(cy));
-            (cx..cx + i64::from(width)).contains(&rx) && (cy..cy + i64::from(height)).contains(&ry)
-        }
     }
 }
 
@@ -3333,6 +3352,9 @@ fn disable_ext_module(
 #[cfg(all(test, tests_sim_c_g))]
 #[path = "ext_modules_tests.rs"]
 mod tests;
+
+#[cfg(all(test, tests_sim_c_g))]
+mod find_tests;
 
 #[cfg(all(test, tests_sim_c_g))]
 #[path = "ext_modules_trigger_tests.rs"]

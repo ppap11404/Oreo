@@ -1113,6 +1113,7 @@ impl App {
                     &startup_in_game_options,
                 );
 
+                let audio_open = crate::util::heartbeat::Phase::Audio.enter();
                 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
                 let (music_player, sfx_player) = (
                     crate::web::take_music_output(),
@@ -1128,6 +1129,7 @@ impl App {
                     .initialize_sfx_output
                     .then(SfxPlayer::new)
                     .flatten();
+                drop(audio_open);
                 // Player-supplied in-match music: read once at startup from
                 // <settings>/musics/music.ini. Any absence or error keeps the
                 // retail playlist; this is a VERA-only, data-gated extension.

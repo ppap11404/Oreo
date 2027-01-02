@@ -110,9 +110,13 @@ impl PassSubmission {
         let mut completed = std::mem::replace(encoder, next);
         self.timer.end(&mut completed);
         self.timer.begin(encoder);
-        let started = Instant::now();
-        self.queue.submit([completed.finish()]);
-        self.submit_time += started.elapsed();
+        {
+            let _blocking = crate::util::heartbeat::Phase::GpuWait.enter();
+            let _submit = crate::util::heartbeat::Phase::GpuSubmit.enter();
+            let started = Instant::now();
+            self.queue.submit([completed.finish()]);
+            self.submit_time += started.elapsed();
+        }
         self.pending_passes = 0;
         self.submissions += 1;
     }

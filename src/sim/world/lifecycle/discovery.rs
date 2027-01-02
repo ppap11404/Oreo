@@ -2,6 +2,7 @@
 //! per-viewer discovery bits, `discover_by_player`, and the VERA watcher's
 //! followed-house view.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::InternedId;
@@ -475,7 +476,7 @@ fn finish_techno_discovery_body(
     // Ares3.0's successful discovery sites6F4A1D/6F4A37 share1004E840.
     // The live owner is read after Tag callbacks, before the conditional
     //1F4 notification; repeated discovery returned before either site.
-    if rules.ares()
+    if rules.allows(Policy::GameplayEconomyPrerequisites)
         && let Some(owner) = entities.get(id).and_then(|entity| {
             (entity.category() != EntityCategory::Structure
                 && rules.is_ares_prerequisite_alternate(

@@ -17,6 +17,7 @@
 //!   written by shared reinforcement creation (`0x0065DD64`) and read by
 //!   formation and recruitment in this owner.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
@@ -306,6 +307,11 @@ impl Simulation {
                 rules,
             );
             self.substrate.entities.begin_pass();
+            self.substrate.occupancy.prepare_threat_scans(
+                &self.substrate.entities,
+                self.map.resolved_terrain.as_ref(),
+                leaders.len(),
+            );
             answer_batched_direct_scans(
                 self.playfield_bounds(),
                 self.playfield_size_height(),
@@ -336,6 +342,7 @@ impl Simulation {
                 rules,
                 registry,
             );
+            self.substrate.occupancy.finish_threat_scans();
         }
         let mut prep =
             super::parallel_team::prepare_team_pass(&self.team_prep_view(rules, &dummy), &teams);
@@ -1014,7 +1021,7 @@ pub(super) fn compute_team_center_readonly(
     match center_of(
         samples,
         focus,
-        rules.ares(),
+        rules.allows(Policy::WorldSpatialLargeMapDistance),
         session.map_exceeds_original_size(),
     ) {
         None => (None, None),
@@ -1555,7 +1562,7 @@ pub(crate) fn team_took_damage(
     rules: &RuleSet,
     registry: Option<&OverlayTypeRegistry>,
 ) {
-    let ares = rules.ares_form();
+    let ares = rules.allows(Policy::GameplayAiTeamRetaliation);
     let Some(source) = source else {
         return;
     };

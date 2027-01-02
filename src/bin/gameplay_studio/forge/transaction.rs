@@ -271,6 +271,13 @@ pub(super) fn inventory(ws: &Workspace, p: &Value) -> Result<Value> {
     let mut view = graph.inspect(p)?;
     view["revision"] = json!(image.revision());
     view["acceptance"] = json!(image.acceptance());
+    if p.get("target").is_none()
+        || ["capability", "mode", "map"]
+            .iter()
+            .any(|&k| p.get(k).is_some())
+    {
+        view["capabilityReport"] = contract::capability_report(&image, p)?;
+    }
     if let Some(id) = view["target"]
         .as_str()
         .and_then(|s| s.strip_suffix("/@data"))

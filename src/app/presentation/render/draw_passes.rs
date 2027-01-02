@@ -6,6 +6,7 @@
 //! ## Dependency rules
 //! - Internal to `presentation::render` — only called from mod.rs via `dispatch_draw_passes()`.
 
+use crate::rules::capability::Capability as Policy;
 use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::state::FrontendState;
 use crate::app::match_runtime::state::MatchState;
@@ -1702,7 +1703,7 @@ pub(super) fn dispatch_draw_passes(
     // indicators 6D467F and before BeaconManager 6D46B6, and draws the copied
     // signed credit labels (->10064430) with the shared GAME.FNT passthrough.
     if crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
-        .is_some_and(|rules| rules.ares())
+        .is_some_and(|rules| rules.allows(Policy::GameplayEconomyBountyText))
     {
         draw_pooled_ui_passthrough(
             &mut pass,

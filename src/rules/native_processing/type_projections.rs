@@ -1085,6 +1085,7 @@ impl ProcessedRulesLayers {
             &[NativeF64Bits; 11],
             Option<&AresWarheadVerses>,
             Option<crate::rules::warhead_type::WarheadWeb>,
+            Option<i32>,
         ),
     > {
         self.native_type_construction_trace
@@ -1104,6 +1105,7 @@ impl ProcessedRulesLayers {
                     &member.warhead_verses,
                     member.ares_verses.as_ref(),
                     member.warhead_anim.web,
+                    member.cell_spread_max_affect,
                 )
             })
     }

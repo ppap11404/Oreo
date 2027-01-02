@@ -304,8 +304,6 @@ pub(crate) struct WarheadCombatRules {
     prevent_scatter: bool,
     /// +0x77 Nullable<bool> `BridgeAbsoluteDestroyer`.
     bridge_absolute_destroyer: Option<bool>,
-    /// +0x7C `CellSpread.MaxAffect`.
-    cell_spread_max_affect: i32,
     /// +0x80 `DamageAirThreshold`.
     damage_air_threshold: i32,
     /// +0xD0 `UnitLost.Suppress`.
@@ -358,7 +356,6 @@ impl Default for WarheadCombatRules {
             malicious: true,
             prevent_scatter: false,
             bridge_absolute_destroyer: None,
-            cell_spread_max_affect: -1,
             damage_air_threshold: 0,
             unit_lost_suppress: false,
             death_weapon_suppress_vehicles: false,
@@ -426,8 +423,6 @@ impl WarheadCombatRules {
         self.prevent_scatter = section.read_ares_bool("PreventScatter", self.prevent_scatter);
         self.bridge_absolute_destroyer = section
             .read_ares_nullable_bool("BridgeAbsoluteDestroyer", self.bridge_absolute_destroyer);
-        self.cell_spread_max_affect =
-            section.read_ares_int("CellSpread.MaxAffect", self.cell_spread_max_affect);
         self.damage_air_threshold =
             section.read_ares_int("DamageAirThreshold", self.damage_air_threshold);
         self.unit_lost_suppress =
@@ -578,9 +573,6 @@ impl WarheadCombatRules {
     pub(crate) fn bridge_absolute_destroyer(&self, is_ion_cannon_warhead: bool) -> bool {
         self.bridge_absolute_destroyer
             .unwrap_or(is_ion_cannon_warhead)
-    }
-    pub(crate) fn cell_spread_max_affect(&self) -> i32 {
-        self.cell_spread_max_affect
     }
     pub(crate) fn damage_air_threshold(&self) -> i32 {
         self.damage_air_threshold

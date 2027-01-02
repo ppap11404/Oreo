@@ -35,6 +35,7 @@
 //!   ported: none of these functions has a call or a pointer anywhere in the
 //!   executable (`tools.native_inspect calls` and `find-bytes`).
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::game_entity::GameEntity;
@@ -934,7 +935,7 @@ pub(super) fn team_recruit(
             group,
             recruiter,
             can_add,
-            rules.ares(),
+            rules.allows(Policy::WorldSpatialLargeMapDistance),
             session.map_exceeds_original_size(),
         )
     } else if let Some(typed) = walks.typed(class, owned) {
@@ -956,7 +957,7 @@ pub(super) fn team_recruit(
             group,
             recruiter,
             can_add,
-            rules.ares(),
+            rules.allows(Policy::WorldSpatialLargeMapDistance),
             session.map_exceeds_original_size(),
         )
     } else {
@@ -977,7 +978,7 @@ pub(super) fn team_recruit(
             group,
             recruiter,
             can_add,
-            rules.ares(),
+            rules.allows(Policy::WorldSpatialLargeMapDistance),
             session.map_exceeds_original_size(),
         );
         if later {

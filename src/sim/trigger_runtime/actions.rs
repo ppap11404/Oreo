@@ -1,6 +1,7 @@
 //! Trigger action execution: TAction's House selection and helpers, the
 //! talk bubble, and `execute_live_trigger_action`, the per-kind action body.
 
+use crate::rules::capability::Capability as Policy;
 use super::{
     ACTION_ANNOUNCE_LOSE, ACTION_ANNOUNCE_WIN, ACTION_CENTER_CAMERA,
     ACTION_CHANGE_VISIBLE_MAP_AREA, ACTION_CLEAR_ALTERNATE_BASE, ACTION_CLEAR_GLOBAL,
@@ -341,7 +342,7 @@ impl Simulation {
     ) -> bool {
         // Ares 3.0 TActionExt::Execute (100396C0, hook 0x6DD8D7) answers its
         // own kinds before the stock switch.
-        let ares = rules.ares_form();
+        let ares = rules.allows(Policy::GameplayTriggerActions);
         if ares
             && let Some(handled) = ares_execute_action(
                 &self.substrate.occupancy,

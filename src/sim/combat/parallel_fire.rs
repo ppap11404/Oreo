@@ -19,6 +19,7 @@ use std::collections::BTreeMap;
 
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid, SharedCellDummy};
+use crate::rules::capability::Capability as Policy;
 use crate::rules::infantry_sequence::{action_kind, completion_facing};
 use crate::rules::object_type::ObjectCategory;
 use crate::rules::ruleset::RuleSet;
@@ -463,7 +464,7 @@ pub(crate) fn compute_post_move_and_turn_batch(
 ) -> Vec<(PostMovePlan, PostTurnPlan)> {
     let switches = current_plan_switches();
     let speed_rules = SpeedRules::new(view.rules, view.interner, view.houses);
-    let air_enabled = view.rules.ares();
+    let air_enabled = view.rules.allows(Policy::EntityLifecycleAirRate);
     let binary_frame = view.session.binary_frame();
     crate::sim::parallel::map_indices_with_worker_init(
         candidates.len(),
@@ -678,8 +679,8 @@ pub(crate) fn apply_pure_post_turn_batch(
 /// Whether the decision `answer` read nothing but the shooter, its target
 /// and rules, all of which the pass stamps cover. Other state an earlier
 /// visit of the walk can change keeps a decision from being offered:
-/// - Ares and Kratos rules: Ares asks the building cells in the line of
-///   fire, Kratos the house's money;
+/// - weapon costs, passenger and prism links, and solid projectile blockers
+///   consult state outside the stamped shooter and target,
 /// - a shooter with a spawn manager, whose alive spawns and launched
 ///   missiles change as other objects' visits lose or land them;
 /// - a shooter and target on different bridge levels: T58
@@ -704,9 +705,16 @@ fn answer_reads_only_stamped(
     if shooter.spawn_manager().is_some() {
         return false;
     }
-    if view.rules.ares()
-        && (shooter.passenger_role().inside_transport_id().is_some()
-            || shooter.seldom.ares.ares_prism.support_target().is_some())
+    // The carrier and prism master can change independently of the shooter.
+    // Only their own active checks require serial revalidation.
+    if (view.rules.allows(Policy::CombatFireGunnerTransport)
+        || view.rules.allows(Policy::CombatFireCloakedTransport))
+        && shooter.passenger_role().inside_transport_id().is_some()
+    {
+        return false;
+    }
+    if view.rules.allows(Policy::CombatPrismNetwork)
+        && shooter.seldom.ares.ares_prism.support_target().is_some()
     {
         return false;
     }
@@ -726,13 +734,13 @@ fn answer_reads_only_stamped(
     else {
         return false;
     };
-    if view.rules.kratos()
+    if view.rules.allows(Policy::CombatFireCost)
         && !weapon.dont_need_money
         && shooter.kratos_money_gate(weapon.no_money_no_talk) != 0
     {
         return false;
     }
-    if view.rules.ares()
+    if view.rules.allows(Policy::CombatProjectileSolid)
         && view
             .rules
             .weapon_projectile(weapon)
@@ -1190,10 +1198,8 @@ fn compute_pure_infantry(
         return PostTurnPlan::Deferred;
     };
     let binary_frame = view.session.binary_frame();
-    // Per-object Ares gates (never deferring the whole phase on `rules.ares()`):
-    // Ares infantry ammo reload (`object_turn.rs:3483`) and deactivated fear
-    // handling (`infantry.rs:507`).
-    if view.rules.ares()
+    // Defer just this infantry's reload or offline panic transition.
+    if view.rules.allows(Policy::CombatPostTurnInfantry)
         && (entity.techno_ammo_reloads(obj, binary_frame as i32)
             || (entity.deactivated.is_offline() && infantry.fear_level() > 0))
     {
@@ -1228,12 +1234,10 @@ fn compute_pure_infantry(
         return PostTurnPlan::Deferred;
     }
 
-    // `infantry_fear_turn` (`infantry.rs:520-715`): when fear decays without
-    // refilling empty ammo (non-Ares `next_fear == 0 && ammo == 0`) or
-    // triggering a prone/stand-up/panic transition, the only write is
-    // `fear_level -= 1`.
-    let ares_form = view.rules.ares_form();
-    if ares_form && entity.deactivated.is_offline() && infantry.fear_level() > 0 {
+    // A decrement that triggers no refill, prone, stand-up or panic
+    // transition can be committed directly.
+    let offline_panic = view.rules.allows(Policy::CombatPostTurnOfflinePanic);
+    if offline_panic && entity.deactivated.is_offline() && infantry.fear_level() > 0 {
         return PostTurnPlan::Deferred;
     }
     let fear = infantry.fear_level();
@@ -1243,11 +1247,9 @@ fn compute_pure_infantry(
         }
         let decays = crate::sim::infantry::can_decay_fear(obj);
         let next_fear = if decays { fear - 1 } else { fear };
-        if !ares_form
-            && next_fear == 0
-            && entity.ammo().is_some_and(|ammo| ammo.current() == 0)
+        if !offline_panic && next_fear == 0 && entity.ammo().is_some_and(|ammo| ammo.current() == 0)
         {
-            // Non-Ares empty-ammo refill when fear crosses 0 (`0x005200E1`).
+            // Empty-ammo refill when fear crosses 0 (`0x005200E1`).
             return PostTurnPlan::Deferred;
         }
         let doing = leaf.doing();
@@ -1427,7 +1429,7 @@ fn compute_pure_infantry(
                 });
             }
             FireError::Cloaked => {
-                if !view.rules.ares() || subject.in_range() {
+                if !view.rules.allows(Policy::CombatFireUncloakRange) || subject.in_range() {
                     return PostTurnPlan::Deferred;
                 }
             }
@@ -2889,15 +2891,15 @@ mod tests {
     }
 
     #[test]
-    fn ares_infantry_runs_pure_and_defers_only_reloading_object() {
+    fn infantry_post_turn_defers_only_reloading_object() {
         let rules = RuleSet::from_ini(&clear_ground_ini(
             "[General]\nAres=yes\n\
              [InfantryTypes]\n0=E1\n1=RELOAD\n\
              [E1]\nStrength=125\nArmor=none\nSpeed=4\nLocomotor={4A582744-9839-11D1-B709-00A024DDAFD1}\n\
              [RELOAD]\nStrength=125\nArmor=none\nSpeed=4\nAmmo=5\nReload=10\nLocomotor={4A582744-9839-11D1-B709-00A024DDAFD1}\n",
         ))
-        .expect("parse ares infantry rules");
-        assert!(rules.ares());
+        .expect("parse infantry reload rules");
+        assert!(rules.allows(Policy::CombatPostTurnInfantry));
         let mut sim = rival_arena(&rules, 0x49);
         let plain = sim
             .spawn_object("E1", "Americans", 10, 10, 0, &rules)

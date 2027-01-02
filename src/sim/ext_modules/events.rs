@@ -45,6 +45,9 @@
 //!   (Country index or Player@X), not as a house index.
 //!
 //! New delivered events (appendix 4.3):
+//! - ShieldBroken on the bearer once the shield has broken, including
+//!   forced breaks and self drain. It reports pre-break HP, the amount
+//!   absorbed and the remainder passed to the unit. No decision callback.
 //! - `Birth` after a produced object's RecordLastBuilt (`0x004FB6B0`), with
 //!   the factory or yard as `other` where the site knows it; after each
 //!   member a reinforcement placed (SpawnReinforcements 65D8E0's Unlimbo
@@ -131,6 +134,7 @@
 //!   the modifier events and `ProductionCancelled` (House Abandon 0x004FAA10
 //!   also settles every delivery).
 
+use crate::rules::capability::Capability as Policy;
 use std::collections::BTreeSet;
 
 use vera20k_wasm_ext::triggers::{
@@ -144,7 +148,8 @@ use vera20k_wasm_ext::triggers::{
 };
 use vera20k_wasm_ext::triggers::{
     EVENT_CLOAKED, EVENT_COMMANDED, EVENT_DECLOAKED, EVENT_DEPLOYED, EVENT_EXPERIENCE_GAINED,
-    EVENT_ORDER_REFUSED, EVENT_PROMOTED, EVENT_TARGET_CHANGED,
+    EVENT_ORDER_REFUSED, EVENT_PROMOTED, EVENT_SHIELD_BROKEN, EVENT_TARGET_CHANGED,
+    ShieldBreakReason,
 };
 use vera20k_wasm_ext::{Invalid, Status, VarScope, property_id, property_name};
 
@@ -174,7 +179,8 @@ use crate::sim::world::{CallFollowUp, FrameEffects, Simulation};
 
 /// New delivered events this engine raises (appendix 4.3, and the INI
 /// module event of RFC 0001 section 6h).
-const DELIVERED: [i32; 28] = [
+const DELIVERED: [i32; 29] = [
+    EVENT_SHIELD_BROKEN,
     vera20k_wasm_ext::triggers::EVENT_PRODUCTION_COMPLETE,
     EVENT_TAKE_DAMAGE,
     EVENT_DETONATED,
@@ -231,7 +237,7 @@ const OBJECT_POLL_PROPERTIES: [&str; 9] = [
 /// The stock events a module trigger takes here: Ares' (62..88) only when
 /// Ares plays (appendix 4.2).
 fn takes_stock(rules: &RuleSet, kind: i32) -> bool {
-    stock_class(kind).is_some() && (kind < 62 || rules.ares_form())
+    stock_class(kind).is_some() && (kind < 62 || rules.allows(Policy::GameplayTriggerEvents))
 }
 
 /// Whether this engine raises event `kind`: `has_kind(0, kind)`.
@@ -398,6 +404,7 @@ impl Host<'_, '_> {
             | vera20k_wasm_ext::decide::EVENT_LAUNCH
             | vera20k_wasm_ext::decide::EVENT_PROJECTILE_FRAME => TriggerScope::Object { weapon: true },
             EVENT_TAKE_DAMAGE
+            | EVENT_SHIELD_BROKEN
             | EVENT_ATTACKED_BY
             | EVENT_CRUSHED
             | EVENT_FATAL_DAMAGE
@@ -939,6 +946,27 @@ impl Simulation {
 }
 
 impl ModuleEvent {
+    /// Snapshot a committed break. Delivery cannot veto damage and never
+    /// reads the shield again, even if it has regenerated before on_events.
+    #[must_use = "raise it (Simulation::raise_module_event)"]
+    pub(crate) fn shield_broken(
+        target: u64,
+        source: Option<u64>,
+        hp_before: i32,
+        absorbed: i32,
+        overflow: i32,
+        reason: ShieldBreakReason,
+    ) -> Self {
+        Self {
+            other: source.unwrap_or(0),
+            id: reason as i32,
+            value: i64::from(hp_before),
+            value2: reason.pack_damage(absorbed, overflow),
+            at_subject: true,
+            ..Self::new(EVENT_SHIELD_BROKEN, target)
+        }
+    }
+
     /// `Birth` for `product`, after its RecordLastBuilt; `producer` is the
     /// factory or yard where the site knows it. Each `Birth` site of the
     /// module docs raises it (`Simulation::raise_module_event`).

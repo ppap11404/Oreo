@@ -340,7 +340,7 @@ impl Reader<'_> {
             ),
             "Parasite" => entity.parasite.eater().map_or(0, |eater| eater as i64),
             "Cloaked" => i64::from(entity.cloak().is_some_and(|cloak| cloak.is_fully_cloaked())),
-            "NearbyEnemyCount" => self.nearby_enemy_count(entity, |other| Some(other.owner())),
+            "NearbyEnemyCount" => self.nearby_enemy_count(entity, None),
             "TargetInRange" | "CanFireAtTarget" => match entity.attack_target.target() {
                 None => 0,
                 Some(target) => {
@@ -400,16 +400,33 @@ impl Reader<'_> {
         (value, Status::Ok)
     }
 
-    /// `NearbyEnemyCount`: the objects on the map within `entity`'s
-    /// `Sight=` (cells, measured in leptons between the centres) whose owner
-    /// is an enemy of `entity`'s owner, as `Relation` reads it. A client
-    /// supplies the house it can see, or `None` for a hidden object.
+    pub(super) fn enemy_of(&self, owner: InternedId, view: View) -> bool {
+        self.relation(owner, view) == (RELATION_ENEMY, Status::Ok)
+    }
+
+    /// `NearbyEnemyCount` measures between centres in leptons. A client can
+    /// read this only on its own units and supplies its visible, perceived
+    /// enemies sorted by X. The simulation sees every enemy as before.
     pub(super) fn nearby_enemy_count(
         &self,
         entity: &GameEntity,
-        owner_of: impl Fn(&GameEntity) -> Option<InternedId>,
+        visible_enemies: Option<&[[i32; 2]]>,
     ) -> i64 {
         use crate::sim::movement::ground_pose::position_world_xy;
+        let reach = i64::from(entity.seldom.sight.range().max(0)) * 256;
+        let [x, y] = position_world_xy(&entity.position).map(i64::from);
+        let reach_sq = i128::from(reach) * i128::from(reach);
+        let within = |[ox, oy]: [i32; 2]| {
+            let (dx, dy) = (i64::from(ox) - x, i64::from(oy) - y);
+            dx.abs() <= reach
+                && dy.abs() <= reach
+                && i128::from(dx) * i128::from(dx) + i128::from(dy) * i128::from(dy) <= reach_sq
+        };
+        if let Some(points) = visible_enemies {
+            let start = points.partition_point(|p| i64::from(p[0]) < x - reach);
+            let end = points.partition_point(|p| i64::from(p[0]) <= x + reach);
+            return points[start..end].iter().filter(|&&p| within(p)).count() as i64;
+        }
         let Some(owner) = self.houses.index_of(entity.owner()) else {
             return 0;
         };
@@ -417,18 +434,11 @@ impl Reader<'_> {
             house: Some(owner),
             ..View::default()
         };
-        let reach = i64::from(entity.seldom.sight.range().max(0)) * 256;
-        let [x, y] = position_world_xy(&entity.position);
         self.entities
             .values()
             .filter(|other| other.lifecycle.object_alive() && !other.lifecycle.in_limbo())
-            .filter(|other| {
-                let [ox, oy] = position_world_xy(&other.position);
-                let (dx, dy) = (i64::from(ox) - i64::from(x), i64::from(oy) - i64::from(y));
-                dx * dx + dy * dy <= reach * reach
-            })
-            .filter_map(owner_of)
-            .filter(|&owner| self.relation(owner, view) == (RELATION_ENEMY, Status::Ok))
+            .filter(|other| within(position_world_xy(&other.position)))
+            .filter(|other| self.enemy_of(other.owner(), view))
             .count() as i64
     }
 

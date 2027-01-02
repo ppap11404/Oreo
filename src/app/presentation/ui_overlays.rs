@@ -2,6 +2,7 @@
 //!
 //! Split from the presentation render path. Part of the app layer — may depend on everything.
 
+use crate::rules::capability::Capability as Policy;
 use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::cursor::{
@@ -157,8 +158,8 @@ impl HudFacts {
                         sim.interner(),
                     )
                     .map(|weapon| weapon.range_leptons),
-                    rules.ares(),
-                    rules.npatch_fixes(),
+                    rules.allows(Policy::PresentationAssetsRadialBuilding),
+                    rules.allows(Policy::PresentationAssetsRadialSensorFallback),
                 )
             }),
             foundation_leptons: entity.seldom.type_facts.foundation().dimensions_leptons(),
@@ -180,7 +181,7 @@ impl HudFacts {
             // it): a Deactivated Techno draws none.
             radial_radius: object
                 .filter(|object| {
-                    rules.ares()
+                    rules.allows(Policy::PresentationAssetsRadialMobile)
                         && entity.category() != EntityCategory::Structure
                         && object.has_radial_indicator()
                         && !entity.deactivated.is_offline()
@@ -199,7 +200,9 @@ impl HudFacts {
                 }),
             capture_links: if entity.capture_manager().is_some() {
                 sim.capture_link_coordinates(id, rules)
-            } else if rules.npatch_fixes() && entity.passenger_role().cargo().is_some() {
+            } else if rules.allows(Policy::PresentationAssetsPassengerCaptureLinks)
+                && entity.passenger_role().cargo().is_some()
+            {
                 sim.selected_capture_link_coordinates(id, rules)
             } else {
                 Vec::new()
@@ -214,7 +217,7 @@ impl HudFacts {
                 // holds any.
                 images: sim.bomb_images(id, rules).to_vec(),
             }),
-            digital_values: if rules.phobos() {
+            digital_values: if rules.allows(Policy::PresentationAssetsDigitalDisplay) {
                 object
                     .filter(|object| !object.digital_display_disable())
                     .map_or_else(Vec::new, |object| {
@@ -562,7 +565,7 @@ fn health_bar_drawable_for(
 ) -> bool {
     let (_, draw_pips) =
         health_strip_visibility(sim, entity, hovered_id, player, false, permanent, ares);
-    draw_pips && admitted_techno_observer(sim, entity, player).is_some()
+    draw_pips && admitted_techno_observer(sim, entity, player, false).is_some()
 }
 
 /// DrawExtras' health dispatch: [`status_visibility`], except that a hovered,
@@ -682,6 +685,7 @@ fn admitted_techno_observer(
     sim: &crate::sim::world::Simulation,
     entity: &ObjectRecord,
     local_owner_id: Option<crate::sim::intern::InternedId>,
+    ignore_visibility: bool,
 ) -> Option<crate::render::draw_state::ObserverDrawContext> {
     sim.display_layers().layer_of(entity.stable_id())?;
     // `observer_draw_context` for the frame's local player.
@@ -691,7 +695,7 @@ fn admitted_techno_observer(
         entity,
         local_owner_id,
         sim.fog(),
-        sim.viewer_is_defeated(local_owner_id),
+        ignore_visibility || sim.viewer_is_defeated(local_owner_id),
         sim.session().binary_frame(),
         0,
         observer,
@@ -733,8 +737,14 @@ pub(crate) fn module_status_anchor(
     } else {
         entity.type_ref()
     };
-    admitted_techno_observer(sim, entity, player)?;
-    if let Some(viewer) = player.filter(|viewer| !ignore_visibility && *viewer != entity.owner()) {
+    admitted_techno_observer(sim, entity, player, ignore_visibility)?;
+    // The frame already evaluated the true site, including multi-cell
+    // foundations. A request for a different player needs its own cell test.
+    if let Some(viewer) = player.filter(|viewer| {
+        !ignore_visibility
+            && *viewer != entity.owner()
+            && sim.session().current_house() != Some(*viewer)
+    }) {
         if !sim.fog().shows_objects_to(
             viewer,
             entity.position.rx(),
@@ -802,7 +812,7 @@ fn entity_status_pips_drawable(
         hovered_entity_id,
         Some(current_house_id),
         permanent,
-        rules.is_some_and(RuleSet::ares),
+        rules.is_some_and(|rules| rules.allows(Policy::PresentationAssetsHealthBarVisibility)),
     ) {
         return false;
     }
@@ -818,9 +828,10 @@ fn entity_status_pips_drawable(
         // row uses that Ares-enabled tail. A VERA game without Ares keeps
         // the stock skip.
         let storage_gated = (object.refinery || object.resource_destination) && object.storage > 0;
-        let ares_weeder = rules.is_some_and(RuleSet::ares)
+        let ares_weeder = rules
+            .is_some_and(|rules| rules.allows(Policy::PresentationAssetsWeederEligibility))
             && object.weeder
-            && rules.is_some_and(RuleSet::phobos)
+            && rules.is_some_and(|rules| rules.allows(Policy::PresentationAssetsWeederPips))
             && (!storage_gated || object.refinery_use_storage());
         if !ares_weeder {
             return false;
@@ -1229,13 +1240,14 @@ pub(crate) fn build_building_status_render_instances(
     rules: &RuleSet,
     superweapon_building_timers: bool,
     convenience_help: bool,
+    ignore_visibility: bool,
 ) -> BuildingStatusTextInstances {
     let mut labels = BuildingStatusTextInstances::default();
     // Each family's built-in template (`health_templates`) may hide or move it.
     let super_shift = health_templates::family(Mark::SuperLabel);
     let info_shift = health_templates::family(Mark::InfoLabel);
     let status_shift = health_templates::family(Mark::StatusLabel);
-    let ares_form = rules.ares_form();
+    let ares_form = rules.allows(Policy::GameplayUiBuildingStatus);
     // `current_house_id` is the frame's local player, whom its records answer
     // for, and whose view decides the allies' labels' colour. The sweep is
     // BuildingClass::Array (every retained building, in stable-id order), not
@@ -1245,7 +1257,7 @@ pub(crate) fn build_building_status_render_instances(
     // `body_opportunities`.
     for entity in frame.structures() {
         //6D944D/9458 tests Mark+74 and body-opportunity+99.43E7C7
-        if !entity.lifecycle.cell_marked() {
+        if !entity.lifecycle.cell_marked() || (!ignore_visibility && entity.seen.fog_concealed) {
             continue;
         }
         let allied =
@@ -1262,13 +1274,15 @@ pub(crate) fn build_building_status_render_instances(
         // building the player cannot see draws none: a timer over the shroud
         // would give away a silo scouting has not found. The lines were
         // captured with the frame, so this pass reads no simulation state.
-        let visible = sim.fog().shows_objects_to(
-            current_house_id,
-            entity.position.rx(),
-            entity.position.ry(),
-            sim.effective_fog_of_war(Some(current_house_id)),
-            sim.resolved_terrain(),
-        );
+        let visible = ignore_visibility
+            || !entity.seen.observer.owner_is_allied
+            || sim.fog().shows_objects_to(
+                current_house_id,
+                entity.position.rx(),
+                entity.position.ry(),
+                sim.effective_fog_of_war(Some(current_house_id)),
+                sim.resolved_terrain(),
+            );
         let lines: &[crate::sim::superweapon::SuperChargeLine] =
             if superweapon_building_timers && visible && super_shift.is_some() {
                 entity.hud.super_charges()
@@ -1584,6 +1598,7 @@ pub(crate) fn build_building_status_instances(
         rules,
         match_state.match_presentation.superweapon_building_timers,
         match_state.match_presentation.convenience_help,
+        match_state.sandbox_full_visibility,
     )
 }
 
@@ -2285,7 +2300,7 @@ fn repair_wrench_admitted(
     rules: Option<&RuleSet>,
     local_owner: Option<&str>,
 ) -> bool {
-    let ares_form = rules.is_some_and(RuleSet::ares_form);
+    let ares_form = rules.is_some_and(|rules| rules.allows(Policy::PresentationAssetsRepairWrench));
     let repairing = entity.category() == EntityCategory::Structure && entity.repairing.is_on();
     if ares_form {
         repairing
@@ -2361,15 +2376,20 @@ pub(crate) fn techno_extras_for_parent(
     let mut strip = TechnoExtras::default();
     // DrawExtras6F51AA precedes every status family. Display/lifecycle/body
     // admission remains the existing shared owner, independent of selection.
-    if entity.sinking.is_active() || entity.passenger_role.is_inside_transport() {
+    if entity.sinking.is_active()
+        || entity.passenger_role.is_inside_transport()
+        || (!viewport.ignore_visibility && entity.seen.fog_concealed)
+    {
         return strip;
     }
     // The bomb clock, the 10049FE0 markers and the firestorm wall's bar
     // follow `RuleSet::ares_form`, as `Simulation::bomb_clock_frame`, the
     // power toggle and BuildingTypeExt do; the submerged strip follows
     // `RuleSet::ares`.
-    let ares_form = rules.is_some_and(RuleSet::ares_form);
-    let ares = rules.is_some_and(RuleSet::ares);
+    let ares_form =
+        rules.is_some_and(|rules| rules.allows(Policy::PresentationAssetsStatusMarkers));
+    let ares =
+        rules.is_some_and(|rules| rules.allows(Policy::PresentationAssetsHealthBarVisibility));
     let local_owner_id = local_owner.and_then(|name| sim.interner().get(name));
     //6F519B..524E clock and6F5253..5345 wrench precede observer/selection
     // admission. Both use the existing per-parent MOUSEPAL N1 material; the
@@ -2502,7 +2522,7 @@ pub(crate) fn techno_extras_for_parent(
             );
         }
     }
-    if admitted_techno_observer(sim, entity, local_owner_id).is_none() {
+    if admitted_techno_observer(sim, entity, local_owner_id, viewport.ignore_visibility).is_none() {
         return strip;
     }
     // Tactical6D9676 dispatches Object5F65A0/Building447AC0 GetCoords;
@@ -2551,7 +2571,7 @@ pub(crate) fn techno_extras_for_parent(
     let character = entity.seen.visual_character;
     // Ares replaces this leaf (hook 0x70A990) when the Rules were read the
     // Ares way; Phobos's DrawInsignia replaces both while its switch is on.
-    let phobos = rules.is_some_and(|rules| rules.phobos());
+    let phobos = rules.is_some_and(|rules| rules.allows(Policy::PresentationAssetsInsignia));
     if phobos {
         if character != 5
             && let Some(rules) = rules
@@ -3096,7 +3116,7 @@ fn scale_pip_rows(
     // Phobos `Pips.Generic.*Size` and `Pips.Ammo.*Size` replace the stock
     // per-slot step; the switch Off path keeps the native (4,0)/(4,2).
     let stock_step = if building { [4, 2] } else { [4, 0] };
-    let phobos = rules.phobos();
+    let phobos = rules.allows(Policy::PresentationAssetsPipLayout);
     let generic_step = if phobos {
         if building {
             rules.general.pip_generic_buildings_size
@@ -3199,7 +3219,7 @@ fn scale_pip_rows(
     // GetPipMax frames of GetPassengerPips, stepping once more after the
     // first GapAfter pips; any other PipScale resumes at the other scale
     // arms (0x70A083).
-    if rules.ares()
+    if rules.allows(Policy::PresentationAssetsPassengerPips)
         && object.passengers > 0
         && object.pip_scale == crate::rules::object_type::PipScale::Passengers
     {
@@ -3212,7 +3232,7 @@ fn scale_pip_rows(
         }));
         return rows;
     }
-    if object.passengers > 0 && !rules.ares() {
+    if object.passengers > 0 && !rules.allows(Policy::PresentationAssetsPassengerPips) {
         let slots = usize::try_from(object.pip_max(rules))
             .unwrap_or(0)
             .min(PIP_ROW_LIMIT);

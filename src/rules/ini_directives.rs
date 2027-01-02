@@ -49,7 +49,7 @@ use std::collections::{HashMap, HashSet};
 
 const ARES: &str = "#include";
 const PHOBOS: &str = "$Include";
-const INHERITS: &str = "$Inherits";
+pub(super) const INHERITS: &str = "$Inherits";
 /// Ares `CCINIClass_ReadCCFile2` reads each include name through `ReadString`
 /// `0x00528A10` into a `0x80`-byte buffer, so longer names keep 127 bytes.
 const ARES_INCLUDE_NAME_CAPACITY: usize = 0x80;
@@ -219,6 +219,8 @@ struct Traversal<'a> {
     include_references: usize,
     /// Key and value bytes copied into children by inheritance so far.
     inherited_text_bytes: usize,
+    /// Bound the importer's additional evidence independently of native text.
+    projected_text_bytes: usize,
     /// What those copies may aggregate to. Includes never charge it, so it is
     /// set from the composed document after include expansion.
     text_budget: usize,
@@ -311,7 +313,9 @@ impl Traversal<'_> {
 
 /// Logical identities are independent of the host OS/cwd. Lookup still belongs
 /// to the callback; all include names use the same resource root.
-pub(crate) fn include_identity(name: &str) -> String {
+/// Forge and runtime share this key for deduplication and cycle detection.
+/// It does not resolve disk paths or change the spelling sent to the loader.
+pub fn include_identity(name: &str) -> String {
     let name = name.replace('\\', "/");
     let mut parts = Vec::new();
     for part in name.split('/') {
@@ -338,7 +342,7 @@ fn inherited_text_budget(ini: &IniFile) -> usize {
                 section
                     .key_order
                     .iter()
-                    .map(|key| key.len() + section.entries[key].len())
+                    .map(|key| key.len() + section.entries[key].as_str().len())
                     .sum::<usize>()
             })
             .sum(),
@@ -402,6 +406,7 @@ pub fn process_directives(
         diagnostics: Vec::new(),
         include_references: 0,
         inherited_text_bytes: 0,
+        projected_text_bytes: 0,
         // Includes never charge it, so the budget follows the composed
         // document once include expansion has finished.
         text_budget: 0,
@@ -497,11 +502,13 @@ fn load_included(
     merged: &mut IniFile,
     bytes: &[u8],
     list: &str,
+    source: &str,
 ) -> Result<Option<IniSection>, crate::rules::error::RulesError> {
     if crate::rules::ares_switch::ares_way() {
-        return Ok(Some(merged.merge_load(bytes, list)));
+        return Ok(Some(merged.merge_load(bytes, list, source)));
     }
-    let child = IniFile::from_bytes(bytes)?;
+    let mut child = IniFile::from_bytes(bytes)?;
+    child.import_sources.set_include_path(source);
     merged.merge(&child);
     Ok(child.section(list).cloned())
 }
@@ -549,7 +556,7 @@ fn read_include(
     let own = match load(name) {
         Ok(Some(bytes)) => {
             traversal.included.insert(identity);
-            match load_included(merged, &bytes, dialect.section()) {
+            match load_included(merged, &bytes, dialect.section(), name) {
                 Ok(own) => own,
                 Err(error) => {
                     traversal.report(
@@ -732,7 +739,7 @@ fn inherit(
         // Charge the copy before making it: a parent shared by many children
         // repeats this text once per child. Only keys the child does not author
         // are copied, and directive keys never are.
-        let (entries, copied) = {
+        let (mut entries, copied) = {
             let parent = &ini.sections[parent_index];
             let child = &ini.sections[index];
             let mut entries = Vec::new();
@@ -742,15 +749,22 @@ fn inherit(
                     continue;
                 }
                 let value = &parent.entries[key];
-                copied += key.len() + value.len();
+                copied += key.len() + value.as_str().len();
                 entries.push((key.clone(), value.clone()));
             }
             (entries, copied)
         };
         traversal.reserve_inherited_text(copied)?;
+        let snapshot = ini.import_sources.snapshot(
+            &parent,
+            &mut traversal.projected_text_bytes,
+            traversal.text_budget,
+        );
+        ini.import_sources
+            .inherit(&parent, name, &mut entries, snapshot, None);
         let child = &mut ini.sections[index];
         for (key, value) in entries {
-            child.set(&key, &value);
+            child.set_stored(&key, value);
         }
     }
     if success {

@@ -50,6 +50,7 @@
 //! remains open.
 
 pub(crate) mod flight;
+mod buckets;
 mod homing;
 pub mod launch;
 pub(crate) mod native_math;
@@ -1869,11 +1870,12 @@ pub struct ProjectileStore {
     /// BulletType+2E8 runtime values, keyed by the retained type identity.
     /// Missing is constructor zero; zero writes remove the redundant entry.
     scaled_spawn_delays: BTreeMap<InternedId, i32>,
-    /// Which bullets may have changed since [`Self::take_touched`]. One
-    /// reader: the pointer-expiry listener index. Transient: never saved,
-    /// compared or hashed.
+    /// Reader 0 serves reference expiry. Position reads have an independent
+    /// cursor, so neither consumer can hide an outstanding write from the other.
     #[serde(skip)]
-    touched: TouchLogs<1>,
+    touched: TouchLogs<2>,
+    #[serde(skip)]
+    spatial: buckets::Cache,
 }
 
 impl ProjectileStore {
@@ -2015,17 +2017,18 @@ impl ProjectileStore {
         })
     }
 
-    /// Store a flight a worker computed. The log's one reader reads only
-    /// [`Projectile::expiry_names`], so a flight that keeps them is not
-    /// logged.
+    /// Publish a worker's flight. Position changes alone do not dirty the
+    /// pointer-expiry reader. Altitude and exact XY are read from the record
+    /// even when movement stays in the same bucket.
     pub(crate) fn commit_pure_flight(&mut self, id: u64, updated: Projectile) {
         let stored = self.projectiles.len();
         if let Some(slot) = self.projectiles.get_mut(&id) {
-            let renamed = slot.expiry_names() != updated.expiry_names();
-            *slot = updated;
-            if renamed {
+            if slot.expiry_names() != updated.expiry_names() {
                 self.touched.note(id, stored);
+            } else if self.spatial.active() && buckets::key(slot) != buckets::key(&updated) {
+                self.touched.note_reader(buckets::SPATIAL, id, stored);
             }
+            *slot = updated;
         }
     }
 
@@ -2049,6 +2052,10 @@ impl ProjectileStore {
         let removed = self.projectiles.remove(&id);
         if removed.is_some() {
             self.touched.note(id, self.projectiles.len());
+            if self.projectiles.is_empty() {
+                self.spatial = buckets::Cache::default();
+                self.touched.reset_reader(buckets::SPATIAL);
+            }
         }
         removed
     }
@@ -2058,12 +2065,21 @@ impl ProjectileStore {
         self.touched.take(0)
     }
 
-    /// BulletClass::LoseTarget468430 changes only +10C. Its world query is
-    /// shared with PointerExpired468517..46859C; neither resets flight state.
-    pub(crate) fn lose_targets(&mut self, target_id: u64, replacement: ProjectileTarget) {
+    /// BulletClass::LoseTarget468430 changes only the retained target. The
+    /// caller supplies the matching ids in descending construction order.
+    /// Keep source, awaited animation, scalable membership and flight state.
+    pub(crate) fn lose_targets(
+        &mut self,
+        target_id: u64,
+        replacement: ProjectileTarget,
+        matching: &[u64],
+    ) {
+        debug_assert!(matching.windows(2).all(|ids| ids[0] > ids[1]));
         let stored = self.projectiles.len();
-        for (&id, projectile) in self.projectiles.iter_mut().rev() {
-            if projectile.target.object_id() == Some(target_id) {
+        for &id in matching {
+            if let Some(projectile) = self.projectiles.get_mut(&id)
+                && projectile.target.object_id() == Some(target_id)
+            {
                 projectile.target = replacement;
                 self.touched.note(id, stored);
             }

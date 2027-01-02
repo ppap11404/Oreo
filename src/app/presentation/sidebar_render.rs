@@ -11,6 +11,7 @@
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
 
+use crate::rules::capability::Capability as Policy;
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::input::commands::preferred_local_owner_name;
@@ -596,7 +597,13 @@ fn refresh_projection(
         .match_presentation
         .sidebar_projection
         .model
-        .reconcile_cameos(owner, &cameos, visible_rows, &seed_additions, rules.ares());
+        .reconcile_cameos(
+            owner,
+            &cameos,
+            visible_rows,
+            &seed_additions,
+            rules.allows(Policy::GameplayUiCameoCapacity),
+        );
     match_state
         .match_presentation
         .sidebar_projection
@@ -1003,7 +1010,7 @@ fn shows_alt_cameo(
     if !has_alternate {
         return false;
     }
-    if rules.ares() {
+    if rules.allows(Policy::GameplayUiCameoVeterancyByCategory) {
         if obj.category == ObjectCategory::Building && obj.undeploys_into.is_some() {
             return false;
         }
@@ -1022,7 +1029,7 @@ fn shows_alt_cameo(
                 ObjectCategory::Building => house.building_veterancy(),
             };
     }
-    if rules.npatch_fixes() {
+    if rules.allows(Policy::GameplayUiCameoVeterancyCountryNaval) {
         if rules.country_starts_veteran(country, obj) {
             return true;
         }
@@ -1102,6 +1109,26 @@ pub(crate) fn is_cursor_over_minimap(
     minimap.contains_screen_point_in_rect(x, y, rect.x, rect.y, rect.w, rect.h)
 }
 
+/// Only after current sight and cloak checks may a radar hit use the
+/// object's navigation words. A sensor dot itself carries no command rights.
+fn radar_object_cell(match_state: &MatchState, id: u64) -> Option<(i16, i16)> {
+    let sim = &match_state.sim_runtime.runtime()?.simulation;
+    let viewer = crate::app::presentation::instances::object_fog_viewer(
+        sim,
+        match_state.sandbox_full_visibility,
+    );
+    if !crate::app::input::entity_pick::radar_admits_object(sim, viewer, id) {
+        return None;
+    }
+    match_state
+        .sim_runtime
+        .frame()?
+        .object(id)?
+        .scene
+        .radar
+        .navigation_cell_words
+}
+
 pub(crate) fn minimap_camera_target(
     platform: &PlatformState,
     renderer: &RendererState,
@@ -1115,8 +1142,7 @@ pub(crate) fn minimap_camera_target(
     let (cursor_x, cursor_y) =
         sidebar_cursor(platform, renderer, &frontend.screen, match_state, settings);
     let minimap = match_state.match_presentation.minimap.as_ref()?;
-    // Input may run before any render: the frame of the current world.
-    let frame = match_state.sim_runtime.frame()?;
+    match_state.sim_runtime.frame()?;
     let runtime = match_state.sim_runtime.presentation();
     let native_facts = runtime.and_then(|runtime| {
         let view = runtime.view();
@@ -1141,7 +1167,7 @@ pub(crate) fn minimap_camera_target(
             rect.y,
             rect.w,
             rect.h,
-            frame,
+            |id| radar_object_cell(match_state, id),
             terrain,
             map_size,
             (tactical_w as i32, tactical_h as i32),
@@ -1161,8 +1187,7 @@ pub(crate) fn minimap_input_target(
 ) -> Option<crate::render::radar::NativeRadarInputTarget> {
     let rect =
         active_minimap_screen_rect(platform, renderer, frontend, match_state, rules, settings);
-    // Input may run before any render: the frame of the current world.
-    let frame = match_state.sim_runtime.frame()?;
+    match_state.sim_runtime.frame()?;
     match_state
         .match_presentation
         .minimap
@@ -1171,7 +1196,7 @@ pub(crate) fn minimap_input_target(
             sidebar_cursor(platform, renderer, &frontend.screen, match_state, settings),
             sidebar_cursor_centre(platform, renderer, &frontend.screen, match_state, settings),
             [rect.x, rect.y, rect.w, rect.h],
-            frame,
+            |id| radar_object_cell(match_state, id),
         )
 }
 
@@ -1184,6 +1209,7 @@ pub(crate) fn minimap_object_click_position(
     settings: &RetailOptionsProfile,
     id: u64,
 ) -> Option<[u32; 2]> {
+    radar_object_cell(match_state, id)?;
     let rect =
         active_minimap_screen_rect(platform, renderer, frontend, match_state, rules, settings);
     let minimap = match_state.match_presentation.minimap.as_ref()?;
@@ -1480,7 +1506,7 @@ pub(crate) fn current_sidebar_theme(
 ) -> crate::render::sidebar_chrome::SidebarTheme {
     let ares = match match_state.match_presentation.sidebar_chrome.as_ref() {
         Some(set) => set.ares(),
-        None => rules.is_some_and(|rules| rules.ares()),
+        None => rules.is_some_and(|rules| rules.allows(Policy::PresentationAssetsSidebarTheme)),
     };
     crate::render::sidebar_chrome::sidebar_theme_for_side(
         current_sidebar_side(match_state, rules),
@@ -1495,7 +1521,7 @@ pub(crate) fn current_sidebar_side(
     match_state: &MatchState,
     rules: Option<&crate::rules::ruleset::RuleSet>,
 ) -> i32 {
-    let ares = rules.is_some_and(|rules| rules.ares());
+    let ares = rules.is_some_and(|rules| rules.allows(Policy::PresentationAssetsSidebarSide));
     let sim = match_state
         .sim_runtime
         .presentation()

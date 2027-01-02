@@ -18,8 +18,9 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import time
-from typing import Callable, Sequence
+from typing import Callable
 
 from tools import scale_bench
 
@@ -34,6 +35,13 @@ COMPUTERS = 29
 # simulation's step is named for.
 SEED = 0x5EED0001
 GAME_SPEED = 1
+# The first key gates the overall mean. Each p95/p99 gates its own tail,
+# including wall-clock drawing and the interval between frame hand-offs.
+FRAME_KEYS = (
+    'frame_ms', 'draw_ms', 'service_ms', 'tick_ms',
+    'draw_p95_ms', 'draw_p99_ms', 'tick_p95_ms', 'tick_p99_ms',
+    'draw_wall_p95_ms', 'draw_wall_p99_ms', 'present_p95_ms', 'present_p99_ms',
+)
 
 
 def spawn_ini(computers: int = COMPUTERS, seed: int = SEED) -> str:
@@ -72,13 +80,12 @@ def launch_folder(folder: Path, map_path: Path, *, computers: int = COMPUTERS, s
     (folder / 'config.toml').write_text(
         f'[paths]\nra2_dir = {json.dumps(os.environ["RA2_DIR"])}\nsettings_dir = "."\n',
         encoding='utf-8', newline='\n')
-    # An empty profile, so every option is its default: with none, the game
-    # would import the retail folder's RA2MD.INI (`profile_file::import_legacy`).
-    # The picture is the hidden window's, 1024x768 at the default zoom: the
-    # window opens at VERA's launch size (`VERA_LAUNCH_WINDOW_SIZE`) and a match
-    # draws at its window's size. `[Video]` `ScreenWidth` and `ScreenHeight` do
-    # not size the window.
-    (folder / 'VERA.INI').write_bytes(b'')
+    # Pin the match resolution separately from the shell and mute every
+    # audio channel. Without a local profile the launch imports user settings.
+    for filename in ('VERA.INI', 'RA2MD.ini'):
+        (folder / filename).write_text(
+            '[Video]\nScreenWidth=1920\nScreenHeight=1080\nWindowed=yes\n[VERA]\nGameResolution=1920x1080\nFullScreen=no\n[Audio]\nSoundVolume=0\nVoiceVolume=0\nScoreVolume=0\nMusicVolume=0\n',
+            encoding='ascii', newline='\n')
     return folder
 
 
@@ -100,7 +107,9 @@ def client_run(binary: Path, folder: Path, frames: tuple[int, int], timeout: flo
     try:
         report = json.loads(result.read_text(encoding='utf-8'))
         cost = report['frame_cost']
-    except (OSError, ValueError, KeyError) as error:
+        if not isinstance(cost, dict):
+            raise ValueError('frame_cost must be a JSON object')
+    except (OSError, ValueError, KeyError, TypeError) as error:
         raise scale_bench.BenchError(
             f'the game left no frame cost (exit {done.returncode}, {error!r}); '
             f'see {folder / "stdout.log"} and {folder / "logs"}') from None
@@ -110,10 +119,13 @@ def client_run(binary: Path, folder: Path, frames: tuple[int, int], timeout: flo
         raise scale_bench.BenchError(
             f'the game exited with {done.returncode}, but reported {report.get("result")} '
             f'with exit code {report.get("exit_code")}')
-    if report.get('result') == 'failed' or cost.get('last_frame', 0) < last:
+    last_frame = cost.get('last_frame')
+    if report.get('result') == 'failed' or type(last_frame) is not int or last_frame < last:
         raise scale_bench.BenchError(
             f'the match ended early ({report.get("result")}, frame {cost.get("last_frame")} of {last}): '
             f'{report.get("reason")}')
+    if 'draw_size' in cost and (cost['draw_size'] != [1920, 1080] or cost.get('size_changes', 0)):
+        raise scale_bench.BenchError(f"unexpected or changing benchmark surface: {cost['draw_size']}")
     cost['seconds'] = round(time.monotonic() - started, 1)
     return cost
 
@@ -130,7 +142,16 @@ def time_client(map_path: Path, args, quiet_machine: Callable, summarize: Callab
         with quiet_machine(args.wait_seconds):
             # A frame of this battle takes far longer than its 22 ms step
             # until the goal is met, so the bound is generous.
-            runs.append(client_run(binary, folder, frames, timeout=1800.0))
-        scale_bench.note_run('client frame', runs[-1])
-    keys: Sequence[str] = ('frame_ms', 'draw_ms', 'service_ms', 'tick_ms')
-    return {'frame': summarize('client frame', runs, keys, args.spread)}
+            run = client_run(binary, folder, frames, timeout=1800.0)
+        # No samples is JSON null, not a zero-duration sample. Reject missing,
+        # nonnumeric and nonfinite timings before logging or computing medians.
+        invalid = [key for key in FRAME_KEYS if type(run.get(key)) not in (int, float)
+                   or not 0 <= run[key] <= sys.float_info.max]
+        if invalid:
+            raise scale_bench.BenchError(
+                f'client frame run {len(runs) + 1}: missing or invalid timings: {", ".join(invalid)}')
+        if run.get('draw_size') != [1920, 1080] or run.get('size_changes') != 0:
+            raise scale_bench.BenchError('client frame needs a verified, fixed 1920x1080 surface')
+        runs.append(run)
+        scale_bench.note_run('client frame', run)
+    return {'frame': summarize('client frame', runs, FRAME_KEYS, args.spread)}

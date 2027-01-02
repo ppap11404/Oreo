@@ -1,6 +1,7 @@
 //! The Unit's Mech locomotor uses the shared Foot route, a cell-centred
 //! head and a turning hull. UnitClass owns any transit after direction 8.
 
+use crate::rules::capability::Capability as Policy;
 use super::ground_pose;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
@@ -79,7 +80,7 @@ pub(crate) fn mech_set_head(
             id,
             old,
             false,
-            rules.ares_form(),
+            rules.allows(Policy::WorldSpatialOccupationPlane),
         );
     }
     let cell = super::foot_path::coord_cell(coord.unwrap_or(super::foot_coordinate::NULL_COORD));
@@ -114,7 +115,7 @@ pub(crate) fn mech_set_head(
         id,
         mark,
         true,
-        rules.ares_form(),
+        rules.allows(Policy::WorldSpatialOccupationPlane),
     );
     Ok(head.is_some())
 }
@@ -247,7 +248,7 @@ pub(crate) fn process_mech_head(
             id,
             current,
             false,
-            rules.ares_form(),
+            rules.allows(Policy::WorldSpatialOccupationPlane),
         );
         substrate.entities.suspend_foot_occupation(id);
         if let Some(actor) = substrate.entities.get_mut(id) {

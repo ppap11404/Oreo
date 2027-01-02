@@ -5,6 +5,7 @@ use super::*;
 use crate::sim::ext_modules::{actions as act, cell_ref};
 use crate::sim::movement::ground_pose::{position_world_coord, position_world_xy};
 use crate::sim::projectile::{ProjectileCoord, ProjectileTarget};
+use crate::sim::spatial::{SpatialQuery, SpatialUse};
 use vera20k_wasm_ext::ActionParams as Params;
 
 #[derive(Clone, Copy, Debug, Hash, Serialize, Deserialize)]
@@ -361,14 +362,18 @@ impl Apply<'_, '_> {
             _ => {}
         }
     }
-    fn targets(&self, c: Command, e: &Effect) -> Vec<(i32, u64)> {
+    fn targets(&mut self, c: Command, e: &Effect) -> Vec<(i32, u64)> {
+        let query = SpatialQuery::new(SpatialUse::Field);
         let origin = self
             .sim
             .entities()
             .get(c.id)
             .map_or_else(|| center(c.cell), |u| position_world_xy(&u.position));
+        // Use the committed world position, including its subcell offset.
+        // A second decision after a move must see that move in the same tick.
+        let nearby = query.pose_ids(&mut self.sim.substrate.entities, origin, e.range[1]);
         let mut candidates = vec![];
-        for (id, entity) in self.sim.entities().iter_sorted() {
+        for (id, entity) in query.poses(self.sim.entities(), nearby.as_deref()) {
             if id == c.id || !entity.is_alive() || entity.in_limbo() {
                 continue;
             }
@@ -453,12 +458,28 @@ impl Apply<'_, '_> {
         }
     }
 
-    fn projectiles(&mut self, c: Command, e: &Effect) {
+    fn projectile_targets(
+        &mut self,
+        c: Command,
+        e: &Effect,
+    ) -> Vec<(i32, u64, u64, ProjectileCoord)> {
+        let query = SpatialQuery::new(SpatialUse::Projectile);
         let mut targets = vec![];
         let direct = self.sim.projectiles.get(c.id).is_some();
         let frame = self.sim.session.binary_frame();
-        for (&id, bullet) in self.sim.projectiles.iter() {
-            if direct && id != c.id || self.sim.object_is_pending_delete(id) {
+        // A specific projectile is an exact lookup, even outside the radius.
+        // Local scans read the committed position index, then reapply the
+        // exact range, expiry, filter and ownership checks below.
+        let nearby;
+        let ids = if direct {
+            Some(std::slice::from_ref(&c.id))
+        } else {
+            nearby = query.projectile_ids(&mut self.sim.projectiles, center(c.cell), e.range[1]);
+            nearby.as_deref()
+        };
+        for (id, bullet) in self.sim.projectiles.projectile_candidates(ids) {
+            query.candidate();
+            if self.sim.object_is_pending_delete(id) {
                 continue;
             }
             let source = bullet.source_id();
@@ -505,6 +526,12 @@ impl Apply<'_, '_> {
             targets.push((d, id, source, bullet.last_target_position()));
         }
         targets.sort_unstable_by_key(|&(d, id, ..)| (d, id));
+        targets
+    }
+
+    fn projectiles(&mut self, c: Command, e: &Effect) {
+        let frame = self.sim.session.binary_frame();
+        let targets = self.projectile_targets(c, e);
         let mut deflected = false;
         for (index, (_, id, source, old)) in targets.into_iter().enumerate() {
             match c.operation {
@@ -629,3 +656,6 @@ impl Apply<'_, '_> {
         }
     }
 }
+
+#[cfg(all(test, tests_sim_h_o))]
+mod tests;

@@ -24,6 +24,7 @@
 //! - Part of sim/ — depends on sim/radio + sim/world. sim/ NEVER depends on
 //!   render/, ui/, audio/, net/.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
@@ -643,7 +644,7 @@ pub(crate) fn can_load(
         return CanLoad::Answer(RadioResponse::None);
     }
     let absorbs = building_type.absorbs_passengers();
-    let ares = rules.ares_form();
+    let ares = rules.allows(Policy::EntityRelationsTransport);
     // Ares 3.0 100174E0 (hook 0x43C326) skips the contact-capacity gate for
     // a `Tunnel=` building as for an absorber.
     let tunnel: Option<usize> = if ares {
@@ -1047,7 +1048,7 @@ fn building_docking(
     let (rx, ry) = (building.position.rx(), building.position.ry());
     // Ares 3.0 10014540 (hook 0x0043CA80) reads the pad offset from the
     // type's art DockUnloadCell (default 3, 1).
-    let pad_offset = if rules.ares_form() {
+    let pad_offset = if rules.allows(Policy::GameplayEconomyDockCell) {
         object.building_type_ext().dock_unload_cell
     } else {
         DOCK_PAD_OFFSET
@@ -1301,7 +1302,7 @@ fn building_dock_now(
     };
     // 0x0043C710..0x0043C72C: UnitAbsorb/InfantryAbsorb answer ROGER, and
     // with Ares 3.0 a `Tunnel=` building too (100176B0, hook 0x43C716).
-    let tunnel = rules.ares_form()
+    let tunnel = rules.defines(Policy::EntityRelationsTunnel)
         && ares_tunnel_type(&substrate.entities, interner, building_id, rules).is_some();
     if object.absorbs_passengers() || tunnel {
         return RadioResponse::Roger;
@@ -1899,7 +1900,7 @@ pub(crate) fn unit_can_enter_radio(
     };
     // Ares73758A ->1004C250 returns the native no-response tail73761F.
     // CanDrive admission is separate; ordinary cargo cannot board this hull.
-    let ares = rules.ares_form();
+    let ares = rules.allows(Policy::EntityRelationsTransport);
     if ares && transport.driver_killed() {
         return RadioResponse::None;
     }
@@ -1968,7 +1969,8 @@ pub(crate) fn transport_has_room(
 ) -> bool {
     // Ares UnitClass_ReceivedRadioCommand_BySize1/3/4 and Phobos fast
     // boarding accept Passengers.BySize=no, with the same individual SizeLimit.
-    if (rules.ares_form() || rules.quick_boarding_distance(transport_type).is_some())
+    if (rules.allows(Policy::EntityRelationsTransportCapacity)
+        || rules.quick_boarding_distance(transport_type).is_some())
         && !transport_type.ares_passengers_by_size
     {
         let heads = transport
@@ -2004,7 +2006,7 @@ pub(crate) fn dock_unload_facing(
     unit: u64,
     rules: &RuleSet,
 ) -> u16 {
-    if rules.ares_form()
+    if rules.allows(Policy::GameplayEconomyRefineryFacing)
         && let Some(dock) = entities
             .get(unit)
             .and_then(|entity| entity.seldom.radio_contacts.slot(0))
@@ -2404,7 +2406,7 @@ fn aircraft_can_enter_radio(
     let Some(object) = entity_object_type(interner, transport, rules) else {
         return RadioResponse::None;
     };
-    let ares = rules.ares_form();
+    let ares = rules.allows(Policy::EntityRelationsTransport);
     if ares && transport.driver_killed() {
         return RadioResponse::None;
     }

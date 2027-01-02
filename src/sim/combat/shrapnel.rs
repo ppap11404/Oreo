@@ -1,5 +1,6 @@
 //! `BulletClass::SpawnShrapnel @ 0x0046A310`.
 
+use crate::rules::capability::Capability as Policy;
 use super::*;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
@@ -197,7 +198,7 @@ pub(super) fn emit_projectile_shrapnel(
             // WeaponType (+0x130) before its Fire.
             .with_installed_weapon(
                 rules
-                    .ares()
+                    .allows(Policy::CombatProjectileShrapnelWeapon)
                     .then(|| world.interner.intern(&child_weapon.id)),
             ),
             speed_leptons_per_frame: child_weapon.speed.clamp(1, i32::from(u16::MAX)) as u16,
@@ -240,7 +241,8 @@ pub(super) fn emit_projectile_shrapnel(
                 gravity: child_projectile.gravity(),
                 elasticity_bits: child_projectile.elasticity.to_bits(),
                 arcing: child_projectile.arcing,
-                subject_to_solid: rules.ares() && child_projectile.bullet_type_ext.subject_to_solid,
+                subject_to_solid: rules.allows(Policy::CombatProjectileSolid)
+                    && child_projectile.bullet_type_ext.subject_to_solid,
             },
         };
         world.admit_projectile_spawns([spawn], rules);

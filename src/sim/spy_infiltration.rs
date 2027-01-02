@@ -41,6 +41,7 @@
 //!
 //! [`HouseState::steal_tech`]: crate::sim::house_state::HouseState::steal_tech
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::resolved_terrain::NativeAllocatedCellCursor;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::object_type::FactoryType;
@@ -219,7 +220,7 @@ pub(crate) fn infiltrate_building(
         return;
     };
     let owner = building.owner();
-    let ares = rules.ares_form();
+    let ares = rules.defines(Policy::EntityRelationsInfiltration);
     // Ares 3.0 10012000 (hook 0x004571E0): the spy's house answers
     // IsAlliedWith for the owner first, its own house included.
     if ares && alliances.is_allied(interner, infiltrator, owner) {

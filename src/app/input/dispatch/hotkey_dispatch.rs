@@ -2,6 +2,7 @@
 //! sidebar tab and ready-building commands, window commands, super weapon and
 //! command-bar buttons, the pause and options menus, and the home-camera jump.
 
+use crate::rules::capability::Capability as Policy;
 #[cfg(feature = "dev-overlays")]
 use super::KeyModifiers;
 #[cfg(feature = "dev-overlays")]
@@ -161,7 +162,18 @@ fn execute_type_select_tap(
         let fog = (!match_state.sandbox_full_visibility)
             .then_some((sim.fog(), sim.house_alliances().as_map()));
         compute_type_select_tap_with_playfield(
-            sim,
+            crate::app::input::entity_pick::PresentedWorld {
+                sim,
+                rules: crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    &match_state.sim_runtime,
+                ),
+                unit_motion: None,
+                object_viewer: crate::app::input::entity_pick::object_viewer(sim, match_state),
+                // The tap consumes a prepared encounter order, never positions.
+                high_terrain: crate::render::locomotor_visual::HighTerrainLift::Native,
+            },
             &screen_order,
             &map_order,
             &current,
@@ -476,7 +488,12 @@ pub(in crate::app::input) fn ready_tab_factory(
     rules: &crate::rules::ruleset::RuleSet,
     held: u64,
 ) -> Option<u64> {
-    sim.object_find_factory(rules, held, false, rules.ares_form())
+    sim.object_find_factory(
+        rules,
+        held,
+        false,
+        rules.allows(Policy::GameplayEconomyReadyFactory),
+    )
 }
 
 /// Placement start centres the foundation on the Cell of `factory`, the
@@ -1401,7 +1418,7 @@ pub(super) fn press_super_weapon(
 ) {
     let ares =
         crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
-            .is_some_and(crate::rules::ruleset::RuleSet::ares_form);
+            .is_some_and(|rules| rules.allows(Policy::GameplayUiSuperweaponHotkey));
     let selection = (|| {
         let runtime = match_state.sim_runtime.runtime()?;
         let sim = &runtime.simulation;

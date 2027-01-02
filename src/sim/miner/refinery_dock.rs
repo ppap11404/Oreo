@@ -48,6 +48,7 @@
 //! - Part of sim/ — sim/radio, sim/mission, sim/movement, sim/world.
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
+use crate::rules::capability::Capability as Policy;
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 #[cfg(any(test, feature = "test-support"))]
@@ -196,7 +197,7 @@ pub(crate) fn mission_unload(
         .entities
         .turret_rotation_latch(id)
         .is_some_and(|latch| latch.is_set());
-    if rules.ares_form() {
+    if rules.allows(Policy::GameplayEconomyRefineryFacing) {
         // Ares 3.0 10014910 (hook 0x0073DF66): the hull must face the dock's
         // DockUnloadFacing exactly, and a mid-swing turret counts as facing it.
         let facing = crate::sim::radio::receive::dock_unload_facing(
@@ -1055,7 +1056,7 @@ pub(crate) fn pay_refinery_owner(
     //73E42B..73E441 /522DCD..522DE3: count * bonus * amount,
     //stored to float BEFORE the base payment and positive-bonus test.
     let bonus = purifier_bonus_amount(amount, purifiers, rules.general.purifier_bonus);
-    if rules.ares_form() {
+    if rules.allows(Policy::GameplayEconomyOreStorage) {
         ares_deposit_tiberium(
             entities, interner, session, houses, building, slot, amount, bonus, rules,
         );

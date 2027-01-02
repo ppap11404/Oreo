@@ -75,7 +75,7 @@ pub(crate) fn observe_impacts(
     let surface = |x: u16, y: u16| {
         if !unrestricted
             && (viewer.is_none()
-                || instances::translucent_fog_conceals_cell(
+                || instances::fog_conceals_cell(
                     viewer,
                     Some(sim.fog()),
                     x,
